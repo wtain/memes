@@ -48,7 +48,7 @@ rows reached through a scoped parent; `global_set` no image relation. Level is t
 | `search_not_found` | mirror_replace | prod_all | 0 |  | backend_app |  |
 | `search_history_tags` | mirror_replace | prod_all | 1 |  | backend_app | FK to search_history |
 
-## Class X: dev-only, never synced (18 tables)
+## Class X: dev-only, never synced (19 tables)
 
 | Table | Mode | Scope | Level | Digest group | Prod writer | Notes |
 |---|---|---|---|---|---|---|
@@ -62,6 +62,7 @@ rows reached through a scoped parent; `global_set` no image relation. Level is t
 | `image_cuts` | skip | never |  |  | none | recut proposals, admin only |
 | `image_metrics` | skip | never |  |  | none | OCR timing scratch |
 | `image_processing_status` | skip | never |  |  | none | pipeline skip markers; prod runs no pipelines |
+| `ingestion_bulks` | skip | never |  |  | none | ingestion bulk lifecycle (dev only) |
 | `ocr_text_embeddings` | skip | never |  |  | none | duplicate matching only |
 | `process_events` | skip | never |  |  | none | business metrics of dev review flows |
 | `processing_errors` | skip | never |  |  | none | no writers |

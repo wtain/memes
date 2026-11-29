@@ -103,6 +103,7 @@ _ENTRIES = (
        notes="FK to images with CASCADE: pull before any promote retires an image; skip ratings of images missing on dev"),
     # ---- class X: dev-only, never synced ----------------------------------------------------------------------------
     _x("batch_runs", "run tracking"),
+    _x("ingestion_bulks", "ingestion bulk lifecycle (dev only)"),
     _x("process_events", "business metrics of dev review flows"),
     _x("image_metrics", "OCR timing scratch"),
     _x("image_processing_status", "pipeline skip markers; prod runs no pipelines"),

@@ -66,7 +66,7 @@ class Image(Base):
     created_at = Column(DateTime, server_default=func.now())
     status = Column(String(20), nullable=False, server_default="active")
     ingestion_batch_id = Column(
-        UUID(as_uuid=True), ForeignKey("batch_runs.run_id", ondelete="SET NULL"), nullable=True
+        UUID(as_uuid=True), ForeignKey("ingestion_bulks.id", ondelete="SET NULL"), nullable=True
     )
     # Copies of this meme seen in total (epic meme-popularity): a cache of the absorption tree below it.
     popularity = Column(Integer, nullable=False, server_default="1")
@@ -1002,6 +1002,31 @@ class TriggerType(enum.Enum):
         return self.value
 
 
+# Batch kinds that run one at a time per ingestion bulk (see ix_batch_runs_one_stage_job_per_bulk).
+STAGE_LEVEL_KINDS = (
+    "ingestion_auto_prep",
+    "ingest_find_duplicates_tier_b",
+    "ingest_text_filter",
+    "ingest_promote",
+)
+
+
+class IngestionBulk(Base):
+    """One ingestion bulk: a set of pending images moving through the ingestion stages together."""
+    __tablename__ = "ingestion_bulks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="open", server_default="open")
+    stage: Mapped[str] = mapped_column(String(50), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    merged_into: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ingestion_bulks.id"), nullable=True,
+    )
+    stats: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+
 class BatchRun(Base):
     __tablename__ = "batch_runs"
     __table_args__ = (
@@ -1009,6 +1034,16 @@ class BatchRun(Base):
             "ix_batch_runs_one_active_per_kind", "kind",
             unique=True,
             postgresql_where=sa.text("status = 'started'"),
+        ),
+        # One stage-level job at a time per ingestion bulk (the per-kind index above is not enough
+        # once several bulks are in flight).
+        Index(
+            "ix_batch_runs_one_stage_job_per_bulk", "bulk_id",
+            unique=True,
+            postgresql_where=sa.text(
+                "status = 'started' AND bulk_id IS NOT NULL AND kind IN ("
+                + ",".join(f"'{k}'" for k in STAGE_LEVEL_KINDS) + ")"
+            ),
         ),
     )
 
@@ -1035,6 +1070,10 @@ class BatchRun(Base):
     )
     stage: Mapped[str | None] = mapped_column(String(50), nullable=True)
     stats: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # The ingestion bulk this run works on (stage-level ingestion jobs only).
+    bulk_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ingestion_bulks.id", ondelete="SET NULL"), nullable=True, index=True,
+    )
     # Deferred: not selected by a default load, so run tracking and the scheduler keep working
     # on a database not yet migrated to this column. Only BatchRunRepository.get_run/list_runs
     # (the Admin API paths) undefer it; set_progress is a plain UPDATE.

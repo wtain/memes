@@ -42,6 +42,7 @@ REVISION_LABELS = {
     "b7e2d4a9c615": "ALG-7 tags search indexes (same upgrade)",
     "c4f8a1d7e925": "batch progress reporting, batch_runs.progress (same upgrade)",
     "e8b3c6a1d742": "ingestion Tier B text filter, tmp_duplicates.tier_b_auto_kept_run (same upgrade)",
+    "b7d2e9a4c316": "ingestion bulks, ingestion_bulks table and batch_runs.bulk_id, images FK retargeted (same upgrade)",
 }
 
 
