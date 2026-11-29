@@ -70,43 +70,54 @@ async def get_ingestion_service(
     yield IngestionService(IngestionRepository(db))
 
 
+# Every endpoint below that works on a bulk takes an optional `bulk_id`: omitted with exactly one open bulk it means
+# that bulk; omitted with several open it is 409 `bulk_required`; unknown or no open bulk is 404.
 @router.get("/run", response_model=RunStatusResponse)
-async def get_run_status(service: IngestionService = Depends(get_ingestion_service)):
-    return await service.get_run_status()
+async def get_run_status(
+    bulk_id: Optional[UUID] = None,
+    service: IngestionService = Depends(get_ingestion_service),
+):
+    return await service.get_run_status(batch_id=bulk_id)
 
 
 @router.get("/pending", response_model=list[PendingImage])
-async def list_pending(service: IngestionService = Depends(get_ingestion_service)):
-    return await service.list_pending()
+async def list_pending(
+    bulk_id: Optional[UUID] = None,
+    service: IngestionService = Depends(get_ingestion_service),
+):
+    return await service.list_pending(batch_id=bulk_id)
 
 
 @router.get("/clusters/{tier}", response_model=ClusterPage)
 async def list_clusters(
     tier: Tier,
+    bulk_id: Optional[UUID] = None,
     cursor: Optional[str] = None,
     limit: int = Query(40, ge=1, le=200),
     service: IngestionService = Depends(get_ingestion_service),
 ):
-    return await service.list_clusters(tier, cursor=cursor, limit=limit)
+    return await service.list_clusters(tier, batch_id=bulk_id, cursor=cursor, limit=limit)
 
 
 @router.get("/review/tier_b", response_model=TierBReviewPage)
 async def tier_b_review(
+    bulk_id: Optional[UUID] = None,
     cursor: Optional[str] = None,
     limit: int = Query(40, ge=1, le=200),
     service: IngestionService = Depends(get_ingestion_service),
 ):
-    return await service.list_tier_b_review(cursor=cursor, limit=limit)
+    return await service.list_tier_b_review(batch_id=bulk_id, cursor=cursor, limit=limit)
 
 
 @router.post("/clusters/{tier}/resolve", response_model=ResolveResponse)
 async def resolve_cluster(
     tier: Tier,
     body: ResolveRequest,
+    bulk_id: Optional[UUID] = None,
     service: IngestionService = Depends(get_ingestion_service),
 ):
     decisions = [{"image_id": d.image_id, "decision": d.decision} for d in body.decisions]
-    return await service.resolve(tier, decisions)
+    return await service.resolve(tier, decisions, batch_id=bulk_id)
 
 
 @router.post("/images/{image_id}/undo-reject", response_model=UndoRejectResponse)

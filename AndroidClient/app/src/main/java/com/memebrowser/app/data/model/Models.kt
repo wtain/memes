@@ -293,6 +293,7 @@ data class IngestionPendingImage(
 @Serializable
 data class IngestionRunStatus(
     @SerialName("run_id") val run_id: String,
+    @SerialName("bulk_name") val bulk_name: String? = null,
     @SerialName("status") val status: String,
     @SerialName("stage") val stage: String?,
     @SerialName("stats") val stats: JsonObject?,

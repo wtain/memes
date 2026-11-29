@@ -64,13 +64,21 @@ def client():
 
 def test_ingestion_run_json(client, ingestion_service):
     ingestion_service.get_run_status.return_value = {
-        "run_id": "r1", "status": "started", "stage": None, "stats": {"a": 1},
+        "run_id": "r1", "bulk_name": "bulk-1", "status": "started", "stage": None, "stats": {"a": 1},
         "tier_remaining": None, "blocked_total": 3, "created_at": TS, "completed_at": None,
     }
     assert client.get("/api/ingestion/run").json() == {
-        "run_id": "r1", "status": "started", "stage": None, "stats": {"a": 1},
+        "run_id": "r1", "bulk_name": "bulk-1", "status": "started", "stage": None, "stats": {"a": 1},
         "tier_remaining": None, "blocked_total": 3, "created_at": TS_JSON, "completed_at": None,
     }
+
+
+def test_ingestion_run_json_bulk_name_is_optional(client, ingestion_service):
+    ingestion_service.get_run_status.return_value = {
+        "run_id": "r1", "status": "started", "stage": None, "stats": None,
+        "tier_remaining": None, "blocked_total": None, "created_at": TS, "completed_at": None,
+    }
+    assert client.get("/api/ingestion/run").json()["bulk_name"] is None
 
 
 def test_ingestion_pending_json(client, ingestion_service):

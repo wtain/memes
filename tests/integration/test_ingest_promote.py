@@ -10,20 +10,20 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
-from batch.ingest_promote import get_promotable_ids, maybe_complete_run, promote
+from batch.ingest_promote import get_promotable_ids, maybe_complete_bulk, promote
 from Backend.app.repositories.ingestion_repository import IngestionRepository
 from Backend.app.services.business_metrics_service import BusinessMetricsService
 from Backend.app.services.ingestion_metrics import record_decision, record_proposed
 from Backend.app.services.ingestion_service import IngestionService
-from repository.batch_runs import BatchRunRepository
-from tests.integration.conftest import make_run_bulk
+from repository.ingestion_bulks import IngestionBulkRepository
+from tests.integration.conftest import make_bulk
 from Storage.models import Image, ProcessEvent, TmpDuplicates
 
 _TIER_B_THRESHOLD = 0.3
 
 
 async def _make_run(session) -> uuid.UUID:
-    return await make_run_bulk(session, kind="ingestion", trigger="manual", stage="hash_dedup")
+    return await make_bulk(session, stage="hash_dedup")
 
 
 async def _make_image(session, status: str, batch_id=None) -> uuid.UUID:
@@ -89,30 +89,32 @@ async def test_promote_ignores_pairs_already_reviewed(db_session):
 
 
 @pytest.mark.asyncio(loop_scope="session")
-async def test_maybe_complete_run_marks_completed_when_nothing_pending_remains(db_session):
-    runs_repo = BatchRunRepository(db_session)
+async def test_maybe_complete_bulk_marks_completed_when_nothing_pending_remains(db_session):
+    bulks = IngestionBulkRepository(db_session)
     batch_id = await _make_run(db_session)
     await _make_image(db_session, "active", batch_id)  # already promoted, nothing pending
 
-    remaining = await maybe_complete_run(db_session, runs_repo, batch_id)
+    remaining = await maybe_complete_bulk(db_session, bulks, batch_id)
 
     assert remaining == 0
-    run = await runs_repo.get_run(batch_id)
-    assert run.status == "completed"
-    assert run.stage == "promoted"
+    bulk = await bulks.get(batch_id)
+    assert bulk.status == "completed"
+    assert bulk.stage == "promoted"
+    assert bulk.completed_at is not None
 
 
 @pytest.mark.asyncio(loop_scope="session")
-async def test_maybe_complete_run_leaves_run_started_when_pending_remains(db_session):
-    runs_repo = BatchRunRepository(db_session)
+async def test_maybe_complete_bulk_leaves_bulk_open_when_pending_remains(db_session):
+    bulks = IngestionBulkRepository(db_session)
     batch_id = await _make_run(db_session)
     await _make_image(db_session, "pending", batch_id)
 
-    remaining = await maybe_complete_run(db_session, runs_repo, batch_id)
+    remaining = await maybe_complete_bulk(db_session, bulks, batch_id)
 
     assert remaining == 1
-    run = await runs_repo.get_run(batch_id)
-    assert run.status == "started"
+    bulk = await bulks.get(batch_id)
+    assert bulk.status == "open"
+    assert bulk.stage == "hash_dedup"
 
 
 async def _process_events(session, process, subject):

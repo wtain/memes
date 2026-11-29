@@ -19,8 +19,15 @@ def mock_repo():
 
 
 @pytest.fixture
-def service(mock_repo):
-    return IngestionService(mock_repo)
+def mock_bulks():
+    bulks = AsyncMock()
+    bulks.resolve.return_value = SimpleNamespace(id=uuid.uuid4(), name="b", status="open", stage="tier_b_review")
+    return bulks
+
+
+@pytest.fixture
+def service(mock_repo, mock_bulks):
+    return IngestionService(mock_repo, bulks=mock_bulks)
 
 
 def _subj(sid, mind, total):
@@ -38,7 +45,6 @@ class TestListTierBReview:
     async def test_item_shape_and_ocr(self, service, mock_repo):
         import uuid
         s1 = uuid.uuid4(); c1 = uuid.uuid4()
-        mock_repo.get_active_run.return_value = SimpleNamespace(run_id=uuid.uuid4())
         mock_repo.list_tier_b_review_page.return_value = ([_subj(s1, 0.08, 1)], [_cand(s1, c1, 0.08)])
         mock_repo.get_ocr_texts.return_value = {s1: "subj text", c1: "cand text"}
         mock_repo.get_text_heavy_ids.return_value = {c1}
@@ -72,7 +78,6 @@ class TestListTierBReview:
             _cand(s1, uuid.uuid4(), 0.05),
             _cand(s1, uuid.uuid4(), 0.15),
         ] + [_cand(s1, uuid.uuid4(), 0.10 + i * 0.001) for i in range(CANDIDATE_CAP - 1)]
-        mock_repo.get_active_run.return_value = SimpleNamespace(run_id=uuid.uuid4())
         mock_repo.list_tier_b_review_page.return_value = ([_subj(s1, 0.05, CANDIDATE_CAP + 10)], cands)
         mock_repo.get_ocr_texts.return_value = {}
 
@@ -84,7 +89,6 @@ class TestListTierBReview:
 
     async def test_repo_called_with_candidate_cap(self, service, mock_repo):
         import uuid
-        mock_repo.get_active_run.return_value = SimpleNamespace(run_id=uuid.uuid4())
         mock_repo.list_tier_b_review_page.return_value = ([], [])
         mock_repo.get_ocr_texts.return_value = {}
 
@@ -96,7 +100,6 @@ class TestListTierBReview:
     async def test_has_next_and_cursor_roundtrip(self, service, mock_repo):
         import uuid
         subs = [_subj(uuid.uuid4(), 0.05 + i * 0.01, 1) for i in range(3)]
-        mock_repo.get_active_run.return_value = SimpleNamespace(run_id=uuid.uuid4())
         mock_repo.list_tier_b_review_page.return_value = (subs, [])  # 3 subjects, limit 2 -> has_next
         mock_repo.get_ocr_texts.return_value = {}
 
@@ -107,7 +110,6 @@ class TestListTierBReview:
 
     async def test_blank_cursor_starts_from_beginning(self, service, mock_repo):
         import uuid
-        mock_repo.get_active_run.return_value = SimpleNamespace(run_id=uuid.uuid4())
         mock_repo.list_tier_b_review_page.return_value = ([], [])
         mock_repo.get_ocr_texts.return_value = {}
         for bad in ("", "   ", "nope", "0.1|"):
@@ -258,7 +260,6 @@ class TestListClustersPagination:
         return (id1, f"{id1}.jpg", status1, id2, f"{id2}.jpg", status2, distance, "clip", "clip")
 
     async def _setup(self, service, mock_repo, rows):
-        mock_repo.get_active_run.return_value = SimpleNamespace(run_id=uuid.uuid4())
         mock_repo.get_tier_candidate_rows.return_value = rows
         mock_repo.get_ocr_texts.return_value = {}
 
@@ -406,28 +407,28 @@ class TestUndoRejectUnsafePath:
 
 
 class TestGetRunStatus:
-    async def test_no_tier_stage_returns_none_progress(self, service, mock_repo):
+    async def test_no_tier_stage_returns_none_progress(self, service, mock_repo, mock_bulks):
         import uuid
         from types import SimpleNamespace
-        run = SimpleNamespace(run_id=uuid.uuid4(), status="started", stage="hash_dedup", stats={},
+        run = SimpleNamespace(id=uuid.uuid4(), name="b", status="open", stage="hash_dedup", stats={},
                               created_at="t", completed_at=None)
-        mock_repo.get_run.return_value = run
+        mock_bulks.get.return_value = run
 
-        status = await service.get_run_status(run.run_id)
+        status = await service.get_run_status(run.id)
 
         assert status["tier_remaining"] is None
         assert status["blocked_total"] is None
         mock_repo.get_review_progress.assert_not_called()
 
-    async def test_tier_a_review_computes_tier_a_remaining(self, service, mock_repo):
+    async def test_tier_a_review_computes_tier_a_remaining(self, service, mock_repo, mock_bulks):
         import uuid
         from types import SimpleNamespace
-        run = SimpleNamespace(run_id=uuid.uuid4(), status="started", stage="tier_a_review", stats={},
+        run = SimpleNamespace(id=uuid.uuid4(), name="b", status="open", stage="tier_a_review", stats={},
                               created_at="t", completed_at=None)
-        mock_repo.get_run.return_value = run
+        mock_bulks.get.return_value = run
         mock_repo.get_review_progress.return_value = (7, 9)
 
-        status = await service.get_run_status(run.run_id)
+        status = await service.get_run_status(run.id)
 
         assert status["tier_remaining"] == 7
         assert status["blocked_total"] == 9
@@ -441,7 +442,7 @@ class TestGetRunStatus:
         assert mock_repo.get_review_progress.call_args.args[1:] == (
             "tier_a", tier_a_low, tier_a_high, tier_b_low, tier_b_high)
 
-    async def test_blocked_total_reflects_repo_result(self, service, mock_repo):
+    async def test_blocked_total_reflects_repo_result(self, service, mock_repo, mock_bulks):
         # Renamed from test_blocked_total_unions_both_tiers: the union-across-both-tiers
         # arithmetic now lives entirely inside get_review_progress's own SQL (see its integration
         # test test_get_review_progress_blocked_total_dedupes_a_subject_open_in_both_tiers in
@@ -450,12 +451,12 @@ class TestGetRunStatus:
         # that the union itself is correct; that correctness now belongs to the integration test.
         import uuid
         from types import SimpleNamespace
-        run = SimpleNamespace(run_id=uuid.uuid4(), status="started", stage="tier_b_review", stats={},
+        run = SimpleNamespace(id=uuid.uuid4(), name="b", status="open", stage="tier_b_review", stats={},
                               created_at="t", completed_at=None)
-        mock_repo.get_run.return_value = run
+        mock_bulks.get.return_value = run
         mock_repo.get_review_progress.return_value = (3, 5)
 
-        status = await service.get_run_status(run.run_id)
+        status = await service.get_run_status(run.id)
 
         assert status["tier_remaining"] == 3
         assert status["blocked_total"] == 5
@@ -464,18 +465,79 @@ class TestGetRunStatus:
         assert mock_repo.get_review_progress.call_args.args[1:] == (
             "tier_b", tier_a_low, tier_a_high, tier_b_low, tier_b_high)
 
-    async def test_promoted_stage_still_computes_tier_b_remaining(self, service, mock_repo):
+    async def test_promoted_stage_still_computes_tier_b_remaining(self, service, mock_repo, mock_bulks):
         import uuid
         from types import SimpleNamespace
-        run = SimpleNamespace(run_id=uuid.uuid4(), status="started", stage="promoted", stats={},
+        run = SimpleNamespace(id=uuid.uuid4(), name="b", status="open", stage="promoted", stats={},
                               created_at="t", completed_at=None)
-        mock_repo.get_run.return_value = run
+        mock_bulks.get.return_value = run
         mock_repo.get_review_progress.return_value = (0, 0)
 
-        status = await service.get_run_status(run.run_id)
+        status = await service.get_run_status(run.id)
 
         assert status["tier_remaining"] == 0
         tier_a_low, tier_a_high = _tier_band("tier_a")
         tier_b_low, tier_b_high = _tier_band("tier_b")
         assert mock_repo.get_review_progress.call_args.args[1:] == (
             "tier_b", tier_a_low, tier_a_high, tier_b_low, tier_b_high)
+
+
+class TestGetRunStatusFromTheBulk:
+    def _bulk(self, status, stage="tier_a_review"):
+        return SimpleNamespace(id=uuid.uuid4(), name="the name", status=status, stage=stage, stats={"n": 1},
+                               created_at="c", completed_at="d")
+
+    @pytest.mark.parametrize("bulk_status,wire", [
+        ("open", "started"), ("completed", "completed"), ("aborted", "aborted"), ("merged", "completed")])
+    async def test_status_is_mapped_for_wire_compatibility(self, service, mock_repo, mock_bulks, bulk_status, wire):
+        bulk = self._bulk(bulk_status)
+        mock_bulks.get.return_value = bulk
+        mock_repo.get_review_progress.return_value = (1, 2)
+
+        status = await service.get_run_status(bulk.id)
+
+        assert status == {
+            "run_id": str(bulk.id), "bulk_name": "the name", "status": wire, "stage": "tier_a_review",
+            "stats": {"n": 1}, "tier_remaining": 1, "blocked_total": 2, "created_at": "c", "completed_at": "d"}
+
+    async def test_without_an_id_the_only_open_bulk_is_used(self, service, mock_repo, mock_bulks):
+        bulk = self._bulk("open", stage="format_validation")
+        mock_bulks.resolve.return_value = bulk
+
+        status = await service.get_run_status()
+
+        assert status["run_id"] == str(bulk.id) and status["tier_remaining"] is None
+        mock_bulks.get.assert_not_awaited()
+
+    async def test_an_unknown_bulk_is_404(self, service, mock_bulks):
+        from fastapi import HTTPException
+        mock_bulks.get.return_value = None
+        with pytest.raises(HTTPException) as err:
+            await service.get_run_status(uuid.uuid4())
+        assert err.value.status_code == 404
+
+
+class TestBulkResolutionMapping:
+    @pytest.mark.parametrize("code,status,detail", [
+        ("no_open_bulk", 404, None), ("unknown_bulk", 404, None),
+        ("bulk_required", 409, "bulk_required"), ("not_open", 409, None)])
+    async def test_codes_map_to_http(self, service, mock_bulks, code, status, detail):
+        from fastapi import HTTPException
+        from repository.ingestion_bulks import BulkResolutionError
+        mock_bulks.resolve.side_effect = BulkResolutionError(code, f"{code} message")
+
+        with pytest.raises(HTTPException) as err:
+            await service.list_pending()
+
+        assert err.value.status_code == status
+        assert err.value.detail == (detail or f"{code} message")
+
+    async def test_resolve_checks_a_given_bulk_but_does_not_restrict_decisions(self, service, mock_repo, mock_bulks):
+        bulk_id = uuid.uuid4()
+        mock_repo.mark_reviewed.return_value = None
+
+        with patch("Backend.app.services.ingestion_service.record_decision"):
+            result = await service.resolve("tier_a", [{"image_id": uuid.uuid4(), "decision": "keep"}], batch_id=bulk_id)
+
+        mock_bulks.resolve.assert_awaited_once_with(bulk_id)
+        assert len(result["kept"]) == 1

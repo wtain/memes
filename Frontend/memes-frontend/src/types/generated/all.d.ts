@@ -1308,13 +1308,20 @@ export interface UploadResponse {
  * via the `definition` "IngestionRunStatus".
  */
 export interface IngestionRunStatus {
+  /**
+   * The ingestion bulk's id (an image's ingestion_batch_id).
+   */
   run_id: string;
   /**
-   * started | completed | failed | aborted
+   * The bulk's name (operator label); absent from older servers.
+   */
+  bulk_name?: string | null;
+  /**
+   * started | completed | failed | aborted (a bulk's open maps to started, merged to completed)
    */
   status: string;
   /**
-   * hash_dedup | tier_a_review | ocr_prepass | tier_b_review | promoted
+   * hash_dedup | format_validation | tier_a_review | ocr_prepass | tier_b_review | promoted
    */
   stage: string | null;
   stats: {

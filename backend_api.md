@@ -1443,16 +1443,31 @@ Returns row counts across all major tables from a precomputed snapshot (table `s
 
 Tier A/B near-duplicate review for new images brought in via `batch/ingest_hash_dedup.py` /
 `batch/ingest_find_duplicates.py` — see
-`docs/superpowers/specs/2026-07-24-ingestion-pipeline-design.md`. All endpoints below
-implicitly operate on the current *active* ingestion run (`batch_runs`, `kind="ingestion"`,
-`status="started"`) — there is at most one at a time.
+`docs/superpowers/specs/2026-07-24-ingestion-pipeline-design.md` and
+`docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md`. Several ingestion *bulks* can be open
+at once (`ingestion_bulks`, `status="open"`), each with its own stage. Every endpoint below that works
+on a bulk (`/run`, `/pending`, `/clusters/{tier}`, `/review/tier_b`, `/clusters/{tier}/resolve`) takes an
+optional `bulk_id` query parameter (UUID):
+
+- omitted with exactly one open bulk: that bulk;
+- omitted with several open bulks: `409` with `detail: "bulk_required"`;
+- omitted with no open bulk, or an unknown `bulk_id`: `404`;
+- a `bulk_id` of a bulk that is no longer open: `409` (except `/run`, which reports any known bulk).
+
+A duplicate pair can be split across two bulks (or a bulk and the active library). It is shown in the
+review of **both** bulks (the other side's image appears as a cluster member / candidate whatever its
+bulk) and a decision on either image settles the pair row for both.
 
 #### Get Run Status
 
 - **URL**: `/api/ingestion/run`
 - **Method**: `GET`
-- **Response**: `RunStatusResponse`
-- **Errors**: `404` if no ingestion run is currently in progress
+- **Query params**: `bulk_id` — optional, see above. A named bulk is reported whatever its status.
+- **Response**: `RunStatusResponse` — the bulk's state in the old run shape: `run_id` is the bulk id,
+  `status` is `started` (bulk `open`), `completed` (bulk `completed` or `merged`) or `aborted`, `stage`
+  is the bulk's stage (`hash_dedup`, `format_validation`, `tier_a_review`, `tier_b_review`, `promoted`),
+  and `bulk_name` (string or `null`, optional) is the bulk's name.
+- **Errors**: `404` no open bulk or unknown `bulk_id`; `409` `bulk_required`
 - `tier_remaining` (int, nullable) and `blocked_total` (int, nullable): live review-progress counts,
   computed on every call. Both `null` outside `tier_a_review`/`tier_b_review`/`promoted` stages (no
   active tier to count); both real integers inside them. `tier_remaining` is scoped to whichever tier
@@ -1462,6 +1477,7 @@ implicitly operate on the current *active* ingestion run (`batch_runs`, `kind="i
 ```json
 {
   "run_id": "b3f1...",
+  "bulk_name": "bulk-2026-11-29-1",
   "status": "started",
   "stage": "tier_a_review",
   "stats": { "intake": 3, "hash_duplicates_in_batch": 0, "hash_duplicates_cross_corpus": 0, "registered": 3 },
@@ -1476,6 +1492,7 @@ implicitly operate on the current *active* ingestion run (`batch_runs`, `kind="i
 
 - **URL**: `/api/ingestion/pending`
 - **Method**: `GET`
+- **Query params**: `bulk_id` — optional, see above.
 - **Response**: `PendingImage[]`
 - **Example**: `GET /api/ingestion/pending`
 
@@ -1501,6 +1518,7 @@ so `distance_source` tells a reviewer which scale a given `distance` value is on
 - **Method**: `GET`
 - **Path params**: `tier` — `tier_a` (pre-OCR, tight threshold) or `tier_b` (post-OCR-prepass, loose threshold)
 - **Query params**:
+  - `bulk_id` — optional, see above.
   - `cursor` — optional, opaque pagination token. Omit for the first page.
   - `limit` — optional, default `40`, must be between `1` and `200`.
 - **Response**: `ClusterPage`
@@ -1549,6 +1567,7 @@ image.
 - **URL**: `/api/ingestion/review/tier_b`
 - **Method**: `GET`
 - **Query params**:
+  - `bulk_id` — optional, see above.
   - `cursor` — optional, opaque pagination token. Omit for the first page.
   - `limit` — optional, default `40`, must be between `1` and `200`.
 - **Response**: `TierBReviewPage` — `items[]` of `{ image, candidates: [{ member, distance, match_source, distance_source }], total_candidates }`, plus `next_cursor` (opaque string, `null` on the last page) and `has_next`.
@@ -1595,6 +1614,9 @@ popularity failure never fails the reject.
 
 - **URL**: `/api/ingestion/clusters/{tier}/resolve`
 - **Method**: `POST`
+- **Query params**: `bulk_id` — optional, see above. When given it is only checked (`404`/`409`
+  before any decision is applied); it does not restrict the decisions, because a cross-bulk pair
+  shows an image of another bulk and deciding it settles the pair for both bulks.
 - **Body**: `ResolveRequest`
 - **Response**: `ResolveResponse`
 - **Example**:
