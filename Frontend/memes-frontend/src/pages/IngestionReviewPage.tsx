@@ -226,15 +226,25 @@ export default function IngestionReviewPage({ memesApi }: Props) {
   const tier = status ? tierForStage(status.stage) : null
 
   // `prefer` is the bulk to open when it is still open; otherwise the first open bulk.
+  // Every load takes a sequence number; a response that finds a newer load started (a bulk switch, a
+  // reload) is dropped, so a slow answer for bulk A never overwrites bulk B's view. loadMore and
+  // runSubmit capture the number current when they started and drop their results the same way.
+  const loadSeqRef = useRef(0)
   const load = useCallback(async (prefer: string | null) => {
+    const seq = ++loadSeqRef.current
+    const stale = () => loadSeqRef.current !== seq
+    loadingMoreRef.current = false
+    setLoadingMore(false)
     setLoading(true)
     try {
       const open = (await memesApi.listIngestionBulks()).items.filter((b) => b.status === "open")
+      if (stale()) return
       setBulks(open)
       const sel = (open.find((b) => b.id === prefer) ?? open[0])?.id
       setSelectedId(sel ?? null)
       setNeedBulk(false)
       const s = sel ? await memesApi.getIngestionRunStatus(sel) : null
+      if (stale()) return
       setStatus(s)
       const t = s ? tierForStage(s.stage) : null
       if (s && t && s.tier_remaining !== null &&
@@ -248,6 +258,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
       let pendingIds: Set<string>
       if (t === "tier_b") {
         const pageResult = await memesApi.getIngestionTierBReview(undefined, sel)
+        if (stale()) return
         setTierBItems(pageResult.items)
         setClusters([])
         setNextCursor(pageResult.next_cursor)
@@ -260,6 +271,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
         )
       } else if (t) {
         const pageResult = await memesApi.getIngestionClusters(t, undefined, sel)
+        if (stale()) return
         setClusters(pageResult.items)
         setTierBItems([])
         setNextCursor(pageResult.next_cursor)
@@ -280,6 +292,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
         return next
       })
     } catch (e: unknown) {
+      if (stale()) return
       setStatus(null)
       setClusters([])
       setTierBItems([])
@@ -292,7 +305,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
         setError(e instanceof Error ? e.message : "Failed to load ingestion review")
       }
     } finally {
-      setLoading(false)
+      if (!stale()) setLoading(false)
     }
   }, [memesApi])
 
@@ -344,23 +357,30 @@ export default function IngestionReviewPage({ memesApi }: Props) {
     if (loadingMoreRef.current || loadingMore || !hasNext || !nextCursor || !tier) return
     loadingMoreRef.current = true
     setLoadingMore(true)
+    const seq = loadSeqRef.current
+    const stale = () => loadSeqRef.current !== seq // a switch or reload started: this cursor is no longer ours
     try {
       if (tier === "tier_b") {
         const pageResult = await memesApi.getIngestionTierBReview(nextCursor, selectedId ?? undefined)
+        if (stale()) return
         setTierBItems((prev) => [...prev, ...pageResult.items])
         setNextCursor(pageResult.next_cursor)
         setHasNext(pageResult.has_next)
       } else {
         const pageResult = await memesApi.getIngestionClusters(tier, nextCursor, selectedId ?? undefined)
+        if (stale()) return
         setClusters((prev) => [...prev, ...pageResult.items])
         setNextCursor(pageResult.next_cursor)
         setHasNext(pageResult.has_next)
       }
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Failed to load more review items")
+      if (!stale()) setError(e instanceof Error ? e.message : "Failed to load more review items")
     } finally {
-      loadingMoreRef.current = false
-      setLoadingMore(false)
+      // A newer load already reset the latch (and may have a newer loadMore holding it).
+      if (!stale()) {
+        loadingMoreRef.current = false
+        setLoadingMore(false)
+      }
     }
   }, [memesApi, tier, nextCursor, hasNext, loadingMore, selectedId])
 
@@ -431,6 +451,11 @@ export default function IngestionReviewPage({ memesApi }: Props) {
     const removed = toSubmit.filter(({ unit }) => isFullyResolved(unit))
     const removedSet = new Set<ReviewUnit>(removed.map(({ unit }) => unit))
     setSubmitting(which)
+    // The POST is already sent for the bulk shown now; if the person switches bulk before it returns,
+    // its answer must not touch the new view (nor reload the old bulk), so every update after an
+    // await is dropped once a newer load has started.
+    const seq = loadSeqRef.current
+    const stale = () => loadSeqRef.current !== seq
     // Compute the post-removal visible list+count inside the updater -- reading it back from a
     // ref after the await races the passive effect that would sync the ref. This dispatch happens
     // before the `await` below, in the same synchronous batch as the click handler that triggered
@@ -449,6 +474,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
     else setClusters(applyRemoval)
     try {
       const response: IngestionResolveResponse = await memesApi.resolveIngestionCluster(tier, payload, selectedId ?? undefined)
+      if (stale()) return
       const failedIds = new Set(response.failed.map((f) => f.image_id))
       // Payload-scoped, response-time prune: clear every id in THIS submit's payload except the
       // ones the server reports as `failed` (those stay selected for retry). Race-free -- it
@@ -501,6 +527,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
         try {
           const prevRemaining = status?.tier_remaining ?? null
           const freshStatus = await memesApi.getIngestionRunStatus(selectedId ?? undefined)
+          if (stale()) return
           // Finding #7 (final review, 2026-09-13): getIngestionRunStatus() can resolve to null
           // (e.g. a 404 -- no active run) without throwing, so only overwrite status when there's
           // something to show -- setStatus(null) would otherwise flip the page into its "No
@@ -523,6 +550,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
       const resolveSummary = formatResolveSummary(response)
       setError([submitDeltaMessage, resolveSummary].filter(Boolean).join("; ") || null)
     } catch (e: unknown) {
+      if (stale()) return
       // Roll the optimistically-removed units back into place. Decisions were never touched
       // on the way out, so they're still selected -- nothing to restore there.
       const rollbackUnits = removed.slice().sort((a, b) => a.index - b.index)
@@ -589,9 +617,15 @@ export default function IngestionReviewPage({ memesApi }: Props) {
     <Shell>
       <p className="text-sm text-red-500 mb-3">{error}</p>
       <button className="text-sm rounded bg-blue-600 text-white px-3 py-1" onClick={() => void load(selectedId ?? urlBulk)}>Retry</button>
+      {selector && <div className="mt-4">{selector}</div>}
     </Shell>
   )
-  if (!status) return <Shell><p className="text-sm text-gray-400">No ingestion run is currently in progress.</p></Shell>
+  if (!status) return (
+    <Shell>
+      <p className="text-sm text-gray-400 mb-3">No ingestion run is currently in progress.</p>
+      {selector}
+    </Shell>
+  )
 
   return (
     <div>

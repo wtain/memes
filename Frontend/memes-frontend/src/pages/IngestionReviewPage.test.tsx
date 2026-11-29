@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import IngestionReviewPage from './IngestionReviewPage'
 import { makeMockApi } from '../test/mockApi'
 import { BulkRequiredError, type MemesApi } from '../api/MemesApi'
@@ -944,6 +944,127 @@ describe('IngestionReviewPage bulks', () => {
     renderPage(api)
     expect(await screen.findByText(/no ingestion run is currently in progress/i)).toBeInTheDocument()
     expect(api.getIngestionRunStatus).not.toHaveBeenCalled()
+  })
+
+  describe('stale responses and reachability', () => {
+    function deferred<T>() {
+      let resolve!: (v: T) => void
+      const promise = new Promise<T>((r) => { resolve = r })
+      return { promise, resolve }
+    }
+    function GoR2() {
+      const navigate = useNavigate()
+      return <button onClick={() => navigate('/ingestion?bulk=r2')}>go-r2</button>
+    }
+    function renderWithNav(api: MemesApi) {
+      return render(
+        <MemoryRouter initialEntries={['/ingestion']}>
+          <IngestionReviewPage memesApi={api} />
+          <GoR2 />
+          <Where />
+        </MemoryRouter>
+      )
+    }
+    const statusByBulk = (id?: string) => Promise.resolve({ ...runStatus, run_id: id ?? 'r1' })
+
+    it('a slow load for the previous bulk does not overwrite the newly selected bulk', async () => {
+      const slowA = deferred<IngestionClusterPage>()
+      const getIngestionClusters = vi.fn().mockImplementation((_t: string, _c?: string, id?: string) =>
+        id === 'r2' ? Promise.resolve(page([cl('b')])) : slowA.promise)
+      const api = makeApi({
+        listIngestionBulks: vi.fn().mockResolvedValue(twoBulks()),
+        getIngestionRunStatus: vi.fn().mockImplementation(statusByBulk),
+        getIngestionClusters,
+      })
+      renderWithNav(api)
+      await waitFor(() => expect(getIngestionClusters).toHaveBeenCalledWith('tier_a', undefined, 'r1'))
+
+      await userEvent.click(screen.getByText('go-r2'))
+      expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
+
+      await act(async () => { slowA.resolve(page([cl('a')])) })
+      expect(screen.queryByText('a-1.jpg')).toBeNull()
+      expect(screen.getByText('b-1.jpg')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /Beta/ })).toHaveAttribute('aria-pressed', 'true')
+    })
+
+    it('loadMore of the previous bulk is dropped after a switch', async () => {
+      const slowMore = deferred<IngestionClusterPage>()
+      const getIngestionClusters = vi.fn().mockImplementation((_t: string, cursor?: string, id?: string) => {
+        if (id === 'r2') return Promise.resolve(page([cl('b')], 'C2'))
+        return cursor ? slowMore.promise : Promise.resolve(page([cl('a')], 'C1'))
+      })
+      const api = makeApi({
+        listIngestionBulks: vi.fn().mockResolvedValue(twoBulks()),
+        getIngestionRunStatus: vi.fn().mockImplementation(statusByBulk),
+        getIngestionClusters,
+      })
+      renderWithNav(api)
+      await screen.findByText('a-1.jpg')
+      await userEvent.click(screen.getByRole('button', { name: /load more/i }))
+      await waitFor(() => expect(getIngestionClusters).toHaveBeenCalledWith('tier_a', 'C1', 'r1'))
+
+      await userEvent.click(screen.getByText('go-r2'))
+      expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
+      await act(async () => { slowMore.resolve(page([cl('late')], 'X')) })
+
+      expect(screen.queryByText('late-1.jpg')).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: /load more/i }))
+      await waitFor(() => expect(getIngestionClusters).toHaveBeenCalledWith('tier_a', 'C2', 'r2'))
+    })
+
+    it('a submit finishing after a switch does not reload the old bulk', async () => {
+      const slowResolve = deferred<{ rejected: string[]; kept: string[]; failed: []; move_failed: [] }>()
+      const getIngestionClusters = vi.fn().mockImplementation((_t: string, _c?: string, id?: string) =>
+        Promise.resolve(page([cl(id === 'r2' ? 'b' : 'a')])))
+      const api = makeApi({
+        listIngestionBulks: vi.fn().mockResolvedValue(twoBulks()),
+        getIngestionRunStatus: vi.fn().mockImplementation(statusByBulk),
+        getIngestionClusters,
+        resolveIngestionCluster: vi.fn().mockReturnValue(slowResolve.promise),
+      })
+      renderWithNav(api)
+      await screen.findByText('a-1.jpg')
+      await userEvent.click(screen.getByRole('button', { name: /^reject$/i }))
+      await userEvent.click(screen.getByRole('button', { name: /^submit decisions$/i }))
+      await waitFor(() => expect(api.resolveIngestionCluster).toHaveBeenCalledWith(
+        'tier_a', [{ image_id: 'a-1', decision: 'reject' }], 'r1'))
+
+      await userEvent.click(screen.getByText('go-r2'))
+      expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
+      await act(async () => { slowResolve.resolve({ rejected: ['a-1'], kept: [], failed: [], move_failed: [] }) })
+
+      const r1Loads = getIngestionClusters.mock.calls.filter((c) => c[2] === 'r1')
+      expect(r1Loads).toHaveLength(1) // the first load only; no reload of the old bulk
+      expect(screen.getByText('b-1.jpg')).toBeInTheDocument()
+      expect(screen.getByTestId('where')).toHaveTextContent('?bulk=r2')
+    })
+
+    it('the selector stays available when the selected bulk status call fails', async () => {
+      const api = makeApi({
+        listIngestionBulks: vi.fn().mockResolvedValue(twoBulks()),
+        getIngestionRunStatus: vi.fn().mockImplementation((id?: string) =>
+          id === 'r1' ? Promise.reject(new Error('boom')) : statusByBulk(id)),
+        getIngestionClusters: vi.fn().mockResolvedValue(page([cl('b')])),
+      })
+      renderPage(api)
+      expect(await screen.findByText('boom')).toBeInTheDocument()
+      await userEvent.click(within(screen.getByRole('group', { name: /bulks/i })).getByRole('button', { name: /Beta/ }))
+      expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
+    })
+
+    it('the selector stays available when the selected bulk has no run', async () => {
+      const api = makeApi({
+        listIngestionBulks: vi.fn().mockResolvedValue(twoBulks()),
+        getIngestionRunStatus: vi.fn().mockImplementation((id?: string) =>
+          id === 'r1' ? Promise.resolve(null) : statusByBulk(id)),
+        getIngestionClusters: vi.fn().mockResolvedValue(page([cl('b')])),
+      })
+      renderPage(api)
+      expect(await screen.findByText(/no ingestion run is currently in progress/i)).toBeInTheDocument()
+      await userEvent.click(within(screen.getByRole('group', { name: /bulks/i })).getByRole('button', { name: /Beta/ }))
+      expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
+    })
   })
 
   describe('merge', () => {

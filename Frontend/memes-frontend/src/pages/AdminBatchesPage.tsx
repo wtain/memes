@@ -224,7 +224,7 @@ export default function AdminBatchesPage({ memesApi }: Props) {
     })()
   }, [loadBulks])
 
-  const hasRunningRun =runs.some((r) => r.status === "running") || latest.some((r) => r.status === "running")
+  const hasRunningRun = runs.some((r) => r.status === "running") || latest.some((r) => r.status === "running")
   useEffect(() => {
     if (!hasRunningRun) return
     const id = setInterval(load, POLL_INTERVAL_MS)
