@@ -1,0 +1,154 @@
+"""Data access for ingestion bulks (see docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md).
+
+Never commits: the caller's session handling does.
+"""
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from Storage.models import BatchRun, Image, IngestionBulk, RunStatus
+
+# Forward-only order of a bulk's stages.
+STAGES = ("hash_dedup", "format_validation", "tier_a_review", "tier_b_review", "promoted")
+
+
+class BulkResolutionError(Exception):
+    """A bulk could not be chosen or used. `code` is no_open_bulk | bulk_required | unknown_bulk | not_open."""
+
+    def __init__(self, code: str, message: str | None = None) -> None:
+        super().__init__(message or code)
+        self.code = code
+
+
+def _add_numbers(stored: dict | None, new: dict) -> dict:
+    out = dict(stored or {})
+    for key, value in new.items():
+        old = out.get(key)
+        numeric = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+        out[key] = old + value if numeric(old) and numeric(value) else value
+    return out
+
+
+class IngestionBulkRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def create(self, name: str | None) -> IngestionBulk:
+        if not name:
+            start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+            count = (await self._session.execute(
+                select(func.count()).select_from(IngestionBulk).where(IngestionBulk.created_at >= start)
+            )).scalar_one()
+            name = f"bulk-{start.date().isoformat()}-{count + 1}"
+        bulk = IngestionBulk(name=name, status="open", stage=STAGES[0])
+        self._session.add(bulk)
+        await self._session.flush()
+        return bulk
+
+    async def get(self, bulk_id: uuid.UUID) -> IngestionBulk | None:
+        return (await self._session.execute(
+            select(IngestionBulk).where(IngestionBulk.id == bulk_id)
+        )).scalar_one_or_none()
+
+    async def list_recent(self, include_closed: bool = False, limit: int = 50) -> list[IngestionBulk]:
+        stmt = select(IngestionBulk)
+        if not include_closed:
+            stmt = stmt.where(IngestionBulk.status == "open")
+        stmt = stmt.order_by(IngestionBulk.created_at.desc(), IngestionBulk.id).limit(limit)
+        return list((await self._session.execute(stmt)).scalars())
+
+    async def resolve(self, bulk_id: uuid.UUID | None) -> IngestionBulk:
+        if bulk_id is not None:
+            bulk = await self.get(bulk_id)
+            if bulk is None:
+                raise BulkResolutionError("unknown_bulk", f"no ingestion bulk {bulk_id}")
+            if bulk.status != "open":
+                raise BulkResolutionError("not_open", f"bulk {bulk_id} is {bulk.status}, not open")
+            return bulk
+        open_bulks = await self.list_recent(include_closed=False, limit=2)
+        if not open_bulks:
+            raise BulkResolutionError("no_open_bulk", "there is no open ingestion bulk")
+        if len(open_bulks) > 1:
+            raise BulkResolutionError("bulk_required", "several bulks are open; pass the bulk id")
+        return open_bulks[0]
+
+    async def _locked(self, bulk_id: uuid.UUID) -> IngestionBulk | None:
+        return (await self._session.execute(
+            select(IngestionBulk).where(IngestionBulk.id == bulk_id).with_for_update()
+        )).scalar_one_or_none()
+
+    async def set_stage(self, bulk_id: uuid.UUID, stage: str) -> bool:
+        """Moves the bulk forward to `stage`; False when it is not ahead of the current stage."""
+        bulk = await self._locked(bulk_id)
+        if bulk is None or STAGES.index(stage) <= STAGES.index(bulk.stage):
+            return False
+        bulk.stage = stage
+        await self._session.flush()
+        return True
+
+    async def add_stats(self, bulk_id: uuid.UUID, stats: dict) -> None:
+        """Sums numeric values onto the stored ones; non-numeric values overwrite."""
+        bulk = await self._locked(bulk_id)
+        if bulk is None:
+            return
+        bulk.stats = _add_numbers(bulk.stats, stats)
+        await self._session.flush()
+
+    async def _close(self, bulk_id: uuid.UUID, status: str) -> None:
+        await self._session.execute(
+            update(IngestionBulk).where(IngestionBulk.id == bulk_id)
+            .values(status=status, completed_at=datetime.now(timezone.utc))
+            .execution_options(synchronize_session="fetch")
+        )
+
+    async def complete(self, bulk_id: uuid.UUID) -> None:
+        await self._close(bulk_id, "completed")
+
+    async def abort(self, bulk_id: uuid.UUID) -> None:
+        await self._close(bulk_id, "aborted")
+
+    async def merge(self, source_id: uuid.UUID, target_id: uuid.UUID) -> IngestionBulk:
+        """Folds the source bulk into the target; returns the target.
+
+        Both must be open at the same stage (not `promoted`), distinct, with no started batch run of any
+        kind on either. Pair rows (tmp_duplicates) are per image and stay untouched.
+        """
+        if source_id == target_id:
+            raise BulkResolutionError("not_open", "a bulk cannot be merged into itself")
+        locked = {}
+        for bid in sorted({source_id, target_id}, key=str):  # fixed order avoids lock cycles
+            bulk = await self._locked(bid)
+            if bulk is None:
+                raise BulkResolutionError("unknown_bulk", f"no ingestion bulk {bid}")
+            locked[bid] = bulk
+        source, target = locked[source_id], locked[target_id]
+        for bulk in (source, target):
+            if bulk.status != "open":
+                raise BulkResolutionError("not_open", f"bulk {bulk.id} is {bulk.status}, not open")
+        if source.stage != target.stage:
+            raise BulkResolutionError(
+                "not_open", f"bulks are at different stages ({source.stage} and {target.stage})")
+        if source.stage == "promoted":
+            raise BulkResolutionError("not_open", "bulks that reached the promoted stage cannot be merged")
+        busy = (await self._session.execute(
+            select(func.count()).select_from(BatchRun).where(
+                BatchRun.status == str(RunStatus.started),
+                BatchRun.bulk_id.in_([source_id, target_id]),
+            )
+        )).scalar_one()
+        if busy:
+            raise BulkResolutionError("not_open", "a job is running on one of the bulks")
+
+        await self._session.execute(
+            update(Image).where(Image.ingestion_batch_id == source_id)
+            .values(ingestion_batch_id=target_id)
+            .execution_options(synchronize_session=False)
+        )
+        target.stats = _add_numbers(target.stats, source.stats or {})
+        source.status = "merged"
+        source.merged_into = target_id
+        source.completed_at = datetime.now(timezone.utc)
+        await self._session.flush()
+        return target

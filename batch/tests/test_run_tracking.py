@@ -21,7 +21,7 @@ class TestTrackedRun:
             async with tracked_run(kind="trends", trigger="manual") as run_id:
                 assert run_id == "new-run-id"
 
-        repo.create_run.assert_awaited_once_with(kind="trends", trigger="manual")
+        repo.create_run.assert_awaited_once_with(kind="trends", trigger="manual", bulk_id=None)
         repo.commit.assert_awaited_once_with("new-run-id")
         repo.fail.assert_not_called()
 

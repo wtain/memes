@@ -19,14 +19,30 @@ class BatchRunRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def create_run(self, kind: str, trigger: str, stage: str | None = None) -> uuid.UUID:
-        run = BatchRun(kind=kind, trigger=trigger, status=str(RunStatus.started), stage=stage)
+    async def create_run(self, kind: str, trigger: str, stage: str | None = None,
+                         bulk_id: uuid.UUID | None = None) -> uuid.UUID:
+        run = BatchRun(kind=kind, trigger=trigger, status=str(RunStatus.started), stage=stage, bulk_id=bulk_id)
         self._session.add(run)
         try:
             await self._session.flush()  # populates run_id without closing the transaction
         except IntegrityError as e:
             raise BatchAlreadyRunningError(kind) from e
         return run.run_id
+
+    async def set_bulk(self, run_id: uuid.UUID, bulk_id: uuid.UUID) -> None:
+        """Attaches a started run to an ingestion bulk in one UPDATE (for a run created before its bulk
+        exists). The one-stage-job-per-bulk index applies, so a conflict raises BatchAlreadyRunningError."""
+        run = await self._get(run_id)
+        kind = run.kind
+        try:
+            await self._session.execute(
+                update(BatchRun)
+                .where(BatchRun.run_id == run_id, BatchRun.status == str(RunStatus.started))
+                .values(bulk_id=bulk_id)
+                .execution_options(synchronize_session=False)
+            )
+        except IntegrityError as e:
+            raise BatchAlreadyRunningError(kind) from e
 
     async def set_stage(self, run_id: uuid.UUID, stage: str) -> None:
         run = await self._get(run_id)
