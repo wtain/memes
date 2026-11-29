@@ -30,6 +30,20 @@ async def test_create_default_name_counts_the_days_bulks(db_session):
 
 
 @pytest.mark.asyncio(loop_scope="session")
+async def test_create_adds_companion_batch_run_with_same_id(db_session):
+    from Storage.models import BatchRun
+
+    bulk = await IngestionBulkRepository(db_session).create("with-run")
+
+    run = await db_session.get(BatchRun, bulk.id)
+    assert run is not None
+    assert run.kind == "ingestion_bulk" and run.status == "completed" and run.completed_at is not None
+    runs = BatchRunRepository(db_session)
+    assert await runs.get_active_run(kind="ingestion") is None
+    assert await runs.get_active_run(kind="ingestion_bulk") is None
+
+
+@pytest.mark.asyncio(loop_scope="session")
 async def test_resolve_single_open_bulk_by_default(db_session):
     repo = IngestionBulkRepository(db_session)
     bulk = await repo.create("only")

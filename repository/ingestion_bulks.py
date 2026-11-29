@@ -35,15 +35,31 @@ class IngestionBulkRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def create(self, name: str | None) -> IngestionBulk:
+    async def create(
+        self, name: str | None, *, bulk_id: uuid.UUID | None = None, stage: str = STAGES[0], status: str = "open",
+    ) -> IngestionBulk:
+        """Creates a bulk plus a companion `ingestion_bulk` batch_runs row with run_id == bulk id.
+
+        process_events.batch_run_id and popularity_absorptions.batch_run_id are FKs to batch_runs and
+        the metrics panels join BatchRun.run_id, so writers keep passing the bulk id as the run id.
+        The row is metadata only (status `completed`, so it never counts as an active run and never
+        collides with the one-started-run-per-kind index); stage, status and stats live on the bulk.
+        An existing batch_runs row with that id (a backfilled or test-made run) is reused.
+        """
+        now = datetime.now(timezone.utc)
         if not name:
-            start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+            start = now.replace(hour=0, minute=0, second=0, microsecond=0)
             count = (await self._session.execute(
                 select(func.count()).select_from(IngestionBulk).where(IngestionBulk.created_at >= start)
             )).scalar_one()
             name = f"bulk-{start.date().isoformat()}-{count + 1}"
-        bulk = IngestionBulk(name=name, status="open", stage=STAGES[0])
+        bulk = IngestionBulk(id=bulk_id or uuid.uuid4(), name=name, status=status, stage=stage, created_at=now)
         self._session.add(bulk)
+        if await self._session.get(BatchRun, bulk.id) is None:
+            self._session.add(BatchRun(
+                run_id=bulk.id, kind="ingestion_bulk", trigger="manual", status=str(RunStatus.completed),
+                created_at=now, completed_at=now, stage=None, stats=None,
+            ))
         await self._session.flush()
         return bulk
 

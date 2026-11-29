@@ -94,6 +94,7 @@ async def test_file_matching_pending_image_of_another_bulk_is_a_duplicate(tmp_pa
     assert bulk.stats["hash_duplicates_cross_corpus"] == 1
     edges = (await db_session.execute(select(PopularityAbsorption))).scalars().all()
     assert [e.winner_image_id for e in edges] == [keeper.id]
+    assert [e.batch_run_id for e in edges] == [second]
     await db_session.refresh(keeper)
     assert keeper.popularity == 2
 

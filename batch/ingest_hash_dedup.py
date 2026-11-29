@@ -223,7 +223,7 @@ async def record_popularity(
             return
         got = await guarded(
             session, label,
-            lambda: repo.record_dropped_copies(winner_id, copies, batch_id, source, scope_is_run=False),
+            lambda: repo.record_dropped_copies(winner_id, copies, batch_id, source),
         )
         if got is None:
             skipped += len(copies)

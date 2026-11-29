@@ -67,14 +67,10 @@ async def make_bulk(session, stage="hash_dedup", status="open", id=None):
     images.ingestion_batch_id references ingestion_bulks.id, so a test that sets it needs a bulk. Pass the
     run id of a batch_runs row as `id` to give a run and its bulk the same uuid (the migration's backfill does).
     """
-    import uuid as _uuid
+    from repository.ingestion_bulks import IngestionBulkRepository
 
-    from Storage.models import IngestionBulk
-
-    bulk_id = id or _uuid.uuid4()
-    session.add(IngestionBulk(id=bulk_id, stage=stage, status=status))
-    await session.flush()
-    return bulk_id
+    bulk = await IngestionBulkRepository(session).create(None, bulk_id=id, stage=stage, status=status)
+    return bulk.id
 
 
 async def make_run_bulk(session, **create_run_kwargs):
