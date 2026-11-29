@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import importlib
+import inspect
 import logging
 import sys
 import uuid
@@ -24,22 +25,44 @@ async def _refresh_statistics_best_effort() -> None:
         logger.warning("post-batch statistics refresh failed", exc_info=True)
 
 
-async def main() -> None:
-    registry = BatchRegistry()
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
+def build_parser(script_names: list[str]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--script", choices=registry.all_names(), required=True)
+    parser.add_argument("--script", choices=script_names, required=True)
     parser.add_argument("--env", choices=["metal", "general", "it"], required=True)
     parser.add_argument("--trigger", choices=["manual", "scheduled"], required=True)
     parser.add_argument("--run-id", default=None,
                          help="Pre-created run id (admin controller); omitted for the scheduler, "
                               "which lets this wrapper create its own run.")
-    args = parser.parse_args()
+    # Ingestion bulk parameters (admin trigger); forwarded only to a main() that has the keyword.
+    parser.add_argument("--bulk-id", type=uuid.UUID, default=None)
+    parser.add_argument("--limit", type=_positive_int, default=None)
+    parser.add_argument("--name", default=None)
+    return parser
+
+
+def main_kwargs(main, **optional) -> dict:
+    """The given optional keyword arguments that were set and that `main` accepts (by its signature)."""
+    accepted = inspect.signature(main).parameters
+    return {k: v for k, v in optional.items() if v is not None and k in accepted}
+
+
+async def main() -> None:
+    registry = BatchRegistry()
+    args = build_parser(registry.all_names()).parse_args()
     load_env(args.env)
 
     entry = registry.get(args.script)  # re-read here too, not reused from the choices lookup above
     module = importlib.import_module(entry["module"])
     run_id = uuid.UUID(args.run_id) if args.run_id else None
-    await module.main(trigger=args.trigger, run_id=run_id)
+    extra = main_kwargs(module.main, bulk_id=args.bulk_id, limit=args.limit, name=args.name)
+    await module.main(trigger=args.trigger, run_id=run_id, **extra)
 
     if args.script != "build_statistics":
         await _refresh_statistics_best_effort()

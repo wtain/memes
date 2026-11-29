@@ -338,6 +338,15 @@ description_pipeline      → one admin-triggerable driver (manual-trigger only,
                               already-running child is skipped, not failed. Excludes tag_images_from_concepts,
                               detect_entities_and_tag and concept drafting. See
                               docs/superpowers/specs/2026-10-01-description-tagging-pipeline-driver-design.md.
+ingest_post_promote       → post-promotion driver (ingestion bulks): runs the registry names in settings
+                              ingestion.post_promotion_steps (default rebuild_duplicates, detect_recut_crops,
+                              description_pipeline) on the active corpus, each called in process with run_id=None so it
+                              self-tracks under its own kind. A busy child is skipped_busy; an unknown name or an ingest_*
+                              job is recorded as a failed step; a failed step never stops the rest and fails the driver at
+                              the end. Admin-triggerable from /admin/batches, not scheduled; ingest_promote starts it once,
+                              after its commit, when it completed a bulk and ingestion.post_promotion_auto is true (default
+                              false; best effort through Backend/app/services/batch_trigger.py, a busy run or a failure to
+                              start never fails the promote). See docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md.
 comics_pipeline            → multi-image comics (C5): the after-build driver. POST /api/comics/{id}/build starts it after its
                               commit (best effort, same spawn path as /admin/batches, a busy run is swallowed), and it is
                               admin-triggerable; manual-trigger only, not scheduled. Runs extract_text_from_memes,
@@ -691,10 +700,14 @@ trends_batch                → GLiNER NER over each configured trend source's f
 
 # Ingestion (new-image intake from PATH_INGESTION_SOURCE into the active library; fully
 # implemented end to end -- hash dedup through promotion -- see
-# docs/superpowers/specs/2026-07-24-ingestion-pipeline-design.md)
+# docs/superpowers/specs/2026-07-24-ingestion-pipeline-design.md). Work is organised in BULKS
+# (table ingestion_bulks, spec docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md): several
+# bulks of hundreds of images can be open at once, each with its own stage, review queue, abort and
+# promote; every script below works on one bulk (--bulk-id; omitted = the only open bulk, with several
+# open bulks it fails with bulk_required). images.ingestion_batch_id holds the bulk id.
 #
-# Run order:
-#   ingest_hash_dedup
+# Run order (per bulk):
+#   ingest_hash_dedup --limit N --name X   (starts a bulk from the N oldest inbox files)
 #   ingest_validate_formats
 #   build_image_embeddings --status pending --incremental
 #   extract_text_from_memes --status pending   <-- before Tier A, not between the tiers (see
@@ -720,17 +733,22 @@ trends_batch                → GLiNER NER over each configured trend source's f
 #   ingest_find_duplicates --tier tier_b   (review in UI, reject/keep)
 #   ingest_promote
 #
-ingest_hash_dedup           → Stage 1: hashes every file in PATH_INGESTION_SOURCE, dedupes
-                               in-batch and against the active corpus's content_hash, registers
-                               survivors as `pending` images (content_hash + ingestion_batch_id
-                               set at registration) and moves them into BASE_PATH. Safe to re-run
-                               at any point while an ingestion run is active -- joins the active
-                               run (same batch_id, stats accumulate across invocations) instead of
-                               refusing, so newly-dropped files can be added to an in-progress
-                               batch. A Postgres advisory lock serializes concurrent invocations of
-                               this script against each other (not the other ingestion scripts --
-                               don't run this concurrently with ingest_promote/ingest_abort either,
-                               see their own entries). Each dropped copy is also recorded as a
+ingest_hash_dedup           → Stage 1: hashes the top-level files in PATH_INGESTION_SOURCE (--limit N takes
+                               the N oldest by mtime then name, --name labels the bulk), dedupes
+                               in-bulk and against the content_hash of active images AND pending images of
+                               every OPEN bulk (pending rows left in a closed bulk are no keepers), registers survivors as `pending` images (content_hash +
+                               ingestion_batch_id = the new bulk's id, set at registration) and moves
+                               them into BASE_PATH; moving out of the inbox is what claims the files, so
+                               a second start sees only what is left. Without --limit the whole inbox is
+                               one bulk. --bulk-id adds files to an existing bulk instead, allowed only
+                               while it is at stage hash_dedup or format_validation (before any duplicate
+                               discovery) and no tracked job runs on it. A start that registers no image keeps
+                               no bulk; one that fails after registering some keeps it open. Not run-tracked:
+                               a Postgres advisory lock (acquire_run_lock) serializes concurrent invocations of
+                               this script against each other and against ingest_abort, and the bulk's own
+                               advisory lock (acquire_bulk_lock) keeps ingest_promote/ingest_abort/merge/tracked
+                               stage jobs off the bulk meanwhile.
+                               Each dropped copy is also recorded as a
                                popularity absorption into its surviving keeper (stats
                                popularity_copies_recorded / popularity_skipped; a recording problem
                                is skipped, never fails the run). Newly-added images need
@@ -740,7 +758,7 @@ ingest_hash_dedup           → Stage 1: hashes every file in PATH_INGESTION_SOU
                                --status pending, build_ocr_text_embeddings
                                --status pending, and ingest_find_duplicates.py
                                (both tiers, as applicable) re-run afterward to get review coverage
-                               -- all seven are already safe to re-run against the same batch.
+                               -- all seven are already safe to re-run against the same bulk.
                                Skipping the embeddings step is not just incomplete --
                                ingest_find_duplicates.py's probe is an inner join
                                against embeddings, so an image with none is silently excluded from
@@ -787,8 +805,9 @@ build_ocr_text_embeddings --status pending
                                it runs after it (existing script/flag, no ingestion-specific code;
                                see build_ocr_text_embeddings' own entry above)
 ingest_find_duplicates      → Tier A (--tier tier_a, default): populates tmp_duplicates for the
-                               active ingestion run's pending images via the same find_duplicates()
-                               primitive rebuild_duplicates.py uses, at clusterize.py's
+                               one bulk's pending images (--bulk-id) against the active corpus AND the
+                               pending images of every other open bulk that has embeddings, via the same
+                               find_duplicates() primitive rebuild_duplicates.py uses, at clusterize.py's
                                PROXIMITY_THRESHOLD (0.05). --tier tier_b uses
                                settings.DUPLICATES.THRESHOLD (0.12, lowered from 0.3 on
                                2026-09-18 -- see the setting's own comment in
@@ -834,26 +853,40 @@ ingest_text_filter          → OPTIONAL, between Tier B discovery and Tier B re
                                ingest_auto_prep, not scheduled; all three environments.
 ingest_promote              → Stage 4 (final): promotes pending images with no remaining
                                unresolved Tier A/B candidate pairs to `active` (pure status flip
-                               -- files are already in BASE_PATH from Stage 1). Marks the run
-                               `completed` once every pending image in the batch is resolved
-                               (promoted or rejected); safe to re-run as more images clear review.
+                               -- files are already in BASE_PATH from Stage 1). Works on one bulk (--bulk-id) under its lock,
+                               and only once Tier B discovery has run on it (stage tier_b_review, or promoted after a
+                               partial promote; otherwise not_ready, HTTP 409 from the Admin trigger); an image with an unresolved pair against an image of ANOTHER bulk is held
+                               back too. Marks the bulk
+                               `completed` once every pending image in it is resolved
+                               (promoted or rejected, an all-rejected bulk completes too); safe to re-run as more images clear review.
                                Records a `kept` metric event for promoted images that were proposed in a
                                tier and never decided there (M2a).
                                Admin-triggerable from /admin/batches (kind="ingest_promote"),
-                               manual-trigger only; a click with no active ingestion run surfaces
+                               manual-trigger only; a click with no open bulk surfaces
                                as a failed run rather than being silently swallowed, since it's an
-                               explicit human action, not a scheduler tick.
-ingest_abort                → Abandons the currently active ingestion run instead of continuing
+                               explicit human action, not a scheduler tick. When it completed a bulk and
+                               ingestion.post_promotion_auto is true (default false) it starts
+                               ingest_post_promote once (see below).
+ingest_post_promote         → driver over the jobs that follow a promotion, on the active corpus (takes no bulk):
+                               the registry names in ingestion.post_promotion_steps (default rebuild_duplicates,
+                               detect_recut_crops, description_pipeline), each self-tracked; busy children are
+                               skipped, a failed step fails the driver at the end. Admin-triggerable,
+                               manual-trigger only unless the auto flag is on. Not scheduled.
+ingest_abort                → Abandons one bulk (--bulk-id, default the only open one) instead of continuing
                                it: undoes every pending/rejected image it registered (moves each
                                file back to PATH_INGESTION_SOURCE, deletes its row -- FK cascades
                                clean up embeddings/OCR/tmp_duplicates automatically) and marks the
-                               run `aborted`, freeing the one-active-run-per-kind lock. Never
-                               touches already-`active` (promoted) images in the batch. Can be run
-                               at any point before the run completes -- right after Stage 1, mid-
+                               bulk `aborted`. Not a tracked run: it takes the bulk's advisory lock and the
+                               global inbox lock of ingest_hash_dedup, and refuses while a tracked job runs on the bulk.
+                               Never touches already-`active` (promoted) images of the bulk or any image
+                               of another bulk (pair rows of other bulks' images against the deleted ones
+                               go with them). Can be run
+                               at any point before the bulk completes -- right after Stage 1, mid-
                                review, etc. Also reverses the popularity edges that point from its
                                deleted images into surviving images (metrics popularity_reversed /
                                popularity_skipped). Files already in duplicates/ are not moved back; copies
-                               credited to a deleted pending keeper disappear with it.
+                               credited to a deleted pending keeper disappear with it, also copies
+                               absorbed from other bulks (FK cascade).
 ```
 
 `ingest_auto_prep` is a one-job alternative to running Stage 1 through the Tier A step by
@@ -862,14 +895,31 @@ hand: it chains `ingest_hash_dedup` → `ingest_validate_formats` → `build_ima
 `build_ocr_lemmas --status pending --incremental` → `classify_text_heavy --status pending` →
 `build_ocr_text_embeddings --status pending` → `ingest_find_duplicates --tier tier_a`, self-tracked
 under `kind="ingestion_auto_prep"` —
-deliberately distinct from the long-lived `kind="ingestion"` review-run row, since that row
-can stay open for days during human review and must not be mistaken for an orphaned/crashed
-job. It's manual-trigger-only (via `/admin/batches`, not `scheduler.jobs`) — no automatic
+the bulk itself lives on `ingestion_bulks` (open for days during human review, so it is not a job row and never
+looks like an orphaned/crashed job; old `kind="ingestion"` rows are history only). It's manual-trigger-only (via `/admin/batches`, not `scheduler.jobs`) — no automatic
 schedule. Tier B and promotion remain manual either way, but are individually
 admin-triggerable too: `ingest_find_duplicates_tier_b` (a thin driver around
 `ingest_find_duplicates.main(tier="tier_b")` — needed because the admin-trigger contract
 calls `module.main(trigger=, run_id=)` with no way to pass `tier` through) and
 `ingest_promote` itself.
+
+Per bulk (`docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md`): `ingest_auto_prep` starts a new bulk when run
+without `--bulk-id` (`--limit N` claims the N oldest inbox files, `--name`), or resumes the given one from format validation
+on (never hash dedup: a resume claims no more inbox files; adding files is `ingest_hash_dedup --bulk-id`); its run is attached to the bulk, and every chained step gets the bulk id. `ingest_validate_formats`
+and the `--status pending` jobs take `--bulk-id`; without it the pending jobs cover the pending images of every open bulk past
+`hash_dedup` (`status_condition` in `repository/images.py`). After `build_ocr_lemmas` the prep runs the enrichment steps
+(`ingestion.enrichment_steps`, default `build_tags_from_ocr --status pending`); one that fails or cannot take a pending
+status is skipped and never fails the prep.
+
+Several bulks at once: the admin trigger of `ingest_auto_prep` takes an optional body `{bulk_id, limit, name}` and those of
+`ingest_find_duplicates_tier_b`, `ingest_text_filter` and `ingest_promote` take `{bulk_id}` only, and `/admin/batches` has a Start bulk form; `/ingestion` has a bulk selector
+(`GET/POST /api/ingestion/bulks`, `POST /api/ingestion/bulks/{id}/merge`, `bulk_id` on the review endpoints). Merge needs two
+open bulks at the same stage with no job running on either and neither bulk's advisory lock held (busy: 409). A duplicate pair across two bulks shows in both reviews and one
+decision settles it for both (decisions are intentionally not scoped to the selected bulk: single-owner tool). Guards: one
+stage-level job per bulk (partial unique index `ix_batch_runs_one_stage_job_per_bulk` on `batch_runs(bulk_id)` for
+`STAGE_LEVEL_KINDS`) plus an advisory lock for the untracked file-moving scripts; the per-kind rule stays, so only one
+`ingest_auto_prep` (and one OCR/embeddings run) at a time. Every bulk has a companion `batch_runs` row of kind `ingestion_bulk`
+(completed, invisible to Admin) for the metrics and absorption foreign keys. See `docs/batches/use-cases/ingestion.md`.
 
 Most jobs are idempotent (clear and rebuild). `rebuild_duplicates` is also idempotent as of
 2026-07-25 — it inserts incrementally into a persistent, migration-managed `tmp_duplicates` table

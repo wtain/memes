@@ -107,6 +107,10 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # share.py
     ("GET", "/api/share/{image_id}"): READER,
     # ingestion.py
+    ("GET", "/api/ingestion/bulks"): DEV_ONLY,
+    ("POST", "/api/ingestion/bulks"): DEV_ONLY,
+    ("GET", "/api/ingestion/bulks/{bulk_id}"): DEV_ONLY,
+    ("POST", "/api/ingestion/bulks/{bulk_id}/merge"): DEV_ONLY,
     ("GET", "/api/ingestion/clusters/{tier}"): DEV_ONLY,
     ("POST", "/api/ingestion/clusters/{tier}/resolve"): DEV_ONLY,
     ("POST", "/api/ingestion/images/{image_id}/undo-reject"): DEV_ONLY,

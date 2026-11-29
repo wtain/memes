@@ -11,22 +11,59 @@ from Storage.models import BatchRun, RunStatus
 
 
 class BatchAlreadyRunningError(Exception):
-    """Raised by create_run() when the one-active-per-kind partial unique index rejects a
-    concurrent duplicate -- there is already a 'started' BatchRun row for this kind."""
+    """Raised by create_run()/set_bulk() when a partial unique index rejects a started run. `reason` says which:
+    "kind" (ix_batch_runs_one_active_per_kind: a started run of this kind exists, on any bulk), "bulk"
+    (ix_batch_runs_one_stage_job_per_bulk: another stage-level ingestion job runs on this bulk), or None."""
+
+    def __init__(self, kind: str, reason: str | None = None) -> None:
+        super().__init__(kind)
+        self.kind = kind
+        self.reason = reason
+
+
+_GUARD_REASONS = {
+    "ix_batch_runs_one_stage_job_per_bulk": "bulk",
+    "ix_batch_runs_one_active_per_kind": "kind",
+}
+
+
+def _guard_reason(error: IntegrityError) -> str | None:
+    """Which unique index refused, read from the driver's message (it names the constraint)."""
+    message = str(error.orig if error.orig is not None else error)
+    for index_name, reason in _GUARD_REASONS.items():
+        if index_name in message:
+            return reason
+    return None
 
 
 class BatchRunRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def create_run(self, kind: str, trigger: str, stage: str | None = None) -> uuid.UUID:
-        run = BatchRun(kind=kind, trigger=trigger, status=str(RunStatus.started), stage=stage)
+    async def create_run(self, kind: str, trigger: str, stage: str | None = None,
+                         bulk_id: uuid.UUID | None = None) -> uuid.UUID:
+        run = BatchRun(kind=kind, trigger=trigger, status=str(RunStatus.started), stage=stage, bulk_id=bulk_id)
         self._session.add(run)
         try:
             await self._session.flush()  # populates run_id without closing the transaction
         except IntegrityError as e:
-            raise BatchAlreadyRunningError(kind) from e
+            raise BatchAlreadyRunningError(kind, _guard_reason(e)) from e
         return run.run_id
+
+    async def set_bulk(self, run_id: uuid.UUID, bulk_id: uuid.UUID) -> None:
+        """Attaches a started run to an ingestion bulk in one UPDATE (for a run created before its bulk
+        exists). The one-stage-job-per-bulk index applies, so a conflict raises BatchAlreadyRunningError."""
+        run = await self._get(run_id)
+        kind = run.kind
+        try:
+            await self._session.execute(
+                update(BatchRun)
+                .where(BatchRun.run_id == run_id, BatchRun.status == str(RunStatus.started))
+                .values(bulk_id=bulk_id)
+                .execution_options(synchronize_session=False)
+            )
+        except IntegrityError as e:
+            raise BatchAlreadyRunningError(kind, _guard_reason(e)) from e
 
     async def set_stage(self, run_id: uuid.UUID, stage: str) -> None:
         run = await self._get(run_id)

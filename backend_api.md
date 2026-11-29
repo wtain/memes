@@ -29,7 +29,7 @@ All HTTP methods and headers are allowed with credentials support enabled.
 
 The production backend is the same code started with `APP_STAGE=prod` (the `Dockerfile.backend` image bakes it in). With `APP_STAGE` unset or `dev` nothing in this document changes. On prod:
 
-- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path). Only `reader` routes (24 of 93) are served; every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises.
+- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path). Only `reader` routes (24 of 97) are served; every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises.
 - Served on prod: `GET /api/images`, `/api/images/{id}` (file), `/similar`, `/descriptions`, `/api/images/meme/{id}` (+ `/popularity`, `/saves` GET and POST, `/impressions`), `/api/images/trending`, `GET /api/share/{id}`, `/api/concepts*`, `/api/recommendations`, `POST /api/bug-reports`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`, `/api/diagnostics/health` and `/capabilities`, and `/health`. Everything else (flags, description feedback, popularity PUT, duplicates, history list, ratings, comics, trends, uploads, statistics, admin) is 404, for every HTTP method: a wrong method on a path that is not served on prod (e.g. `POST /api/history`) answers the same `404 {"detail": "Not Found"}` as a missing path, not `405` with an `Allow` header. A wrong method on a served path keeps `405`.
 - `/docs`, `/redoc` and `/openapi.json` are off, and a trailing slash is not redirected (`/api/images/trending/` is 404).
 - `GET /health` answers a fixed `{"detail": "Database unavailable"}` (503) on a database failure; on dev it still includes the exception text.
@@ -1443,16 +1443,80 @@ Returns row counts across all major tables from a precomputed snapshot (table `s
 
 Tier A/B near-duplicate review for new images brought in via `batch/ingest_hash_dedup.py` /
 `batch/ingest_find_duplicates.py` — see
-`docs/superpowers/specs/2026-07-24-ingestion-pipeline-design.md`. All endpoints below
-implicitly operate on the current *active* ingestion run (`batch_runs`, `kind="ingestion"`,
-`status="started"`) — there is at most one at a time.
+`docs/superpowers/specs/2026-07-24-ingestion-pipeline-design.md` and
+`docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md`. Several ingestion *bulks* can be open
+at once (`ingestion_bulks`, `status="open"`), each with its own stage. Every endpoint below that works
+on a bulk (`/run`, `/pending`, `/clusters/{tier}`, `/review/tier_b`, `/clusters/{tier}/resolve`) takes an
+optional `bulk_id` query parameter (UUID):
+
+- omitted with exactly one open bulk: that bulk;
+- omitted with several open bulks: `409` with `detail: "bulk_required"`;
+- omitted with no open bulk, or an unknown `bulk_id`: `404`;
+- a `bulk_id` of a bulk that is no longer open: `409` (except `/run`, which reports any known bulk).
+
+A duplicate pair can be split across two bulks (or a bulk and the active library). It is shown in the
+review of **both** bulks (the other side's image appears as a cluster member / candidate whatever its
+bulk) and a decision on either image settles the pair row for both.
+
+#### List Bulks
+
+- **URL**: `/api/ingestion/bulks`
+- **Method**: `GET`
+- **Query params**: `include_closed` — bool, default `false` (only `open` bulks); `true` adds completed,
+  aborted and merged ones. Newest first, at most 50.
+- **Response**: `IngestionBulkList` — `{ items: IngestionBulk[] }`. An `IngestionBulk` is
+  `{ id, name, status (open | completed | aborted | merged), stage, created_at, completed_at, merged_into,
+  stats, pending_count, tier_remaining, job_running }`:
+  - `pending_count`: images of the bulk with status `pending`;
+  - `tier_remaining`: the same number as `/run`'s, for an `open` bulk in a stage with a tier
+    (`tier_a_review`, `tier_b_review`, `promoted`); `null` otherwise (and for closed bulks);
+  - `job_running`: a started `batch_runs` row of any kind is attached to the bulk (the condition a merge
+    is refused on).
+
+#### Get Bulk
+
+- **URL**: `/api/ingestion/bulks/{bulk_id}`
+- **Method**: `GET`
+- **Response**: `IngestionBulk` (any status)
+- **Errors**: `404` unknown bulk
+
+#### Start Bulk
+
+Triggers `ingest_auto_prep` with no bulk id (the same as `POST /api/admin/batches/ingest_auto_prep/run`
+with `{limit, name}`): the job creates the bulk from the inbox, and keeps none when nothing was registered.
+The bulk does not exist yet when this returns; refresh `GET /api/ingestion/bulks` afterwards.
+
+- **URL**: `/api/ingestion/bulks`
+- **Method**: `POST`
+- **Body** (optional): `IngestionBulkStartRequest` — `{ limit: int >= 1 | null, name: string | null }`;
+  `name` is trimmed, at most 80 characters, blank means generated.
+- **Response**: `RunTriggerResponse` (`{ run_id, status: "running" }`)
+- **Errors**: `422` bad `limit`/`name`; `409` `ingest_auto_prep` is already running
+
+#### Merge Bulks
+
+Folds the bulk in the path (the source) into `into` (the target): the source's images move to the target,
+its stats are added to the target's, the source becomes `merged` (`merged_into` = target). Pair rows
+are untouched.
+
+- **URL**: `/api/ingestion/bulks/{bulk_id}/merge`
+- **Method**: `POST`
+- **Body**: `IngestionBulkMergeRequest` — `{ into: uuid }`
+- **Response**: `IngestionBulk` — the target
+- **Errors**: `404` unknown bulk; `409` with the reason as `detail` when either bulk is not open, they are
+  at different stages, they are the same bulk, they have reached `promoted`, or either bulk is busy (a job is
+  running on it, or another job -- hash dedup, abort, discovery, promote -- holds its lock; try again shortly).
 
 #### Get Run Status
 
 - **URL**: `/api/ingestion/run`
 - **Method**: `GET`
-- **Response**: `RunStatusResponse`
-- **Errors**: `404` if no ingestion run is currently in progress
+- **Query params**: `bulk_id` — optional, see above. A named bulk is reported whatever its status.
+- **Response**: `RunStatusResponse` — the bulk's state in the old run shape: `run_id` is the bulk id,
+  `status` is `started` (bulk `open`), `completed` (bulk `completed` or `merged`) or `aborted`, `stage`
+  is the bulk's stage (`hash_dedup`, `format_validation`, `tier_a_review`, `tier_b_review`, `promoted`),
+  and `bulk_name` (string or `null`, optional) is the bulk's name.
+- **Errors**: `404` no open bulk or unknown `bulk_id`; `409` `bulk_required`
 - `tier_remaining` (int, nullable) and `blocked_total` (int, nullable): live review-progress counts,
   computed on every call. Both `null` outside `tier_a_review`/`tier_b_review`/`promoted` stages (no
   active tier to count); both real integers inside them. `tier_remaining` is scoped to whichever tier
@@ -1462,6 +1526,7 @@ implicitly operate on the current *active* ingestion run (`batch_runs`, `kind="i
 ```json
 {
   "run_id": "b3f1...",
+  "bulk_name": "bulk-2026-11-29-1",
   "status": "started",
   "stage": "tier_a_review",
   "stats": { "intake": 3, "hash_duplicates_in_batch": 0, "hash_duplicates_cross_corpus": 0, "registered": 3 },
@@ -1476,6 +1541,7 @@ implicitly operate on the current *active* ingestion run (`batch_runs`, `kind="i
 
 - **URL**: `/api/ingestion/pending`
 - **Method**: `GET`
+- **Query params**: `bulk_id` — optional, see above.
 - **Response**: `PendingImage[]`
 - **Example**: `GET /api/ingestion/pending`
 
@@ -1501,6 +1567,7 @@ so `distance_source` tells a reviewer which scale a given `distance` value is on
 - **Method**: `GET`
 - **Path params**: `tier` — `tier_a` (pre-OCR, tight threshold) or `tier_b` (post-OCR-prepass, loose threshold)
 - **Query params**:
+  - `bulk_id` — optional, see above.
   - `cursor` — optional, opaque pagination token. Omit for the first page.
   - `limit` — optional, default `40`, must be between `1` and `200`.
 - **Response**: `ClusterPage`
@@ -1549,6 +1616,7 @@ image.
 - **URL**: `/api/ingestion/review/tier_b`
 - **Method**: `GET`
 - **Query params**:
+  - `bulk_id` — optional, see above.
   - `cursor` — optional, opaque pagination token. Omit for the first page.
   - `limit` — optional, default `40`, must be between `1` and `200`.
 - **Response**: `TierBReviewPage` — `items[]` of `{ image, candidates: [{ member, distance, match_source, distance_source }], total_candidates }`, plus `next_cursor` (opaque string, `null` on the last page) and `has_next`.
@@ -1595,6 +1663,11 @@ popularity failure never fails the reject.
 
 - **URL**: `/api/ingestion/clusters/{tier}/resolve`
 - **Method**: `POST`
+- **Query params**: `bulk_id` — optional, see above. When given it is only checked (`404`/`409`
+  before any decision is applied); it does not restrict the decisions, because a cross-bulk pair
+  shows an image of another bulk and deciding it settles the pair for both bulks. Review decisions are
+  intentionally **not** scoped to the selected bulk (single-owner tool): a decision on a cross-bulk pair
+  settles it in both bulks.
 - **Body**: `ResolveRequest`
 - **Response**: `ResolveResponse`
 - **Example**:
@@ -1833,10 +1906,22 @@ observed by polling `GET .../runs/{run_id}` or `GET .../runs`. Output is also wr
 - **URL**: `/api/admin/batches/{batch_name}/run`
 - **Method**: `POST`
 - **Path params**: `batch_name` — one of the names from `GET .../names`
+- **Body** (optional, `RunTriggerRequest`): `{ bulk_id?: uuid, limit?: int >= 1, name?: string (<= 80) }`.
+  No body (or `{}`) is the plain trigger. Only the ingestion bulk jobs take parameters:
+  `ingest_auto_prep` (`bulk_id`, `limit`, `name`; without `bulk_id` it starts a new bulk) and
+  `ingest_find_duplicates_tier_b`, `ingest_text_filter`, `ingest_promote` (`bulk_id`). Any parameter for
+  another script, or one not listed for it, is `422`. A `bulk_id` must be an open bulk. With a `bulk_id` the
+  run is created attached to the bulk, so a second stage-level job on the same bulk is refused with `409`.
+  `ingest_promote` on a bulk that has not had Tier B discovery (stage before `tier_b_review`) is refused with
+  `409` at once (the job itself refuses it too). Values are passed to the job as single `--flag=value` arguments.
 - **Response**: `RunTriggerResponse`
 - **Errors**:
-  - `404` if `batch_name` isn't a registered batch
-  - `409` if a run of that batch is already in progress
+  - `404` if `batch_name` isn't a registered batch, or `bulk_id` is unknown
+  - `409` if a run of that batch is already in progress (`"<name> is already running"`; with a `bulk_id`,
+    `"<name> is already running (on another bulk; it runs one at a time)"`), or with `bulk_id` another
+    stage-level ingestion job already runs for that bulk (`"another ingestion job is already running for this
+    bulk"`); a `bulk_id` of a closed bulk; `ingest_promote` on a bulk not yet at `tier_b_review`
+  - `422` bad body, or parameters the script does not take
 - **Example**: `POST /api/admin/batches/move_flagged/run`
 
 ```json

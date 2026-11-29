@@ -9,11 +9,12 @@ from Backend.app.services.ingestion_service import IngestionService, CLUSTER_MEM
 from batch.clusterize import PROXIMITY_THRESHOLD as TIER_A_THRESHOLD
 from config.settings import settings
 from repository.batch_runs import BatchRunRepository
+from tests.integration.conftest import make_run_bulk
 from Storage.models import Image, TmpDuplicates
 
 
 async def _make_run(session):
-    return await BatchRunRepository(session).create_run(kind="ingestion", trigger="manual", stage="tier_b_review")
+    return await make_run_bulk(session, kind="ingestion", trigger="manual", stage="tier_b_review")
 
 
 async def _make_image(session, status, batch_id):

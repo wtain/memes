@@ -26,7 +26,7 @@ from repository.ocr_text import OCRTextRepository
 
 
 async def run(session, incremental, ocr_confidence_min, ocr_lang_score_min, min_word_length, morph,
-              metrics, status: str = "active"):
+              metrics, status: str = "active", bulk_id: uuid.UUID | None = None):
     lemmas_repo = OCRLemmasRepository(session)
     images_repo = ImagesRepository(session)
     status_repo = ImageProcessingStatusRepository(session, OCR_LEMMAS_PIPELINE)
@@ -42,9 +42,10 @@ async def run(session, incremental, ocr_confidence_min, ocr_lang_score_min, min_
     print(f"BOW_MIN_WORD_LENGTH={min_word_length}")
 
     if incremental:
-        rows = await images_repo.get_images_and_ocr_texts_without_lemmas_with_language(status=status)
+        rows = await images_repo.get_images_and_ocr_texts_without_lemmas_with_language(
+            status=status, bulk_id=bulk_id)
     else:
-        rows = await images_repo.get_images_and_ocr_texts_with_language(status=status)
+        rows = await images_repo.get_images_and_ocr_texts_with_language(status=status, bulk_id=bulk_id)
 
     simplified_rows = [
         (image_id, text, confidence, language, lang_score)
@@ -97,7 +98,8 @@ async def refresh_stale_lemmas(session, morph, ocr_confidence_min, ocr_lang_scor
     return refresh_stats(selected=len(selected), refreshed=len(ready), skipped_upstream_stale=len(blocked))
 
 
-async def _process(incremental: bool, status: str = "active", refresh_stale: bool = False) -> dict | None:
+async def _process(incremental: bool, status: str = "active", refresh_stale: bool = False,
+                   bulk_id: uuid.UUID | None = None) -> dict | None:
     ocr_confidence_min = settings.OCR.CONFIDENCE_MIN
     ocr_lang_score_min = settings.OCR.LANG_SCORE_MIN
     min_word_length = settings.BOW.MIN_WORD_LENGTH
@@ -114,14 +116,14 @@ async def _process(incremental: bool, status: str = "active", refresh_stale: boo
 
     async with AsyncSessionLocal() as session:
         await run(session, incremental, ocr_confidence_min, ocr_lang_score_min, min_word_length,
-                  morph, metrics, status=status)
+                  morph, metrics, status=status, bulk_id=bulk_id)
 
     print("Lemmas:")
     metrics.print()
 
 
 async def main(trigger: str = "manual", run_id: uuid.UUID | None = None, incremental: bool = True,
-                status: str = "active", refresh_stale: bool = False) -> None:
+                status: str = "active", refresh_stale: bool = False, bulk_id: uuid.UUID | None = None) -> None:
     if status == "pending" and not incremental and not refresh_stale:
         raise ValueError(
             "build_ocr_lemmas: --status pending requires incremental mode. A full reprocess "
@@ -131,12 +133,12 @@ async def main(trigger: str = "manual", run_id: uuid.UUID | None = None, increme
         )
     if run_id is not None:
         async with finish_existing_run(run_id):
-            stats = await _process(incremental=incremental, status=status, refresh_stale=refresh_stale)
+            stats = await _process(incremental=incremental, status=status, refresh_stale=refresh_stale, bulk_id=bulk_id)
             if refresh_stale and stats:
                 await record_stats(run_id, stats)
     else:
         async with tracked_run(kind="build_ocr_lemmas", trigger=trigger) as new_run_id:
-            stats = await _process(incremental=incremental, status=status, refresh_stale=refresh_stale)
+            stats = await _process(incremental=incremental, status=status, refresh_stale=refresh_stale, bulk_id=bulk_id)
             if refresh_stale and stats:
                 await record_stats(new_run_id, stats)
 
@@ -153,7 +155,10 @@ if __name__ == "__main__":
     parser.add_argument("--refresh-stale", action="store_true",
                         help="Replace the stale lemmas of cut_proposed images (recut) with lemmas of their "
                              "refreshed OCR; ignores --status")
+    parser.add_argument("--bulk-id", type=uuid.UUID, default=None,
+                        help="With --status pending: only this ingestion bulk (default: every open bulk past hash_dedup)")
     args = parser.parse_args()
     reject_conflicts(parser, args.refresh_stale, incremental=args.incremental)
     load_env(args.env)
-    asyncio.run(main(incremental=args.incremental, status=args.status, refresh_stale=args.refresh_stale))
+    asyncio.run(main(incremental=args.incremental, status=args.status, refresh_stale=args.refresh_stale,
+                     bulk_id=args.bulk_id))

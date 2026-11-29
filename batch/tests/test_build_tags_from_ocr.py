@@ -32,7 +32,7 @@ class TestMain:
             await main(trigger="scheduled")
 
         tracked_run_mock.assert_called_once_with(kind="build_tags_from_ocr", trigger="scheduled")
-        process_mock.assert_awaited_once_with(incremental=True, refresh_stale=False)
+        process_mock.assert_awaited_once_with(incremental=True, refresh_stale=False, status="active", bulk_id=None)
 
     @pytest.mark.asyncio
     async def test_finish_existing_run_path_forces_incremental_true_by_default(self):
@@ -44,7 +44,7 @@ class TestMain:
             await main(trigger="manual", run_id="existing-run-1")
 
         finish_mock.assert_called_once_with("existing-run-1")
-        process_mock.assert_awaited_once_with(incremental=True, refresh_stale=False)
+        process_mock.assert_awaited_once_with(incremental=True, refresh_stale=False, status="active", bulk_id=None)
 
     @pytest.mark.asyncio
     async def test_explicit_incremental_false_is_respected(self):
@@ -57,4 +57,29 @@ class TestMain:
              patch.object(module, "_process", process_mock):
             await main(trigger="manual", incremental=False)
 
-        process_mock.assert_awaited_once_with(incremental=False, refresh_stale=False)
+        process_mock.assert_awaited_once_with(incremental=False, refresh_stale=False, status="active", bulk_id=None)
+
+    @pytest.mark.asyncio
+    async def test_pending_status_and_bulk_id_reach_process(self):
+        import uuid
+
+        import batch.build_tags_from_ocr as module
+
+        bulk = uuid.uuid4()
+        process_mock = AsyncMock()
+        with patch.object(module, "tracked_run", return_value=_ctx("run-1")),              patch.object(module, "_process", process_mock):
+            await main(trigger="manual", status="pending", bulk_id=bulk)
+
+        process_mock.assert_awaited_once_with(incremental=True, refresh_stale=False, status="pending", bulk_id=bulk)
+
+    @pytest.mark.asyncio
+    async def test_pending_status_refuses_a_full_run(self):
+        """A full run deletes every OCR tag first, which would wipe the active corpus's tags."""
+        import batch.build_tags_from_ocr as module
+
+        process_mock = AsyncMock()
+        with patch.object(module, "tracked_run", return_value=_ctx("run-1")),              patch.object(module, "_process", process_mock):
+            with pytest.raises(ValueError, match="requires incremental"):
+                await main(trigger="manual", status="pending", incremental=False)
+
+        process_mock.assert_not_awaited()

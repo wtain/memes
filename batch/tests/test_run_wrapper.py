@@ -127,6 +127,79 @@ class TestPostBatchStatisticsRefresh:
         refresh_hook_mock.assert_not_awaited()
 
 
+class TestBulkParameters:
+    @staticmethod
+    async def _run(script_main, extra_argv):
+        fake_module = MagicMock()
+        fake_module.main = script_main
+        argv = ["run_wrapper.py", "--script", "s", "--env", "metal", "--trigger", "manual"] + extra_argv
+        with patch("batch.run_wrapper.BatchRegistry", return_value=_registry_for("s")), \
+             patch("batch.run_wrapper.load_env"), \
+             patch("batch.run_wrapper.importlib.import_module", return_value=fake_module), \
+             patch.object(sys, "argv", argv):
+            await run_wrapper.main()
+
+    @pytest.mark.asyncio
+    async def test_forwards_the_keywords_main_accepts(self):
+        seen = {}
+
+        async def main(trigger="manual", run_id=None, bulk_id=None, limit=None, name=None):
+            seen.update(trigger=trigger, run_id=run_id, bulk_id=bulk_id, limit=limit, name=name)
+
+        bulk = uuid.uuid4()
+        await self._run(main, ["--bulk-id", str(bulk), "--limit", "5", "--name", "dump"])
+
+        assert seen == {"trigger": "manual", "run_id": None, "bulk_id": bulk, "limit": 5, "name": "dump"}
+
+    @pytest.mark.asyncio
+    async def test_a_main_without_the_keywords_is_called_as_before(self):
+        seen = {}
+
+        async def main(trigger="manual", run_id=None):
+            seen.update(trigger=trigger, run_id=run_id)
+
+        await self._run(main, ["--bulk-id", str(uuid.uuid4()), "--limit", "5", "--name", "x"])
+
+        assert seen == {"trigger": "manual", "run_id": None}
+
+    @pytest.mark.asyncio
+    async def test_only_the_keywords_main_has_are_forwarded(self):
+        seen = {}
+
+        async def main(trigger="manual", run_id=None, bulk_id=None):
+            seen.update(bulk_id=bulk_id)
+
+        bulk = uuid.uuid4()
+        await self._run(main, ["--bulk-id", str(bulk), "--limit", "5"])
+
+        assert seen == {"bulk_id": bulk}
+
+    @pytest.mark.asyncio
+    async def test_unset_options_are_not_passed(self):
+        calls = []
+
+        async def main(trigger="manual", run_id=None, bulk_id="default"):
+            calls.append(bulk_id)
+
+        await self._run(main, [])
+
+        assert calls == ["default"]
+
+    def test_limit_must_be_positive(self):
+        parser = run_wrapper.build_parser(["s"])
+        with pytest.raises(SystemExit):
+            parser.parse_args(["--script", "s", "--env", "metal", "--trigger", "manual", "--limit", "0"])
+
+    def test_bulk_flags_parse_in_both_forms_and_a_dash_name_with_equals(self):
+        parser = run_wrapper.build_parser(["s"])
+        base = ["--script", "s", "--env", "metal", "--trigger", "manual"]
+        bulk = "0b0b0b0b-0000-4000-8000-000000000001"
+        joined = parser.parse_args([*base, f"--bulk-id={bulk}", "--limit=5", "--name=-x"])
+        split = parser.parse_args([*base, "--bulk-id", bulk, "--limit", "5", "--name", "dump"])
+        assert (str(joined.bulk_id), joined.limit, joined.name) == (bulk, 5, "-x")
+        assert (str(split.bulk_id), split.limit, split.name) == (bulk, 5, "dump")
+
+
 class TestRefreshStatisticsBestEffort:
     @pytest.mark.asyncio
     async def test_calls_build_statistics_refresh_snapshot(self):

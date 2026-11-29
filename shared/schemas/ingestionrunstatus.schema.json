@@ -4,9 +4,10 @@
   "title": "IngestionRunStatus",
   "type": "object",
   "properties": {
-    "run_id": { "type": "string" },
-    "status": { "type": "string", "description": "started | completed | failed | aborted" },
-    "stage": { "type": ["string", "null"], "description": "hash_dedup | tier_a_review | ocr_prepass | tier_b_review | promoted" },
+    "run_id": { "type": "string", "description": "The ingestion bulk's id (an image's ingestion_batch_id)." },
+    "bulk_name": { "type": ["string", "null"], "description": "The bulk's name (operator label); absent from older servers." },
+    "status": { "type": "string", "description": "started | completed | failed | aborted (a bulk's open maps to started, merged to completed)" },
+    "stage": { "type": ["string", "null"], "description": "hash_dedup | format_validation | tier_a_review | ocr_prepass | tier_b_review | promoted" },
     "stats": { "type": ["object", "null"], "additionalProperties": true },
     "tier_remaining": { "type": ["integer", "null"], "description": "Pending images still needing review in the CURRENT stage's tier; null when the stage has no active tier (hash_dedup, ocr_prepass)." },
     "blocked_total": { "type": ["integer", "null"], "description": "Pending images in this batch with an unresolved candidate pair in either tier; null under the same condition as tier_remaining." },

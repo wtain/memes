@@ -8,6 +8,7 @@ from sqlalchemy import text
 from batch.ingest_find_duplicates import find_batch_duplicates
 from batch.rebuild_duplicates import find_duplicates, rebuild_active_library
 from repository.batch_runs import BatchRunRepository
+from tests.integration.conftest import make_run_bulk
 from Storage.models import CutState, Embedding, Image, ImageCut
 
 _DIM = 512
@@ -109,7 +110,7 @@ async def test_an_excluded_pair_does_not_use_up_a_k_slot(db_session):
 async def test_the_ingestion_fragments_use_the_same_exclusion(db_session):
     # Synthetic: an ingested file is not a cut in practice. The clause is status-agnostic, and this pins that
     # find_batch_duplicates reaches it through find_duplicates().
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     pending = await _image(db_session, _vector(1.0), "pending", batch_id)
     active = await _image(db_session, _vector(1.0))
     await _cut_row(db_session, active, pending, CutState.PROPOSED)

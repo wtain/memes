@@ -13,6 +13,7 @@ from sqlalchemy import select
 from Backend.app.repositories.ingestion_repository import IngestionRepository
 from Backend.app.services.ingestion_service import IngestionService
 from repository.batch_runs import BatchRunRepository
+from tests.integration.conftest import make_run_bulk
 from repository.popularity import PopularityRepository
 from Storage.models import Image, PopularityAbsorption, TmpDuplicates
 
@@ -21,7 +22,7 @@ _T0_TZ = datetime(2026, 1, 1, tzinfo=timezone.utc)  # tmp_duplicates reviewed_at
 
 
 async def _make_run(session) -> uuid.UUID:
-    return await BatchRunRepository(session).create_run(
+    return await make_run_bulk(session, 
         kind="ingestion", trigger="manual", stage="tier_a_review"
     )
 

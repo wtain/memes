@@ -1,11 +1,44 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import IngestionReviewPage from './IngestionReviewPage'
 import { makeMockApi } from '../test/mockApi'
+import { BulkRequiredError, type MemesApi } from '../api/MemesApi'
 import type {
-  IngestionClusterPage, IngestionCluster, IngestionRunStatus, IngestionTierBReviewItem,
+  IngestionBulk, IngestionClusterPage, IngestionCluster, IngestionRunStatus, IngestionTierBReviewItem,
 } from '../types/generated/all'
+
+function bulk(id: string, overrides: Partial<IngestionBulk> = {}): IngestionBulk {
+  return {
+    id, name: `bulk ${id}`, status: 'open', stage: 'tier_a_review', created_at: '2026-11-29T00:00:00Z',
+    completed_at: null, merged_into: null, stats: {}, pending_count: 5, tier_remaining: 3, job_running: false,
+    ...overrides,
+  }
+}
+
+// Every test that is not about bulks sees one open bulk "r1" (the run status below carries run_id r1).
+function makeApi(overrides: Partial<MemesApi> = {}): MemesApi {
+  return makeMockApi({
+    listIngestionBulks: vi.fn().mockResolvedValue({ items: [bulk('r1')] }),
+    ...overrides,
+  })
+}
+
+function Where() {
+  const loc = useLocation()
+  return <div data-testid="where">{loc.search}</div>
+}
+
+// IngestionReviewPage keeps the selected bulk in the URL, so it needs a router.
+function renderPage(api: MemesApi, initial = '/ingestion') {
+  return render(
+    <MemoryRouter initialEntries={[initial]}>
+      <IngestionReviewPage memesApi={api} />
+      <Where />
+    </MemoryRouter>
+  )
+}
 
 // Virtuoso mock: mirrors src/components/MemesDuplicatesList.test.tsx. The mock never calls the
 // callback props itself -- it captures `endReached` so the pagination tests can drive it, and
@@ -62,14 +95,14 @@ beforeEach(() => {
 
 describe('IngestionReviewPage', () => {
   it('loads the first page and renders clusters', async () => {
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters: vi.fn().mockResolvedValue(page([cl('a'), cl('b')])),
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     expect(await screen.findByText('a-1.jpg')).toBeInTheDocument()
     expect(screen.getByText('b-1.jpg')).toBeInTheDocument()
-    expect(api.getIngestionClusters).toHaveBeenCalledWith('tier_a', undefined)
+    expect(api.getIngestionClusters).toHaveBeenCalledWith('tier_a', undefined, 'r1')
   })
 
   it('shows the full OCR text for a member, not a clamped preview', async () => {
@@ -79,11 +112,11 @@ describe('IngestionReviewPage', () => {
       edges: [],
       total_members: 1,
     }
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters: vi.fn().mockResolvedValue(page([clWithOcr])),
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     expect(await screen.findByText(longOcr)).toBeInTheDocument()
     expect(document.querySelector('.line-clamp-3')).toBeNull()
   })
@@ -92,16 +125,16 @@ describe('IngestionReviewPage', () => {
     const getIngestionClusters = vi.fn()
       .mockResolvedValueOnce(page([cl('a')], 'CURSOR1'))
       .mockResolvedValueOnce(page([cl('b')]))
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('a-1.jpg')
 
     await act(async () => { capturedProps.endReached?.() })
 
-    await waitFor(() => expect(getIngestionClusters).toHaveBeenCalledWith('tier_a', 'CURSOR1'))
+    await waitFor(() => expect(getIngestionClusters).toHaveBeenCalledWith('tier_a', 'CURSOR1', 'r1'))
     expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
   })
 
@@ -109,16 +142,16 @@ describe('IngestionReviewPage', () => {
     const getIngestionClusters = vi.fn()
       .mockResolvedValueOnce(page([cl('a')], 'CURSOR1'))
       .mockResolvedValueOnce(page([cl('b')]))
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('a-1.jpg')
 
     await userEvent.click(screen.getByRole('button', { name: /load more/i }))
 
-    await waitFor(() => expect(getIngestionClusters).toHaveBeenCalledWith('tier_a', 'CURSOR1'))
+    await waitFor(() => expect(getIngestionClusters).toHaveBeenCalledWith('tier_a', 'CURSOR1', 'r1'))
     expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
     // last page reached -- the button is gone
     expect(screen.queryByRole('button', { name: /load more/i })).toBeNull()
@@ -127,11 +160,11 @@ describe('IngestionReviewPage', () => {
   it('optimistically removes a fully-resolved cluster on submit and does not refetch page 1', async () => {
     const getIngestionClusters = vi.fn().mockResolvedValue(page([cl('a'), cl('b')]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['a-1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('a-1.jpg')
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[0])
     await userEvent.click(screen.getAllByRole('button', { name: /^submit decisions$/i })[0])
@@ -145,11 +178,11 @@ describe('IngestionReviewPage', () => {
     // cluster a mid-request shifts cluster b into index 0 and b's button wrongly shows "Submitting…".
     const getIngestionClusters = vi.fn().mockResolvedValue(page([cl('a'), cl('b')]))
     const resolveIngestionCluster = vi.fn().mockImplementation(() => new Promise(() => {})) // never resolves
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('a-1.jpg')
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[0]) // a-1
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[1]) // b-1
@@ -176,11 +209,11 @@ describe('IngestionReviewPage', () => {
     }
     const getIngestionClusters = vi.fn().mockResolvedValue(page([clMixed]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: [], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('m-1.jpg')
 
     // decide only m-1 -> cluster is not fully resolved -> not optimistically removed -> stays visible
@@ -219,11 +252,11 @@ describe('IngestionReviewPage', () => {
     const resolveIngestionCluster = vi.fn()
       .mockResolvedValueOnce({ rejected: ['p-1'], kept: [], failed: [], move_failed: [] })
       .mockResolvedValueOnce({ rejected: ['p-2'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('p-1.jpg')
 
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[0]) // p-1
@@ -245,7 +278,7 @@ describe('IngestionReviewPage', () => {
       tbItem('s1', [['c1', 'pending'], ['c2', 'active'], ['c3', 'pending']]),
     ]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: [], kept: ['s1', 'c1', 'c3'], failed: [], move_failed: [] })
-    render(<IngestionReviewPage memesApi={makeMockApi({ getIngestionRunStatus, getIngestionTierBReview, resolveIngestionCluster })} />)
+    renderPage(makeApi({ getIngestionRunStatus, getIngestionTierBReview, resolveIngestionCluster }))
     await screen.findByText('s1.jpg')
 
     await userEvent.click(screen.getByRole('button', { name: /^keep all$/i }))
@@ -264,7 +297,7 @@ describe('IngestionReviewPage', () => {
     const getIngestionRunStatus = vi.fn().mockResolvedValue(tierBStatus)
     const getIngestionTierBReview = vi.fn().mockResolvedValue(tbPage([tbItem('s1', [['c1', 'pending']])]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: [], kept: ['s1', 'c1'], failed: [], move_failed: [] })
-    render(<IngestionReviewPage memesApi={makeMockApi({ getIngestionRunStatus, getIngestionTierBReview, resolveIngestionCluster })} />)
+    renderPage(makeApi({ getIngestionRunStatus, getIngestionTierBReview, resolveIngestionCluster }))
     await screen.findByText('s1.jpg')
 
     await userEvent.click(screen.getAllByRole('button', { name: /^keep$/i })[0]) // subject only
@@ -285,8 +318,8 @@ describe('IngestionReviewPage', () => {
     const getIngestionClusters = vi.fn().mockResolvedValueOnce(page([cl('a')]))
     const getIngestionTierBReview = vi.fn().mockResolvedValue(tbPage([]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['a-1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({ getIngestionRunStatus, getIngestionClusters, getIngestionTierBReview, resolveIngestionCluster })
-    render(<IngestionReviewPage memesApi={api} />)
+    const api = makeApi({ getIngestionRunStatus, getIngestionClusters, getIngestionTierBReview, resolveIngestionCluster })
+    renderPage(api)
     await screen.findByText('a-1.jpg')
     await userEvent.click(screen.getByRole('button', { name: /^reject$/i }))
     await userEvent.click(screen.getByRole('button', { name: /^submit decisions$/i }))
@@ -307,11 +340,11 @@ describe('IngestionReviewPage', () => {
       .mockResolvedValueOnce(page([cl('a'), cl('b')], 'CURSOR1')) // has_next: true
       .mockResolvedValueOnce(page([cl('c')]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['a-1', 'b-1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('a-1.jpg')
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[0])
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[1])
@@ -334,11 +367,11 @@ describe('IngestionReviewPage', () => {
     const resolveIngestionCluster = vi.fn().mockResolvedValue({
       rejected: ['s1-1', 's2-1', 's3-1'], kept: [], failed: [], move_failed: [],
     })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('s1-1.jpg')
     expect(screen.getByText('s2-1.jpg')).toBeInTheDocument()
     expect(screen.getByText('s3-1.jpg')).toBeInTheDocument()
@@ -367,11 +400,11 @@ describe('IngestionReviewPage', () => {
     }
     const getIngestionClusters = vi.fn().mockResolvedValue(page([cl3]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['q-1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('q-1.jpg')
 
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[0]) // q-1 only
@@ -379,7 +412,7 @@ describe('IngestionReviewPage', () => {
 
     await waitFor(() => expect(resolveIngestionCluster).toHaveBeenCalledTimes(1))
     // exactly the one decided member -- q-2 and q-3 (left unchanged) are not in the payload
-    expect(resolveIngestionCluster).toHaveBeenCalledWith('tier_a', [{ image_id: 'q-1', decision: 'reject' }])
+    expect(resolveIngestionCluster).toHaveBeenCalledWith('tier_a', [{ image_id: 'q-1', decision: 'reject' }], 'r1')
   })
 
   it('"Submit all" resolves a partial cluster and a full one together, keeping the partial visible', async () => {
@@ -393,11 +426,11 @@ describe('IngestionReviewPage', () => {
     }
     const getIngestionClusters = vi.fn().mockResolvedValue(page([partial, cl('f')]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['p-1', 'f-1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('p-1.jpg')
 
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[0]) // p-1 (partial: p-2 left)
@@ -434,11 +467,11 @@ describe('IngestionReviewPage', () => {
     }
     const getIngestionClusters = vi.fn().mockResolvedValue(page([cl3]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['q-1'], kept: ['q-2'], failed: [], move_failed: [] })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('q-1.jpg')
 
     expect(screen.getAllByRole('button', { name: /^reject$/i })).toHaveLength(3)
@@ -461,11 +494,11 @@ describe('IngestionReviewPage', () => {
     const resolveIngestionCluster = vi.fn().mockResolvedValue({
       rejected: [], kept: [], failed: [{ image_id: 'a-1', decision: 'reject', error: 'boom' }], move_failed: [],
     })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('a-1.jpg')
     await userEvent.click(screen.getByRole('button', { name: /^reject$/i }))
     await userEvent.click(screen.getByRole('button', { name: /^submit decisions$/i }))
@@ -479,11 +512,11 @@ describe('IngestionReviewPage', () => {
   it('rolls the cluster back and shows the error inline when the submit request throws', async () => {
     const getIngestionClusters = vi.fn().mockResolvedValue(page([cl('a')]))
     const resolveIngestionCluster = vi.fn().mockRejectedValue(new Error('network down'))
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('a-1.jpg')
     await userEvent.click(screen.getByRole('button', { name: /^reject$/i }))
     await userEvent.click(screen.getByRole('button', { name: /^submit decisions$/i }))
@@ -497,11 +530,11 @@ describe('IngestionReviewPage', () => {
       .mockResolvedValueOnce(page([cl('a'), cl('b')]))
       .mockResolvedValue(page([]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['a-1', 'b-1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('a-1.jpg')
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[0])
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[1])
@@ -510,7 +543,7 @@ describe('IngestionReviewPage', () => {
     await waitFor(() => expect(resolveIngestionCluster).toHaveBeenCalledWith('tier_a',
       expect.arrayContaining([
         { image_id: 'a-1', decision: 'reject' }, { image_id: 'b-1', decision: 'reject' },
-      ])))
+      ]), 'r1'))
     await waitFor(() => expect(screen.queryByText('a-1.jpg')).toBeNull())
   })
 
@@ -522,11 +555,11 @@ describe('IngestionReviewPage', () => {
       rejected: ['a-1'], kept: [], failed: [],
       move_failed: [{ image_id: 'a-1', error: 'file locked' }],
     })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('a-1.jpg')
     await userEvent.click(screen.getByRole('button', { name: /^reject$/i }))
     await userEvent.click(screen.getByRole('button', { name: /^submit decisions$/i }))
@@ -535,18 +568,18 @@ describe('IngestionReviewPage', () => {
   })
 
   it('shows the no-run message when there is no active ingestion run', async () => {
-    const api = makeMockApi({ getIngestionRunStatus: vi.fn().mockResolvedValue(null) })
-    render(<IngestionReviewPage memesApi={api} />)
+    const api = makeApi({ getIngestionRunStatus: vi.fn().mockResolvedValue(null) })
+    renderPage(api)
     expect(await screen.findByText(/no ingestion run/i)).toBeInTheDocument()
   })
 
   it('shows the OCR pre-pass waiting message without fetching clusters', async () => {
     const getIngestionClusters = vi.fn()
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue({ ...runStatus, stage: 'ocr_prepass' }),
       getIngestionClusters,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     expect(await screen.findByText(/OCR is running/i)).toBeInTheDocument()
     expect(getIngestionClusters).not.toHaveBeenCalled()
   })
@@ -559,13 +592,13 @@ describe('IngestionReviewPage', () => {
     // After the tier flips, the Tier B queue is what renders -- give it a subject tile so there
     // is still a Keep button to assert the (now-cleared) decision highlight against.
     const getIngestionTierBReview = vi.fn().mockResolvedValue(tbPage([tbItem('a', [['a-2', 'active']])]))
-    const api = makeMockApi({ getIngestionRunStatus, getIngestionClusters, getIngestionTierBReview })
-    const { rerender } = render(<IngestionReviewPage memesApi={api} />)
+    const api = makeApi({ getIngestionRunStatus, getIngestionClusters, getIngestionTierBReview })
+    const { rerender } = renderPage(api)
     await screen.findByText('a-1.jpg')
     await userEvent.click(screen.getByRole('button', { name: /^keep$/i }))
     expect(screen.getByRole('button', { name: /^keep$/i }).className).toContain('bg-green-600')
 
-    rerender(<IngestionReviewPage memesApi={api} key="2" />)
+    rerender(<MemoryRouter initialEntries={["/ingestion"]}><IngestionReviewPage memesApi={api} key="2" /></MemoryRouter>)
     await screen.findByText('Ingestion Review — Tier B')
     await waitFor(() => {
       const keep = screen.getAllByRole('button', { name: /^keep$/i })[0]
@@ -574,11 +607,11 @@ describe('IngestionReviewPage', () => {
   })
 
   it('opens a lightbox with the full image when a thumbnail is clicked, and closes it', async () => {
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters: vi.fn().mockResolvedValue(page([cl('a')])),
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('a-1.jpg')
 
     await userEvent.click(screen.getByRole('button', { name: /open a-1\.jpg full size/i }))
@@ -592,11 +625,11 @@ describe('IngestionReviewPage', () => {
   })
 
   it('disables the per-cluster submit until a decision is made', async () => {
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
       getIngestionClusters: vi.fn().mockResolvedValue(page([cl('a')])),
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('a-1.jpg')
     expect(screen.getByRole('button', { name: /^submit decisions$/i })).toBeDisabled()
   })
@@ -605,11 +638,11 @@ describe('IngestionReviewPage', () => {
     const getIngestionRunStatus = vi.fn()
       .mockRejectedValueOnce(new Error('boom'))
       .mockResolvedValueOnce(runStatus)
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus,
       getIngestionClusters: vi.fn().mockResolvedValue(page([cl('a')])),
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('boom')
     await userEvent.click(screen.getByRole('button', { name: /retry/i }))
     expect(await screen.findByText('a-1.jpg')).toBeInTheDocument()
@@ -620,28 +653,28 @@ describe('IngestionReviewPage', () => {
 describe('IngestionReviewPage — tier B', () => {
   it('renders per-image cards from the tier-b review endpoint, not clusters', async () => {
     const getIngestionTierBReview = vi.fn().mockResolvedValue(tbPage([tbItem('s1', [['c1', 'active']])]))
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(tierBStatus),
       getIngestionTierBReview,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     expect(await screen.findByText('s1.jpg')).toBeInTheDocument()
     expect(screen.getByText('c1.jpg')).toBeInTheDocument()
-    expect(getIngestionTierBReview).toHaveBeenCalledWith(undefined)
+    expect(getIngestionTierBReview).toHaveBeenCalledWith(undefined, 'r1')
   })
 
   it('removes a card once its subject is decided and submitted', async () => {
     const getIngestionTierBReview = vi.fn().mockResolvedValue(tbPage([tbItem('s1', [['c1', 'active']]), tbItem('s2', [['c3', 'active']])]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['s1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(tierBStatus),
       getIngestionTierBReview, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('s1.jpg')
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[0])  // s1 subject
     await userEvent.click(screen.getAllByRole('button', { name: /^submit decisions$/i })[0])
-    await waitFor(() => expect(resolveIngestionCluster).toHaveBeenCalledWith('tier_b', [{ image_id: 's1', decision: 'reject' }]))
+    await waitFor(() => expect(resolveIngestionCluster).toHaveBeenCalledWith('tier_b', [{ image_id: 's1', decision: 'reject' }], 'r1'))
     await waitFor(() => expect(screen.queryByText('s1.jpg')).toBeNull())
     expect(screen.getByText('s2.jpg')).toBeInTheDocument()
   })
@@ -650,11 +683,11 @@ describe('IngestionReviewPage — tier B', () => {
     // s1's card lists c1 (pending); c1 also has its own card
     const getIngestionTierBReview = vi.fn().mockResolvedValue(
       tbPage([tbItem('s1', [['c1', 'pending']]), tbItem('c1', [['x9', 'active']])]))
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(tierBStatus),
       getIngestionTierBReview,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('s1.jpg')
     // reject c1 from s1's card (the 2nd reject button: [0]=s1 subject, [1]=c1 candidate, [2]=c1 subject-card)
     const rejects = screen.getAllByRole('button', { name: /^reject$/i })
@@ -672,11 +705,11 @@ describe('IngestionReviewPage — tier B', () => {
       tbPage([tbItem('s1', [['c1', 'pending']]), tbItem('c1', [['x9', 'active']])])
     )
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['c1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(tierBStatus),
       getIngestionTierBReview, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('s1.jpg')
     const rejects = screen.getAllByRole('button', { name: /^reject$/i })
     await userEvent.click(rejects[1])  // [0]=s1 subject, [1]=c1 candidate on s1's card, [2]=c1's own subject
@@ -686,7 +719,7 @@ describe('IngestionReviewPage — tier B', () => {
     expect(screen.getByRole('button', { name: /submit all decisions \(2 groups, 1 image\)/i })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /submit all decisions/i }))
     await userEvent.click(await screen.findByRole('button', { name: /^confirm\?/i }))
-    await waitFor(() => expect(resolveIngestionCluster).toHaveBeenCalledWith('tier_b', [{ image_id: 'c1', decision: 'reject' }]))
+    await waitFor(() => expect(resolveIngestionCluster).toHaveBeenCalledWith('tier_b', [{ image_id: 'c1', decision: 'reject' }], 'r1'))
     // c1's own subject card is dropped (its subject was resolved) -- x9 was only visible there
     await waitFor(() => expect(screen.queryByText('x9.jpg')).toBeNull())
     // c1.jpg now appears exactly once -- as the (now read-only) candidate on s1's card, not also as a subject heading
@@ -698,11 +731,11 @@ describe('IngestionReviewPage — tier B', () => {
       .mockResolvedValueOnce(tbPage([tbItem('s1', [['c1', 'active']])]))
       .mockResolvedValueOnce(tbPage([tbItem('s2', [['c2', 'active']])]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['s1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus: vi.fn().mockResolvedValue(tierBStatus),
       getIngestionTierBReview, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('s1.jpg')
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[0])
     await userEvent.click(screen.getByRole('button', { name: /^submit decisions$/i }))
@@ -714,8 +747,8 @@ describe('IngestionReviewPage — tier B', () => {
 describe('IngestionReviewPage — progress visibility', () => {
   it('shows tier_remaining and blocked_total in the banner when present', async () => {
     const status = { ...runStatus, stage: 'tier_a_review', tier_remaining: 5, blocked_total: 9 }
-    const api = makeMockApi({ getIngestionRunStatus: vi.fn().mockResolvedValue(status) })
-    render(<IngestionReviewPage memesApi={api} />)
+    const api = makeApi({ getIngestionRunStatus: vi.fn().mockResolvedValue(status) })
+    renderPage(api)
     await screen.findByText(/5/)
     expect(screen.getByText(/still need/i)).toBeInTheDocument()
     expect(screen.getByText(/9/)).toBeInTheDocument()
@@ -726,8 +759,8 @@ describe('IngestionReviewPage — progress visibility', () => {
     // running...", per IngestionReviewPage.tsx's own stage-message branch) is any stage with no
     // active tier; this test only needs "no tier -> tier_remaining is null", not which message.
     const status = { ...runStatus, stage: 'hash_dedup', tier_remaining: null, blocked_total: null }
-    const api = makeMockApi({ getIngestionRunStatus: vi.fn().mockResolvedValue(status) })
-    render(<IngestionReviewPage memesApi={api} />)
+    const api = makeApi({ getIngestionRunStatus: vi.fn().mockResolvedValue(status) })
+    renderPage(api)
     await screen.findByText(/Candidates haven't been computed/i)
     expect(screen.queryByText(/still need/i)).toBeNull()
   })
@@ -741,8 +774,8 @@ describe('IngestionReviewPage — progress visibility', () => {
     const getIngestionTierBReview = vi.fn().mockResolvedValue(
       tbPage([tbItem('s1', [['c1', 'active']]), tbItem('s2', [['c2', 'active']])]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['s1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({ getIngestionRunStatus, getIngestionTierBReview, resolveIngestionCluster })
-    render(<IngestionReviewPage memesApi={api} />)
+    const api = makeApi({ getIngestionRunStatus, getIngestionTierBReview, resolveIngestionCluster })
+    renderPage(api)
     await screen.findByText('s1.jpg')
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[0])
     await userEvent.click(screen.getAllByRole('button', { name: /^submit decisions$/i })[0])
@@ -759,8 +792,8 @@ describe('IngestionReviewPage — progress visibility', () => {
     const getIngestionTierBReview = vi.fn().mockResolvedValue(
       tbPage([tbItem('s1', [['c1', 'active']]), tbItem('s2', [['c2', 'active']])]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['s1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({ getIngestionRunStatus, getIngestionTierBReview, resolveIngestionCluster })
-    render(<IngestionReviewPage memesApi={api} />)
+    const api = makeApi({ getIngestionRunStatus, getIngestionTierBReview, resolveIngestionCluster })
+    renderPage(api)
     await screen.findByText('s1.jpg')
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[0])
     await userEvent.click(screen.getAllByRole('button', { name: /^submit decisions$/i })[0])
@@ -773,8 +806,8 @@ describe('IngestionReviewPage — progress visibility', () => {
     const getIngestionTierBReview = vi.fn().mockResolvedValue(
       tbPage([tbItem('s1', [['c1', 'active']]), tbItem('s2', [['c2', 'active']])]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['s1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({ getIngestionRunStatus, getIngestionTierBReview, resolveIngestionCluster })
-    render(<IngestionReviewPage memesApi={api} />)
+    const api = makeApi({ getIngestionRunStatus, getIngestionTierBReview, resolveIngestionCluster })
+    renderPage(api)
     await screen.findByText('s1.jpg')
     await userEvent.click(screen.getAllByRole('button', { name: /^reject$/i })[0])
     await userEvent.click(screen.getAllByRole('button', { name: /^submit decisions$/i })[0])
@@ -796,10 +829,10 @@ describe('IngestionReviewPage — progress visibility', () => {
     const getIngestionClusters = vi.fn().mockResolvedValueOnce(page([cl('a')]))
     const getIngestionTierBReview = vi.fn().mockResolvedValue(tbPage([]))
     const resolveIngestionCluster = vi.fn().mockResolvedValue({ rejected: ['a-1'], kept: [], failed: [], move_failed: [] })
-    const api = makeMockApi({
+    const api = makeApi({
       getIngestionRunStatus, getIngestionClusters, getIngestionTierBReview, resolveIngestionCluster,
     })
-    render(<IngestionReviewPage memesApi={api} />)
+    renderPage(api)
     await screen.findByText('a-1.jpg')
     await screen.findByText(/still need/i) // initial Tier A banner visible
 
@@ -813,5 +846,282 @@ describe('IngestionReviewPage — progress visibility', () => {
     const banner = await screen.findByText(/since you opened this page/i)
     expect(banner.textContent).toContain('-0') // baseline recaptured at the new tier's own value
     expect(banner.textContent).not.toContain('-30') // the stale cross-tier subtraction (50 - 20)
+  })
+})
+
+describe('IngestionReviewPage bulks', () => {
+  const twoBulks = () => ({
+    items: [bulk('r1', { name: 'Alpha' }), bulk('r2', { name: 'Beta', pending_count: 9, tier_remaining: 7 })],
+  })
+  const statusFor = (id: string) => (bulkId?: string) =>
+    Promise.resolve({ ...runStatus, run_id: bulkId ?? id })
+
+  it('shows no selector with a single open bulk', async () => {
+    const api = makeApi({
+      getIngestionRunStatus: vi.fn().mockResolvedValue(runStatus),
+      getIngestionClusters: vi.fn().mockResolvedValue(page([cl('a')])),
+    })
+    renderPage(api)
+    await screen.findByText('a-1.jpg')
+    expect(screen.queryByRole('group', { name: /bulks/i })).toBeNull()
+  })
+
+  it('renders every open bulk with its name, stage, counts and job badge, and loads the first by default', async () => {
+    const list = twoBulks()
+    list.items[1].job_running = true
+    const getIngestionClusters = vi.fn().mockResolvedValue(page([cl('a')]))
+    const api = makeApi({
+      listIngestionBulks: vi.fn().mockResolvedValue(list),
+      getIngestionRunStatus: vi.fn().mockImplementation(statusFor('r1')),
+      getIngestionClusters,
+    })
+    renderPage(api)
+    await screen.findByText('a-1.jpg')
+
+    const group = screen.getByRole('group', { name: /bulks/i })
+    const alpha = within(group).getByRole('button', { name: /Alpha/ })
+    const beta = within(group).getByRole('button', { name: /Beta/ })
+    expect(alpha).toHaveAttribute('aria-pressed', 'true')
+    expect(beta).toHaveAttribute('aria-pressed', 'false')
+    expect(within(beta).getByText(/tier_a_review/)).toBeInTheDocument()
+    expect(within(beta).getByText(/9 pending/)).toBeInTheDocument()
+    expect(within(beta).getByText(/7 to review/)).toBeInTheDocument()
+    expect(within(beta).getByText(/job running/i)).toBeInTheDocument()
+    expect(within(alpha).queryByText(/job running/i)).toBeNull()
+    expect(getIngestionClusters).toHaveBeenCalledWith('tier_a', undefined, 'r1')
+  })
+
+  it('switching bulks reloads the queue of the chosen one and records it in the URL', async () => {
+    const getIngestionRunStatus = vi.fn().mockImplementation((id?: string) =>
+      Promise.resolve({ ...runStatus, run_id: id ?? 'r1' }))
+    const getIngestionClusters = vi.fn().mockImplementation((_tier: string, _cursor?: string, id?: string) =>
+      Promise.resolve(page([cl(id === 'r2' ? 'b' : 'a')])))
+    const api = makeApi({
+      listIngestionBulks: vi.fn().mockResolvedValue(twoBulks()),
+      getIngestionRunStatus, getIngestionClusters,
+    })
+    renderPage(api)
+    await screen.findByText('a-1.jpg')
+
+    await userEvent.click(within(screen.getByRole('group', { name: /bulks/i })).getByRole('button', { name: /Beta/ }))
+
+    expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
+    expect(screen.queryByText('a-1.jpg')).toBeNull()
+    expect(getIngestionRunStatus).toHaveBeenLastCalledWith('r2')
+    expect(getIngestionClusters).toHaveBeenLastCalledWith('tier_a', undefined, 'r2')
+    expect(screen.getByTestId('where')).toHaveTextContent('?bulk=r2')
+  })
+
+  it('opens the bulk named in the URL, and the tier follows that bulk', async () => {
+    const getIngestionTierBReview = vi.fn().mockResolvedValue(tbPage([tbItem('s1', [['c1', 'active']])]))
+    const api = makeApi({
+      listIngestionBulks: vi.fn().mockResolvedValue({
+        items: [bulk('r1', { name: 'Alpha' }), bulk('r2', { name: 'Beta', stage: 'tier_b_review' })],
+      }),
+      getIngestionRunStatus: vi.fn().mockImplementation((id?: string) =>
+        Promise.resolve({ ...runStatus, run_id: id, stage: id === 'r2' ? 'tier_b_review' : 'tier_a_review' })),
+      getIngestionTierBReview,
+    })
+    renderPage(api, '/ingestion?bulk=r2')
+    expect(await screen.findByText('s1.jpg')).toBeInTheDocument()
+    expect(getIngestionTierBReview).toHaveBeenCalledWith(undefined, 'r2')
+  })
+
+  it('shows the selector prompt, not an error banner, on a bulk_required answer', async () => {
+    const api = makeApi({
+      listIngestionBulks: vi.fn().mockResolvedValue(twoBulks()),
+      getIngestionRunStatus: vi.fn().mockRejectedValue(new BulkRequiredError()),
+    })
+    renderPage(api)
+    expect(await screen.findByText(/choose a bulk/i)).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: /bulks/i })).toBeInTheDocument()
+    expect(screen.queryByText(/bulk_required/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /retry/i })).toBeNull()
+  })
+
+  it('shows the empty state when no bulk is open', async () => {
+    const api = makeApi({ listIngestionBulks: vi.fn().mockResolvedValue({ items: [] }) })
+    renderPage(api)
+    expect(await screen.findByText(/no ingestion run is currently in progress/i)).toBeInTheDocument()
+    expect(api.getIngestionRunStatus).not.toHaveBeenCalled()
+  })
+
+  describe('stale responses and reachability', () => {
+    function deferred<T>() {
+      let resolve!: (v: T) => void
+      const promise = new Promise<T>((r) => { resolve = r })
+      return { promise, resolve }
+    }
+    function GoR2() {
+      const navigate = useNavigate()
+      return <button onClick={() => navigate('/ingestion?bulk=r2')}>go-r2</button>
+    }
+    function renderWithNav(api: MemesApi) {
+      return render(
+        <MemoryRouter initialEntries={['/ingestion']}>
+          <IngestionReviewPage memesApi={api} />
+          <GoR2 />
+          <Where />
+        </MemoryRouter>
+      )
+    }
+    const statusByBulk = (id?: string) => Promise.resolve({ ...runStatus, run_id: id ?? 'r1' })
+
+    it('a slow load for the previous bulk does not overwrite the newly selected bulk', async () => {
+      const slowA = deferred<IngestionClusterPage>()
+      const getIngestionClusters = vi.fn().mockImplementation((_t: string, _c?: string, id?: string) =>
+        id === 'r2' ? Promise.resolve(page([cl('b')])) : slowA.promise)
+      const api = makeApi({
+        listIngestionBulks: vi.fn().mockResolvedValue(twoBulks()),
+        getIngestionRunStatus: vi.fn().mockImplementation(statusByBulk),
+        getIngestionClusters,
+      })
+      renderWithNav(api)
+      await waitFor(() => expect(getIngestionClusters).toHaveBeenCalledWith('tier_a', undefined, 'r1'))
+
+      await userEvent.click(screen.getByText('go-r2'))
+      expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
+
+      await act(async () => { slowA.resolve(page([cl('a')])) })
+      expect(screen.queryByText('a-1.jpg')).toBeNull()
+      expect(screen.getByText('b-1.jpg')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /Beta/ })).toHaveAttribute('aria-pressed', 'true')
+    })
+
+    it('loadMore of the previous bulk is dropped after a switch', async () => {
+      const slowMore = deferred<IngestionClusterPage>()
+      const getIngestionClusters = vi.fn().mockImplementation((_t: string, cursor?: string, id?: string) => {
+        if (id === 'r2') return Promise.resolve(page([cl('b')], 'C2'))
+        return cursor ? slowMore.promise : Promise.resolve(page([cl('a')], 'C1'))
+      })
+      const api = makeApi({
+        listIngestionBulks: vi.fn().mockResolvedValue(twoBulks()),
+        getIngestionRunStatus: vi.fn().mockImplementation(statusByBulk),
+        getIngestionClusters,
+      })
+      renderWithNav(api)
+      await screen.findByText('a-1.jpg')
+      await userEvent.click(screen.getByRole('button', { name: /load more/i }))
+      await waitFor(() => expect(getIngestionClusters).toHaveBeenCalledWith('tier_a', 'C1', 'r1'))
+
+      await userEvent.click(screen.getByText('go-r2'))
+      expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
+      await act(async () => { slowMore.resolve(page([cl('late')], 'X')) })
+
+      expect(screen.queryByText('late-1.jpg')).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: /load more/i }))
+      await waitFor(() => expect(getIngestionClusters).toHaveBeenCalledWith('tier_a', 'C2', 'r2'))
+    })
+
+    it('a submit finishing after a switch does not reload the old bulk', async () => {
+      const slowResolve = deferred<{ rejected: string[]; kept: string[]; failed: []; move_failed: [] }>()
+      const getIngestionClusters = vi.fn().mockImplementation((_t: string, _c?: string, id?: string) =>
+        Promise.resolve(page([cl(id === 'r2' ? 'b' : 'a')])))
+      const api = makeApi({
+        listIngestionBulks: vi.fn().mockResolvedValue(twoBulks()),
+        getIngestionRunStatus: vi.fn().mockImplementation(statusByBulk),
+        getIngestionClusters,
+        resolveIngestionCluster: vi.fn().mockReturnValue(slowResolve.promise),
+      })
+      renderWithNav(api)
+      await screen.findByText('a-1.jpg')
+      await userEvent.click(screen.getByRole('button', { name: /^reject$/i }))
+      await userEvent.click(screen.getByRole('button', { name: /^submit decisions$/i }))
+      await waitFor(() => expect(api.resolveIngestionCluster).toHaveBeenCalledWith(
+        'tier_a', [{ image_id: 'a-1', decision: 'reject' }], 'r1'))
+
+      await userEvent.click(screen.getByText('go-r2'))
+      expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
+      await act(async () => { slowResolve.resolve({ rejected: ['a-1'], kept: [], failed: [], move_failed: [] }) })
+
+      const r1Loads = getIngestionClusters.mock.calls.filter((c) => c[2] === 'r1')
+      expect(r1Loads).toHaveLength(1) // the first load only; no reload of the old bulk
+      expect(screen.getByText('b-1.jpg')).toBeInTheDocument()
+      expect(screen.getByTestId('where')).toHaveTextContent('?bulk=r2')
+    })
+
+    it('the selector stays available when the selected bulk status call fails', async () => {
+      const api = makeApi({
+        listIngestionBulks: vi.fn().mockResolvedValue(twoBulks()),
+        getIngestionRunStatus: vi.fn().mockImplementation((id?: string) =>
+          id === 'r1' ? Promise.reject(new Error('boom')) : statusByBulk(id)),
+        getIngestionClusters: vi.fn().mockResolvedValue(page([cl('b')])),
+      })
+      renderPage(api)
+      expect(await screen.findByText('boom')).toBeInTheDocument()
+      await userEvent.click(within(screen.getByRole('group', { name: /bulks/i })).getByRole('button', { name: /Beta/ }))
+      expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
+    })
+
+    it('the selector stays available when the selected bulk has no run', async () => {
+      const api = makeApi({
+        listIngestionBulks: vi.fn().mockResolvedValue(twoBulks()),
+        getIngestionRunStatus: vi.fn().mockImplementation((id?: string) =>
+          id === 'r1' ? Promise.resolve(null) : statusByBulk(id)),
+        getIngestionClusters: vi.fn().mockResolvedValue(page([cl('b')])),
+      })
+      renderPage(api)
+      expect(await screen.findByText(/no ingestion run is currently in progress/i)).toBeInTheDocument()
+      await userEvent.click(within(screen.getByRole('group', { name: /bulks/i })).getByRole('button', { name: /Beta/ }))
+      expect(await screen.findByText('b-1.jpg')).toBeInTheDocument()
+    })
+  })
+
+  describe('merge', () => {
+    function mergeApi(items: IngestionBulk[], extra: Partial<MemesApi> = {}) {
+      return makeApi({
+        listIngestionBulks: vi.fn().mockResolvedValue({ items }),
+        getIngestionRunStatus: vi.fn().mockImplementation(statusFor('r1')),
+        getIngestionClusters: vi.fn().mockResolvedValue(page([cl('a')])),
+        ...extra,
+      })
+    }
+
+    it('offers no merge into a bulk at a different stage', async () => {
+      const api = mergeApi([bulk('r1', { name: 'Alpha' }), bulk('r2', { name: 'Beta', stage: 'tier_b_review' })])
+      renderPage(api)
+      await screen.findByText('a-1.jpg')
+      expect(screen.queryByRole('button', { name: /merge into/i })).toBeNull()
+    })
+
+    it('offers no merge while a job runs on either bulk', async () => {
+      const selectedBusy = mergeApi([bulk('r1', { name: 'Alpha', job_running: true }), bulk('r2', { name: 'Beta' })])
+      const { unmount } = renderPage(selectedBusy)
+      await screen.findByText('a-1.jpg')
+      expect(screen.queryByRole('button', { name: /merge into/i })).toBeNull()
+      unmount()
+
+      const targetBusy = mergeApi([bulk('r1', { name: 'Alpha' }), bulk('r2', { name: 'Beta', job_running: true })])
+      renderPage(targetBusy)
+      await screen.findByText('a-1.jpg')
+      expect(screen.queryByRole('button', { name: /merge into/i })).toBeNull()
+    })
+
+    it('merges the selected bulk into a same-stage bulk after a confirming second click, then opens the target', async () => {
+      const mergeIngestionBulk = vi.fn().mockResolvedValue(bulk('r2', { name: 'Beta' }))
+      const api = mergeApi([bulk('r1', { name: 'Alpha' }), bulk('r2', { name: 'Beta' })], { mergeIngestionBulk })
+      renderPage(api)
+      await screen.findByText('a-1.jpg')
+
+      await userEvent.click(screen.getByRole('button', { name: /merge into beta/i }))
+      expect(mergeIngestionBulk).not.toHaveBeenCalled()
+      await userEvent.click(screen.getByRole('button', { name: /confirm merge into beta/i }))
+
+      await waitFor(() => expect(mergeIngestionBulk).toHaveBeenCalledWith('r1', 'r2'))
+      await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('?bulk=r2'))
+    })
+
+    it('shows the reason of a refused merge instead of a generic error', async () => {
+      const mergeIngestionBulk = vi.fn().mockRejectedValue(new Error('a job is running on the bulk'))
+      const api = mergeApi([bulk('r1', { name: 'Alpha' }), bulk('r2', { name: 'Beta' })], { mergeIngestionBulk })
+      renderPage(api)
+      await screen.findByText('a-1.jpg')
+
+      await userEvent.click(screen.getByRole('button', { name: /merge into beta/i }))
+      await userEvent.click(screen.getByRole('button', { name: /confirm merge into beta/i }))
+
+      expect(await screen.findByText('a job is running on the bulk')).toBeInTheDocument()
+      expect(screen.getByRole('group', { name: /bulks/i })).toBeInTheDocument()
+    })
   })
 })

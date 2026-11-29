@@ -13,11 +13,12 @@ from sqlalchemy import select
 
 from Backend.app.repositories.ingestion_repository import IngestionRepository
 from repository.batch_runs import BatchRunRepository
+from tests.integration.conftest import make_run_bulk
 from Storage.models import Image, OCRText, TmpDuplicates
 
 
 async def _make_run(session) -> uuid.UUID:
-    return await BatchRunRepository(session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    return await make_run_bulk(session, kind="ingestion", trigger="manual", stage="hash_dedup")
 
 
 async def _make_image(session, status: str, batch_id=None) -> uuid.UUID:

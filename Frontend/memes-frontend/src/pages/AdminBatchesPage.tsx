@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { MemesApi } from "../api/MemesApi"
-import type { RunStatusResponse } from "../types/generated/all"
+import type { IngestionBulk, RunStatusResponse, RunTriggerRequest } from "../types/generated/all"
 import BusinessMetricsPanel from "../components/BusinessMetricsPanel"
 import DuplicateDecisionsPanel from "../components/DuplicateDecisionsPanel"
 import { describeProgress, tableFigure } from "./batchProgress"
@@ -21,6 +21,14 @@ const CONFIRM_TIMEOUT_MS = 3000
 // The values GET /api/admin/batches/runs?status= accepts (one per stored run status; a backend test pins them).
 const RUN_STATUSES = ["running", "completed", "failed", "aborted"]
 const NAME_FILTER_DEBOUNCE_MS = 300
+
+// Ingestion jobs that work on one bulk. While any bulk is open the trigger names the bulk (bulk_id);
+// ingest_auto_prep without one starts a new bulk (its default). The other jobs have no default: the person
+// picks the bulk, so a click never promotes (or filters) the newest bulk by accident.
+const AUTO_PREP = "ingest_auto_prep"
+const BULK_JOBS = [AUTO_PREP, "ingest_find_duplicates_tier_b", "ingest_text_filter", "ingest_promote"]
+const NEW_BULK = "__new__"
+const NO_BULK = ""
 
 const STATUS_COLOR: Record<string, string> = {
   running: "bg-blue-100 text-blue-800",
@@ -47,9 +55,11 @@ function truncate(text: string | null, max: number): string {
 }
 
 function BatchRow({
-  name, latestRun, now, pendingConfirm, triggering, triggerError, onRunClick,
+  name, latestRun, now, pendingConfirm, triggering, triggerError, onRunClick, bulkSelect, runDisabled = false,
 }: {
   name: string
+  bulkSelect?: React.ReactNode
+  runDisabled?: boolean
   latestRun: RunStatusResponse | undefined
   now: number
   pendingConfirm: boolean
@@ -66,10 +76,12 @@ function BatchRow({
       <div className="flex items-center gap-3">
         <span className="font-medium w-56">{name}</span>
         {latestRun ? <StatusBadge status={latestRun.status} /> : <span className="text-xs text-gray-400">no recent run</span>}
+        {bulkSelect}
         <button
           className={`ml-auto text-xs rounded px-3 py-1 disabled:opacity-50 ${pendingConfirm ? "bg-amber-500 text-white" : "bg-blue-600 text-white"}`}
           onClick={onRunClick}
-          disabled={triggering}
+          disabled={triggering || runDisabled}
+          title={runDisabled ? "Choose a bulk first" : undefined}
         >
           {label}
         </button>
@@ -123,6 +135,20 @@ export default function AdminBatchesPage({ memesApi }: Props) {
   const [triggerErrors, setTriggerErrors] = useState<Record<string, string>>({})
   const [now, setNow] = useState(() => Date.now())
   const confirmTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Open ingestion bulks (for the bulk pickers), the per-job choice, and the "Start bulk" form.
+  const [bulks, setBulks] = useState<IngestionBulk[]>([])
+  const [bulkChoice, setBulkChoice] = useState<Record<string, string>>({})
+  const [startLimit, setStartLimit] = useState("")
+  const [startName, setStartName] = useState("")
+  const [starting, setStarting] = useState(false)
+  const [startError, setStartError] = useState<string | null>(null)
+
+  // Best effort: without the list the pickers just stay hidden.
+  const loadBulks = useCallback(() => {
+    return memesApi.listIngestionBulks()
+      .then((res) => setBulks(res.items.filter((b) => b.status === "open")))
+      .catch(() => setBulks([]))
+  }, [memesApi])
 
   const load = useCallback(() => {
     const filters = {
@@ -196,6 +222,13 @@ export default function AdminBatchesPage({ memesApi }: Props) {
     })()
   }, [loadNames])
 
+  useEffect(() => {
+    void (async () => {
+      await Promise.resolve()
+      await loadBulks()
+    })()
+  }, [loadBulks])
+
   const hasRunningRun = runs.some((r) => r.status === "running") || latest.some((r) => r.status === "running")
   useEffect(() => {
     if (!hasRunningRun) return
@@ -221,15 +254,63 @@ export default function AdminBatchesPage({ memesApi }: Props) {
     }
   }, [])
 
+  // The picker shows (and its choice is sent) for a bulk-level job whenever at least one bulk is open.
+  function showsBulkPicker(batchName: string): boolean {
+    return bulks.length > 0 && BULK_JOBS.includes(batchName)
+  }
+
+  // The bulk a bulk-level job runs on: the person's pick if that bulk is still open, else ingest_auto_prep's
+  // "New bulk" or, for the other jobs, no bulk at all (Run stays disabled until one is picked).
+  function chosenBulk(batchName: string): string {
+    const picked = bulkChoice[batchName]
+    if (picked !== undefined && (picked === NEW_BULK ? batchName === AUTO_PREP : bulks.some((b) => b.id === picked))) {
+      return picked
+    }
+    return batchName === AUTO_PREP ? NEW_BULK : NO_BULK
+  }
+
+  function needsBulkChoice(batchName: string): boolean {
+    return showsBulkPicker(batchName) && chosenBulk(batchName) === NO_BULK
+  }
+
+  function triggerBody(batchName: string): RunTriggerRequest | undefined {
+    if (!showsBulkPicker(batchName)) return undefined
+    const bulkId = chosenBulk(batchName)
+    return bulkId === NEW_BULK || bulkId === NO_BULK ? undefined : { bulk_id: bulkId }
+  }
+
+  function startBulk() {
+    const limit = startLimit.trim() === "" ? null : Number(startLimit)
+    if (limit !== null && !(Number.isInteger(limit) && limit > 0)) {
+      setStartError("The limit must be a whole number above zero")
+      return
+    }
+    setStarting(true)
+    setStartError(null)
+    memesApi.startIngestionBulk({ limit, name: startName.trim() || null })
+      .then(() => {
+        setStartLimit("")
+        setStartName("")
+        load()
+        void loadBulks()
+      })
+      .catch((e: unknown) => setStartError(e instanceof Error ? e.message : "Failed to start a bulk"))
+      .finally(() => setStarting(false))
+  }
+
   function handleRunClick(batchName: string) {
+    if (needsBulkChoice(batchName)) return
     if (pendingConfirm === batchName) {
       if (confirmTimeoutRef.current) clearTimeout(confirmTimeoutRef.current)
       setPendingConfirm(null)
       setTriggeringBatch(batchName)
-      memesApi.triggerBatchRun(batchName)
+      const body = triggerBody(batchName)
+      const request = body ? memesApi.triggerBatchRun(batchName, body) : memesApi.triggerBatchRun(batchName)
+      request
         .then(() => {
           setTriggerErrors((prev) => ({ ...prev, [batchName]: "" }))
           load()
+          void loadBulks()
         })
         .catch((e: unknown) => {
           setTriggerErrors((prev) => ({
@@ -278,6 +359,38 @@ export default function AdminBatchesPage({ memesApi }: Props) {
     <div>
       <h1 className="text-2xl font-bold mb-4">Admin</h1>
 
+      <form
+        className="bg-white rounded-lg p-4 shadow-sm mb-6 flex flex-wrap items-center gap-3"
+        onSubmit={(e) => { e.preventDefault(); startBulk() }}
+      >
+        <span className="font-medium text-sm">New ingestion bulk</span>
+        <input
+          type="number"
+          min={1}
+          aria-label="Bulk limit"
+          placeholder="Limit (all files)"
+          value={startLimit}
+          onChange={(e) => setStartLimit(e.target.value)}
+          className="border rounded px-2 py-1 text-sm w-40"
+        />
+        <input
+          type="text"
+          aria-label="Bulk name"
+          placeholder="Name (optional)"
+          value={startName}
+          onChange={(e) => setStartName(e.target.value)}
+          className="border rounded px-2 py-1 text-sm w-56"
+        />
+        <button
+          type="submit"
+          disabled={starting}
+          className="text-xs rounded bg-blue-600 text-white px-3 py-1 disabled:opacity-50"
+        >
+          Start bulk
+        </button>
+        {startError && <span className="text-xs text-red-500">{startError}</span>}
+      </form>
+
       <div className="bg-white rounded-lg p-4 shadow-sm mb-6">
         <input
           type="search"
@@ -291,6 +404,20 @@ export default function AdminBatchesPage({ memesApi }: Props) {
         {shownBatchNames.map((name) => (
           <BatchRow
             key={name}
+            bulkSelect={showsBulkPicker(name) ? (
+              <select
+                aria-label={`Bulk for ${name}`}
+                value={chosenBulk(name)}
+                onChange={(e) => setBulkChoice((prev) => ({ ...prev, [name]: e.target.value }))}
+                className="border rounded px-2 py-0.5 text-xs"
+              >
+                {name === AUTO_PREP
+                  ? <option value={NEW_BULK}>New bulk</option>
+                  : <option value={NO_BULK} disabled>Choose a bulk</option>}
+                {bulks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            ) : undefined}
+            runDisabled={needsBulkChoice(name)}
             name={name}
             latestRun={latestRunFor(name)}
             now={now}

@@ -208,6 +208,16 @@ clustering:
     tier_a: { decrement: 0.01, floor: 0.01 }
     tier_b: { decrement: 0.05, floor: 0.05 }
 
+ingestion:
+  # Per-bulk ingestion pipeline (docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md).
+  # enrichment_steps: batch registry names ingest_auto_prep runs on a bulk's pending images right after
+  # build_ocr_lemmas (a script without pending support is skipped; a failure never fails the prep).
+  enrichment_steps: [build_tags_from_ocr]
+  # Jobs that follow a promotion (named here, run by the promote flow; not part of the prep chain), and whether
+  # promotion starts them on its own.
+  post_promotion_steps: [rebuild_duplicates, detect_recut_crops, description_pipeline]
+  post_promotion_auto: false
+
 ingestion_text_filter:
   # batch/ingest_text_filter.py: settles Tier B pairs whose OCR text is clearly different. A pair is
   # auto-kept only when both images have at least min_lemmas lemmas, their shared/min lemma overlap is

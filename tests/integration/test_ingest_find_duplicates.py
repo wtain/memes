@@ -12,6 +12,8 @@ from sqlalchemy import select, text
 from Backend.app.services.business_metrics_service import BusinessMetricsService
 from batch.ingest_find_duplicates import find_batch_duplicates, record_proposals
 from repository.batch_runs import BatchRunRepository
+from repository.ingestion_bulks import IngestionBulkRepository
+from tests.integration.conftest import make_bulk, make_run_bulk
 from Storage.models import (
     BatchRun, Embedding, Image, ImageClassification, OCRLemma, OCRTextEmbedding, ProcessEvent, RunStatus,
     TmpDuplicates)
@@ -36,7 +38,7 @@ async def _insert_image(session, embedding_values, status: str, batch_id=None) -
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_finds_in_batch_match(db_session):
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     a = await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
     b = await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
 
@@ -52,7 +54,7 @@ async def test_finds_in_batch_match(db_session):
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_finds_cross_corpus_match(db_session):
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     pending = await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
     active = await _insert_image(db_session, _unit_vector(0), "active")
 
@@ -68,14 +70,16 @@ async def test_finds_cross_corpus_match(db_session):
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_excludes_other_batches_pending_images(db_session):
-    """A pending image from a different, concurrent-or-prior batch is neither an in-batch
-    sibling nor part of the active corpus -- it must not surface as a candidate."""
+    """A pending image from a closed prior batch is neither an in-batch sibling nor part of the
+    active corpus -- it must not surface as a candidate. (Pending images of another OPEN bulk
+    do: see test_ingestion_cross_bulk.py.)"""
     runs_repo = BatchRunRepository(db_session)
     # Create and complete a prior batch
-    other_batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    other_batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     await runs_repo.commit(other_batch_id)
+    await IngestionBulkRepository(db_session).complete(other_batch_id)
     # Create the current batch to test
-    batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
     await _insert_image(db_session, _unit_vector(0), "pending", other_batch_id)
 
@@ -86,36 +90,13 @@ async def test_excludes_other_batches_pending_images(db_session):
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_respects_threshold(db_session):
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
     await _insert_image(db_session, _unit_vector(1), "pending", batch_id)  # orthogonal
 
     inserted = await find_batch_duplicates(db_session, batch_id, k=20, threshold=0.3)
 
     assert inserted == 0
-
-
-def test_should_advance_stage_tier_a_only_before_tier_a_review():
-    """A re-run of --tier tier_a (operator re-joins a batch mid-review per the runbook's
-    Concurrency section, or the scheduled ingest_auto_prep driver re-running every tick) must
-    not stomp a later stage like tier_b_review back to tier_a_review."""
-    from batch.ingest_find_duplicates import should_advance_stage
-
-    assert should_advance_stage("hash_dedup", "tier_a_review") is True
-    assert should_advance_stage("format_validation", "tier_a_review") is True
-    assert should_advance_stage("tier_a_review", "tier_a_review") is False
-    assert should_advance_stage("tier_b_review", "tier_a_review") is False
-    assert should_advance_stage(None, "tier_a_review") is False
-
-
-def test_should_advance_stage_tier_b_from_anything_before_it():
-    """Tier B can advance from any earlier stage, but not stay at or rewind from tier_b_review."""
-    from batch.ingest_find_duplicates import should_advance_stage
-
-    assert should_advance_stage("hash_dedup", "tier_b_review") is True
-    assert should_advance_stage("format_validation", "tier_b_review") is True
-    assert should_advance_stage("tier_a_review", "tier_b_review") is True
-    assert should_advance_stage("tier_b_review", "tier_b_review") is False
 
 
 async def _mark_text_heavy(session, image_id: uuid.UUID) -> None:
@@ -157,7 +138,7 @@ def _near_text_unit_vector(index: int, epsilon: float = 0.41) -> list[float]:
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_general_clip_excludes_text_heavy_pair_safety_net_still_finds_it(db_session):
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     a = await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
     b = await _insert_image(db_session, _unit_vector(0), "pending", batch_id)  # identical -> distance 0
     await _mark_text_heavy(db_session, a)
@@ -182,7 +163,7 @@ async def test_general_clip_excludes_text_heavy_pair_safety_net_still_finds_it(d
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_ocr_text_probe_finds_pair_at_tier_b(db_session):
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     a = await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
     b = await _insert_image(db_session, _unit_vector(1), "pending", batch_id)  # orthogonal CLIP
     await _mark_text_heavy(db_session, a)
@@ -209,7 +190,7 @@ async def test_ocr_text_probe_ignores_threshold_argument(db_session):
     Global Constraints explicitly forbid reintroducing -- the OCR-text probe must still find a
     pair at distance ~0 even when called with Tier A's tight threshold (0.05), since it always
     uses TEXT_EMBEDDING_LOOSE_THRESHOLD (0.10) regardless of the `threshold` argument."""
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     a = await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
     b = await _insert_image(db_session, _unit_vector(1), "pending", batch_id)
     await _mark_text_heavy(db_session, a)
@@ -235,7 +216,7 @@ async def test_ocr_text_probe_ignores_threshold_argument(db_session):
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_ocr_text_probe_excludes_pair_below_overlap_coefficient(db_session):
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     a = await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
     b = await _insert_image(db_session, _unit_vector(1), "pending", batch_id)
     await _mark_text_heavy(db_session, a)
@@ -254,7 +235,7 @@ async def test_ocr_text_probe_excludes_pair_below_overlap_coefficient(db_session
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_ocr_text_probe_includes_pair_above_overlap_coefficient(db_session):
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     a = await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
     b = await _insert_image(db_session, _unit_vector(1), "pending", batch_id)
     await _mark_text_heavy(db_session, a)
@@ -280,7 +261,7 @@ async def test_ocr_text_probe_tolerates_image_with_no_ocr_lemmas(db_session):
     zero ocr_lemmas rows (common in practice until build_ocr_lemmas.py's coverage catches up with
     ocr_text_embeddings) must be excluded cleanly by _OCR_LEMMA_OVERLAP_CHECK's GREATEST(..., 1)
     guard, not raise a DivisionByZeroError."""
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     a = await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
     b = await _insert_image(db_session, _unit_vector(1), "pending", batch_id)
     await _mark_text_heavy(db_session, a)
@@ -299,7 +280,7 @@ async def test_ocr_text_probe_tolerates_image_with_no_ocr_lemmas(db_session):
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_ingestion_probe_ignores_cut_proposed_images(db_session):
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
     await _insert_image(db_session, _unit_vector(0), "cut_proposed")
 
@@ -316,7 +297,7 @@ async def _process_events(session, process, subject):
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_record_proposals_follows_the_tier_bands_and_is_idempotent(db_session):
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     near = await _insert_image(db_session, _unit_vector(0), "pending", batch_id)     # identical to an active image: band A
     loose = await _insert_image(db_session, _unit_vector(5), "pending", batch_id)    # a hand-made 0.08 pair: band B only
     active = await _insert_image(db_session, _unit_vector(0), "active")
@@ -341,10 +322,11 @@ async def test_record_proposals_follows_the_tier_bands_and_is_idempotent(db_sess
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_record_proposals_ignores_a_pending_image_of_another_run(db_session):
-    batch_id = await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     other = BatchRun(kind="ingestion", trigger="manual", status=str(RunStatus.completed))
     db_session.add(other)
     await db_session.flush()
+    await make_bulk(db_session, status="completed", id=other.run_id)
     mine = await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
     theirs = await _insert_image(db_session, _unit_vector(0), "pending", other.run_id)
     # A stale pair between the two runs' images (the find job itself never creates one): only this run's image counts.
