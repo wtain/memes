@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Virtuoso } from "react-virtuoso"
-import type { MemesApi, IngestionTier } from "../api/MemesApi"
+import { useSearchParams } from "react-router-dom"
+import { BulkRequiredError, type MemesApi, type IngestionTier } from "../api/MemesApi"
 import type {
-  IngestionCluster, IngestionClusterMember, IngestionResolveResponse, IngestionRunStatus,
+  IngestionBulk, IngestionCluster, IngestionClusterMember, IngestionResolveResponse, IngestionRunStatus,
   IngestionTierBReviewItem,
 } from "../types/generated/all"
 import { Modal } from "../components/Modal"
 import { ClusterRow } from "../components/ingestion/ClusterRow"
+import { BulkSelector } from "../components/ingestion/BulkSelector"
 import { TierBReviewCard } from "../components/ingestion/TierBReviewCard"
 import type { Decision } from "../components/ingestion/types"
 
@@ -191,6 +193,16 @@ export default function IngestionReviewPage({ memesApi }: Props) {
   const [decisions, setDecisions] = useState<Record<string, Decision | undefined>>({})
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  // The open bulks and the one under review. The URL (?bulk=) is what the person chose; `selectedId`
+  // is what was actually loaded (the URL's bulk if it is open, else the first open one).
+  const [searchParams, setSearchParams] = useSearchParams()
+  const urlBulk = searchParams.get("bulk")
+  const [bulks, setBulks] = useState<IngestionBulk[]>([])
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // A review call answered 409 bulk_required: show the selector prompt instead of an error.
+  const [needBulk, setNeedBulk] = useState(false)
+  const [merging, setMerging] = useState(false)
+  const [mergeError, setMergeError] = useState<string | null>(null)
   // Keyed by the unit object, never a list index -- optimistic removal reshuffles indices
   // mid-request, so an index key would move "Submitting…" onto whatever unit slid into that slot.
   const [submitting, setSubmitting] = useState<ReviewUnit | "all" | null>(null)
@@ -213,10 +225,16 @@ export default function IngestionReviewPage({ memesApi }: Props) {
 
   const tier = status ? tierForStage(status.stage) : null
 
-  const load = useCallback(async () => {
+  // `prefer` is the bulk to open when it is still open; otherwise the first open bulk.
+  const load = useCallback(async (prefer: string | null) => {
     setLoading(true)
     try {
-      const s = await memesApi.getIngestionRunStatus()
+      const open = (await memesApi.listIngestionBulks()).items.filter((b) => b.status === "open")
+      setBulks(open)
+      const sel = (open.find((b) => b.id === prefer) ?? open[0])?.id
+      setSelectedId(sel ?? null)
+      setNeedBulk(false)
+      const s = sel ? await memesApi.getIngestionRunStatus(sel) : null
       setStatus(s)
       const t = s ? tierForStage(s.stage) : null
       if (s && t && s.tier_remaining !== null &&
@@ -229,7 +247,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
       // -- one that came back in none of rejected/kept/failed/move_failed).
       let pendingIds: Set<string>
       if (t === "tier_b") {
-        const pageResult = await memesApi.getIngestionTierBReview(undefined)
+        const pageResult = await memesApi.getIngestionTierBReview(undefined, sel)
         setTierBItems(pageResult.items)
         setClusters([])
         setNextCursor(pageResult.next_cursor)
@@ -241,7 +259,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
           ])
         )
       } else if (t) {
-        const pageResult = await memesApi.getIngestionClusters(t, undefined)
+        const pageResult = await memesApi.getIngestionClusters(t, undefined, sel)
         setClusters(pageResult.items)
         setTierBItems([])
         setNextCursor(pageResult.next_cursor)
@@ -267,14 +285,44 @@ export default function IngestionReviewPage({ memesApi }: Props) {
       setTierBItems([])
       setNextCursor(null)
       setHasNext(false)
-      setError(e instanceof Error ? e.message : "Failed to load ingestion review")
+      if (e instanceof BulkRequiredError) {
+        setNeedBulk(true)
+        setError(null)
+      } else {
+        setError(e instanceof Error ? e.message : "Failed to load ingestion review")
+      }
     } finally {
       setLoading(false)
     }
   }, [memesApi])
 
-  const loadedRef = useRef(false)
-  useEffect(() => { if (loadedRef.current) return; loadedRef.current = true; void load() }, [load])
+  // Loads on mount and whenever the chosen bulk (the URL's ?bulk=) changes. The ref makes a StrictMode
+  // double mount load once; undefined never equals a URL value (null or a string), so the first run loads.
+  const loadedForRef = useRef<string | null | undefined>(undefined)
+  useEffect(() => {
+    if (loadedForRef.current === urlBulk) return
+    loadedForRef.current = urlBulk
+    void load(urlBulk)
+  }, [load, urlBulk])
+
+  function selectBulk(bulkId: string) {
+    setMergeError(null)
+    setSearchParams({ bulk: bulkId })
+  }
+
+  async function mergeBulk(sourceId: string, targetId: string) {
+    setMerging(true)
+    setMergeError(null)
+    try {
+      await memesApi.mergeIngestionBulk(sourceId, targetId)
+      // The source is gone: open the target (the URL change reloads the page).
+      setSearchParams({ bulk: targetId })
+    } catch (e: unknown) {
+      setMergeError(e instanceof Error ? e.message : "Failed to merge the bulks")
+    } finally {
+      setMerging(false)
+    }
+  }
 
   useEffect(() => () => {
     if (confirmAllTimeoutRef.current) clearTimeout(confirmAllTimeoutRef.current)
@@ -298,12 +346,12 @@ export default function IngestionReviewPage({ memesApi }: Props) {
     setLoadingMore(true)
     try {
       if (tier === "tier_b") {
-        const pageResult = await memesApi.getIngestionTierBReview(nextCursor)
+        const pageResult = await memesApi.getIngestionTierBReview(nextCursor, selectedId ?? undefined)
         setTierBItems((prev) => [...prev, ...pageResult.items])
         setNextCursor(pageResult.next_cursor)
         setHasNext(pageResult.has_next)
       } else {
-        const pageResult = await memesApi.getIngestionClusters(tier, nextCursor)
+        const pageResult = await memesApi.getIngestionClusters(tier, nextCursor, selectedId ?? undefined)
         setClusters((prev) => [...prev, ...pageResult.items])
         setNextCursor(pageResult.next_cursor)
         setHasNext(pageResult.has_next)
@@ -314,7 +362,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
       loadingMoreRef.current = false
       setLoadingMore(false)
     }
-  }, [memesApi, tier, nextCursor, hasNext, loadingMore])
+  }, [memesApi, tier, nextCursor, hasNext, loadingMore, selectedId])
 
   function setDecision(memberId: string, decision: Decision) {
     setDecisions((prev) => ({ ...prev, [memberId]: prev[memberId] === decision ? undefined : decision }))
@@ -400,7 +448,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
     if (isTierB) setTierBItems(applyRemoval)
     else setClusters(applyRemoval)
     try {
-      const response: IngestionResolveResponse = await memesApi.resolveIngestionCluster(tier, payload)
+      const response: IngestionResolveResponse = await memesApi.resolveIngestionCluster(tier, payload, selectedId ?? undefined)
       const failedIds = new Set(response.failed.map((f) => f.image_id))
       // Payload-scoped, response-time prune: clear every id in THIS submit's payload except the
       // ones the server reports as `failed` (those stay selected for retry). Race-free -- it
@@ -444,7 +492,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
       // Every submit that leaves units visible stays purely optimistic (no reload/scroll jump).
       let submitDeltaMessage: string | null = null
       if (finalCount === 0) {
-        await load()
+        await load(selectedId)
       } else {
         // The visible queue didn't empty, so a full reload isn't warranted -- but the progress
         // numbers (tier_remaining/blocked_total) did change. Refresh just the status, not the
@@ -452,7 +500,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
         // happens to empty.
         try {
           const prevRemaining = status?.tier_remaining ?? null
-          const freshStatus = await memesApi.getIngestionRunStatus()
+          const freshStatus = await memesApi.getIngestionRunStatus(selectedId ?? undefined)
           // Finding #7 (final review, 2026-09-13): getIngestionRunStatus() can resolve to null
           // (e.g. a 404 -- no active run) without throwing, so only overwrite status when there's
           // something to show -- setStatus(null) would otherwise flip the page into its "No
@@ -521,10 +569,26 @@ export default function IngestionReviewPage({ memesApi }: Props) {
 
   // ---- render ----
   if (loading) return <Shell><p className="text-sm text-gray-400">Loading…</p></Shell>
+  const selector = bulks.length > 1 && (
+    <BulkSelector
+      bulks={bulks}
+      selectedId={selectedId}
+      onSelect={selectBulk}
+      onMerge={(source, target) => void mergeBulk(source, target)}
+      merging={merging}
+      mergeError={mergeError}
+    />
+  )
+  if (needBulk) return (
+    <Shell>
+      <p className="text-sm text-gray-700 mb-3">Several bulks are open. Choose a bulk to review.</p>
+      {selector}
+    </Shell>
+  )
   if (error && !status) return (
     <Shell>
       <p className="text-sm text-red-500 mb-3">{error}</p>
-      <button className="text-sm rounded bg-blue-600 text-white px-3 py-1" onClick={() => void load()}>Retry</button>
+      <button className="text-sm rounded bg-blue-600 text-white px-3 py-1" onClick={() => void load(selectedId ?? urlBulk)}>Retry</button>
     </Shell>
   )
   if (!status) return <Shell><p className="text-sm text-gray-400">No ingestion run is currently in progress.</p></Shell>
@@ -532,6 +596,7 @@ export default function IngestionReviewPage({ memesApi }: Props) {
   return (
     <div>
       <h1 className="text-2xl font-bold mb-4">Ingestion Review{tier ? ` — ${TIER_LABEL[tier]}` : ""}</h1>
+      {selector}
       {/* progressBaselineRef is read here for display only, never for a reactivity decision: it's
           set at most once (in load(), guarded by `=== null`) and every write to it lands in the
           same tick as a setStatus() call, which already re-renders this component -- so this read

@@ -1,9 +1,10 @@
-import type { MemesApi, IngestionTier, BatchRunFilters } from "../MemesApi"
+import { BulkRequiredError, type MemesApi, type IngestionTier, type BatchRunFilters } from "../MemesApi"
 import type {
   Concept, ImageDescription, Meme, MemeSearchRequest, MemeSearchResponse, UploadResponse,
   TrendEntry, TrendHistoryEntry, TrendsRun, StatisticsResponse,
   IngestionRunStatus, IngestionPendingImage, IngestionClusterPage, IngestionDecision,
   IngestionResolveResponse, IngestionUndoRejectResponse, IngestionTierBReviewPage,
+  IngestionBulk, IngestionBulkList, IngestionBulkStartRequest, RunTriggerRequest,
   RunTriggerResponse, RunListResponse, BatchNamesResponse, BatchMetricsResponse,
   DuplicatePair, DuplicateDismissResponse, DuplicateDecisionListResponse, ClusterSimilarityResponse,
   MemeFromTextRequest, MemeFromTextResponse, TaxonomyResponse,
@@ -19,6 +20,21 @@ import {
   type MemesParams, type MissesParams, type QueriesParams,
 } from "../../discovery/types"
 import { MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError } from "../errors"
+
+const bulkQuery = (bulkId?: string) => (bulkId ? `?bulk_id=${encodeURIComponent(bulkId)}` : "")
+
+// The review endpoints answer 409 with detail "bulk_required" when several bulks are open and none is named.
+async function throwIfBulkRequired(res: Response): Promise<void> {
+  if (res.status !== 409) return
+  const body = await res.clone().json().catch(() => null)
+  if (body?.detail === "bulk_required") throw new BulkRequiredError()
+}
+
+// The reason a 409 carries as its `detail`, or the fallback when the body has none.
+async function detailOf(res: Response, fallback: string): Promise<string> {
+  const body = await res.json().catch(() => null)
+  return typeof body?.detail === "string" && body.detail ? body.detail : fallback
+}
 
 export class HttpMemesApi implements MemesApi {
   private readonly baseUrl: string
@@ -505,46 +521,89 @@ export class HttpMemesApi implements MemesApi {
     return res.json()
   }
 
-  async getIngestionRunStatus(): Promise<IngestionRunStatus | null> {
-    const res = await fetch(`${this.baseUrl}/api/ingestion/run`, { headers: { Accept: "application/json" } })
+  async getIngestionRunStatus(bulkId?: string): Promise<IngestionRunStatus | null> {
+    const res = await fetch(`${this.baseUrl}/api/ingestion/run${bulkQuery(bulkId)}`, { headers: { Accept: "application/json" } })
     if (res.status === 404) return null // no active ingestion run -- not an error
+    await throwIfBulkRequired(res)
     if (!res.ok) throw new Error(`Failed to fetch ingestion run status: ${res.status}`)
     return res.json()
   }
 
-  async getIngestionPending(): Promise<IngestionPendingImage[]> {
-    const res = await fetch(`${this.baseUrl}/api/ingestion/pending`, { headers: { Accept: "application/json" } })
+  async getIngestionPending(bulkId?: string): Promise<IngestionPendingImage[]> {
+    const res = await fetch(`${this.baseUrl}/api/ingestion/pending${bulkQuery(bulkId)}`, { headers: { Accept: "application/json" } })
+    await throwIfBulkRequired(res)
     if (!res.ok) throw new Error(`Failed to fetch pending images: ${res.status}`)
     return res.json()
   }
 
-  async getIngestionClusters(tier: IngestionTier, cursor?: string): Promise<IngestionClusterPage> {
+  async getIngestionClusters(tier: IngestionTier, cursor?: string, bulkId?: string): Promise<IngestionClusterPage> {
     const params = new URLSearchParams({ limit: "40" })
     if (cursor) params.set("cursor", cursor)
+    if (bulkId) params.set("bulk_id", bulkId)
     const res = await fetch(`${this.baseUrl}/api/ingestion/clusters/${tier}?${params}`, {
       headers: { Accept: "application/json" },
     })
+    await throwIfBulkRequired(res)
     if (!res.ok) throw new Error(`Failed to fetch ${tier} clusters: ${res.status}`)
     return res.json()
   }
 
-  async getIngestionTierBReview(cursor?: string): Promise<IngestionTierBReviewPage> {
+  async getIngestionTierBReview(cursor?: string, bulkId?: string): Promise<IngestionTierBReviewPage> {
     const params = new URLSearchParams({ limit: "40" })
     if (cursor) params.set("cursor", cursor)
+    if (bulkId) params.set("bulk_id", bulkId)
     const res = await fetch(`${this.baseUrl}/api/ingestion/review/tier_b?${params}`, {
       headers: { Accept: "application/json" },
     })
+    await throwIfBulkRequired(res)
     if (!res.ok) throw new Error(`Failed to fetch tier B review: ${res.status}`)
     return res.json()
   }
 
-  async resolveIngestionCluster(tier: IngestionTier, decisions: IngestionDecision[]): Promise<IngestionResolveResponse> {
-    const res = await fetch(`${this.baseUrl}/api/ingestion/clusters/${tier}/resolve`, {
+  async resolveIngestionCluster(tier: IngestionTier, decisions: IngestionDecision[], bulkId?: string): Promise<IngestionResolveResponse> {
+    const res = await fetch(`${this.baseUrl}/api/ingestion/clusters/${tier}/resolve${bulkQuery(bulkId)}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ decisions }),
     })
+    await throwIfBulkRequired(res)
     if (!res.ok) throw new Error(`Failed to resolve ${tier} decisions: ${res.status}`)
+    return res.json()
+  }
+
+  async listIngestionBulks(includeClosed = false): Promise<IngestionBulkList> {
+    const res = await fetch(`${this.baseUrl}/api/ingestion/bulks${includeClosed ? "?include_closed=true" : ""}`, {
+      headers: { Accept: "application/json" },
+    })
+    if (!res.ok) throw new Error(`Failed to fetch ingestion bulks: ${res.status}`)
+    return res.json()
+  }
+
+  async getIngestionBulk(bulkId: string): Promise<IngestionBulk> {
+    const res = await fetch(`${this.baseUrl}/api/ingestion/bulks/${bulkId}`, { headers: { Accept: "application/json" } })
+    if (!res.ok) throw new Error(`Failed to fetch ingestion bulk: ${res.status}`)
+    return res.json()
+  }
+
+  async startIngestionBulk(request: IngestionBulkStartRequest): Promise<RunTriggerResponse> {
+    const res = await fetch(`${this.baseUrl}/api/ingestion/bulks`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(request),
+    })
+    if (res.status === 409) throw new Error(await detailOf(res, "ingest_auto_prep is already running"))
+    if (!res.ok) throw new Error(`Failed to start a bulk: ${res.status}`)
+    return res.json()
+  }
+
+  async mergeIngestionBulk(bulkId: string, into: string): Promise<IngestionBulk> {
+    const res = await fetch(`${this.baseUrl}/api/ingestion/bulks/${bulkId}/merge`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ into }),
+    })
+    if (res.status === 409) throw new Error(await detailOf(res, "The bulks cannot be merged right now"))
+    if (!res.ok) throw new Error(`Failed to merge the bulk: ${res.status}`)
     return res.json()
   }
 
@@ -601,10 +660,13 @@ export class HttpMemesApi implements MemesApi {
     return res.json()
   }
 
-  async triggerBatchRun(batchName: string): Promise<RunTriggerResponse> {
+  async triggerBatchRun(batchName: string, body?: RunTriggerRequest): Promise<RunTriggerResponse> {
     const res = await fetch(`${this.baseUrl}/api/admin/batches/${batchName}/run`, {
       method: "POST",
-      headers: { Accept: "application/json" },
+      headers: body
+        ? { Accept: "application/json", "Content-Type": "application/json" }
+        : { Accept: "application/json" },
+      ...(body ? { body: JSON.stringify(body) } : {}),
     })
     if (res.status === 409) throw new Error(`${batchName} is already running`)
     if (res.status === 404) throw new Error(`${batchName} is not a recognized batch`)
