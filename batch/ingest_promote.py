@@ -27,6 +27,7 @@ pre-pass already ran it with --status pending before this image ever reached thi
 """
 import argparse
 import asyncio
+import logging
 import uuid
 
 from sqlalchemy import func, select
@@ -34,6 +35,7 @@ from sqlalchemy import func, select
 from batch.clusterize import PROXIMITY_THRESHOLD as TIER_A_THRESHOLD
 from batch.run_tracking import finish_existing_run, tracked_run
 from Backend.app.repositories.ingestion_repository import IngestionRepository
+from Backend.app.services.batch_trigger import start_batch
 from Backend.app.services.ingestion_metrics import record_implicit_keeps
 from batch.utils.bulk_lock import acquire_bulk_lock
 from config.settings import load_env, settings
@@ -41,6 +43,10 @@ from repository.batch_runs import BatchRunRepository
 from repository.ingestion_bulks import IngestionBulkRepository
 from Storage.db import AsyncSessionLocal
 from Storage.models import Image
+
+logger = logging.getLogger(__name__)
+
+POST_PROMOTE_BATCH = "ingest_post_promote"
 
 
 async def get_promotable_ids(repo: IngestionRepository, batch_id, tier_b_threshold: float) -> list:
@@ -111,6 +117,18 @@ async def _process(run_id: uuid.UUID, bulk_id: uuid.UUID | None) -> None:
         await session.commit()
 
     print(f"Bulk {resolved_id}: promoted {len(promoted)} image(s); {remaining} still pending review.")
+
+    # After the commit, and only when this promotion completed the bulk (not on a partial one).
+    if remaining == 0 and settings.get("ingestion.post_promotion_auto"):
+        await _start_post_promotion()
+
+
+async def _start_post_promotion() -> None:
+    """Best effort: a busy driver is not an error and a failure to start never fails the promote (type only logged)."""
+    try:
+        await start_batch(POST_PROMOTE_BATCH)
+    except Exception as exc:
+        logger.warning("ingest_promote: could not start %s (%s)", POST_PROMOTE_BATCH, type(exc).__name__)
 
 
 async def main(trigger: str = "manual", run_id: uuid.UUID | None = None, bulk_id: uuid.UUID | None = None) -> None:

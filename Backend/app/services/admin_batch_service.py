@@ -51,6 +51,13 @@ DRIVER_CHILD_KINDS = {
     ],
     "recut_pipeline": ["create_recut_cuts", "build_image_embeddings", "refresh_recut_cuts"],
 }
+# The post-promotion driver's steps come from settings (ingestion.post_promotion_steps); this is the default list's
+# kinds: rebuild_duplicates (which chains clusterize), detect_recut_crops and description_pipeline, whose own
+# children run in the same process and so die with it.
+DRIVER_CHILD_KINDS["ingest_post_promote"] = [
+    "rebuild_duplicates", "clusterize", "detect_recut_crops", "description_pipeline",
+    *DRIVER_CHILD_KINDS["description_pipeline"],
+]
 
 # The only scripts that take trigger parameters (POST /api/admin/batches/{name}/run body), and which ones.
 # batch/run_wrapper.py forwards them to the module's main() only where its signature has the keyword.

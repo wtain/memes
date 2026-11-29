@@ -338,6 +338,15 @@ description_pipeline      → one admin-triggerable driver (manual-trigger only,
                               already-running child is skipped, not failed. Excludes tag_images_from_concepts,
                               detect_entities_and_tag and concept drafting. See
                               docs/superpowers/specs/2026-10-01-description-tagging-pipeline-driver-design.md.
+ingest_post_promote       → post-promotion driver (ingestion bulks): runs the registry names in settings
+                              ingestion.post_promotion_steps (default rebuild_duplicates, detect_recut_crops,
+                              description_pipeline) on the active corpus, each called in process with run_id=None so it
+                              self-tracks under its own kind. A busy child is skipped_busy; an unknown name or an ingest_*
+                              job is recorded as a failed step; a failed step never stops the rest and fails the driver at
+                              the end. Admin-triggerable from /admin/batches, not scheduled; ingest_promote starts it once,
+                              after its commit, when it completed a bulk and ingestion.post_promotion_auto is true (default
+                              false; best effort through Backend/app/services/batch_trigger.py, a busy run or a failure to
+                              start never fails the promote). See docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md.
 comics_pipeline            → multi-image comics (C5): the after-build driver. POST /api/comics/{id}/build starts it after its
                               commit (best effort, same spawn path as /admin/batches, a busy run is swallowed), and it is
                               admin-triggerable; manual-trigger only, not scheduled. Runs extract_text_from_memes,
