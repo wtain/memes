@@ -1,16 +1,18 @@
 """
-Ingestion Stage 2 (Tier A) / Stage 3 (Tier B): find near-duplicate candidate pairs for a
-batch's pending images, against both the batch itself and the active corpus, via the same
-incremental HNSW-assisted KNN primitive (find_duplicates) rebuild_duplicates.py uses for
-the active library. See docs/superpowers/specs/2026-07-24-ingestion-pipeline-design.md and
-docs/superpowers/specs/2026-07-25-duplicate-clustering-incremental-design.md.
+Ingestion Stage 2 (Tier A) / Stage 3 (Tier B): find near-duplicate candidate pairs for one
+ingestion bulk's pending images (--bulk-id, default: the only open bulk), against the active
+corpus and the pending images of every open bulk (its own included), via the same incremental
+HNSW-assisted KNN primitive (find_duplicates) rebuild_duplicates.py uses for the active library.
+See docs/superpowers/specs/2026-07-24-ingestion-pipeline-design.md,
+docs/superpowers/specs/2026-07-25-duplicate-clustering-incremental-design.md and
+docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md.
 
 Populates tmp_duplicates only -- listing clusters for review and resolving decisions is a
 Backend API concern (Backend/app/repositories/ingestion_repository.py), not this script.
 
 Tier A reuses clusterize.py's PROXIMITY_THRESHOLD (0.05) rather than a new constant, per
 the design's "don't invent a second number for the same concept" reasoning. Tier B uses
-settings.DUPLICATES.THRESHOLD (0.3) as its outer bound; the 0.05 lower bound that
+settings.DUPLICATES.THRESHOLD (0.12 today) as its outer bound; the 0.05 lower bound that
 distinguishes Tier B's *review queue* from Tier A's is enforced by the review query, not
 here -- this script's job is just to populate candidates, generously, once per tier.
 
@@ -39,25 +41,14 @@ from config.settings import load_env, settings
 from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
 from Storage.db import AsyncSessionLocal
 
+# The stage a tier's discovery moves the bulk to; IngestionBulkRepository.set_stage only ever moves forward, so a
+# re-run of Tier A never rewinds a bulk already at Tier B review.
 TIER_STAGE = {"tier_a": "tier_a_review", "tier_b": "tier_b_review"}
 
-_STAGE_ORDER = ["hash_dedup", "format_validation", "tier_a_review", "tier_b_review"]
 
-
-def should_advance_stage(current_stage: str | None, target_stage: str) -> bool:
-    """The stage must only ever advance, never rewind -- mirrors
-    ingest_validate_formats.should_advance_stage's reasoning, generalized to two arbitrary
-    stages instead of one fixed pair. A re-run of an earlier tier must not stomp a later
-    stage back, which would make the frontend's tierForStage() drop the review queue until
-    the later tier's find-duplicates call re-runs."""
-    if current_stage not in _STAGE_ORDER:
-        return False
-    return _STAGE_ORDER.index(target_stage) > _STAGE_ORDER.index(current_stage)
-
-
-# Probe = this batch's pending images. Corpus = the active library plus this image's own
-# batch siblings -- a single filter covering both "cross-corpus" and "in-batch" matches in
-# one KNN pass, tagged via match_source. See the duplicate-clustering prereq's scoping table.
+# Probe = this bulk's pending images. Corpus = the active library plus the pending images of every open bulk (this
+# one included, see _OPEN_BULK_CORPUS below) -- a single filter covering both "cross-corpus" and "in-batch" matches
+# in one KNN pass, tagged via match_source. See the duplicate-clustering prereq's scoping table.
 _BATCH_PROBE_SQL = """
     SELECT i.id, e.embedding
     FROM images i
