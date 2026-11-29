@@ -1,7 +1,10 @@
+import uuid
+
 from sqlalchemy import exists, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from repository.images import status_condition
 from repository.ocr_text import concatenate_ocr_rows
 from rules.text_heavy_result import TEXT_HEAVY
 from Storage.models import Image, ImageClassification, OCRText, OCRTextEmbedding
@@ -13,6 +16,7 @@ class OCRTextEmbeddingsRepository:
 
     async def get_text_heavy_images_needing_embedding(
         self, classifier: str, confidence_min: float, lang_score_min: float, status: str = "active",
+        bulk_id: uuid.UUID | None = None,
     ) -> dict:
         """Concatenated OCR text (see concatenate_ocr_rows) per text_heavy image not yet in
         ocr_text_embeddings. Images whose filtered text comes out empty (possible: the
@@ -26,7 +30,7 @@ class OCRTextEmbeddingsRepository:
             select(OCRText.image_id, OCRText.text, OCRText.confidence, OCRText.lang_score)
             .join(Image, Image.id == OCRText.image_id)
             .where(
-                Image.status == status,
+                status_condition(status, bulk_id),
                 exists().where(
                     ImageClassification.image_id == Image.id,
                     ImageClassification.classifier == classifier,

@@ -161,6 +161,17 @@ async def test_set_bulk_attaches_and_enforces_the_guard(db_session):
 
 
 @pytest.mark.asyncio(loop_scope="session")
+async def test_set_bulk_is_idempotent_for_a_run_that_already_carries_the_bulk(db_session):
+    bulk = await make_bulk(db_session)
+    runs = BatchRunRepository(db_session)
+    prep = await runs.create_run("ingestion_auto_prep", "manual", bulk_id=bulk)
+    await runs.set_bulk(prep, bulk)
+    await runs.set_bulk(prep, bulk)
+    db_session.expire_all()
+    assert (await runs.get_run(prep)).bulk_id == bulk
+
+
+@pytest.mark.asyncio(loop_scope="session")
 async def test_bulk_lock_is_exclusive_across_sessions(db_engine):
     bulk_id = uuid.uuid4()
     async with db_engine.connect() as c1, db_engine.connect() as c2:

@@ -10,13 +10,16 @@ from sqlalchemy import select
 from batch.utils.text_heavy_classifier import CLASSIFIER_NAME, TEXT_HEAVY
 from repository.ocr_text_embeddings import OCRTextEmbeddingsRepository
 from Storage.models import Image, ImageClassification, OCRText, OCRTextEmbedding
+from tests.integration.conftest import make_bulk
 
 CONFIDENCE_MIN = 0.4
 LANG_SCORE_MIN = 0.3
 
 
 async def _text_heavy_image(db_session, status="active"):
-    image = Image(filename=f"{uuid.uuid4()}.jpg", status=status)
+    # pending images belong to an ingestion bulk; `--status pending` jobs only see bulks past hash_dedup
+    bulk_id = await make_bulk(db_session, stage="format_validation") if status == "pending" else None
+    image = Image(filename=f"{uuid.uuid4()}.jpg", status=status, ingestion_batch_id=bulk_id)
     db_session.add(image)
     await db_session.flush()
     db_session.add(ImageClassification(

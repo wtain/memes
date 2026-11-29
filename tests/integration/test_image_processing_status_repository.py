@@ -11,10 +11,13 @@ from sqlalchemy import select
 from repository.image_procesing_status import ImageProcessingStatusRepository
 from repository.images import OCR_LEMMAS_PIPELINE
 from Storage.models import Image, ImageProcessingStatus
+from tests.integration.conftest import make_bulk
 
 
 async def _insert_image(session, status: str = "active") -> Image:
-    image = Image(filename=f"{uuid.uuid4()}.jpg", status=status)
+    # pending images belong to an ingestion bulk; `--status pending` jobs only see bulks past hash_dedup
+    bulk_id = await make_bulk(session, stage="format_validation") if status == "pending" else None
+    image = Image(filename=f"{uuid.uuid4()}.jpg", status=status, ingestion_batch_id=bulk_id)
     session.add(image)
     await session.flush()
     return image

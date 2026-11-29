@@ -1,4 +1,6 @@
-"""Step reporting of batch/ingest_auto_prep.py: report_step(i, n, name) right before each of the eight steps."""
+"""Step reporting of batch/ingest_auto_prep.py: report_step(i, n, name) right before each of the eight steps
+(plus one per configured enrichment step)."""
+import uuid
 from unittest.mock import AsyncMock
 
 import pytest
@@ -8,15 +10,20 @@ from repository.batch_runs import BatchAlreadyRunningError
 
 NAMES = ["ingest_hash_dedup", "ingest_validate_formats", "build_image_embeddings", "extract_text_from_memes",
          "build_ocr_lemmas", "classify_text_heavy", "build_ocr_text_embeddings", "ingest_find_duplicates"]
+BULK = uuid.uuid4()
 
 
 @pytest.fixture
 def events(monkeypatch):
     events = []
     monkeypatch.setattr(module, "report_step", lambda i, n, label: events.append(("report", i, n, label)))
+    monkeypatch.setattr(module, "_attach_run", AsyncMock())
+    monkeypatch.setattr(module, "_bulk_stage", AsyncMock(return_value="hash_dedup"))
+    monkeypatch.setattr(module, "_enrichment_plan", lambda: [])
     for name in NAMES:
         mod = getattr(module, name)
-        monkeypatch.setattr(mod, "main", AsyncMock(side_effect=lambda *a, _n=name, **kw: events.append(("run", _n))))
+        monkeypatch.setattr(mod, "main", AsyncMock(
+            side_effect=lambda *a, _n=name, **kw: events.append(("run", _n)) or BULK))
     return events
 
 
@@ -52,3 +59,25 @@ async def test_reported_count_equals_number_of_reported_steps(events):
     reports = [e for e in events if e[0] == "report"]
     assert len(reports) == len(NAMES)
     assert {e[2] for e in reports} == {len(reports)}
+
+
+@pytest.mark.asyncio
+async def test_enrichment_steps_are_counted_and_reported_after_the_lemmas(events, monkeypatch):
+    enrich = AsyncMock(side_effect=lambda **kw: events.append(("run", "build_tags_from_ocr")))
+    monkeypatch.setattr(module, "_enrichment_plan", lambda: [("build_tags_from_ocr", enrich, {"status": "pending"})])
+
+    await module._run_prep_chain()
+
+    reports = [e for e in events if e[0] == "report"]
+    assert [e[3] for e in reports] == NAMES[:5] + ["build_tags_from_ocr"] + NAMES[5:]
+    assert [e[1] for e in reports] == list(range(1, 10))
+    assert {e[2] for e in reports} == {9}
+
+
+@pytest.mark.asyncio
+async def test_resume_past_hash_dedup_does_not_report_it(events, monkeypatch):
+    monkeypatch.setattr(module, "_bulk_stage", AsyncMock(return_value="tier_a_review"))
+    await module._run_prep_chain(bulk_id=BULK)
+
+    assert [e[3] for e in events if e[0] == "report"] == NAMES[1:]
+    assert ("run", "ingest_hash_dedup") not in events

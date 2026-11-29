@@ -871,6 +871,14 @@ admin-triggerable too: `ingest_find_duplicates_tier_b` (a thin driver around
 calls `module.main(trigger=, run_id=)` with no way to pass `tier` through) and
 `ingest_promote` itself.
 
+Per bulk (`docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md`): `ingest_auto_prep` starts a new bulk when run
+without `--bulk-id` (`--limit N` claims the N oldest inbox files, `--name`), or resumes the given one (hash dedup is skipped
+once the bulk is past it); its run is attached to the bulk, and every chained step gets the bulk id. `ingest_validate_formats`
+and the `--status pending` jobs take `--bulk-id`; without it the pending jobs cover the pending images of every open bulk past
+`hash_dedup` (`status_condition` in `repository/images.py`). After `build_ocr_lemmas` the prep runs the enrichment steps
+(`ingestion.enrichment_steps`, default `build_tags_from_ocr --status pending`); one that fails or cannot take a pending
+status is skipped and never fails the prep.
+
 Most jobs are idempotent (clear and rebuild). `rebuild_duplicates` is also idempotent as of
 2026-07-25 — it inserts incrementally into a persistent, migration-managed `tmp_duplicates` table
 (`ON CONFLICT DO NOTHING`) rather than dropping and recreating it every run.

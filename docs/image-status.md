@@ -35,9 +35,14 @@ The last two skip images that already have a row, so a run before the OCR refres
 sequence in order (R3c).
 The admin trigger of these jobs stays `--status active`; cuts are processed from the shell.
 
+`--status pending` is scoped to ingestion bulks. `--bulk-id` limits it to the pending images of one bulk; without it the job covers
+the pending images of every open bulk whose stage is `format_validation` or later, never a bulk still in `hash_dedup` (format
+validation renames and converts files, so nothing may read them earlier). The selector is `status_condition` in `repository/images.py`.
+
 - `build_image_embeddings` (also accepts `all`)
 - `extract_text_from_memes` (also accepts `all`)
 - `build_ocr_lemmas` (`--status pending` requires `--incremental`)
+- `build_tags_from_ocr` (`active` and `pending` only; `--status pending` requires `--incremental`)
 - `classify_text_heavy`
 - `build_ocr_text_embeddings`
 - `fix_image_formats`
