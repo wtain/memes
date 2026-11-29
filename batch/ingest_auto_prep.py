@@ -100,6 +100,9 @@ async def _start_or_resume(bulk_id: uuid.UUID | None, limit: int | None, name: s
     if bulk_id is None:
         report_step(1, step_count, "ingest_hash_dedup")
         bulk_id = await ingest_hash_dedup.main(env=None, limit=limit, name=name)
+        # A start that registered no images (empty inbox, only duplicates) leaves its bulk aborted; resolving it
+        # raises not_open, which ends the tick quietly.
+        await _bulk_stage(bulk_id)
         if run_id is not None:
             await _attach_run(run_id, bulk_id)
         return bulk_id

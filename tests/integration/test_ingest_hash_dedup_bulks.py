@@ -230,3 +230,53 @@ async def test_non_positive_limit_is_rejected(tmp_path, db_session):
     source, base = _dirs(tmp_path)
     with pytest.raises(ValueError):
         await start_bulk(db_session, str(source), str(base), limit=0)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_empty_inbox_does_not_leave_an_open_bulk(tmp_path, db_session):
+    source, base = _dirs(tmp_path)
+
+    bulk_id = await start_bulk(db_session, str(source), str(base))
+
+    bulk = await db_session.get(IngestionBulk, bulk_id)
+    assert bulk.status == "aborted"
+    assert await _pending_names(db_session, bulk_id) == set()
+    assert bulk.stats["registered"] == 0
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_all_duplicates_inbox_does_not_leave_an_open_bulk(tmp_path, db_session):
+    source, base = _dirs(tmp_path)
+    content = b"already in the library"
+    db_session.add(Image(filename="lib.jpg", status="active",
+                         content_hash=hashlib.sha256(content).hexdigest()))
+    await db_session.flush()
+    _write(source, "copy.jpg", content)
+
+    bulk_id = await start_bulk(db_session, str(source), str(base))
+
+    bulk = await db_session.get(IngestionBulk, bulk_id)
+    assert bulk.status == "aborted"
+    assert bulk.stats["hash_duplicates_cross_corpus"] == 1  # what was dropped stays on the bulk
+    assert await _pending_names(db_session, bulk_id) == set()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_consecutive_empty_starts_leave_no_open_bulk_to_choose_between(tmp_path, db_session):
+    source, base = _dirs(tmp_path)
+    await start_bulk(db_session, str(source), str(base))
+    await start_bulk(db_session, str(source), str(base))
+
+    with pytest.raises(BulkResolutionError) as err:
+        await IngestionBulkRepository(db_session).resolve(None)
+    assert err.value.code == "no_open_bulk"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_joining_with_an_empty_inbox_keeps_the_bulk_open(tmp_path, db_session):
+    source, base = _dirs(tmp_path)
+    bulk_id = await make_bulk(db_session)
+
+    await start_bulk(db_session, str(source), str(base), bulk_id=bulk_id)
+
+    assert (await db_session.get(IngestionBulk, bulk_id)).status == "open"

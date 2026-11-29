@@ -37,7 +37,7 @@ The admin trigger of these jobs stays `--status active`; cuts are processed from
 
 `--status pending` is scoped to ingestion bulks. `--bulk-id` limits it to the pending images of one bulk; without it the job covers
 the pending images of every open bulk whose stage is `format_validation` or later, never a bulk still in `hash_dedup` (format
-validation renames and converts files, so nothing may read them earlier). The selector is `status_condition` in `repository/images.py`.
+validation renames and converts files, so nothing may read them earlier). The selector is `status_condition` in `repository/images.py`. Pending images that belong to no open bulk past `hash_dedup` are ignored by these jobs.
 
 - `build_image_embeddings` (also accepts `all`)
 - `extract_text_from_memes` (also accepts `all`)

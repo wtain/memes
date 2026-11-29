@@ -287,3 +287,20 @@ class TestMain:
 
         finish_mock.assert_called_once_with("existing-run-1")
         chain_mock.assert_awaited_once_with(bulk_id=BULK, limit=None, name=None, run_id="existing-run-1")
+
+
+class TestEmptyStart:
+    @pytest.mark.asyncio
+    async def test_auto_prep_on_empty_inbox_ends_quietly_and_leaves_no_open_bulk(self):
+        """Hash dedup aborts a new bulk that registered nothing; the tick ends quietly, no child runs."""
+        import batch.ingest_auto_prep as module
+
+        module._bulk_stage.side_effect = BulkResolutionError("not_open", "bulk is aborted, not open")
+        steps = _patched_steps(module)
+
+        await module._run_prep_chain(run_id=RUN)  # must not raise
+
+        steps["ingest_hash_dedup"].assert_awaited_once()
+        module._attach_run.assert_not_awaited()
+        for name in STEP_NAMES[1:]:
+            steps[name].assert_not_awaited()

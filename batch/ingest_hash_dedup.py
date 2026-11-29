@@ -354,6 +354,13 @@ async def start_bulk(
         # The bulk stays open: Stage 1 is only the first of several stages spanning later
         # invocations and human review; ingest_promote closes it.
         await bulks.add_stats(bulk.id, stats)
+        if is_new and not (await session.execute(
+            select(Image.id).where(Image.ingestion_batch_id == bulk.id).limit(1)
+        )).first():
+            # Nothing registered (empty inbox, or every claimed file was a duplicate): do not leave an open empty
+            # bulk behind -- several open bulks make every unqualified call fail with bulk_required.
+            await bulks.abort(bulk.id)
+            print(f"No new images; bulk {bulk.id} not kept.")
     except Exception:
         if is_new:
             await bulks.abort(bulk.id)
