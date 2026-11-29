@@ -112,20 +112,25 @@ class TestTriggerWithParams:
         await service.trigger_run("ingest_promote", params={"bulk_id": BULK})
         bulks.resolve.assert_awaited_once_with(BULK)
         repo.create_run.assert_awaited_once_with(kind="ingest_promote", trigger="manual", bulk_id=BULK)
-        assert spawn["args"][-2:] == ["--bulk-id", str(BULK)]
+        assert spawn["args"][-1] == f"--bulk-id={BULK}"
 
     async def test_auto_prep_without_bulk_id_creates_plain_run_with_limit_and_name(self, service, repo, spawn):
         await service.trigger_run("ingest_auto_prep", params={"bulk_id": None, "limit": 25, "name": "dump"})
         repo.create_run.assert_awaited_once_with(kind="ingestion_auto_prep", trigger="manual")
         args = spawn["args"]
-        assert args[args.index("--limit") + 1] == "25"
-        assert args[args.index("--name") + 1] == "dump"
-        assert "--bulk-id" not in args
+        assert "--limit=25" in args
+        assert "--name=dump" in args
+        assert not any(a.startswith("--bulk-id") for a in args)
+
+    async def test_a_name_starting_with_a_dash_is_one_argument(self, service, repo, spawn):
+        """`--name -x` would make run_wrapper's argparse read -x as an option and fail before tracking the run."""
+        await service.trigger_run("ingest_auto_prep", params={"name": "-x"})
+        assert "--name=-x" in spawn["args"]
 
     async def test_none_params_add_no_flags(self, service, repo, spawn):
         await service.trigger_run("ingest_auto_prep", params={"limit": None, "name": None})
         for flag in ("--limit", "--name", "--bulk-id"):
-            assert flag not in spawn["args"]
+            assert not any(a.startswith(flag) for a in spawn["args"])
 
     async def test_no_params_keeps_the_old_create_call(self, service, repo, spawn):
         await service.trigger_run("trends_batch")
@@ -180,8 +185,21 @@ class TestTriggerWithParams:
         assert e.value.status_code == 422
 
     async def test_busy_bulk_is_409_naming_the_bulk(self, service, repo):
-        repo.create_run.side_effect = BatchAlreadyRunningError("ingest_promote")
+        repo.create_run.side_effect = BatchAlreadyRunningError("ingest_promote", reason="bulk")
         with pytest.raises(HTTPException) as e:
             await service.trigger_run("ingest_promote", params={"bulk_id": BULK})
         assert e.value.status_code == 409
-        assert e.value.detail == "ingest_promote is already running for this bulk"
+        assert e.value.detail == "another ingestion job is already running for this bulk"
+
+    async def test_same_kind_on_another_bulk_is_409_saying_so(self, service, repo):
+        repo.create_run.side_effect = BatchAlreadyRunningError("ingest_promote", reason="kind")
+        with pytest.raises(HTTPException) as e:
+            await service.trigger_run("ingest_promote", params={"bulk_id": BULK})
+        assert e.value.status_code == 409
+        assert e.value.detail == "ingest_promote is already running (on another bulk; it runs one at a time)"
+
+    async def test_same_kind_without_a_bulk_keeps_the_plain_message(self, service, repo):
+        repo.create_run.side_effect = BatchAlreadyRunningError("trends_batch", reason="kind")
+        with pytest.raises(HTTPException) as e:
+            await service.trigger_run("trends_batch")
+        assert e.value.detail == "trends_batch is already running"

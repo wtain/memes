@@ -342,3 +342,27 @@ async def test_merge_refuses_while_either_bulk_lock_is_held(db_engine, db_sessio
         await other.rollback()
     assert (await db_session.get(IngestionBulk, source)).status == "open"
     assert (await db_session.get(Image, image.id)).ingestion_batch_id == source
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_already_running_error_says_which_guard_refused(db_session):
+    """The per-bulk index and the per-kind index give different 409 wordings on the Admin page."""
+    bulk, other_bulk = await make_bulk(db_session), await make_bulk(db_session)
+    runs = BatchRunRepository(db_session)
+    await runs.create_run("ingest_promote", "manual", bulk_id=bulk)
+
+    with pytest.raises(BatchAlreadyRunningError) as err:
+        async with db_session.begin_nested():
+            await runs.create_run("ingest_text_filter", "manual", bulk_id=bulk)
+    assert err.value.reason == "bulk"
+
+    with pytest.raises(BatchAlreadyRunningError) as err:
+        async with db_session.begin_nested():
+            await runs.create_run("ingest_promote", "manual", bulk_id=other_bulk)
+    assert err.value.reason == "kind"
+
+    prep = await runs.create_run("ingestion_auto_prep", "manual")
+    with pytest.raises(BatchAlreadyRunningError) as err:
+        async with db_session.begin_nested():
+            await runs.set_bulk(prep, bulk)
+    assert err.value.reason == "bulk"

@@ -72,6 +72,16 @@ _STATUS_MAP = {"started": "running", "completed": "completed", "failed": "failed
 _STORED_STATUS = {api: stored for stored, api in _STATUS_MAP.items()}
 
 
+def _already_running_detail(batch_name: str, error: BatchAlreadyRunningError, bulk_id) -> str:
+    """The 409 wording by the guard that refused: the per-bulk index (any stage-level ingestion job on this bulk) or
+    the per-kind index (this job runs one at a time, possibly on another bulk)."""
+    if error.reason == "bulk":
+        return "another ingestion job is already running for this bulk"
+    if bulk_id is not None and error.reason == "kind":
+        return f"{batch_name} is already running (on another bulk; it runs one at a time)"
+    return f"{batch_name} is already running"
+
+
 async def fail_run_if_still_started(run_id: uuid.UUID, reason: str) -> None:
     """Marks the run failed when its child never did (spawn error, argparse/import error,
     hard kill). Transitions only from `started`, so a run the child already finished
@@ -142,10 +152,7 @@ class AdminBatchService:
             else:
                 run_id = await self.repo.create_run(kind=entry["kind"], trigger="manual")
         except BatchAlreadyRunningError as e:
-            where = " for this bulk" if bulk_id is not None else ""
-            raise HTTPException(
-                status_code=409, detail=f"{batch_name} is already running{where}"
-            ) from e
+            raise HTTPException(status_code=409, detail=_already_running_detail(batch_name, e, bulk_id)) from e
 
         # Deliberate exception to the usual get_async_db convention: the spawned
         # subprocess is a separate OS process with its own DB connection and must
@@ -158,9 +165,11 @@ class AdminBatchService:
         args = [sys.executable, "-m", "batch.run_wrapper",
                 "--script", batch_name, "--env", app_env, "--trigger", "manual",
                 "--run-id", str(run_id)]
+        # One `--flag=value` argument each: a value starting with a dash (a name like "-x") would otherwise be read
+        # as an option by run_wrapper's argparse, which then fails before the run is tracked.
         for flag, key in (("--bulk-id", "bulk_id"), ("--limit", "limit"), ("--name", "name")):
             if key in params:
-                args += [flag, str(params[key])]
+                args.append(f"{flag}={params[key]}")
 
         async def _on_abnormal_exit(reason: str) -> None:
             await fail_run_if_still_started(run_id, reason)

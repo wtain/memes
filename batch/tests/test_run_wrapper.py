@@ -190,6 +190,15 @@ class TestBulkParameters:
         with pytest.raises(SystemExit):
             parser.parse_args(["--script", "s", "--env", "metal", "--trigger", "manual", "--limit", "0"])
 
+    def test_bulk_flags_parse_in_both_forms_and_a_dash_name_with_equals(self):
+        parser = run_wrapper.build_parser(["s"])
+        base = ["--script", "s", "--env", "metal", "--trigger", "manual"]
+        bulk = "0b0b0b0b-0000-4000-8000-000000000001"
+        joined = parser.parse_args([*base, f"--bulk-id={bulk}", "--limit=5", "--name=-x"])
+        split = parser.parse_args([*base, "--bulk-id", bulk, "--limit", "5", "--name", "dump"])
+        assert (str(joined.bulk_id), joined.limit, joined.name) == (bulk, 5, "-x")
+        assert (str(split.bulk_id), split.limit, split.name) == (bulk, 5, "dump")
+
 
 class TestRefreshStatisticsBestEffort:
     @pytest.mark.asyncio

@@ -1504,7 +1504,8 @@ are untouched.
 - **Body**: `IngestionBulkMergeRequest` — `{ into: uuid }`
 - **Response**: `IngestionBulk` — the target
 - **Errors**: `404` unknown bulk; `409` with the reason as `detail` when either bulk is not open, they are
-  at different stages, they are the same bulk, they have reached `promoted`, or a job is running on either.
+  at different stages, they are the same bulk, they have reached `promoted`, or either bulk is busy (a job is
+  running on it, or another job -- hash dedup, abort, discovery, promote -- holds its lock; try again shortly).
 
 #### Get Run Status
 
@@ -1911,11 +1912,15 @@ observed by polling `GET .../runs/{run_id}` or `GET .../runs`. Output is also wr
   `ingest_find_duplicates_tier_b`, `ingest_text_filter`, `ingest_promote` (`bulk_id`). Any parameter for
   another script, or one not listed for it, is `422`. A `bulk_id` must be an open bulk. With a `bulk_id` the
   run is created attached to the bulk, so a second stage-level job on the same bulk is refused with `409`.
+  `ingest_promote` on a bulk that has not had Tier B discovery (stage before `tier_b_review`) is refused with
+  `409` at once (the job itself refuses it too). Values are passed to the job as single `--flag=value` arguments.
 - **Response**: `RunTriggerResponse`
 - **Errors**:
   - `404` if `batch_name` isn't a registered batch, or `bulk_id` is unknown
-  - `409` if a run of that batch is already in progress (or, with `bulk_id`, a stage job already runs for
-    that bulk); a `bulk_id` of a closed bulk
+  - `409` if a run of that batch is already in progress (`"<name> is already running"`; with a `bulk_id`,
+    `"<name> is already running (on another bulk; it runs one at a time)"`), or with `bulk_id` another
+    stage-level ingestion job already runs for that bulk (`"another ingestion job is already running for this
+    bulk"`); a `bulk_id` of a closed bulk; `ingest_promote` on a bulk not yet at `tier_b_review`
   - `422` bad body, or parameters the script does not take
 - **Example**: `POST /api/admin/batches/move_flagged/run`
 
