@@ -202,6 +202,14 @@ async def test_cross_bulk_pair_is_one_row_seen_by_both_reviews_and_one_decision_
     assert len(tier_b_page["items"]) >= 1
     assert (await service.list_tier_b_review(batch_id=bulk_a))["items"] == []
 
+    # Promote needs Tier B discovery on the bulk first; A's finds nothing new (its only near pair is the Tier A one).
+    with pytest.raises(BulkResolutionError) as err:
+        await promote_bulk(db_session, bulk_a, _TIER_B)
+    assert err.value.code == "not_ready"
+    await run_tier(db_session, "tier_b", _K, _TIER_B, bulk_a)
+    assert len(await _pair_rows(db_session)) == 2
+    assert (await service.list_tier_b_review(batch_id=bulk_a))["items"] == []
+
     # Neither image of the pair is promotable; promoting A leaves its half pending.
     repo = IngestionRepository(db_session)
     assert set(await get_promotable_ids(repo, bulk_a, _TIER_B)) == {a["meme_1.png"], a["meme_2.png"]}
@@ -262,6 +270,7 @@ async def test_abort_of_one_bulk_leaves_the_other_untouched_and_it_can_still_com
     service = _service(db_session)
     assert _member_ids(await service.list_clusters("tier_a", batch_id=bulk_a)) == {str(i) for i in own}
     await service.resolve("tier_a", [{"image_id": a["meme_1.png"], "decision": "keep"}], batch_id=bulk_a)
+    await run_tier(db_session, "tier_b", _K, _TIER_B, bulk_a)
     promoted, remaining = await promote_bulk(db_session, bulk_a, _TIER_B)
     assert set(promoted) == set(a.values()) and remaining == 0
     assert (await db_session.get(IngestionBulk, bulk_a)).status == "completed"

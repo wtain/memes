@@ -510,11 +510,11 @@ describe('AdminBatchesPage', () => {
       expect(await screen.findByText('ingest_auto_prep is already running')).toBeInTheDocument()
     })
 
-    it('sends no bulk_id when at most one bulk is open', async () => {
+    it('sends no bulk_id and shows no picker when no bulk is open', async () => {
       const trigger = vi.fn().mockResolvedValue({ run_id: 'run-2', status: 'running' })
       const api = makeMockApi({
         listBatchNames: vi.fn().mockResolvedValue({ names: ['ingest_promote'] }),
-        listIngestionBulks: vi.fn().mockResolvedValue({ items: [openBulk('b1', 'Alpha')] }),
+        listIngestionBulks: vi.fn().mockResolvedValue({ items: [] }),
         triggerBatchRun: trigger,
       })
       const user = userEvent.setup()
@@ -524,6 +524,51 @@ describe('AdminBatchesPage', () => {
       expect(screen.queryByLabelText('Bulk for ingest_promote')).toBeNull()
       await user.click(screen.getByText('Confirm?'))
       await waitFor(() => expect(trigger).toHaveBeenCalledWith('ingest_promote'))
+    })
+
+    it('with one open bulk, a bulk-level job still needs the bulk picked before Run is enabled', async () => {
+      const trigger = vi.fn().mockResolvedValue({ run_id: 'run-2', status: 'running' })
+      const api = makeMockApi({
+        listBatchNames: vi.fn().mockResolvedValue({ names: ['ingest_promote'] }),
+        listIngestionBulks: vi.fn().mockResolvedValue({ items: [openBulk('b1', 'Alpha')] }),
+        triggerBatchRun: trigger,
+      })
+      const user = userEvent.setup()
+      render(<AdminBatchesPage memesApi={api} />)
+
+      const select = await screen.findByLabelText('Bulk for ingest_promote')
+      expect(select).toHaveValue('')
+      expect(screen.getByRole('option', { name: 'Choose a bulk' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Run' })).toBeDisabled()
+
+      await user.selectOptions(select, 'b1')
+      expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
+      await user.click(screen.getByText('Run'))
+      await user.click(screen.getByText('Confirm?'))
+      await waitFor(() => expect(trigger).toHaveBeenCalledWith('ingest_promote', { bulk_id: 'b1' }))
+    })
+
+    it('with one open bulk, ingest_auto_prep offers a new bulk (the default) or that bulk', async () => {
+      const trigger = vi.fn().mockResolvedValue({ run_id: 'run-2', status: 'running' })
+      const api = makeMockApi({
+        listBatchNames: vi.fn().mockResolvedValue({ names: ['ingest_auto_prep'] }),
+        listIngestionBulks: vi.fn().mockResolvedValue({ items: [openBulk('b1', 'Alpha')] }),
+        triggerBatchRun: trigger,
+      })
+      const user = userEvent.setup()
+      render(<AdminBatchesPage memesApi={api} />)
+
+      const select = await screen.findByLabelText('Bulk for ingest_auto_prep')
+      expect(screen.getByRole('option', { name: 'New bulk' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Run' })).toBeEnabled()
+      await user.click(screen.getByText('Run'))
+      await user.click(screen.getByText('Confirm?'))
+      await waitFor(() => expect(trigger).toHaveBeenCalledWith('ingest_auto_prep'))
+
+      await user.selectOptions(select, 'b1')
+      await user.click(screen.getByText('Run'))
+      await user.click(screen.getByText('Confirm?'))
+      await waitFor(() => expect(trigger).toHaveBeenCalledWith('ingest_auto_prep', { bulk_id: 'b1' }))
     })
 
     it('sends the chosen bulk_id for bulk-level jobs when several bulks are open, and only for those', async () => {
@@ -548,19 +593,29 @@ describe('AdminBatchesPage', () => {
       await waitFor(() => expect(trigger).toHaveBeenCalledWith('trends_batch'))
     })
 
-    it('defaults a bulk-level job to the first open bulk', async () => {
-      const trigger = vi.fn().mockResolvedValue({ run_id: 'run-2', status: 'running' })
-      const api = makeMockApi({
-        listBatchNames: vi.fn().mockResolvedValue({ names: ['ingest_text_filter'] }),
-        listIngestionBulks: vi.fn().mockResolvedValue({ items: [openBulk('b1', 'Alpha'), openBulk('b2', 'Beta')] }),
-        triggerBatchRun: trigger,
+    it.each(['ingest_find_duplicates_tier_b', 'ingest_text_filter', 'ingest_promote'])(
+      'shows no default bulk for %s: Run stays disabled until one is picked', async (job) => {
+        const trigger = vi.fn().mockResolvedValue({ run_id: 'run-2', status: 'running' })
+        const api = makeMockApi({
+          listBatchNames: vi.fn().mockResolvedValue({ names: [job] }),
+          listIngestionBulks: vi.fn().mockResolvedValue({ items: [openBulk('b1', 'Alpha'), openBulk('b2', 'Beta')] }),
+          triggerBatchRun: trigger,
+        })
+        const user = userEvent.setup()
+        render(<AdminBatchesPage memesApi={api} />)
+        const select = await screen.findByLabelText(`Bulk for ${job}`)
+        expect(select).toHaveValue('')
+        const run = screen.getByRole('button', { name: 'Run' })
+        expect(run).toBeDisabled()
+        await user.click(run)
+        expect(screen.queryByText('Confirm?')).toBeNull()
+        expect(trigger).not.toHaveBeenCalled()
+
+        await user.selectOptions(select, 'b2')
+        await user.click(screen.getByText('Run'))
+        await user.click(screen.getByText('Confirm?'))
+        await waitFor(() => expect(trigger).toHaveBeenCalledWith(job, { bulk_id: 'b2' }))
       })
-      const user = userEvent.setup()
-      render(<AdminBatchesPage memesApi={api} />)
-      await user.click(await screen.findByText('Run'))
-      await user.click(screen.getByText('Confirm?'))
-      await waitFor(() => expect(trigger).toHaveBeenCalledWith('ingest_text_filter', { bulk_id: 'b1' }))
-    })
 
     it('lets ingest_auto_prep start a new bulk or continue an open one', async () => {
       const trigger = vi.fn().mockResolvedValue({ run_id: 'run-2', status: 'running' })

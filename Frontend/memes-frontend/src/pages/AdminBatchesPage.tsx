@@ -22,10 +22,13 @@ const CONFIRM_TIMEOUT_MS = 3000
 const RUN_STATUSES = ["running", "completed", "failed", "aborted"]
 const NAME_FILTER_DEBOUNCE_MS = 300
 
-// Ingestion jobs that work on one bulk. With several bulks open the trigger names the bulk (bulk_id);
-// ingest_auto_prep without one starts a new bulk.
-const BULK_JOBS = ["ingest_auto_prep", "ingest_find_duplicates_tier_b", "ingest_text_filter", "ingest_promote"]
-const NEW_BULK = ""
+// Ingestion jobs that work on one bulk. While any bulk is open the trigger names the bulk (bulk_id);
+// ingest_auto_prep without one starts a new bulk (its default). The other jobs have no default: the person
+// picks the bulk, so a click never promotes (or filters) the newest bulk by accident.
+const AUTO_PREP = "ingest_auto_prep"
+const BULK_JOBS = [AUTO_PREP, "ingest_find_duplicates_tier_b", "ingest_text_filter", "ingest_promote"]
+const NEW_BULK = "__new__"
+const NO_BULK = ""
 
 const STATUS_COLOR: Record<string, string> = {
   running: "bg-blue-100 text-blue-800",
@@ -52,10 +55,11 @@ function truncate(text: string | null, max: number): string {
 }
 
 function BatchRow({
-  name, latestRun, now, pendingConfirm, triggering, triggerError, onRunClick, bulkSelect,
+  name, latestRun, now, pendingConfirm, triggering, triggerError, onRunClick, bulkSelect, runDisabled = false,
 }: {
   name: string
   bulkSelect?: React.ReactNode
+  runDisabled?: boolean
   latestRun: RunStatusResponse | undefined
   now: number
   pendingConfirm: boolean
@@ -76,7 +80,8 @@ function BatchRow({
         <button
           className={`ml-auto text-xs rounded px-3 py-1 disabled:opacity-50 ${pendingConfirm ? "bg-amber-500 text-white" : "bg-blue-600 text-white"}`}
           onClick={onRunClick}
-          disabled={triggering}
+          disabled={triggering || runDisabled}
+          title={runDisabled ? "Choose a bulk first" : undefined}
         >
           {label}
         </button>
@@ -249,20 +254,29 @@ export default function AdminBatchesPage({ memesApi }: Props) {
     }
   }, [])
 
-  // The bulk a bulk-level job runs on: the person's pick if that bulk is still open, else the first open
-  // bulk (ingest_auto_prep: a new bulk). Shown, and sent, only while several bulks are open.
+  // The picker shows (and its choice is sent) for a bulk-level job whenever at least one bulk is open.
+  function showsBulkPicker(batchName: string): boolean {
+    return bulks.length > 0 && BULK_JOBS.includes(batchName)
+  }
+
+  // The bulk a bulk-level job runs on: the person's pick if that bulk is still open, else ingest_auto_prep's
+  // "New bulk" or, for the other jobs, no bulk at all (Run stays disabled until one is picked).
   function chosenBulk(batchName: string): string {
     const picked = bulkChoice[batchName]
-    if (picked !== undefined && (picked === NEW_BULK ? batchName === "ingest_auto_prep" : bulks.some((b) => b.id === picked))) {
+    if (picked !== undefined && (picked === NEW_BULK ? batchName === AUTO_PREP : bulks.some((b) => b.id === picked))) {
       return picked
     }
-    return batchName === "ingest_auto_prep" ? NEW_BULK : (bulks[0]?.id ?? NEW_BULK)
+    return batchName === AUTO_PREP ? NEW_BULK : NO_BULK
+  }
+
+  function needsBulkChoice(batchName: string): boolean {
+    return showsBulkPicker(batchName) && chosenBulk(batchName) === NO_BULK
   }
 
   function triggerBody(batchName: string): RunTriggerRequest | undefined {
-    if (bulks.length <= 1 || !BULK_JOBS.includes(batchName)) return undefined
+    if (!showsBulkPicker(batchName)) return undefined
     const bulkId = chosenBulk(batchName)
-    return bulkId === NEW_BULK ? undefined : { bulk_id: bulkId }
+    return bulkId === NEW_BULK || bulkId === NO_BULK ? undefined : { bulk_id: bulkId }
   }
 
   function startBulk() {
@@ -285,6 +299,7 @@ export default function AdminBatchesPage({ memesApi }: Props) {
   }
 
   function handleRunClick(batchName: string) {
+    if (needsBulkChoice(batchName)) return
     if (pendingConfirm === batchName) {
       if (confirmTimeoutRef.current) clearTimeout(confirmTimeoutRef.current)
       setPendingConfirm(null)
@@ -389,17 +404,20 @@ export default function AdminBatchesPage({ memesApi }: Props) {
         {shownBatchNames.map((name) => (
           <BatchRow
             key={name}
-            bulkSelect={bulks.length > 1 && BULK_JOBS.includes(name) ? (
+            bulkSelect={showsBulkPicker(name) ? (
               <select
                 aria-label={`Bulk for ${name}`}
                 value={chosenBulk(name)}
                 onChange={(e) => setBulkChoice((prev) => ({ ...prev, [name]: e.target.value }))}
                 className="border rounded px-2 py-0.5 text-xs"
               >
-                {name === "ingest_auto_prep" && <option value={NEW_BULK}>New bulk</option>}
+                {name === AUTO_PREP
+                  ? <option value={NEW_BULK}>New bulk</option>
+                  : <option value={NO_BULK} disabled>Choose a bulk</option>}
                 {bulks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
               </select>
             ) : undefined}
+            runDisabled={needsBulkChoice(name)}
             name={name}
             latestRun={latestRunFor(name)}
             now={now}

@@ -123,9 +123,11 @@ async def test_bulk_with_cross_bulk_unresolved_pair_cannot_promote_the_image(db_
     assert promoted == [free_a] and remaining == 1
     assert (await db_session.get(Image, blocked_a)).status == "pending"
     assert (await _bulk_row(db_session, bulk_a)).status == "open"
-    # the other bulk's image is held back by the same pair
-    promoted_b, remaining_b = await promote_bulk(db_session, bulk_b, _TIER_B_THRESHOLD)
-    assert (promoted_b, remaining_b) == ([], 1)
+    # the other bulk's image is held back by the same pair (and bulk B, only at Tier A, cannot be promoted at all yet)
+    assert await get_promotable_ids(IngestionRepository(db_session), bulk_b, _TIER_B_THRESHOLD) == []
+    with pytest.raises(BulkResolutionError) as err:
+        await promote_bulk(db_session, bulk_b, _TIER_B_THRESHOLD)
+    assert err.value.code == "not_ready"
 
 
 # -- promote completes the bulk ----------------------------------------------------------------------------
@@ -133,7 +135,7 @@ async def test_bulk_with_cross_bulk_unresolved_pair_cannot_promote_the_image(db_
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_promote_completes_bulk_when_all_rejected(db_session):
-    bulk_id = await make_bulk(db_session, stage="tier_a_review")
+    bulk_id = await make_bulk(db_session, stage="tier_b_review")
     await _image(db_session, "rejected", bulk_id)
 
     promoted, remaining = await promote_bulk(db_session, bulk_id, _TIER_B_THRESHOLD)
@@ -188,6 +190,53 @@ async def test_promote_refuses_a_bulk_closed_while_waiting_for_the_lock(db_sessi
     with pytest.raises(BulkResolutionError) as err:
         await promote_bulk(db_session, bulk_id, _TIER_B_THRESHOLD)
     assert err.value.code == "not_open"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("stage", ["hash_dedup", "format_validation", "tier_a_review"])
+async def test_promote_is_refused_before_tier_b_discovery(db_session, stage):
+    """Before Tier B discovery only the Tier A band (< 0.05) has pairs: promoting then would make every image without
+    a Tier A pair active with no Tier B review."""
+    bulk_id = await make_bulk(db_session, stage=stage)
+    image = await _image(db_session, "pending", bulk_id)
+
+    with pytest.raises(BulkResolutionError) as err:
+        await promote_bulk(db_session, bulk_id, _TIER_B_THRESHOLD)
+
+    assert err.value.code == "not_ready"
+    assert "Tier B" in str(err.value)
+    assert (await db_session.get(Image, image)).status == "pending"
+    bulk = await _bulk_row(db_session, bulk_id)
+    assert (bulk.status, bulk.stage) == ("open", stage)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("stage", ["tier_b_review", "promoted"])
+async def test_promote_is_allowed_at_tier_b_review_and_again_after_a_partial_promote(db_session, stage):
+    bulk_id = await make_bulk(db_session, stage=stage)
+    image = await _image(db_session, "pending", bulk_id)
+
+    promoted, remaining = await promote_bulk(db_session, bulk_id, _TIER_B_THRESHOLD)
+
+    assert (promoted, remaining) == ([image], 0)
+    assert (await _bulk_row(db_session, bulk_id)).status == "completed"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_promote_rechecks_the_stage_under_the_lock(db_session, monkeypatch):
+    """The stage read before the lock wait is not trusted (here it looks promotable but is not any more)."""
+    bulk_id = await make_bulk(db_session, stage="tier_b_review")
+    real_lock = ingest_promote.acquire_bulk_lock
+
+    async def lock_after_concurrent_change(session, locked_id):
+        await session.execute(text("UPDATE ingestion_bulks SET stage = 'tier_a_review' WHERE id = :id"), {"id": locked_id})
+        return await real_lock(session, locked_id)
+
+    monkeypatch.setattr(ingest_promote, "acquire_bulk_lock", lock_after_concurrent_change)
+
+    with pytest.raises(BulkResolutionError) as err:
+        await promote_bulk(db_session, bulk_id, _TIER_B_THRESHOLD)
+    assert err.value.code == "not_ready"
 
 
 # -- abort ---------------------------------------------------------------------------------------------------

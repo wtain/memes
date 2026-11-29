@@ -11,7 +11,7 @@ from Backend.app.batch_subprocess import build_log_path, fire_and_forget, spawn_
 from Storage.db import AsyncSessionLocal
 from Backend.app.services.ingestion_service import bulk_http_error
 from repository.batch_runs import BatchAlreadyRunningError, BatchRunRepository
-from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
+from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository, ensure_promotable
 from batch.registry import BatchRegistry
 
 _logger = logging.getLogger(__name__)
@@ -120,7 +120,10 @@ class AdminBatchService:
                 del params["name"]
         if "bulk_id" in params:
             try:
-                await self.bulks.resolve(params["bulk_id"])
+                bulk = await self.bulks.resolve(params["bulk_id"])
+                if batch_name == "ingest_promote":
+                    # The job re-checks under the bulk's lock; this only answers a too-early click at once (409).
+                    ensure_promotable(bulk)
             except BulkResolutionError as e:
                 raise bulk_http_error(e) from e
         return params

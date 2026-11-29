@@ -76,7 +76,7 @@ def repo():
 @pytest.fixture
 def bulks():
     b = AsyncMock()
-    b.resolve.return_value = MagicMock(id=BULK)
+    b.resolve.return_value = MagicMock(id=BULK, stage="tier_b_review")
     return b
 
 
@@ -153,6 +153,26 @@ class TestTriggerWithParams:
             await service.trigger_run("ingest_promote", params={"bulk_id": BULK})
         assert e.value.status_code == 409
         repo.create_run.assert_not_awaited()
+
+    @pytest.mark.parametrize("stage", ["hash_dedup", "format_validation", "tier_a_review"])
+    async def test_promote_before_tier_b_is_409_not_ready_and_starts_nothing(self, service, repo, bulks, stage):
+        bulks.resolve.return_value = MagicMock(id=BULK, stage=stage)
+        with pytest.raises(HTTPException) as e:
+            await service.trigger_run("ingest_promote", params={"bulk_id": BULK})
+        assert e.value.status_code == 409
+        assert "Tier B" in e.value.detail
+        repo.create_run.assert_not_awaited()
+
+    @pytest.mark.parametrize("stage", ["tier_b_review", "promoted"])
+    async def test_promote_at_tier_b_review_or_promoted_is_started(self, service, repo, bulks, spawn, stage):
+        bulks.resolve.return_value = MagicMock(id=BULK, stage=stage)
+        await service.trigger_run("ingest_promote", params={"bulk_id": BULK})
+        repo.create_run.assert_awaited_once()
+
+    async def test_other_bulk_jobs_have_no_stage_precheck(self, service, repo, bulks, spawn):
+        bulks.resolve.return_value = MagicMock(id=BULK, stage="tier_a_review")
+        await service.trigger_run("ingest_find_duplicates_tier_b", params={"bulk_id": BULK})
+        repo.create_run.assert_awaited_once()
 
     async def test_nonpositive_limit_is_422(self, service):
         with pytest.raises(HTTPException) as e:

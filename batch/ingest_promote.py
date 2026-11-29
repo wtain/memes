@@ -10,7 +10,9 @@ still null -- i.e. exactly the same "still actionable" definition the review que
 never gets promoted out from under an unresolved review item.
 
 Works on one ingestion bulk (--bulk-id, default: the only open bulk; see
-docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md). A pair split across two bulks blocks the
+docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md), and only once Tier B discovery has run on it
+(stage tier_b_review, or promoted after an earlier partial promote; otherwise BulkResolutionError not_ready,
+which fails the run with that message). A pair split across two bulks blocks the
 image on either side until it is decided, whichever bulk the other member is in. The bulk itself is only
 completed (ingestion_bulks.status -> completed, stage `promoted`) once every pending image in it has been
 resolved one way or another (promoted or rejected -- a bulk whose images were all rejected completes too) --
@@ -40,7 +42,7 @@ from Backend.app.services.ingestion_metrics import record_implicit_keeps
 from batch.utils.bulk_lock import acquire_bulk_lock
 from config.settings import load_env, settings
 from repository.batch_runs import BatchRunRepository
-from repository.ingestion_bulks import IngestionBulkRepository
+from repository.ingestion_bulks import IngestionBulkRepository, ensure_promotable
 from Storage.db import AsyncSessionLocal
 from Storage.models import Image
 
@@ -83,14 +85,18 @@ async def maybe_complete_bulk(session, bulks: IngestionBulkRepository, bulk_id) 
 async def promote_bulk(session, bulk_id: uuid.UUID | None, tier_b_threshold: float) -> tuple[list, int]:
     """Promote one bulk's cleared images and complete the bulk when nothing is pending any more. Works under the
     bulk's lock (so never while another job -- hash dedup, duplicate discovery, abort -- is working on it) and
-    re-checks the bulk under the lock. Returns (promoted ids, remaining pending count). Does not commit."""
+    re-checks the bulk under the lock. Refuses (BulkResolutionError not_ready) unless Tier B discovery has run on
+    the bulk (stage tier_b_review, or promoted after a partial promote): before it only the Tier A band has pairs,
+    and every image without a Tier A pair would become active with no Tier B review. Returns (promoted ids,
+    remaining pending count). Does not commit."""
     bulks = IngestionBulkRepository(session)
     bulk = await bulks.resolve(bulk_id)
     if not await acquire_bulk_lock(session, bulk.id):
         raise RuntimeError(f"Ingestion bulk {bulk.id} is busy with another job -- try again shortly.")
-    # Status read before the lock may be stale: a job holding the lock can have closed the bulk meanwhile.
+    # Status and stage read before the lock may be stale: a job holding the lock can have changed the bulk meanwhile.
     await session.refresh(bulk)
     await bulks.resolve(bulk.id)
+    ensure_promotable(bulk)
 
     promoted = await promote(session, bulk.id, tier_b_threshold)
     remaining = await maybe_complete_bulk(session, bulks, bulk.id)
