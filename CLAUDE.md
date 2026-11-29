@@ -907,8 +907,8 @@ and the `--status pending` jobs take `--bulk-id`; without it the pending jobs co
 (`ingestion.enrichment_steps`, default `build_tags_from_ocr --status pending`); one that fails or cannot take a pending
 status is skipped and never fails the prep.
 
-Several bulks at once: admin triggers of `ingest_auto_prep`, `ingest_find_duplicates_tier_b`, `ingest_text_filter` and `ingest_promote`
-take an optional body `{bulk_id, limit, name}`, and `/admin/batches` has a Start bulk form; `/ingestion` has a bulk selector
+Several bulks at once: the admin trigger of `ingest_auto_prep` takes an optional body `{bulk_id, limit, name}` and those of
+`ingest_find_duplicates_tier_b`, `ingest_text_filter` and `ingest_promote` take `{bulk_id}` only, and `/admin/batches` has a Start bulk form; `/ingestion` has a bulk selector
 (`GET/POST /api/ingestion/bulks`, `POST /api/ingestion/bulks/{id}/merge`, `bulk_id` on the review endpoints). Merge needs two
 open bulks at the same stage with no job running on either. A duplicate pair across two bulks shows in both reviews and one
 decision settles it for both (decisions are intentionally not scoped to the selected bulk: single-owner tool). Guards: one

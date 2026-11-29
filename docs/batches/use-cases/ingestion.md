@@ -128,7 +128,7 @@ completed, including one whose images were all rejected. Image states: `pending`
 | 1.5 | `ingest_validate_formats` (`--bulk-id`) | yes | no |
 | 2 | embeddings, OCR, lemmas, text-heavy, OCR-text embeddings (all `--status pending`, optional `--bulk-id`; without it: pending images of open bulks at `format_validation` or later) | yes | all five are registered, but the admin path runs with the default status `active`, not `pending` |
 | 2 (lane) | `ingestion.enrichment_steps` (default `build_tags_from_ocr --status pending --incremental --bulk-id`), run by `ingest_auto_prep` after the lemmas | yes | through `ingest_auto_prep` |
-| 2 to Tier A | `ingest_auto_prep` runs everything above through Tier A (`--bulk-id` resumes a bulk; `--limit`, `--name` start one) | yes | yes (body `{bulk_id, limit, name}`; the **Start bulk** form) |
+| 2 to Tier A | `ingest_auto_prep` runs everything above through Tier A (`--bulk-id` resumes a bulk; `--limit`, `--name` start one) | yes | yes (optional body `{bulk_id, limit, name}`; the **Start bulk** form) |
 | 3 | `ingest_find_duplicates_tier_b` (`--bulk-id`) | `ingest_find_duplicates --tier tier_b` | yes |
 | 3.5 (optional) | `ingest_text_filter` (`--bulk-id`; dry run; `--apply --plan-hash` and `--undo --run-id` are shell only) | yes | yes, dry run only |
 | 4 | `ingest_promote` (`--bulk-id`) | yes | yes |

@@ -242,4 +242,7 @@ filter (grep before changing).
   bulks, lose their popularity edge by FK cascade (as within one run before; documented, not prevented).
 - **The `--status pending` scope** is the open bulks at `format_validation` or later (`PENDING_SCOPE_STAGES`), rather than
   "never a bulk mid-run"; `--bulk-id` names one bulk directly. `build_tags_from_ocr` gained `--status pending`.
+- **`ingest_post_promote` is a normal Admin row.** No bulk card offers it once a bulk is `completed`; it is a plain registry row
+  on Admin -> Batches. The Admin bulk dropdown shows only with several open bulks (otherwise Run on `ingest_auto_prep` starts a
+  new bulk), and only `ingest_auto_prep` takes `limit`/`name` (the other bulk-level triggers take `bulk_id` only).
 - **Graphviz diagram** (`docs/batches/diagrams/ingestion.svg`) was left as it is (it shows one bulk's flow, with "run" wording).

@@ -95,8 +95,8 @@ is the smallest sensible unit (there is no per-image stage).
   Descriptions and profiles stay after promotion (LLM time on images that may be rejected is wasted).
 - **Post-promotion.** `ingest_post_promote` (Admin → Batches, manual) runs the steps of `ingestion.post_promotion_steps`
   (default `rebuild_duplicates`, `detect_recut_crops`, `description_pipeline`) on the active corpus, each self-tracked; a
-  busy step is skipped and a failed step skips only its dependents. It takes no bulk: the Admin page offers it once a
-  bulk is `completed`. `ingestion.post_promotion_auto` (default `false`) makes `ingest_promote` start it itself, once,
+  busy step is skipped and a failed step does not stop the others and the driver fails at the end. It takes no bulk and is a
+  normal manual row on Admin → Batches (not tied to a bulk card). `ingestion.post_promotion_auto` (default `false`) makes `ingest_promote` start it itself, once,
   when it completed a bulk.
 - **One job per kind at a time.** Heavy jobs keep their one-active-run-per-kind rule: bulk B's `ingest_auto_prep` waits
   (the trigger answers 409) while bulk A's `ingest_auto_prep` runs, but not while A waits for review, which is the long
@@ -108,8 +108,10 @@ The same flow with no terminal. Menu names are those of the web app's top bar. T
 Cleanup groups exist on the dev stage only (they are hidden on prod).
 
 0. **Several bulks:** on **Admin → Batches**, the **Start bulk** form (limit, name) takes the N oldest inbox files
-   as a new bulk and runs `ingest_auto_prep` on it (step 2). The steps below always act on the selected bulk (the
-   selector on `/ingestion`; the Admin page sends the bulk with each trigger). With one open bulk there is nothing to select.
+   as a new bulk and runs `ingest_auto_prep` on it (step 2). The review steps below act on the bulk selected on
+   `/ingestion`. On Admin → Batches a bulk dropdown appears next to the bulk-level rows only when more than one bulk is open;
+   with one or no open bulk, Run sends no bulk id, so `ingest_auto_prep` starts a **new** bulk and the other rows use the only open
+   one. With several open bulks the dropdown defaults to "new bulk" for `ingest_auto_prep`: pick the bulk to resume it.
 
 1. **Get the files into the inbox.** Either use **Library → Upload** (`/upload`: drag and drop up
    to 50 images of at most 20 MB each, then upload; it writes into `<BASE_PATH>\inbox\` and
@@ -127,7 +129,9 @@ Cleanup groups exist on the dev stage only (they are hidden on prod).
    - OCR and embeddings are slow for a big batch. Wait for `ingest_auto_prep` to show
      `completed` before moving on.
    - If it shows `failed`, read the error in the runs table, fix the cause and click **Run**
-     again on the same bulk: every step is safe to re-run and the job resumes that bulk.
+     again: every step is safe to re-run. Resuming the same bulk from the Admin page needs the bulk dropdown (shown only
+     with several open bulks; with one open bulk, Run would start a new bulk), otherwise resume from the shell with
+     `python -m batch.ingest_auto_prep --env <env> --bulk-id <uuid>`.
    - If one of its steps is already running (for example you started `build_ocr_lemmas` from the
      same page), the job stops quietly without running Tier A. Wait for the other run to finish,
      then trigger `ingest_auto_prep` again.
@@ -142,7 +146,7 @@ Cleanup groups exist on the dev stage only (they are hidden on prod).
    Keep or reject every pending member, then use a cluster's own Submit, or the floating
    **Submit all decisions** bar (click once, then **Confirm?**). Partial decisions are fine;
    undecided images stay `pending`. A page that says "No ingestion run is currently in progress"
-   means no bulk is open: step 2 has not registered anything yet.
+   means no bulk is open (the UI still says "run" where it means bulk): step 2 has not registered anything yet.
 
 4. **Find Tier B candidates.** Back on **Admin → Batches**, run `ingest_find_duplicates_tier_b`
    (Run, then Confirm?). When it completes, the bulk moves to `tier_b_review`.
