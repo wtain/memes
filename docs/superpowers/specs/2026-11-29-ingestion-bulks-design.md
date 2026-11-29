@@ -107,13 +107,14 @@ Re-join: `--bulk-id` adds files to an existing bulk, allowed only while its stag
 `format_validation` (before any duplicate discovery); otherwise start a new bulk. This removes the
 "candidates found after the run reached tier_b_review do not surface" gotcha.
 
-Exact-hash dedup compares against `active` **and `pending` images of every bulk** (today: active only), so
-two bulks cannot both register the same file. Absorptions into a pending keeper behave as for any keeper.
+Exact-hash dedup compares against `active` **and `pending` images of every open bulk** (today: active only;
+"open" added by the final review, see Deviations), so two bulks cannot both register the same file. Absorptions into a pending keeper behave as for any keeper.
 
 ### Prep and the enrichment lane
 
 - `ingest_auto_prep` takes `--bulk-id`. Without one it starts a new bulk (with `--limit`/`--name`) and runs
-  the whole chain, so "one click" stays one click. With one it resumes that bulk (every step is idempotent).
+  the whole chain, so "one click" stays one click. With one it resumes that bulk (every step is idempotent; as built,
+  from format validation on, without hash dedup).
   Its one-active-per-kind rule stays: bulk B's prep waits while A's prep runs (heavy OCR/embedding work is
   deliberately one at a time), but not while A waits for review.
 - The `--status pending` jobs (embeddings, OCR, lemmas, text-heavy, OCR-text embeddings) accept `--bulk-id`.
@@ -228,8 +229,10 @@ filter (grep before changing).
   `bulk_id`; the job creates the bulk. The response is `{run_id, status}` and the page refreshes the bulk list.
 - **An empty start keeps no bulk.** A start that registers no image (empty inbox, only exact duplicates) aborts the bulk it
   created, so no empty open bulk makes unqualified commands fail with `bulk_required`.
-- **`ingest_abort` is not a tracked run.** Its only guard is the bulk's advisory lock (`acquire_bulk_lock`), as for
-  `ingest_hash_dedup` and `ingest_validate_formats`; the tracked stage jobs take the same lock while they work.
+- **`ingest_abort` is not a tracked run.** It takes the bulk's advisory lock (`acquire_bulk_lock`), as do
+  `ingest_hash_dedup` and `ingest_validate_formats` and the tracked stage jobs while they work, and (final review) the
+  global inbox lock of `ingest_hash_dedup` (`acquire_run_lock`), and refuses while a started run is attached to the bulk.
+  A hash dedup join refuses that too, and a merge takes both bulks' advisory locks (busy: `BulkResolutionError` `busy`, 409).
 - **Per-kind uniqueness stays (R5).** Only one `ingest_auto_prep` (and one OCR, embeddings, promote ... run) at a time, across
   bulks; the per-bulk index is an additional guard, not a replacement. Parallelism is across stages.
 - **`ingest_hash_dedup` is no longer run-tracked.** The `ingestion` run row is gone; bulk state and stats live on
@@ -243,6 +246,22 @@ filter (grep before changing).
 - **The `--status pending` scope** is the open bulks at `format_validation` or later (`PENDING_SCOPE_STAGES`), rather than
   "never a bulk mid-run"; `--bulk-id` names one bulk directly. `build_tags_from_ocr` gained `--status pending`.
 - **`ingest_post_promote` is a normal Admin row.** No bulk card offers it once a bulk is `completed`; it is a plain registry row
-  on Admin -> Batches. The Admin bulk dropdown shows only with several open bulks (otherwise Run on `ingest_auto_prep` starts a
-  new bulk), and only `ingest_auto_prep` takes `limit`/`name` (the other bulk-level triggers take `bulk_id` only).
+  on Admin -> Batches. Only `ingest_auto_prep` takes `limit`/`name` (the other bulk-level triggers take `bulk_id` only).
+- **Admin bulk dropdown (final review).** It shows whenever at least one bulk is open. `ingest_auto_prep` defaults to "New
+  bulk"; Tier B, text filter and promote have no default ("Choose a bulk", Run disabled until one is picked).
 - **Graphviz diagram** (`docs/batches/diagrams/ingestion.svg`) was left as it is (it shows one bulk's flow, with "run" wording).
+- **No bulk-name chip on a cross-bulk review member.** The design says the other side of a cross-bulk pair "is labelled with
+  its bulk name"; that chip was not built (the generated review member type carries no bulk name). The member is shown as
+  any other candidate; the bulk selector and the bulk's own queue are the only bulk labels.
+- **Hash keepers (final review).** Exact-hash dedup compares against `active` images and the `pending` images of **open**
+  bulks only, not of every bulk: a pending image left in a closed bulk is out of every review, promote and abort path, so
+  counting it as the keeper would drop every later copy of that file into `duplicates/` for good. A start that fails after
+  registering images keeps its bulk open (abort or resume it) instead of aborting it.
+- **Resume never runs hash dedup (final review).** `ingest_auto_prep --bulk-id` resumes from format validation; adding files to a
+  bulk is an explicit `ingest_hash_dedup --bulk-id` run (otherwise a bulk started with a limit whose prep failed would absorb
+  the rest of the inbox on resume).
+- **Promote needs Tier B discovery (final review).** `ingest_promote` refuses a bulk unless its stage is `tier_b_review` (or
+  `promoted`, after a partial promote): `BulkResolutionError` `not_ready`, HTTP 409. Before Tier B discovery only the Tier A
+  band has pairs, so promoting would make every image without a Tier A pair active unreviewed.
+- **Backfill stage (final review).** A run of another kind that images reference becomes a bulk at stage `promoted`, not a
+  copy of that run's own stage (which is no bulk stage).

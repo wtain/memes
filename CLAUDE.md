@@ -735,17 +735,19 @@ trends_batch                → GLiNER NER over each configured trend source's f
 #
 ingest_hash_dedup           → Stage 1: hashes the top-level files in PATH_INGESTION_SOURCE (--limit N takes
                                the N oldest by mtime then name, --name labels the bulk), dedupes
-                               in-bulk and against the content_hash of active AND pending images of
-                               every bulk, registers survivors as `pending` images (content_hash +
+                               in-bulk and against the content_hash of active images AND pending images of
+                               every OPEN bulk (pending rows left in a closed bulk are no keepers), registers survivors as `pending` images (content_hash +
                                ingestion_batch_id = the new bulk's id, set at registration) and moves
                                them into BASE_PATH; moving out of the inbox is what claims the files, so
                                a second start sees only what is left. Without --limit the whole inbox is
                                one bulk. --bulk-id adds files to an existing bulk instead, allowed only
                                while it is at stage hash_dedup or format_validation (before any duplicate
-                               discovery). A start that registers no image keeps no bulk. Not run-tracked:
-                               a Postgres advisory lock serializes concurrent invocations of this script
-                               against each other and the bulk's own advisory lock (acquire_bulk_lock)
-                               keeps ingest_promote/ingest_abort/tracked stage jobs off the bulk meanwhile.
+                               discovery) and no tracked job runs on it. A start that registers no image keeps
+                               no bulk; one that fails after registering some keeps it open. Not run-tracked:
+                               a Postgres advisory lock (acquire_run_lock) serializes concurrent invocations of
+                               this script against each other and against ingest_abort, and the bulk's own
+                               advisory lock (acquire_bulk_lock) keeps ingest_promote/ingest_abort/merge/tracked
+                               stage jobs off the bulk meanwhile.
                                Each dropped copy is also recorded as a
                                popularity absorption into its surviving keeper (stats
                                popularity_copies_recorded / popularity_skipped; a recording problem
@@ -851,8 +853,9 @@ ingest_text_filter          → OPTIONAL, between Tier B discovery and Tier B re
                                ingest_auto_prep, not scheduled; all three environments.
 ingest_promote              → Stage 4 (final): promotes pending images with no remaining
                                unresolved Tier A/B candidate pairs to `active` (pure status flip
-                               -- files are already in BASE_PATH from Stage 1). Works on one bulk (--bulk-id) under its lock;
-                               an image with an unresolved pair against an image of ANOTHER bulk is held
+                               -- files are already in BASE_PATH from Stage 1). Works on one bulk (--bulk-id) under its lock,
+                               and only once Tier B discovery has run on it (stage tier_b_review, or promoted after a
+                               partial promote; otherwise not_ready, HTTP 409 from the Admin trigger); an image with an unresolved pair against an image of ANOTHER bulk is held
                                back too. Marks the bulk
                                `completed` once every pending image in it is resolved
                                (promoted or rejected, an all-rejected bulk completes too); safe to re-run as more images clear review.
@@ -873,7 +876,8 @@ ingest_abort                → Abandons one bulk (--bulk-id, default the only o
                                it: undoes every pending/rejected image it registered (moves each
                                file back to PATH_INGESTION_SOURCE, deletes its row -- FK cascades
                                clean up embeddings/OCR/tmp_duplicates automatically) and marks the
-                               bulk `aborted`. Not a tracked run: the bulk's advisory lock is its only guard.
+                               bulk `aborted`. Not a tracked run: it takes the bulk's advisory lock and the
+                               global inbox lock of ingest_hash_dedup, and refuses while a tracked job runs on the bulk.
                                Never touches already-`active` (promoted) images of the bulk or any image
                                of another bulk (pair rows of other bulks' images against the deleted ones
                                go with them). Can be run
@@ -900,8 +904,8 @@ calls `module.main(trigger=, run_id=)` with no way to pass `tier` through) and
 `ingest_promote` itself.
 
 Per bulk (`docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md`): `ingest_auto_prep` starts a new bulk when run
-without `--bulk-id` (`--limit N` claims the N oldest inbox files, `--name`), or resumes the given one (hash dedup is skipped
-once the bulk is past it); its run is attached to the bulk, and every chained step gets the bulk id. `ingest_validate_formats`
+without `--bulk-id` (`--limit N` claims the N oldest inbox files, `--name`), or resumes the given one from format validation
+on (never hash dedup: a resume claims no more inbox files; adding files is `ingest_hash_dedup --bulk-id`); its run is attached to the bulk, and every chained step gets the bulk id. `ingest_validate_formats`
 and the `--status pending` jobs take `--bulk-id`; without it the pending jobs cover the pending images of every open bulk past
 `hash_dedup` (`status_condition` in `repository/images.py`). After `build_ocr_lemmas` the prep runs the enrichment steps
 (`ingestion.enrichment_steps`, default `build_tags_from_ocr --status pending`); one that fails or cannot take a pending
@@ -910,7 +914,7 @@ status is skipped and never fails the prep.
 Several bulks at once: the admin trigger of `ingest_auto_prep` takes an optional body `{bulk_id, limit, name}` and those of
 `ingest_find_duplicates_tier_b`, `ingest_text_filter` and `ingest_promote` take `{bulk_id}` only, and `/admin/batches` has a Start bulk form; `/ingestion` has a bulk selector
 (`GET/POST /api/ingestion/bulks`, `POST /api/ingestion/bulks/{id}/merge`, `bulk_id` on the review endpoints). Merge needs two
-open bulks at the same stage with no job running on either. A duplicate pair across two bulks shows in both reviews and one
+open bulks at the same stage with no job running on either and neither bulk's advisory lock held (busy: 409). A duplicate pair across two bulks shows in both reviews and one
 decision settles it for both (decisions are intentionally not scoped to the selected bulk: single-owner tool). Guards: one
 stage-level job per bulk (partial unique index `ix_batch_runs_one_stage_job_per_bulk` on `batch_runs(bulk_id)` for
 `STAGE_LEVEL_KINDS`) plus an advisory lock for the untracked file-moving scripts; the per-kind rule stays, so only one

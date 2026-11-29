@@ -13,14 +13,14 @@
 ## Global Constraints
 
 - Python 3.11 in `.venv311` (`H:\workspace_sandbox\memes\.venv311\Scripts\python.exe`); never bind the ports of the three live backends; never touch a live database. Integration tests: `DATABASE_URL="postgresql+asyncpg://ocr:ocr@localhost:5432/ocrdb_test" pytest tests/integration/<file> -v`. Run `tests/integration/` as a whole root, `Backend/tests`, `batch/tests`, `tests/sync`, `tests/docs` as separate pytest commands (CLAUDE.md gotcha).
-- Alembic head is `e8b3c6a1d742`; the new migration's `down_revision` is that. Alembic upgrade from scratch fails on `create_all` test databases, so verify the migration with `alembic upgrade head --sql` plus the data test in Task 1.
+- Alembic head is `e8b3c6a1d742`; the new migration's `down_revision` is that. Alembic upgrade from scratch fails on `create_all` test databases, so verify the migration with `alembic upgrade head --sql` plus the data test in Task 1 (the final review added a round trip that stamps a `create_all` database at this revision, then runs the real downgrade -> upgrade -> downgrade -> upgrade through the alembic CLI: `test_real_upgrade_downgrade_upgrade_on_a_scratch_database`).
 - Bulk stages, forward-only: `hash_dedup`, `format_validation`, `tier_a_review`, `tier_b_review`, `promoted`. Bulk statuses: `open`, `completed`, `aborted`, `merged`.
 - The column `images.ingestion_batch_id` keeps its name. Docs and UI say "bulk". New bulks write no `batch_runs` row of kind `ingestion`.
 - A new table needs a `sync/registry.py` entry (class X, like `batch_runs`) and `python -m sync.render --write`; a new route needs a `ROUTE_POLICY` line (`DEV_ONLY`) and `make_router`.
 - Shared schema changes: regenerate TS (`bash Frontend/generate-types.sh`), Kotlin (`AndroidClient/scripts/generate_dtos.py`) and Python (`documents/generation.md`), and commit the diffs; update `backend_api.md`.
 - No private text in logs/metrics: bulk names may appear, file names and OCR text may not.
 - Frontend gate before commit: `tsc -b`, `eslint src/` (0 warnings), `vitest run`.
-- Rollout order (Task 12): dumps first, migrate `it`, `metal`, then `general`, **before** merging (dev backends reload from main).
+- Rollout order (Task 12): dumps first, migrate `it`, `metal`, then `general`, **before** merging (dev backends reload from main); ingestion frozen from the first migration until the merge, merge only once all three are migrated (see Task 12's rules).
 
 ## Review Focus
 
@@ -205,5 +205,36 @@
 
 ### Task 12: Rollout (controller, after the final review, needs the owner's go-ahead per environment)
 
-- [ ] Per environment, in order `it`, `metal`, `general`: preflight, `pg_dump -Fc` to `Storage/backups/ocrdb-<date>-<env>.dump`, `alembic upgrade head` from `Storage/`, check `ingestion_bulks` row count equals the count of `ingestion` runs plus referenced run ids, preflight again (the recipe in `project_batch_progress` memory and the scratchpad `migrate_env.py`). Migrate **before** merging to `main`.
-- [ ] Merge to `main`, confirm the three backends reload and `GET /api/ingestion/bulks` answers on each; then the owner's first real two-bulk run on `general`.
+Rules for the whole rollout (from the final review):
+
+- **Freeze ingestion from the first migration until the merge.** No `ingest_hash_dedup`, `ingest_auto_prep`, Start bulk,
+  promote or abort on any environment in between, from the shell or the Admin page. The main checkout still runs the old
+  code: its `ingest_hash_dedup` writes a new `kind='ingestion'` run, moves a file into `BASE_PATH`, then its image insert
+  fails on the new foreign key (images.ingestion_batch_id now references ingestion_bulks), leaving an orphan file.
+- **Merge only after all three databases are migrated.** `BatchRun.bulk_id` is not a deferred column (unlike `progress`),
+  so the new code on an unmigrated database fails every `BatchRun` load (scheduler, Admin page).
+- **No open transaction on the tables while migrating.** Alembic runs the whole upgrade in one transaction: `ADD COLUMN` on
+  `batch_runs` holds it exclusively while the foreign key change on `images` waits for that table's lock. Check that no batch
+  job or long transaction is running (`pg_stat_activity`), and run with a lock timeout so a blocked upgrade fails instead of
+  stalling the backends: `PGOPTIONS="-c lock_timeout=10s" alembic upgrade head` (or `SET lock_timeout = '10s'` in the
+  session that runs it). On a timeout nothing is applied; retry when the blocker is gone.
+- **After the dev migrations, sync handshake H10 reports `alembic_version_differs`** for each environment until prod is
+  released with this revision (`deploy/prod/README.md`). Expected; do not "fix" it by stamping.
+
+- [ ] Rehearsal, once, before touching a live database: restore the newest dump of one environment into a scratch database
+  (`createdb ocrdb_rehearsal && pg_restore -d ocrdb_rehearsal <dump>`), run the real `alembic upgrade head`, then
+  `alembic downgrade e8b3c6a1d742`, then `alembic upgrade head` again against it (DATABASE_URL pointing at the scratch
+  database), with the step-1 count check after each upgrade; drop it afterwards. The integration test
+  `tests/integration/test_ingestion_bulks_migration.py::test_real_upgrade_downgrade_upgrade_on_a_scratch_database` runs the
+  same round trip through the alembic CLI on a database built from the models, but not on real data.
+- [ ] Per environment, in order `it`, `metal`, `general`: preflight, `pg_dump -Fc` to `Storage/backups/ocrdb-<date>-<env>.dump`,
+  confirm nothing is running, `alembic upgrade head` from `Storage/` with the lock timeout above, then check that
+  `SELECT count(*) FROM ingestion_bulks` equals
+  `SELECT count(*) FROM (SELECT run_id FROM batch_runs WHERE kind = 'ingestion' UNION SELECT ingestion_batch_id FROM images WHERE ingestion_batch_id IS NOT NULL) u`
+  (DISTINCT over the union: an ingestion run that images reference counts once, not twice), preflight again (the recipe in
+  `project_batch_progress` memory and the scratchpad `migrate_env.py`). Migrate **before** merging to `main`.
+- [ ] Merge to `main` only once all three are migrated, confirm the three backends reload and `GET /api/ingestion/bulks`
+  answers on each, lift the ingestion freeze; then the owner's first real two-bulk run on `general`.
+- [ ] Note for the owner: a legacy `ingestion` run that was `started` at migration time stays `started` in `batch_runs`
+  forever; it is history only (no code reads `kind='ingestion'` rows any more, and it is not in the batch registry, so the
+  Admin page and the orphan guard never see it) and its bulk carries the live status.

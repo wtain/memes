@@ -133,7 +133,10 @@ they would collide with their driver. `ingest_auto_prep` creates its run before 
 afterwards (`BatchRunRepository.set_bulk`, which the same index guards). The untracked file-moving scripts
 (`ingest_hash_dedup`, `ingest_validate_formats`, `ingest_abort`) take a Postgres advisory lock keyed on the bulk id
 (`batch/utils/bulk_lock.py`, `acquire_bulk_lock`) instead, as do the tracked stage jobs while they work, so a shell run of
-one excludes a tracked job on the same bulk. `ingest_abort` is not a tracked run: the advisory lock is its only guard. The
+one excludes a tracked job on the same bulk. `ingest_abort` is not a tracked run: it takes the bulk lock plus the global
+inbox lock of `ingest_hash_dedup` (`acquire_run_lock`, so a start never hashes files an abort is moving back) and refuses
+while a started run is attached to the bulk; a hash dedup join refuses that too. A merge takes both bulks' advisory locks
+(busy: 409). The 409 of the admin trigger names the refusing index (per bulk or per kind). The
 per-kind index is unchanged, so only one `ingest_auto_prep` (and one OCR run, ...) runs at a time across bulks.
 
 **Companion row.** Metrics events and popularity absorptions have a foreign key to `batch_runs`, and a bulk is not a job

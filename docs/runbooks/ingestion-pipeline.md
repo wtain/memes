@@ -64,18 +64,22 @@ is the smallest sensible unit (there is no per-image stage).
   `--limit` it takes the whole inbox, without `--name` the bulk is called `bulk-<date>-<n>`. Moving files out of the
   inbox is what claims them, so a second start sees only what is left. Web: the **Start bulk** form on
   **Admin → Batches** (limit, name), which triggers `ingest_auto_prep` (see below). A start that registers no image
-  (empty inbox, or only exact duplicates) keeps no bulk.
+  (empty inbox, or only exact duplicates) keeps no bulk. A start that fails after registering some images (a file
+  move error half way) keeps its bulk **open**: resume it, or abort it to move its files back to the inbox.
 - **Several bulks, picking one.** Every bulk-level command and endpoint takes `--bulk-id` / `bulk_id`. Omitted with
   exactly one open bulk it means that bulk; omitted with several open bulks it fails (`bulk_required`, HTTP 409 from the
   API). On `/ingestion` a bulk selector lists the open bulks (name, stage, images, remaining to review, whether a job is
   running); the queue shown is the selected bulk's, chosen by that bulk's stage. `GET /api/ingestion/bulks` is the same
   list.
-- **Add files to a bulk.** `ingest_hash_dedup --bulk-id <uuid>` (and `ingest_auto_prep --bulk-id`) adds newly dropped
-  files to an existing bulk, only while it is at `hash_dedup` or `format_validation`, before any duplicate discovery.
-  Past that, start a new bulk instead. Exact-hash dedup compares against `active` **and `pending` images of every bulk**,
-  so two bulks never register the same file.
+- **Add files to a bulk.** `ingest_hash_dedup --bulk-id <uuid>` (shell only) adds newly dropped files to an existing
+  bulk, only while it is at `hash_dedup` or `format_validation`, before any duplicate discovery, and not while a tracked
+  job (an Admin prep, Tier B, text filter, promote) runs on it. Past that, start a new bulk instead. `ingest_auto_prep
+  --bulk-id` resumes a bulk without adding files. Exact-hash dedup compares against `active` images **and the `pending`
+  images of every open bulk**, so two open bulks never register the same file; pending images left in a closed (aborted,
+  merged, completed) bulk do not count, so a later copy of such a file is ingested normally.
 - **Merge two bulks.** `POST /api/ingestion/bulks/{id}/merge {into}` folds the first into the second: both open, at the
-  same stage (not `promoted`), no job running on either (a started run attached to the bulk). Images and stats move; review state survives
+  same stage (not `promoted`), no job running on either (a started run attached to the bulk) and neither busy (a shell
+  job such as hash dedup or abort holding its lock: 409, try again). Images and stats move; review state survives
   because pairs are per image. The source bulk shows as `merged`. Review stays per bulk otherwise: two bulks at one
   stage are reviewed one after the other.
 - **Cross-bulk duplicates.** Tier A and B compare a bulk's images against the active library **and the pending images
@@ -85,7 +89,8 @@ is the smallest sensible unit (there is no per-image stage).
   bulk. Review decisions are intentionally **not** scoped to the selected bulk (single-owner tool): the selector chooses
   what you see, not what a submit may touch.
 - **Abort one bulk.** `python -m batch.ingest_abort --env <env> --bulk-id <uuid>` undoes that bulk only; other bulks'
-  images and files are untouched. Side effects across bulks: pair rows of other bulks' images that pointed at the
+  images and files are untouched. It refuses ("busy") while an `ingest_hash_dedup` run is in progress anywhere (both move
+  files between the inbox and `BASE_PATH`) and while a tracked job runs on the bulk. Side effects across bulks: pair rows of other bulks' images that pointed at the
   deleted images go with them, and so do popularity edges (copies absorbed) into the aborted bulk's pending keepers,
   also for copies that other bulks dropped or rejected into such a keeper (the edge goes with the keeper by FK
   cascade; that copy's popularity is lost).
@@ -109,9 +114,10 @@ Cleanup groups exist on the dev stage only (they are hidden on prod).
 
 0. **Several bulks:** on **Admin → Batches**, the **Start bulk** form (limit, name) takes the N oldest inbox files
    as a new bulk and runs `ingest_auto_prep` on it (step 2). The review steps below act on the bulk selected on
-   `/ingestion`. On Admin → Batches a bulk dropdown appears next to the bulk-level rows only when more than one bulk is open;
-   with one or no open bulk, Run sends no bulk id, so `ingest_auto_prep` starts a **new** bulk and the other rows use the only open
-   one. With several open bulks the dropdown defaults to "new bulk" for `ingest_auto_prep`: pick the bulk to resume it.
+   `/ingestion`. On Admin → Batches a bulk dropdown appears next to the bulk-level rows whenever at least one bulk is open.
+   For `ingest_auto_prep` it defaults to "New bulk"; pick a bulk to resume it. For `ingest_find_duplicates_tier_b`,
+   `ingest_text_filter` and `ingest_promote` it has no default ("Choose a bulk"): **Run** stays disabled until you pick
+   the bulk, so a click never acts on the newest bulk by accident. With no open bulk there is no dropdown.
 
 1. **Get the files into the inbox.** Either use **Library → Upload** (`/upload`: drag and drop up
    to 50 images of at most 20 MB each, then upload; it writes into `<BASE_PATH>\inbox\` and
@@ -129,8 +135,8 @@ Cleanup groups exist on the dev stage only (they are hidden on prod).
    - OCR and embeddings are slow for a big batch. Wait for `ingest_auto_prep` to show
      `completed` before moving on.
    - If it shows `failed`, read the error in the runs table, fix the cause and click **Run**
-     again: every step is safe to re-run. Resuming the same bulk from the Admin page needs the bulk dropdown (shown only
-     with several open bulks; with one open bulk, Run would start a new bulk), otherwise resume from the shell with
+     again with the bulk picked in its dropdown (left on "New bulk", Run starts another bulk): every step is safe to
+     re-run. A resume starts at format validation and never takes more inbox files. From the shell:
      `python -m batch.ingest_auto_prep --env <env> --bulk-id <uuid>`.
    - If one of its steps is already running (for example you started `build_ocr_lemmas` from the
      same page), the job stops quietly without running Tier A. Wait for the other run to finish,
@@ -173,8 +179,9 @@ Cleanup groups exist on the dev stage only (they are hidden on prod).
 5. **Review Tier B.** Reload `/ingestion`: the same page now shows the Tier B queue, one card
    per image (OCR text is the main signal). Decide and submit as in step 3.
 
-6. **Promote.** On **Admin → Batches**, run `ingest_promote`. Every pending image with no
-   unresolved candidate becomes `active`. If undecided images remain, the bulk stays open; review
+6. **Promote.** On **Admin → Batches**, pick the bulk in the `ingest_promote` row and run it. Promote needs Tier B
+   discovery on the bulk first (step 4): a bulk before `tier_b_review` is refused (409, the bulk is unchanged). Every
+   pending image with no unresolved candidate becomes `active`. If undecided images remain, the bulk stays open; review
    them on `/ingestion` and run `ingest_promote` again (re-running is a no-op for what is
    already resolved). With no open bulk the job shows `failed`, on purpose. A bulk with no pending image left is
    `completed`, one whose images were all rejected included.
@@ -368,7 +375,8 @@ The steps below are one bulk's flow. With several bulks open, add `--bulk-id <uu
     ```powershell
     python -m batch.ingest_promote --env <env>
     ```
-    Promotes every pending image with no remaining unresolved duplicate candidate in either
+    Refused (`not_ready`) unless step 11 has run on the bulk (stage `tier_b_review`, or `promoted` after an earlier
+    partial promote). Promotes every pending image with no remaining unresolved duplicate candidate in either
     tier's band. Marks the bulk `completed` only once zero pending images remain in it — otherwise it's safe and expected to re-run this later, after more review, as a
     no-op for anything already resolved.
 
@@ -429,10 +437,30 @@ from stepping on each other:
   `ingest_hash_dedup`, `ingest_validate_formats` and `ingest_abort` take a Postgres advisory lock keyed on the bulk id. A
   shell run of one of them therefore excludes a tracked job on the same bulk and the reverse: `ingest_promote` or
   `ingest_abort` against a bulk that a re-join is still moving stops with a "busy with another job, try again shortly"
-  error. Different bulks do not exclude each other here.
+  error. Different bulks do not exclude each other here. A merge takes both bulks' locks too (busy: 409, try again).
+  `ingest_abort` and a hash dedup join also refuse while a tracked job is attached to the bulk (an Admin prep's
+  embeddings/OCR children take no bulk lock).
 
-Concurrent starts of `ingest_hash_dedup` are also serialised (advisory lock on the inbox), so a second operator gets a
-clear "try again shortly" error instead of racing on `PATH_INGESTION_SOURCE`.
+Concurrent starts of `ingest_hash_dedup` are also serialised (advisory lock on the inbox), and `ingest_abort` takes the
+same lock, so a second operator gets a clear "try again shortly" error instead of racing on `PATH_INGESTION_SOURCE` (an
+abort moving files back while a start hashes the inbox would otherwise drop them into `duplicates/` with no image row).
+
+## Applying the bulks migration (revision `b7d2e9a4c316`)
+
+The ingestion bulks change ships with a migration that moves `images.ingestion_batch_id` from `batch_runs` to the new
+`ingestion_bulks` table. The full recipe is Task 12 of `docs/superpowers/plans/2026-11-29-ingestion-bulks.md`; the rules:
+
+- **Freeze ingestion** (no hash dedup, prep, Start bulk, promote or abort, shell or Admin) from the first environment's
+  migration until the merge: the old code's `ingest_hash_dedup` moves a file into `BASE_PATH` and then fails on the new
+  foreign key, leaving an orphan file.
+- **Merge only after all three databases are migrated**: the new code reads `batch_runs.bulk_id` on every run load.
+- **Nothing running while migrating**, and a lock timeout (`PGOPTIONS="-c lock_timeout=10s" alembic upgrade head` from
+  `Storage/`): the upgrade is one transaction holding `batch_runs` while it waits for `images`.
+- **Check** `ingestion_bulks` has as many rows as the distinct union of `ingestion` run ids and the run ids images reference.
+- After the dev migrations the sync handshake (H10) reports `alembic_version_differs` until prod is released with this
+  revision; that is expected.
+- An old `ingestion` run that was `started` at migration time stays `started` in `batch_runs` for good. Harmless: nothing
+  reads those rows any more (they are not in the batch registry) and the bulk with the same id carries the live status.
 
 **Don't skip the embeddings step**: `ingest_find_duplicates.py`'s probe is an inner join against `embeddings`, so an
 image with none is silently excluded from review entirely and could reach `ingest_promote.py` unreviewed. After adding
