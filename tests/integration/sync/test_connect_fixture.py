@@ -69,7 +69,7 @@ def test_identity_and_catalog_queries_run_on_a_real_server(pair):
         assert len(identity) == 5 and identity[2] and identity[3]
         facts = connect.gather_role_facts(conn, ENV)
         assert all(v["exists"] for v in facts["table_priv"].values())  # 46 registry tables + alembic_version
-        assert len(facts["table_priv"]) == 47
+        assert len(facts["table_priv"]) == 48
         assert set(facts["col_priv"]["meme_text_ratings"]) >= {"image_id", "query_hash", "updated_at", "query_text"}
         assert connect._alembic(conn) == (pair.alembic_head,)
         conn.close()

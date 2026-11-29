@@ -18,6 +18,7 @@ down_revision = "e8b3c6a1d742"
 branch_labels = None
 depends_on = None
 
+# Deliberately a copy of Storage.models.STAGE_LEVEL_KINDS: a migration is an immutable snapshot.
 STAGE_LEVEL_KINDS = (
     "ingestion_auto_prep",
     "ingest_find_duplicates_tier_b",
@@ -26,7 +27,7 @@ STAGE_LEVEL_KINDS = (
 )
 
 # Plain SQL so a test can run it on a scratch schema. A run of another kind that an image references
-# has no ingestion stage of its own: it gets 'hash_dedup' (the first stage),.
+# has no ingestion stage of its own: it gets 'hash_dedup' (the first stage).
 BACKFILL_SQL = """
 INSERT INTO ingestion_bulks (id, name, status, stage, created_at, completed_at, merged_into, stats)
 SELECT r.run_id,

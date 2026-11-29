@@ -12,6 +12,7 @@ from batch.clusterize import PROXIMITY_THRESHOLD as TIER_A_THRESHOLD
 from batch.ingest_promote import get_promotable_ids
 from batch.ingest_text_filter import apply_plan, build_plan
 from repository.batch_runs import BatchRunRepository
+from tests.integration.conftest import make_run_bulk
 from Storage.models import Image, OCRLemma, TmpDuplicates
 
 THRESHOLD = 0.12
@@ -35,7 +36,7 @@ async def _pair(session, a, b, distance=0.08) -> uuid.UUID:
 
 async def _setup(session, other_prefixes):
     """One pending subject paired with one active image per prefix (a different prefix = different text)."""
-    batch = await BatchRunRepository(session).create_run(kind="ingestion", trigger="manual", stage="tier_b_review")
+    batch = await make_run_bulk(session, kind="ingestion", trigger="manual", stage="tier_b_review")
     subject = await _image(session, "pending", batch, "s")
     for prefix in other_prefixes:
         await _pair(session, subject, await _image(session, "active", None, prefix))

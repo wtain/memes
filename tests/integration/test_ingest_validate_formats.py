@@ -8,6 +8,7 @@ Filesystem operations use pytest's tmp_path, standing in for BASE_PATH.
 import os
 
 import pytest
+from tests.integration.conftest import make_run_bulk
 from PIL import Image as PILImage
 from sqlalchemy import select
 
@@ -36,7 +37,7 @@ def test_should_advance_stage_only_from_hash_dedup():
 @pytest.mark.asyncio(loop_scope="session")
 async def test_renames_mislabeled_pending_image_and_updates_filename(tmp_path, db_session):
     runs_repo = BatchRunRepository(db_session)
-    batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     image = Image(filename="a.jpg", status="pending", content_hash="orig", ingestion_batch_id=batch_id)
     db_session.add(image)
     await db_session.flush()
@@ -61,7 +62,7 @@ async def test_renames_mislabeled_pending_image_and_updates_filename(tmp_path, d
 @pytest.mark.asyncio(loop_scope="session")
 async def test_converts_webp_pending_image_and_updates_hash(tmp_path, db_session):
     runs_repo = BatchRunRepository(db_session)
-    batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     image = Image(filename="a.jpg", status="pending", content_hash="orig", ingestion_batch_id=batch_id)
     db_session.add(image)
     await db_session.flush()
@@ -85,7 +86,7 @@ async def test_converts_webp_pending_image_and_updates_hash(tmp_path, db_session
 @pytest.mark.asyncio(loop_scope="session")
 async def test_flags_unreadable_pending_image_and_leaves_it_alone(tmp_path, db_session):
     runs_repo = BatchRunRepository(db_session)
-    batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     image = Image(filename="broken.jpg", status="pending", ingestion_batch_id=batch_id)
     db_session.add(image)
     await db_session.flush()
@@ -110,7 +111,7 @@ async def test_flags_unreadable_pending_image_and_leaves_it_alone(tmp_path, db_s
 @pytest.mark.asyncio(loop_scope="session")
 async def test_noop_image_is_counted_and_untouched(tmp_path, db_session):
     runs_repo = BatchRunRepository(db_session)
-    batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     image = Image(filename="a.jpg", status="pending", content_hash="orig", ingestion_batch_id=batch_id)
     db_session.add(image)
     await db_session.flush()
@@ -136,9 +137,9 @@ async def test_ignores_pending_images_from_a_different_batch(tmp_path, db_sessio
     # other batch must be completed before a second active "ingestion" run can be
     # created -- same pattern as test_ingest_find_duplicates.py's
     # test_excludes_other_batches_pending_images.
-    other_batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    other_batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     await runs_repo.commit(other_batch_id)
-    batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     other_image = Image(filename="a.jpg", status="pending", ingestion_batch_id=other_batch_id)
     db_session.add(other_image)
     await db_session.flush()
@@ -151,7 +152,7 @@ async def test_ignores_pending_images_from_a_different_batch(tmp_path, db_sessio
 @pytest.mark.asyncio(loop_scope="session")
 async def test_ignores_active_images(tmp_path, db_session):
     runs_repo = BatchRunRepository(db_session)
-    batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     active_image = Image(filename="a.jpg", status="active")
     db_session.add(active_image)
     await db_session.flush()

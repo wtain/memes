@@ -8,6 +8,7 @@ import hashlib
 import os
 
 import pytest
+from tests.integration.conftest import make_run_bulk
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from batch.ingest_hash_dedup import (
@@ -141,7 +142,7 @@ async def test_register_and_move_creates_pending_images_in_base_path(tmp_path, d
     _write(source, "new.jpg", b"bytes")
 
     runs_repo = BatchRunRepository(db_session)
-    batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
 
     ids = await register_and_move_to_base_path(
         db_session, str(source), str(base), {"new.jpg": "abc123"}, batch_id
@@ -166,7 +167,7 @@ async def test_register_and_move_renames_on_filename_collision(tmp_path, db_sess
     _write(base, "new.jpg", b"different-existing-bytes")  # collision: base already has this name
 
     runs_repo = BatchRunRepository(db_session)
-    batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
 
     ids = await register_and_move_to_base_path(
         db_session, str(source), str(base), {"new.jpg": "abc123"}, batch_id
@@ -205,7 +206,7 @@ async def test_run_end_to_end_stats_and_final_state(tmp_path, db_session):
     await db_session.flush()
 
     runs_repo = BatchRunRepository(db_session)
-    batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
 
     stats = await run(db_session, str(source), str(base), batch_id)
 
@@ -228,7 +229,7 @@ async def test_run_end_to_end_stats_and_final_state(tmp_path, db_session):
 @pytest.mark.asyncio(loop_scope="session")
 async def test_get_active_run_finds_started_ingestion_run(db_session):
     runs_repo = BatchRunRepository(db_session)
-    batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
 
     active = await runs_repo.get_active_run(kind="ingestion")
 
@@ -239,7 +240,7 @@ async def test_get_active_run_finds_started_ingestion_run(db_session):
 @pytest.mark.asyncio(loop_scope="session")
 async def test_get_active_run_none_once_completed(db_session):
     runs_repo = BatchRunRepository(db_session)
-    batch_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     await runs_repo.commit(batch_id)
 
     active = await runs_repo.get_active_run(kind="ingestion")
@@ -267,7 +268,7 @@ async def test_resolve_batch_creates_new_run_when_none_active(db_session):
 @pytest.mark.asyncio(loop_scope="session")
 async def test_resolve_batch_reuses_active_run(db_session):
     runs_repo = BatchRunRepository(db_session)
-    existing_id = await runs_repo.create_run(kind="ingestion", trigger="manual", stage="tier_a_review")
+    existing_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="tier_a_review")
     await runs_repo.update_stats(existing_id, intake=3, registered=2)
 
     batch_id, existing_stats, is_new_run = await resolve_batch(runs_repo)

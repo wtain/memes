@@ -9,7 +9,7 @@ The commands are PowerShell from the repo root unless a step says `Storage/`. `$
 ## The migrations
 
 A behind environment receives these sixteen in one `alembic upgrade head`, in this order. The popularity, saves and impressions migrations sit
-between the recut ones. All sixteen only add tables, columns, constraints and indexes and rewrite no existing row.
+between the recut ones. All sixteen add tables, columns, constraints and indexes; the last one also backfills new rows and swaps one foreign key, and none rewrites an existing row.
 
 1. `b8d4f1a6c935` R1: `image_cuts`, `stale` columns
 2. `c5e2a9d7b140` M1: `process_events`
