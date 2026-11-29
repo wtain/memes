@@ -202,9 +202,12 @@ class PopularityRepository:
 
     async def record_dropped_copies(self, winner_id: uuid.UUID, copies: Sequence[DroppedCopy],
                                     batch_run_id: uuid.UUID,
-                                    source: str = PopularitySource.HASH_IN_BATCH) -> int:
+                                    source: str = PopularitySource.HASH_IN_BATCH,
+                                    scope_is_run: bool = True) -> int:
         """Credit the root of `winner_id`'s tree with files dropped as exact duplicates (leaf edges, no loser
-        image). Idempotent per (batch, content hash, destination); returns the number newly counted."""
+        image). Idempotent per (batch, content hash, destination); returns the number newly counted.
+        `scope_is_run=False` when `batch_run_id` is an ingestion bulk id (no batch_runs row): it still scopes
+        the dedupe key, but the batch_run_id column (FK to batch_runs) is left empty."""
         if batch_run_id is None:
             raise ValueError("batch_run_id is required")
         if source not in (PopularitySource.HASH_IN_BATCH, PopularitySource.HASH_CROSS_CORPUS):
@@ -229,7 +232,7 @@ class PopularityRepository:
                         winner_image_id=winner_id, weight=1, loser_filename=copy.filename,
                         loser_content_hash=copy.content_hash, winner_content_hash=winner_hash,
                         dedupe_key=f"{batch_run_id}:{copy.content_hash}:{copy.destination}",
-                        batch_run_id=batch_run_id,
+                        batch_run_id=batch_run_id if scope_is_run else None,
                     )
                     .on_conflict_do_nothing(index_elements=["dedupe_key"])
                     .returning(PopularityAbsorption.id)

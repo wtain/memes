@@ -8,7 +8,7 @@ import hashlib
 import os
 
 import pytest
-from tests.integration.conftest import make_run_bulk
+from tests.integration.conftest import make_bulk, make_run_bulk
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from batch.ingest_hash_dedup import (
@@ -20,8 +20,10 @@ from batch.ingest_hash_dedup import (
     register_and_move_to_base_path,
     resolve_batch,
     run,
+    select_inbox_files,
 )
 from repository.batch_runs import BatchRunRepository
+from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
 from Storage.models import Image
 
 
@@ -98,9 +100,8 @@ async def test_dedupe_cross_corpus_moves_matches_against_active_images(tmp_path,
 
 
 @pytest.mark.asyncio(loop_scope="session")
-async def test_dedupe_cross_corpus_ignores_pending_images(tmp_path, db_session):
-    """Only the active corpus counts -- a matching pending image (e.g. from a concurrent
-    or prior interrupted ingestion run) must not short-circuit this batch's own review."""
+async def test_dedupe_cross_corpus_moves_matches_against_pending_images(tmp_path, db_session):
+    """A matching pending image (of any bulk) is a duplicate too: the file moves to duplicates/."""
     db_session.add(Image(filename="pending.jpg", status="pending", content_hash="abc123"))
     await db_session.flush()
 
@@ -110,8 +111,8 @@ async def test_dedupe_cross_corpus_ignores_pending_images(tmp_path, db_session):
 
     remaining = await dedupe_cross_corpus(db_session, str(tmp_path), survivors, duplicates_dir)
 
-    assert remaining == {"new.jpg": "abc123"}
-    assert os.path.exists(os.path.join(str(tmp_path), "new.jpg"))
+    assert remaining == {}
+    assert os.path.exists(os.path.join(duplicates_dir, "new.jpg"))
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -249,33 +250,54 @@ async def test_get_active_run_none_once_completed(db_session):
 
 
 # --------------------------------------------------------------------------
-# resolve_batch
+# resolve_batch / select_inbox_files
 # --------------------------------------------------------------------------
 
 @pytest.mark.asyncio(loop_scope="session")
-async def test_resolve_batch_creates_new_run_when_none_active(db_session):
-    runs_repo = BatchRunRepository(db_session)
+async def test_resolve_batch_creates_new_bulk_without_bulk_id(db_session):
+    bulks = IngestionBulkRepository(db_session)
+    existing = await bulks.create("already-open")
 
-    batch_id, existing_stats, is_new_run = await resolve_batch(runs_repo)
+    bulk, is_new = await resolve_batch(bulks, None, "fresh")
 
-    assert is_new_run is True
-    assert existing_stats == {}
-    run_row = await runs_repo.get_run(batch_id)
-    assert run_row.status == "started"
-    assert run_row.stage == "hash_dedup"
+    assert is_new is True
+    assert bulk.id != existing.id
+    assert bulk.name == "fresh" and bulk.stage == "hash_dedup" and bulk.status == "open"
 
 
 @pytest.mark.asyncio(loop_scope="session")
-async def test_resolve_batch_reuses_active_run(db_session):
-    runs_repo = BatchRunRepository(db_session)
-    existing_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="tier_a_review")
-    await runs_repo.update_stats(existing_id, intake=3, registered=2)
+async def test_resolve_batch_joins_given_bulk_at_hash_dedup_stage(db_session):
+    bulks = IngestionBulkRepository(db_session)
+    existing = await bulks.create(None)
 
-    batch_id, existing_stats, is_new_run = await resolve_batch(runs_repo)
+    bulk, is_new = await resolve_batch(bulks, existing.id)
 
-    assert is_new_run is False
-    assert batch_id == existing_id
-    assert existing_stats == {"intake": 3, "registered": 2}
+    assert is_new is False
+    assert bulk.id == existing.id
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_resolve_batch_refuses_a_bulk_past_format_validation(db_session):
+    bulks = IngestionBulkRepository(db_session)
+    bulk_id = await make_bulk(db_session, stage="tier_a_review")
+
+    with pytest.raises(BulkResolutionError) as err:
+        await resolve_batch(bulks, bulk_id)
+
+    assert err.value.code == "not_open"
+
+
+def test_select_inbox_files_orders_by_mtime_then_name_and_applies_limit(tmp_path):
+    _write(tmp_path, "b.jpg", b"1")
+    _write(tmp_path, "a.jpg", b"2")
+    _write(tmp_path, "old.jpg", b"3")
+    (tmp_path / "subdir").mkdir()
+    os.utime(tmp_path / "old.jpg", (1_000, 1_000))
+    os.utime(tmp_path / "a.jpg", (2_000, 2_000))
+    os.utime(tmp_path / "b.jpg", (2_000, 2_000))
+
+    assert select_inbox_files(str(tmp_path)) == ["old.jpg", "a.jpg", "b.jpg"]
+    assert select_inbox_files(str(tmp_path), 2) == ["old.jpg", "a.jpg"]
 
 
 # --------------------------------------------------------------------------

@@ -1,0 +1,203 @@
+"""Stage 1 starts bulks: file limit, join rules, hash dedup across pending bulks (ingestion bulks epic)."""
+import hashlib
+import os
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from batch import ingest_hash_dedup
+from batch.ingest_hash_dedup import acquire_run_lock, start_bulk
+from batch.utils.bulk_lock import acquire_bulk_lock
+from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
+from Storage.models import Image, IngestionBulk, PopularityAbsorption
+from tests.integration.conftest import make_bulk
+
+
+def _write(path, name, content, mtime=None):
+    full = os.path.join(path, name)
+    with open(full, "wb") as f:
+        f.write(content)
+    if mtime is not None:
+        os.utime(full, (mtime, mtime))
+
+
+def _dirs(tmp_path):
+    source, base = tmp_path / "source", tmp_path / "base"
+    source.mkdir()
+    base.mkdir()
+    return source, base
+
+
+async def _pending_names(db_session, bulk_id):
+    rows = await db_session.execute(
+        select(Image.filename).where(Image.ingestion_batch_id == bulk_id, Image.status == "pending"))
+    return {r[0] for r in rows.all()}
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_limit_claims_only_the_oldest_n_files(tmp_path, db_session):
+    source, base = _dirs(tmp_path)
+    for i, name in enumerate(["e.jpg", "d.jpg", "c.jpg", "b.jpg", "a.jpg"]):
+        _write(source, name, name.encode(), mtime=1_000_000 + i)  # e oldest ... a newest
+    (source / "subdir").mkdir()
+
+    bulk_id = await start_bulk(db_session, str(source), str(base), limit=2)
+
+    assert await _pending_names(db_session, bulk_id) == {"e.jpg", "d.jpg"}
+    assert set(os.listdir(source)) == {"c.jpg", "b.jpg", "a.jpg", "subdir"}
+    bulk = await db_session.get(IngestionBulk, bulk_id)
+    assert bulk.status == "open" and bulk.stage == "hash_dedup"
+    assert bulk.stats["intake"] == 2 and bulk.stats["registered"] == 2
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_second_bulk_sees_only_unclaimed_files(tmp_path, db_session):
+    source, base = _dirs(tmp_path)
+    for i in range(4):
+        _write(source, f"f{i}.jpg", f"content-{i}".encode(), mtime=1_000_000 + i)
+
+    first = await start_bulk(db_session, str(source), str(base), limit=2)
+    second = await start_bulk(db_session, str(source), str(base), limit=2)
+
+    assert first != second
+    assert await _pending_names(db_session, first) == {"f0.jpg", "f1.jpg"}
+    assert await _pending_names(db_session, second) == {"f2.jpg", "f3.jpg"}
+    assert [f for f in os.listdir(source)] == []
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_no_limit_takes_whole_inbox_into_one_bulk(tmp_path, db_session):
+    source, base = _dirs(tmp_path)
+    for i in range(3):
+        _write(source, f"f{i}.jpg", f"content-{i}".encode())
+
+    bulk_id = await start_bulk(db_session, str(source), str(base), name="all-of-it")
+
+    assert len(await _pending_names(db_session, bulk_id)) == 3
+    assert (await db_session.get(IngestionBulk, bulk_id)).name == "all-of-it"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_file_matching_pending_image_of_another_bulk_is_a_duplicate(tmp_path, db_session):
+    source, base = _dirs(tmp_path)
+    _write(source, "a.jpg", b"same-content", mtime=1_000_000)
+    first = await start_bulk(db_session, str(source), str(base))
+    keeper = (await db_session.execute(select(Image).where(Image.ingestion_batch_id == first))).scalar_one()
+
+    _write(source, "again.jpg", b"same-content")
+    second = await start_bulk(db_session, str(source), str(base))
+
+    assert await _pending_names(db_session, second) == set()
+    assert os.listdir(source / "duplicates") == ["again.jpg"]
+    bulk = await db_session.get(IngestionBulk, second)
+    assert bulk.stats["hash_duplicates_cross_corpus"] == 1
+    edges = (await db_session.execute(select(PopularityAbsorption))).scalars().all()
+    assert [e.winner_image_id for e in edges] == [keeper.id]
+    await db_session.refresh(keeper)
+    assert keeper.popularity == 2
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_join_before_discovery_accumulates_stats(tmp_path, db_session):
+    source, base = _dirs(tmp_path)
+    _write(source, "a.jpg", b"one")
+    bulk_id = await start_bulk(db_session, str(source), str(base))
+    _write(source, "b.jpg", b"two")
+
+    joined = await start_bulk(db_session, str(source), str(base), bulk_id=bulk_id)
+
+    assert joined == bulk_id
+    assert await _pending_names(db_session, bulk_id) == {"a.jpg", "b.jpg"}
+    assert (await db_session.get(IngestionBulk, bulk_id)).stats["registered"] == 2
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_join_at_format_validation_is_allowed(tmp_path, db_session):
+    source, base = _dirs(tmp_path)
+    bulk_id = await make_bulk(db_session, stage="format_validation")
+    _write(source, "a.jpg", b"one")
+
+    assert await start_bulk(db_session, str(source), str(base), bulk_id=bulk_id) == bulk_id
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("stage", ["tier_a_review", "tier_b_review", "promoted"])
+async def test_join_after_discovery_is_refused(tmp_path, db_session, stage):
+    source, base = _dirs(tmp_path)
+    bulk_id = await make_bulk(db_session, stage=stage)
+    _write(source, "a.jpg", b"one")
+
+    with pytest.raises(BulkResolutionError) as err:
+        await start_bulk(db_session, str(source), str(base), bulk_id=bulk_id)
+
+    assert err.value.code == "not_open"
+    assert "new bulk" in str(err.value)
+    assert os.listdir(source) == ["a.jpg"]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_join_closed_bulk_is_refused(tmp_path, db_session):
+    source, base = _dirs(tmp_path)
+    bulk_id = await make_bulk(db_session, status="completed")
+
+    with pytest.raises(BulkResolutionError) as err:
+        await start_bulk(db_session, str(source), str(base), bulk_id=bulk_id)
+    assert err.value.code == "not_open"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_concurrent_start_is_serialised_by_lock(tmp_path, db_engine, db_session):
+    source, base = _dirs(tmp_path)
+    _write(source, "a.jpg", b"one")
+    async with AsyncSession(db_engine, expire_on_commit=False) as other:
+        assert await acquire_run_lock(other) is True
+
+        with pytest.raises(RuntimeError, match="already in progress"):
+            await start_bulk(db_session, str(source), str(base))
+
+        await other.rollback()
+    assert os.listdir(source) == ["a.jpg"]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_busy_bulk_refuses_a_join(tmp_path, db_engine, db_session):
+    source, base = _dirs(tmp_path)
+    _write(source, "a.jpg", b"one")
+    bulk_id = await make_bulk(db_session)
+    await db_session.commit()  # visible to the other connection; cleaned by the savepoint rollback of the fixture
+    async with AsyncSession(db_engine, expire_on_commit=False) as other:
+        assert await acquire_bulk_lock(other, bulk_id) is True
+
+        with pytest.raises(RuntimeError, match="busy"):
+            await start_bulk(db_session, str(source), str(base), bulk_id=bulk_id)
+
+        await other.rollback()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_failure_aborts_a_new_bulk_but_leaves_a_joined_one_open(tmp_path, db_session, monkeypatch):
+    source, base = _dirs(tmp_path)
+    _write(source, "a.jpg", b"one")
+
+    async def boom(*args, **kwargs):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(ingest_hash_dedup, "run", boom)
+    with pytest.raises(OSError):
+        await start_bulk(db_session, str(source), str(base), name="doomed")
+    doomed = (await db_session.execute(select(IngestionBulk).where(IngestionBulk.name == "doomed"))).scalar_one()
+    assert doomed.status == "aborted"
+
+    existing = await IngestionBulkRepository(db_session).create("keeps-open")
+    with pytest.raises(OSError):
+        await start_bulk(db_session, str(source), str(base), bulk_id=existing.id)
+    await db_session.refresh(existing)
+    assert existing.status == "open"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_non_positive_limit_is_rejected(tmp_path, db_session):
+    source, base = _dirs(tmp_path)
+    with pytest.raises(ValueError):
+        await start_bulk(db_session, str(source), str(base), limit=0)
