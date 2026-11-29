@@ -27,13 +27,15 @@ STAGE_LEVEL_KINDS = (
 )
 
 # Plain SQL so a test can run it on a scratch schema. A run of another kind that an image references
-# has no ingestion stage of its own: it gets 'hash_dedup' (the first stage).
+# has no ingestion stage of its own (its `stage` column, if any, is that job's, not a bulk stage, and
+# STAGES.index would raise on it): it gets 'promoted', the last stage, since such images came in some
+# other way and are not under ingestion review. An `ingestion` run without a stage gets 'hash_dedup'.
 BACKFILL_SQL = """
 INSERT INTO ingestion_bulks (id, name, status, stage, created_at, completed_at, merged_into, stats)
 SELECT r.run_id,
        NULL,
        CASE r.status WHEN 'started' THEN 'open' WHEN 'completed' THEN 'completed' ELSE 'aborted' END,
-       COALESCE(r.stage, 'hash_dedup'),
+       CASE WHEN r.kind = 'ingestion' THEN COALESCE(r.stage, 'hash_dedup') ELSE 'promoted' END,
        r.created_at,
        r.completed_at,
        NULL,
