@@ -12,7 +12,6 @@ from tests.integration.conftest import make_bulk, make_run_bulk
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from batch.ingest_hash_dedup import (
-    accumulate_stats,
     acquire_run_lock,
     dedupe_cross_corpus,
     dedupe_in_batch,
@@ -300,22 +299,6 @@ def test_select_inbox_files_orders_by_mtime_then_name_and_applies_limit(tmp_path
 
     assert select_inbox_files(str(tmp_path)) == ["old.jpg", "a.jpg", "b.jpg"]
     assert select_inbox_files(str(tmp_path), 2) == ["old.jpg", "a.jpg"]
-
-
-# --------------------------------------------------------------------------
-# accumulate_stats
-# --------------------------------------------------------------------------
-
-def test_accumulate_stats_sums_matching_keys():
-    result = accumulate_stats({"intake": 3, "registered": 2}, {"intake": 5, "registered": 1})
-
-    assert result == {"intake": 8, "registered": 3}
-
-
-def test_accumulate_stats_adds_new_keys_not_in_existing():
-    result = accumulate_stats({}, {"intake": 4, "registered": 4})
-
-    assert result == {"intake": 4, "registered": 4}
 
 
 # --------------------------------------------------------------------------

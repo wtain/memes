@@ -5,7 +5,7 @@ Never commits: the caller's session handling does.
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from Storage.models import BatchRun, Image, IngestionBulk, RunStatus
@@ -13,13 +13,41 @@ from Storage.models import BatchRun, Image, IngestionBulk, RunStatus
 # Forward-only order of a bulk's stages.
 STAGES = ("hash_dedup", "format_validation", "tier_a_review", "tier_b_review", "promoted")
 
+# A bulk can be promoted only once Tier B discovery has run on it (`promoted` = a partial promote happened
+# and more images cleared review since).
+PROMOTABLE_STAGES = ("tier_b_review", "promoted")
+
 
 class BulkResolutionError(Exception):
-    """A bulk could not be chosen or used. `code` is no_open_bulk | bulk_required | unknown_bulk | not_open."""
+    """A bulk could not be chosen or used. `code` is no_open_bulk | bulk_required | unknown_bulk | not_open |
+    busy (another job holds the bulk) | not_ready (the bulk has not reached the stage the action needs)."""
 
     def __init__(self, code: str, message: str | None = None) -> None:
         super().__init__(message or code)
         self.code = code
+
+
+async def acquire_bulk_lock(session: AsyncSession, bulk_id: uuid.UUID) -> bool:
+    """Try to take the transaction-level advisory lock of one ingestion bulk.
+
+    Returns False when another transaction holds it. The lock is released when the current transaction ends
+    (commit or rollback). Lives here (not only in batch/) because the backend's merge takes it too.
+    """
+    result = await session.execute(
+        text("SELECT pg_try_advisory_xact_lock(hashtext('ingestion_bulk:' || :id)::bigint)"),
+        {"id": str(bulk_id)},
+    )
+    return bool(result.scalar_one())
+
+
+def ensure_promotable(bulk: IngestionBulk) -> None:
+    """Raises BulkResolutionError not_ready unless Tier B discovery has run on the bulk."""
+    if bulk.stage not in PROMOTABLE_STAGES:
+        raise BulkResolutionError(
+            "not_ready",
+            f"bulk {bulk.id} is at stage {bulk.stage}: run Tier B duplicate discovery "
+            "(ingest_find_duplicates_tier_b) on it and review it before promoting",
+        )
 
 
 def _add_numbers(stored: dict | None, new: dict) -> dict:
@@ -160,12 +188,19 @@ class IngestionBulkRepository:
         """Folds the source bulk into the target; returns the target.
 
         Both must be open at the same stage (not `promoted`), distinct, with no started batch run of any
-        kind on either. Pair rows (tmp_duplicates) are per image and stay untouched.
+        kind on either and neither bulk's advisory lock held by another job (hash dedup, abort, discovery,
+        promote work under it): a merge in the middle of an abort or a join would re-point rows that job is
+        about to delete, or leave its new images in the merged source. Busy -> BulkResolutionError `busy`.
+        Pair rows (tmp_duplicates) are per image and stay untouched.
         """
         if source_id == target_id:
             raise BulkResolutionError("not_open", "a bulk cannot be merged into itself")
+        ordered = sorted({source_id, target_id}, key=str)  # fixed order avoids lock cycles
+        for bid in ordered:
+            if not await acquire_bulk_lock(self._session, bid):
+                raise BulkResolutionError("busy", f"bulk {bid} is busy with another job -- try again shortly")
         locked = {}
-        for bid in sorted({source_id, target_id}, key=str):  # fixed order avoids lock cycles
+        for bid in ordered:
             bulk = await self._locked(bid)
             if bulk is None:
                 raise BulkResolutionError("unknown_bulk", f"no ingestion bulk {bid}")
@@ -180,7 +215,7 @@ class IngestionBulkRepository:
         if source.stage == "promoted":
             raise BulkResolutionError("not_open", "bulks that reached the promoted stage cannot be merged")
         if await self.running_bulk_ids([source_id, target_id]):
-            raise BulkResolutionError("not_open", "a job is running on one of the bulks")
+            raise BulkResolutionError("busy", "a job is running on one of the bulks")
 
         await self._session.execute(
             update(Image).where(Image.ingestion_batch_id == source_id)

@@ -317,7 +317,7 @@ async def test_merge_is_refused_while_a_stage_level_job_runs_on_either_bulk(db_s
     with pytest.raises(BulkResolutionError) as err:
         await IngestionBulkRepository(db_session).merge(source, target)
 
-    assert err.value.code == "not_open"
+    assert err.value.code == "busy"
     assert (await db_session.get(Image, source_image)).ingestion_batch_id == source
     assert (await db_session.get(IngestionBulk, source)).status == "open"
 

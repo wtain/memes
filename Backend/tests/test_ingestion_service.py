@@ -520,7 +520,8 @@ class TestGetRunStatusFromTheBulk:
 class TestBulkResolutionMapping:
     @pytest.mark.parametrize("code,status,detail", [
         ("no_open_bulk", 404, None), ("unknown_bulk", 404, None),
-        ("bulk_required", 409, "bulk_required"), ("not_open", 409, None)])
+        ("bulk_required", 409, "bulk_required"), ("not_open", 409, None),
+        ("busy", 409, None), ("not_ready", 409, None)])
     async def test_codes_map_to_http(self, service, mock_bulks, code, status, detail):
         from fastapi import HTTPException
         from repository.ingestion_bulks import BulkResolutionError

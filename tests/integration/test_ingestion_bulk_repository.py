@@ -237,8 +237,8 @@ async def test_merge_refusals(db_session):
 
     # a started run of any kind on either bulk blocks the merge
     await BatchRunRepository(db_session).create_run("build_ocr_lemmas", "manual", bulk_id=same)
-    assert await _code(repo.merge(a, same)) == "not_open"
-    assert await _code(repo.merge(same, a)) == "not_open"
+    assert await _code(repo.merge(a, same)) == "busy"
+    assert await _code(repo.merge(same, a)) == "busy"
     assert (await repo.get(a)).status == "open"
 
 
@@ -322,3 +322,23 @@ async def test_running_bulk_ids_sees_a_started_run_of_any_kind(db_session):
 
     assert await repo.running_bulk_ids([busy, idle, done]) == {busy}
     assert await repo.running_bulk_ids([]) == set()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("held", ["source", "target"])
+async def test_merge_refuses_while_either_bulk_lock_is_held(db_engine, db_session, held):
+    """A job holding a bulk's advisory lock (hash dedup, abort, discovery) is moving that bulk's images: merging it
+    meanwhile would re-point rows the job is about to delete, or leave its new images in the merged source."""
+    source = await make_bulk(db_session, stage="tier_a_review")
+    target = await make_bulk(db_session, stage="tier_a_review")
+    image = Image(filename=f"{source}.jpg", status="pending", ingestion_batch_id=source)
+    db_session.add(image)
+    await db_session.flush()
+    async with AsyncSession(db_engine, expire_on_commit=False) as other:
+        assert await acquire_bulk_lock(other, source if held == "source" else target) is True
+
+        assert await _code(IngestionBulkRepository(db_session).merge(source, target)) == "busy"
+
+        await other.rollback()
+    assert (await db_session.get(IngestionBulk, source)).status == "open"
+    assert (await db_session.get(Image, image.id)).ingestion_batch_id == source

@@ -124,7 +124,8 @@ def _decode_cursor(cursor: str | None) -> tuple[float, str] | None:
 
 def bulk_http_error(error: BulkResolutionError) -> HTTPException:
     """The HTTP form of a bulk resolution failure: unknown or no open bulk 404, several open bulks and no id
-    409 `bulk_required`, a closed bulk 409."""
+    409 `bulk_required`; a closed bulk (`not_open`), a bulk another job holds (`busy`) and a bulk not yet at the
+    stage the action needs (`not_ready`, e.g. promote before Tier B) 409 with the reason as the detail."""
     if error.code in ("no_open_bulk", "unknown_bulk"):
         return HTTPException(status_code=404, detail=str(error))
     if error.code == "bulk_required":

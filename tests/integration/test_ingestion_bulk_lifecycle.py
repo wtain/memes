@@ -265,6 +265,45 @@ async def test_abort_and_promote_refuse_while_bulk_lock_held(db_engine, db_sessi
     assert (await _bulk_row(db_session, bulk_id)).status == "open"
 
 
+@pytest.mark.asyncio(loop_scope="session")
+async def test_abort_refuses_while_hash_dedup_holds_the_run_lock(db_engine, db_session, tmp_path):
+    """A start lists and hashes the inbox under the run lock; files an abort moves back meanwhile would be hashed
+    against rows the abort is about to delete, and end up in duplicates/ with no image row."""
+    from batch.ingest_hash_dedup import acquire_run_lock
+
+    bulk_id = await make_bulk(db_session, stage="tier_a_review")
+    image = await _image(db_session, "pending", bulk_id, "held.jpg")
+    (tmp_path / "held.jpg").write_bytes(b"x")
+    async with AsyncSession(db_engine, expire_on_commit=False) as other:
+        assert await acquire_run_lock(other) is True
+
+        with pytest.raises(RuntimeError, match="busy"):
+            await abort_bulk(db_session, str(tmp_path / "inbox"), str(tmp_path), bulk_id)
+
+        await other.rollback()
+    assert (await db_session.get(Image, image)).status == "pending"
+    assert (tmp_path / "held.jpg").exists()
+    assert (await _bulk_row(db_session, bulk_id)).status == "open"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_abort_refuses_while_a_tracked_job_runs_on_the_bulk(db_session, tmp_path):
+    """An Admin prep's children (embeddings, OCR) do not take the bulk lock; the attached run is what shows them."""
+    from repository.batch_runs import BatchRunRepository
+
+    bulk_id = await make_bulk(db_session, stage="format_validation")
+    image = await _image(db_session, "pending", bulk_id, "held.jpg")
+    (tmp_path / "held.jpg").write_bytes(b"x")
+    await BatchRunRepository(db_session).create_run(kind="ingestion_auto_prep", trigger="manual", bulk_id=bulk_id)
+
+    with pytest.raises(RuntimeError, match="job is running"):
+        await abort_bulk(db_session, str(tmp_path / "inbox"), str(tmp_path), bulk_id)
+
+    assert (await db_session.get(Image, image)).status == "pending"
+    assert (tmp_path / "held.jpg").exists()
+    assert (await _bulk_row(db_session, bulk_id)).status == "open"
+
+
 # -- text filter ----------------------------------------------------------------------------------------------
 
 

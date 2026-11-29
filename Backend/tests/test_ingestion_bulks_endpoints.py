@@ -143,6 +143,14 @@ class TestServiceErrorMapping:
         assert e.value.status_code == 409
         assert e.value.detail == "a job is running on one of the bulks"
 
+    async def test_merge_of_a_busy_bulk_is_409_with_reason(self):
+        bulks = AsyncMock()
+        bulks.merge.side_effect = BulkResolutionError("busy", "bulk x is busy with another job -- try again shortly")
+        with pytest.raises(HTTPException) as e:
+            await _real_service(bulks).merge_bulks(BULK_A, BULK_B)
+        assert e.value.status_code == 409
+        assert "busy" in e.value.detail
+
     async def test_merge_unknown_bulk_is_404(self):
         bulks = AsyncMock()
         bulks.merge.side_effect = BulkResolutionError("unknown_bulk", "no ingestion bulk x")

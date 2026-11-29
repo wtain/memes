@@ -56,9 +56,9 @@ import shutil
 import uuid
 from collections.abc import Collection
 
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import and_, or_, select
 
-from batch.utils.bulk_lock import acquire_bulk_lock
+from batch.utils.bulk_lock import acquire_bulk_lock, acquire_run_lock  # noqa: F401 (acquire_run_lock re-exported)
 from batch.utils.file_hash import sha256_file
 from batch.utils.run_progress import report_progress
 from batch.utils.safe_move import move_without_overwrite
@@ -310,17 +310,6 @@ async def run(session, source_path: str, base_path: str, batch_id, files: list[s
     }
 
 
-async def acquire_run_lock(session) -> bool:
-    """Postgres advisory lock scoped to the current transaction, released automatically at
-    commit/rollback. Serializes concurrent ingest_hash_dedup.py invocations against each
-    other for this environment (each environment is a separate Postgres instance, so one
-    fixed key needs no environment-scoping) -- without it, two operators re-joining the
-    same active run at once could race on PATH_INGESTION_SOURCE's filesystem state."""
-    return (await session.execute(
-        text("SELECT pg_try_advisory_xact_lock(hashtext('ingest_hash_dedup')::bigint)")
-    )).scalar_one()
-
-
 def _check_joinable(bulk) -> None:
     if bulk.stage not in ("hash_dedup", "format_validation"):
         raise BulkResolutionError(
@@ -341,14 +330,6 @@ async def resolve_batch(bulks_repo: IngestionBulkRepository, bulk_id: uuid.UUID 
     return bulk, False
 
 
-def accumulate_stats(existing: dict, new: dict) -> dict:
-    """Add this invocation's counts on top of whatever the batch has accumulated so far, so
-    re-running Stage 1 against an already-active run reports running totals instead of
-    silently overwriting earlier numbers -- BatchRunRepository.update_stats() itself merges
-    by overwrite, not by sum, so this has to happen before calling it."""
-    return {key: existing.get(key, 0) + value for key, value in new.items()}
-
-
 async def start_bulk(
     session, source_path: str, base_path: str, *,
     bulk_id: uuid.UUID | None = None, limit: int | None = None, name: str | None = None,
@@ -359,7 +340,7 @@ async def start_bulk(
         raise ValueError("limit must be a positive number")
     if not await acquire_run_lock(session):
         raise RuntimeError(
-            "Another ingest_hash_dedup.py run is already in progress for this "
+            "Another ingest_hash_dedup.py (or ingest_abort.py) run is already in progress for this "
             "environment -- try again shortly."
         )
     bulks = IngestionBulkRepository(session)
@@ -373,6 +354,11 @@ async def start_bulk(
             await session.refresh(bulk)
             await bulks.resolve(bulk.id)
             _check_joinable(bulk)
+            # A tracked job (an Admin prep, whose embeddings/OCR children take no bulk lock) is working on the bulk:
+            # images added now would miss its embeddings step and Tier A's inner join would skip them.
+            if await bulks.running_bulk_ids([bulk.id]):
+                raise RuntimeError(
+                    f"Ingestion bulk {bulk.id} is busy: a job is running on it -- wait for it to finish.")
         files = select_inbox_files(source_path, limit)
         stats = await run(session, source_path, base_path, bulk.id, files)
         # The bulk stays open: Stage 1 is only the first of several stages spanning later

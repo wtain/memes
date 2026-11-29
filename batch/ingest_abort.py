@@ -4,7 +4,9 @@ Ingestion abort: abandon one ingestion bulk (--bulk-id, default: the only open b
 Undoes every pending/rejected image the bulk registered -- moves each file back to
 PATH_INGESTION_SOURCE and deletes its Image row (every images.id FK in Storage/models.py
 is ondelete='CASCADE', so embeddings/ocr_texts/tmp_duplicates/tmp_clusters clean up
-automatically). Marks the ingestion_bulks row 'aborted'. It works under the bulk's lock and
+automatically). Marks the ingestion_bulks row 'aborted'. It works under the global inbox lock
+(shared with ingest_hash_dedup, so a start never hashes files this moves back) and the bulk's lock,
+refuses while a tracked job (an Admin prep, Tier B, text filter, promote) is attached to the bulk, and
 never touches another bulk: images of other bulks that were compared against the aborted
 one lose only their pair rows (the cascade). Already-active (promoted) images in the bulk are
 never touched -- undoing a promotion is out of scope, see
@@ -30,7 +32,7 @@ import uuid
 
 from sqlalchemy import delete, select
 
-from batch.utils.bulk_lock import acquire_bulk_lock
+from batch.utils.bulk_lock import acquire_bulk_lock, acquire_run_lock
 from batch.utils.safe_move import move_without_overwrite
 from Backend.app.repositories.ingestion_repository import IngestionRepository
 from config.settings import load_env, settings
@@ -108,17 +110,25 @@ ABORT_NOTE = "Aborted by user via ingest_abort.py"
 
 
 async def abort_bulk(session, source_path: str, base_path: str, bulk_id: uuid.UUID | None):
-    """Abort one bulk on one session: resolve it, take its lock, re-check it under the lock, undo its own
-    pending/rejected images and mark it aborted. Never touches another bulk's images; pair rows of other
+    """Abort one bulk on one session: resolve it, take the global inbox lock (acquire_run_lock, shared with
+    ingest_hash_dedup) and the bulk's lock, re-check it under the locks, refuse while a tracked job is attached to it,
+    undo its own pending/rejected images and mark it aborted. Never touches another bulk's images; pair rows of other
     bulks' images that pointed at the deleted images go with them (FK cascade). Does not commit.
     Returns (bulk, metrics)."""
     bulks = IngestionBulkRepository(session)
     bulk = await bulks.resolve(bulk_id)
+    # The global inbox lock first: a hash dedup start hashing the inbox while this moves files back would see the
+    # rows this abort is about to delete and drop those files into duplicates/ with no image row anywhere.
+    if not await acquire_run_lock(session):
+        raise RuntimeError("Ingestion is busy: an ingest_hash_dedup run is in progress -- try again shortly.")
     if not await acquire_bulk_lock(session, bulk.id):
         raise RuntimeError(f"Ingestion bulk {bulk.id} is busy with another job -- try again shortly.")
     # The status read before the lock may be stale: a job holding the lock (promote) can have closed the bulk.
     await session.refresh(bulk)
     await bulks.resolve(bulk.id)
+    # A tracked job (an Admin prep's embeddings/OCR children take no bulk lock) may still be working on the bulk.
+    if await bulks.running_bulk_ids([bulk.id]):
+        raise RuntimeError(f"Ingestion bulk {bulk.id} is busy: a job is running on it -- wait for it to finish.")
 
     metrics = await run(session, source_path, base_path, bulk.id)
     await bulks.add_stats(bulk.id, {"abort_note": ABORT_NOTE})

@@ -205,6 +205,25 @@ async def test_busy_bulk_refuses_a_join(tmp_path, db_engine, db_session):
 
 
 @pytest.mark.asyncio(loop_scope="session")
+async def test_join_refuses_while_a_tracked_job_runs_on_the_bulk(tmp_path, db_session):
+    """Joining in the middle of an Admin prep would add images after its embeddings step; Tier A's inner join would
+    skip them and they could be promoted unreviewed."""
+    from repository.batch_runs import BatchRunRepository
+
+    source, base = _dirs(tmp_path)
+    _write(source, "a.jpg", b"one")
+    bulk_id = await make_bulk(db_session)
+    await BatchRunRepository(db_session).create_run(kind="ingestion_auto_prep", trigger="manual", bulk_id=bulk_id)
+
+    with pytest.raises(RuntimeError, match="job is running"):
+        await start_bulk(db_session, str(source), str(base), bulk_id=bulk_id)
+
+    assert os.listdir(source) == ["a.jpg"]
+    assert await _pending_names(db_session, bulk_id) == set()
+    assert (await db_session.get(IngestionBulk, bulk_id)).status == "open"
+
+
+@pytest.mark.asyncio(loop_scope="session")
 async def test_failure_aborts_a_new_bulk_but_leaves_a_joined_one_open(tmp_path, db_session, monkeypatch):
     source, base = _dirs(tmp_path)
     _write(source, "a.jpg", b"one")
