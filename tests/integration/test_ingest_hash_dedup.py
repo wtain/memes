@@ -101,8 +101,10 @@ async def test_dedupe_cross_corpus_moves_matches_against_active_images(tmp_path,
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_dedupe_cross_corpus_moves_matches_against_pending_images(tmp_path, db_session):
-    """A matching pending image (of any bulk) is a duplicate too: the file moves to duplicates/."""
-    db_session.add(Image(filename="pending.jpg", status="pending", content_hash="abc123"))
+    """A matching pending image (of any OPEN bulk) is a duplicate too: the file moves to duplicates/."""
+    open_bulk = await make_bulk(db_session)
+    db_session.add(Image(filename="pending.jpg", status="pending", content_hash="abc123",
+                         ingestion_batch_id=open_bulk))
     await db_session.flush()
 
     _write(tmp_path, "new.jpg", b"whatever")

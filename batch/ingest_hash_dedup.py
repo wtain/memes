@@ -11,8 +11,9 @@ files directly in it when --limit N is given, all of them otherwise; subfolders 
   1. In-batch: files with identical content hashes are deduped, keeping one (lexicographic
      order -- they're byte-identical, so it doesn't matter which); the rest move to
      PATH_INGESTION_SOURCE/duplicates/.
-  2. Cross-corpus: survivors whose hash matches an existing *active* or *pending* image's
-     content_hash (pending images of ANY bulk) also move to duplicates/ -- same tier as in-batch
+  2. Cross-corpus: survivors whose hash matches an existing *active* image's content_hash, or a
+     *pending* image's in an OPEN bulk (any open bulk; a pending image of a closed bulk is out of
+     every review path and is not a keeper), also move to duplicates/ -- same tier as in-batch
      matches, both are exact-hash decisions, just compared against a different set. The copy is
      credited to that keeper as a popularity absorption, whether the keeper is active or pending.
   3. Remaining survivors are registered as `pending` Image rows of the bulk (content_hash stored
@@ -31,15 +32,18 @@ are relevant -- all already safe to re-run (see CLAUDE.md's ingestion pipeline s
 the embeddings step is not just incomplete: ingest_find_duplicates.py's probe is an inner join
 against embeddings, so an image with none is silently excluded from review entirely and could
 reach ingest_promote.py unreviewed. A Postgres advisory lock (acquire_run_lock) serializes
-concurrent invocations of *this* script against each other (so two starts don't race on
-PATH_INGESTION_SOURCE's filesystem state), and the bulk's own lock (acquire_bulk_lock) keeps other
-per-bulk jobs off the bulk meanwhile.
+concurrent invocations of *this* script against each other and against ingest_abort (so two starts,
+or a start and an abort, don't race on PATH_INGESTION_SOURCE's filesystem state), and the bulk's own
+lock (acquire_bulk_lock) keeps other per-bulk jobs off the bulk meanwhile. A join is refused while a
+tracked job (an Admin prep, Tier B, text filter, promote) is attached to the bulk: images added after
+the prep's embeddings step would be skipped by Tier A's inner join and could be promoted unreviewed.
 
 Known limitation: matches trends_batch.py's crash-safety posture, not a stricter one --
 the bulk row and whatever registrations/moves happened before a failure are
 committed regardless (via a `finally: await session.commit()`). A failure while creating a
-brand-new bulk marks it `aborted`; a failure while joining an existing bulk leaves it `open`
-so a possibly-partially-processed batch isn't destroyed by a Stage-1 re-run error -- see
+brand-new bulk marks it `aborted` only when it registered no image; once it has registered some
+(their files are already in BASE_PATH) it stays `open`, so ingest_abort can move them back or the
+operator can resume it. A failure while joining an existing bulk leaves it `open` too -- see
 resolve_batch's `is_new` return value. Either way,
 already-registered pending images survive as-is rather than being rolled back. Not
 addressed further here -- not worth over-engineering before this pipeline has run against
@@ -52,7 +56,7 @@ import shutil
 import uuid
 from collections.abc import Collection
 
-from sqlalchemy import select, text
+from sqlalchemy import and_, or_, select, text
 
 from batch.utils.bulk_lock import acquire_bulk_lock
 from batch.utils.file_hash import sha256_file
@@ -63,7 +67,18 @@ from repository.images import ImagesRepository
 from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
 from repository.popularity import DroppedCopy, PopularityRepository, guarded
 from Storage.db import AsyncSessionLocal
-from Storage.models import Image, PopularitySource
+from Storage.models import Image, IngestionBulk, PopularitySource
+
+
+def _keeper_status_clause():
+    """An image a new file can be a hash duplicate of: active, or pending in an OPEN bulk. A pending image of a
+    closed (aborted, merged, completed) bulk is out of every review and promote path, so treating it as the keeper
+    would drop every later copy of that file into duplicates/ for good."""
+    return or_(
+        Image.status == "active",
+        and_(Image.status == "pending",
+             Image.ingestion_batch_id.in_(select(IngestionBulk.id).where(IngestionBulk.status == "open"))),
+    )
 
 
 def select_inbox_files(source_path: str, limit: int | None = None) -> list[str]:
@@ -95,14 +110,17 @@ def dedupe_in_batch(source_path: str, hash_to_files: dict[str, list[str]], dupli
     """Keep one file per hash (lexicographically first filename), move the rest to
     duplicates_dir. Returns filename -> content_hash for survivors."""
     survivors: dict[str, str] = {}
+    moved = 0
     for content_hash, filenames in hash_to_files.items():
         filenames_sorted = sorted(filenames)
         keeper = filenames_sorted[0]
         survivors[keeper] = content_hash
         for dup in filenames_sorted[1:]:
             os.makedirs(duplicates_dir, exist_ok=True)
-            print(f"  in-batch duplicate: {dup} (same content as {keeper})")
             shutil.move(os.path.join(source_path, dup), os.path.join(duplicates_dir, dup))
+            moved += 1
+    if moved:
+        print(f"  in-batch duplicates moved to duplicates/: {moved}")  # counts only, no file names in the log
     return survivors
 
 
@@ -116,7 +134,7 @@ async def dedupe_cross_corpus(
 
     result = await session.execute(
         select(Image.content_hash).where(
-            Image.status.in_(("active", "pending")),
+            _keeper_status_clause(),
             Image.content_hash.in_(set(survivors.values())),
         )
     )
@@ -125,13 +143,16 @@ async def dedupe_cross_corpus(
         return survivors
 
     remaining: dict[str, str] = {}
+    moved = 0
     for filename, content_hash in survivors.items():
         if content_hash in existing_hashes:
             os.makedirs(duplicates_dir, exist_ok=True)
-            print(f"  cross-corpus duplicate: {filename} already in the library or in a pending bulk")
             shutil.move(os.path.join(source_path, filename), os.path.join(duplicates_dir, filename))
+            moved += 1
         else:
             remaining[filename] = content_hash
+    if moved:
+        print(f"  already in the library or in an open bulk, moved to duplicates/: {moved}")
     return remaining
 
 
@@ -145,15 +166,18 @@ async def register_and_move_to_base_path(
     actually ended up with there."""
     images_repo = ImagesRepository(session)
     registered_ids = []
+    renamed = 0
     os.makedirs(base_path, exist_ok=True)
     for filename, content_hash in survivors.items():
         final_filename = move_without_overwrite(os.path.join(source_path, filename), base_path)
         if final_filename != filename:
-            print(f"  renamed to avoid overwrite: {filename} -> {final_filename}")
+            renamed += 1
         image = await images_repo.register_image(
             final_filename, status="pending", content_hash=content_hash, ingestion_batch_id=batch_id,
         )
         registered_ids.append(image.id)
+    if renamed:
+        print(f"  renamed to avoid overwriting a library file: {renamed}")
     return registered_ids
 
 
@@ -164,7 +188,7 @@ async def active_winners_by_hash(session, hashes: Collection[str]) -> dict[str, 
         return {}
     result = await session.execute(
         select(Image.content_hash, Image.id)
-        .where(Image.status.in_(("active", "pending")), Image.content_hash.in_(set(hashes)))
+        .where(_keeper_status_clause(), Image.content_hash.in_(set(hashes)))
         .order_by(Image.popularity.desc(), Image.created_at.asc(), Image.id.asc())
     )
     winners: dict[str, uuid.UUID] = {}
@@ -354,20 +378,30 @@ async def start_bulk(
         # The bulk stays open: Stage 1 is only the first of several stages spanning later
         # invocations and human review; ingest_promote closes it.
         await bulks.add_stats(bulk.id, stats)
-        if is_new and not (await session.execute(
-            select(Image.id).where(Image.ingestion_batch_id == bulk.id).limit(1)
-        )).first():
+        if is_new and not await _has_images(session, bulk.id):
             # Nothing registered (empty inbox, or every claimed file was a duplicate): do not leave an open empty
             # bulk behind -- several open bulks make every unqualified call fail with bulk_required.
             await bulks.abort(bulk.id)
             print(f"No new images; bulk {bulk.id} not kept.")
     except Exception:
         if is_new:
-            await bulks.abort(bulk.id)
+            if await _has_images(session, bulk.id):
+                # Some images were registered (their files are in BASE_PATH): keep the bulk open so ingest_abort can
+                # move them back to the inbox or the operator can resume it. An aborted bulk would strand them.
+                print(f"Bulk {bulk.id} failed after registering images; it stays open -- "
+                      "resume it or run ingest_abort --bulk-id on it.")
+            else:
+                await bulks.abort(bulk.id)
         raise
     finally:
         await session.commit()
     return bulk.id
+
+
+async def _has_images(session, bulk_id: uuid.UUID) -> bool:
+    return (await session.execute(
+        select(Image.id).where(Image.ingestion_batch_id == bulk_id).limit(1)
+    )).first() is not None
 
 
 async def main(

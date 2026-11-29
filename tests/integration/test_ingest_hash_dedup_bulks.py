@@ -226,6 +226,75 @@ async def test_failure_aborts_a_new_bulk_but_leaves_a_joined_one_open(tmp_path, 
 
 
 @pytest.mark.asyncio(loop_scope="session")
+async def test_failed_start_after_registering_images_keeps_the_bulk_open_and_recoverable(
+        tmp_path, db_session, monkeypatch):
+    """A file move fails half way: the images already registered stay in an OPEN bulk (abort can move them back),
+    not in an aborted bulk whose pending rows would swallow every later copy of those files as duplicates."""
+    from batch.ingest_abort import abort_bulk
+
+    source, base = _dirs(tmp_path)
+    _write(source, "a.jpg", b"first", mtime=1_000_000)
+    _write(source, "b.jpg", b"second", mtime=1_000_001)
+    real_move = ingest_hash_dedup.move_without_overwrite
+    moves = []
+
+    def move_then_fail(src, dst_dir):
+        if moves:
+            raise OSError("disk gone")
+        moves.append(src)
+        return real_move(src, dst_dir)
+
+    monkeypatch.setattr(ingest_hash_dedup, "move_without_overwrite", move_then_fail)
+    with pytest.raises(OSError):
+        await start_bulk(db_session, str(source), str(base), name="half")
+    monkeypatch.setattr(ingest_hash_dedup, "move_without_overwrite", real_move)
+
+    half = (await db_session.execute(select(IngestionBulk).where(IngestionBulk.name == "half"))).scalar_one()
+    assert half.status == "open"
+    assert await _pending_names(db_session, half.id) == {"a.jpg"}
+
+    # The operator aborts it (files back in the inbox) and starts again: both files are ingested, none is a duplicate.
+    await abort_bulk(db_session, str(source), str(base), half.id)
+    again = await start_bulk(db_session, str(source), str(base), name="again")
+    assert await _pending_names(db_session, again) == {"a.jpg", "b.jpg"}
+    assert not (source / "duplicates").exists()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_failed_start_that_registered_nothing_is_aborted(tmp_path, db_session, monkeypatch):
+    source, base = _dirs(tmp_path)
+    _write(source, "a.jpg", b"one")
+
+    def fail(*args, **kwargs):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(ingest_hash_dedup, "move_without_overwrite", fail)
+    with pytest.raises(OSError):
+        await start_bulk(db_session, str(source), str(base), name="nothing")
+
+    bulk = (await db_session.execute(select(IngestionBulk).where(IngestionBulk.name == "nothing"))).scalar_one()
+    assert bulk.status == "aborted"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("closed_status", ["aborted", "merged", "completed"])
+async def test_pending_images_of_a_closed_bulk_are_not_hash_duplicates(tmp_path, db_session, closed_status):
+    source, base = _dirs(tmp_path)
+    content = b"left behind in a closed bulk"
+    closed = await make_bulk(db_session, status=closed_status)
+    db_session.add(Image(filename="orphan.jpg", status="pending", ingestion_batch_id=closed,
+                         content_hash=hashlib.sha256(content).hexdigest()))
+    await db_session.flush()
+    _write(source, "copy.jpg", content)
+
+    bulk_id = await start_bulk(db_session, str(source), str(base))
+
+    assert await _pending_names(db_session, bulk_id) == {"copy.jpg"}
+    assert (await db_session.get(IngestionBulk, bulk_id)).stats["hash_duplicates_cross_corpus"] == 0
+    assert (await db_session.execute(select(PopularityAbsorption))).scalars().all() == []
+
+
+@pytest.mark.asyncio(loop_scope="session")
 async def test_non_positive_limit_is_rejected(tmp_path, db_session):
     source, base = _dirs(tmp_path)
     with pytest.raises(ValueError):
