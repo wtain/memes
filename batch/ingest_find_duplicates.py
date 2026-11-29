@@ -25,6 +25,7 @@ docs/superpowers/specs/2026-07-24-ingestion-pipeline-design.md.
 """
 import argparse
 import asyncio
+import uuid
 
 from Backend.app.services.ingestion_metrics import record_tier_proposals
 from batch.clusterize import PROXIMITY_THRESHOLD as TIER_A_THRESHOLD
@@ -33,8 +34,9 @@ from batch.rebuild_duplicates import (
     CLIP_SAFETY_NET_THRESHOLD, TEXT_EMBEDDING_LOOSE_THRESHOLD, MIN_LEMMA_COUNT_FLOOR,
     MIN_LEMMA_OVERLAP_COEFFICIENT,
 )
+from batch.utils.bulk_lock import acquire_bulk_lock
 from config.settings import load_env, settings
-from repository.batch_runs import BatchRunRepository
+from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
 from Storage.db import AsyncSessionLocal
 
 TIER_STAGE = {"tier_a": "tier_a_review", "tier_b": "tier_b_review"}
@@ -70,18 +72,26 @@ _BATCH_PROBE_SQL_OCR_TEXT = """
     WHERE i.status = 'pending' AND i.ingestion_batch_id = :batch_id
 """
 
+# The corpus side is the active library plus the pending images of every OPEN bulk (this probe's own
+# bulk included), so a pair split across two bulks is found by whichever bulk is discovered later
+# (its sibling must already have an embedding, the inner joins drop images without one).
+_OPEN_BULK_CORPUS = (
+    "(i2.status = 'active' OR (i2.status = 'pending' AND i2.ingestion_batch_id IN "
+    "(SELECT id FROM ingestion_bulks WHERE status = 'open')))"
+)
+
 _BATCH_CORPUS_FILTER_SQL_CLIP = f"""
-    (i2.status = 'active' OR (i2.status = 'pending' AND i2.ingestion_batch_id = :batch_id))
+    {_OPEN_BULK_CORPUS}
     AND ({_EXCLUDE_TEXT_HEAVY_PAIR})
 """
 
 _BATCH_CORPUS_FILTER_SQL_CLIP_SAFETY_NET = f"""
-    (i2.status = 'active' OR (i2.status = 'pending' AND i2.ingestion_batch_id = :batch_id))
+    {_OPEN_BULK_CORPUS}
     AND ({_TEXT_HEAVY_PAIR_ONLY})
 """
 
-_BATCH_CORPUS_FILTER_SQL_OCR_TEXT = """
-    i2.status = 'active' OR (i2.status = 'pending' AND i2.ingestion_batch_id = :batch_id)
+_BATCH_CORPUS_FILTER_SQL_OCR_TEXT = f"""
+    {_OPEN_BULK_CORPUS}
 """
 
 
@@ -144,25 +154,44 @@ async def record_proposals(session, batch_id, tier: str) -> None:
     await record_tier_proposals(session, tier, batch_id, low, high)
 
 
-async def main(env: str | None, tier: str, k: int | None) -> None:
+async def resolve_bulk(session, bulk_id: uuid.UUID | None):
+    """The bulk to discover for. The no-open-bulk case keeps its old RuntimeError wording
+    (ingest_auto_prep matches on it); other resolution errors propagate as BulkResolutionError."""
+    try:
+        return await IngestionBulkRepository(session).resolve(bulk_id)
+    except BulkResolutionError as e:
+        if e.code == "no_open_bulk":
+            raise RuntimeError("No ingestion run is currently in progress -- run ingest_hash_dedup.py first.") from e
+        raise
+
+
+async def run_tier(session, tier: str, k: int, threshold: float, bulk_id: uuid.UUID | None = None):
+    """One tier's discovery for one bulk, under the bulk's lock. Returns (bulk, inserted)."""
+    bulks = IngestionBulkRepository(session)
+    bulk = await resolve_bulk(session, bulk_id)
+    if not await acquire_bulk_lock(session, bulk.id):
+        raise RuntimeError(f"Ingestion bulk {bulk.id} is busy with another job -- try again shortly.")
+    # Status and stage read before the lock may be stale: a job holding the lock can have moved
+    # the bulk on meanwhile. Re-read under the lock.
+    await session.refresh(bulk)
+    await bulks.resolve(bulk.id)
+
+    inserted = await find_batch_duplicates(session, bulk.id, k=k, threshold=threshold)
+    await record_proposals(session, bulk.id, tier)
+    await bulks.set_stage(bulk.id, TIER_STAGE[tier])  # forward-only
+    return bulk, inserted
+
+
+async def main(env: str | None, tier: str, k: int | None, bulk_id: uuid.UUID | None = None) -> None:
     load_env(env)
     resolved_k = k if k is not None else settings.DUPLICATES.K
     threshold = TIER_A_THRESHOLD if tier == "tier_a" else settings.DUPLICATES.THRESHOLD
 
     async with AsyncSessionLocal() as session:
-        runs_repo = BatchRunRepository(session)
-        active_run = await runs_repo.get_active_run(kind="ingestion")
-        if active_run is None:
-            raise RuntimeError("No ingestion run is currently in progress -- run ingest_hash_dedup.py first.")
-
-        inserted = await find_batch_duplicates(session, active_run.run_id, k=resolved_k, threshold=threshold)
-        await record_proposals(session, active_run.run_id, tier)
-        target_stage = TIER_STAGE[tier]
-        if should_advance_stage(active_run.stage, target_stage):
-            await runs_repo.set_stage(active_run.run_id, target_stage)
+        bulk, inserted = await run_tier(session, tier, resolved_k, threshold, bulk_id)
         await session.commit()
 
-    print(f"Ingestion run {active_run.run_id} [{tier}]: {inserted} candidate pair(s) "
+    print(f"Ingestion bulk {bulk.id} [{tier}]: {inserted} candidate pair(s) "
           f"(k={resolved_k}, threshold={threshold}).")
 
 
@@ -172,5 +201,7 @@ if __name__ == "__main__":
     parser.add_argument("--tier", choices=["tier_a", "tier_b"], default="tier_a")
     parser.add_argument("--k", type=int, default=None,
                          help="Neighbors considered per probe image (default: settings.DUPLICATES.K)")
+    parser.add_argument("--bulk-id", type=uuid.UUID, default=None,
+                         help="The bulk to discover for (default: the only open bulk)")
     args = parser.parse_args()
-    asyncio.run(main(args.env, args.tier, args.k))
+    asyncio.run(main(args.env, args.tier, args.k, args.bulk_id))

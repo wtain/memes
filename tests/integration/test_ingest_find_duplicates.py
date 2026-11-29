@@ -12,6 +12,7 @@ from sqlalchemy import select, text
 from Backend.app.services.business_metrics_service import BusinessMetricsService
 from batch.ingest_find_duplicates import find_batch_duplicates, record_proposals
 from repository.batch_runs import BatchRunRepository
+from repository.ingestion_bulks import IngestionBulkRepository
 from tests.integration.conftest import make_bulk, make_run_bulk
 from Storage.models import (
     BatchRun, Embedding, Image, ImageClassification, OCRLemma, OCRTextEmbedding, ProcessEvent, RunStatus,
@@ -69,12 +70,14 @@ async def test_finds_cross_corpus_match(db_session):
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_excludes_other_batches_pending_images(db_session):
-    """A pending image from a different, concurrent-or-prior batch is neither an in-batch
-    sibling nor part of the active corpus -- it must not surface as a candidate."""
+    """A pending image from a closed prior batch is neither an in-batch sibling nor part of the
+    active corpus -- it must not surface as a candidate. (Pending images of another OPEN bulk
+    do: see test_ingestion_cross_bulk.py.)"""
     runs_repo = BatchRunRepository(db_session)
     # Create and complete a prior batch
     other_batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     await runs_repo.commit(other_batch_id)
+    await IngestionBulkRepository(db_session).complete(other_batch_id)
     # Create the current batch to test
     batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
     await _insert_image(db_session, _unit_vector(0), "pending", batch_id)
