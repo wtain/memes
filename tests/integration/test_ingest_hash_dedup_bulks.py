@@ -138,6 +138,34 @@ async def test_join_after_discovery_is_refused(tmp_path, db_session, stage):
 
 
 @pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("change", [("stage", "tier_a_review"), ("status", "completed")])
+async def test_join_is_refused_when_bulk_advances_between_check_and_lock(tmp_path, db_session, monkeypatch, change):
+    """Another job (holding the bulk lock) moves the bulk on after our first read but before we get the lock."""
+    from sqlalchemy import text
+
+    source, base = _dirs(tmp_path)
+    bulk_id = await make_bulk(db_session)
+    _write(source, "a.jpg", b"one")
+    real_lock = ingest_hash_dedup.acquire_bulk_lock
+    column, value = change
+
+    async def lock_after_concurrent_change(session, locked_id):
+        # raw SQL: the ORM object read by resolve_batch stays stale, as it would across connections
+        await session.execute(text(f"UPDATE ingestion_bulks SET {column} = :v WHERE id = :id"),
+                              {"v": value, "id": locked_id})
+        return await real_lock(session, locked_id)
+
+    monkeypatch.setattr(ingest_hash_dedup, "acquire_bulk_lock", lock_after_concurrent_change)
+
+    with pytest.raises(BulkResolutionError) as err:
+        await start_bulk(db_session, str(source), str(base), bulk_id=bulk_id)
+
+    assert err.value.code == "not_open"
+    assert os.listdir(source) == ["a.jpg"]
+    assert await _pending_names(db_session, bulk_id) == set()
+
+
+@pytest.mark.asyncio(loop_scope="session")
 async def test_join_closed_bulk_is_refused(tmp_path, db_session):
     source, base = _dirs(tmp_path)
     bulk_id = await make_bulk(db_session, status="completed")

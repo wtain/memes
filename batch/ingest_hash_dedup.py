@@ -297,18 +297,22 @@ async def acquire_run_lock(session) -> bool:
     )).scalar_one()
 
 
+def _check_joinable(bulk) -> None:
+    if bulk.stage not in ("hash_dedup", "format_validation"):
+        raise BulkResolutionError(
+            "not_open",
+            f"bulk {bulk.id} is at stage {bulk.stage}; files can only be added before duplicate "
+            "discovery starts -- start a new bulk instead (run without --bulk-id)",
+        )
+
+
 async def resolve_batch(bulks_repo: IngestionBulkRepository, bulk_id: uuid.UUID | None, name: str | None = None):
     """Without bulk_id start a new bulk; with it, join that bulk if it is open and still at the
     hash_dedup or format_validation stage. Returns (bulk, is_new)."""
     if bulk_id is None:
         return await bulks_repo.create(name), True
     bulk = await bulks_repo.resolve(bulk_id)
-    if bulk.stage not in ("hash_dedup", "format_validation"):
-        raise BulkResolutionError(
-            "not_open",
-            f"bulk {bulk_id} is at stage {bulk.stage}; files can only be added before duplicate "
-            "discovery starts -- start a new bulk instead (run without --bulk-id)",
-        )
+    _check_joinable(bulk)
     print(f"Joining ingestion bulk {bulk.id} (stage={bulk.stage})")
     return bulk, False
 
@@ -339,6 +343,12 @@ async def start_bulk(
     try:
         if not await acquire_bulk_lock(session, bulk.id):
             raise RuntimeError(f"Ingestion bulk {bulk.id} is busy with another job -- try again shortly.")
+        if not is_new:
+            # The status and stage read before the lock may be stale: a job holding the lock (e.g.
+            # ingest_find_duplicates) can have advanced the bulk meanwhile. Re-read under the lock.
+            await session.refresh(bulk)
+            await bulks.resolve(bulk.id)
+            _check_joinable(bulk)
         files = select_inbox_files(source_path, limit)
         stats = await run(session, source_path, base_path, bulk.id, files)
         # The bulk stays open: Stage 1 is only the first of several stages spanning later
