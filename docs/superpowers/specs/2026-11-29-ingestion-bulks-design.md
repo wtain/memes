@@ -1,6 +1,6 @@
 # Ingestion bulks: several ingestion batches in flight at once
 
-status: planned
+status: implementation
 Plan: `docs/superpowers/plans/2026-11-29-ingestion-bulks.md`
 Originates from: `docs/superpowers/specs/2026-07-24-ingestion-pipeline-design.md` (the single-run pipeline this evolves).
 Related: `docs/superpowers/specs/2026-11-26-ingestion-tier-b-text-filter-design.md`,
@@ -216,3 +216,30 @@ filter (grep before changing).
   one bulk leaves the other's images, files and pairs intact.
 - Pending-status enrichment never touches a bulk still in `hash_dedup`.
 - Migration on a copy with a started, a completed and an aborted run; image rows unchanged.
+
+## Deviations from the plan as built
+
+- **Companion run row (R6).** `process_events.batch_run_id` and `popularity_absorptions.batch_run_id` have foreign keys to
+  `batch_runs`, and a bulk id has no row there. Creating a bulk therefore also inserts a `batch_runs` row of kind
+  `ingestion_bulk`, `status = completed`, with `run_id` equal to the bulk id (not in the registry, invisible to Admin).
+- **`ingest_auto_prep` creates its run before the bulk exists (R1).** The run is attached afterwards with
+  `BatchRunRepository.set_bulk` (the per-bulk guard index applies to that UPDATE; a conflict is a `BatchAlreadyRunningError`).
+- **`POST /api/ingestion/bulks` does not pre-create the bulk (R7).** It triggers `ingest_auto_prep` with `{limit, name}` and no
+  `bulk_id`; the job creates the bulk. The response is `{run_id, status}` and the page refreshes the bulk list.
+- **An empty start keeps no bulk.** A start that registers no image (empty inbox, only exact duplicates) aborts the bulk it
+  created, so no empty open bulk makes unqualified commands fail with `bulk_required`.
+- **`ingest_abort` is not a tracked run.** Its only guard is the bulk's advisory lock (`acquire_bulk_lock`), as for
+  `ingest_hash_dedup` and `ingest_validate_formats`; the tracked stage jobs take the same lock while they work.
+- **Per-kind uniqueness stays (R5).** Only one `ingest_auto_prep` (and one OCR, embeddings, promote ... run) at a time, across
+  bulks; the per-bulk index is an additional guard, not a replacement. Parallelism is across stages.
+- **`ingest_hash_dedup` is no longer run-tracked.** The `ingestion` run row is gone; bulk state and stats live on
+  `ingestion_bulks` (progress still goes through `report_progress`).
+- **Order of execution.** The plan's Task 5 (duplicate discovery per bulk) ran before Task 4 (auto-prep), because auto-prep passes
+  the bulk id to `ingest_find_duplicates` (R2). `ingest_abort` takes the bulk lock (R3).
+- **Review decisions are not scoped to the selected bulk.** `bulk_id` on `POST /clusters/{tier}/resolve` is only validated;
+  a cross-bulk pair shows an image of another bulk and deciding it settles the pair for both (single-owner tool).
+- **Cross-bulk side effect of abort.** Aborting a bulk deletes its pending keepers; copies absorbed into them, also from other
+  bulks, lose their popularity edge by FK cascade (as within one run before; documented, not prevented).
+- **The `--status pending` scope** is the open bulks at `format_validation` or later (`PENDING_SCOPE_STAGES`), rather than
+  "never a bulk mid-run"; `--bulk-id` names one bulk directly. `build_tags_from_ocr` gained `--status pending`.
+- **Graphviz diagram** (`docs/batches/diagrams/ingestion.svg`) was left as it is (it shows one bulk's flow, with "run" wording).

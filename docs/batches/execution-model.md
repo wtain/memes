@@ -104,7 +104,7 @@ Details that matter in practice:
 - **Registry is re-read on every call**: editing `environments/batch_registry.yaml` takes effect without a restart.
   A `batch_registry.<APP_ENV>.yaml` overlay is supported by the loader, but none exist today.
 - **The admin API only lists registry kinds**: `GET /api/admin/batches/runs` filters to `kind in registry`. Runs of
-  `ingestion`, `fix_image_formats` and similar unregistered kinds do not show up there.
+  `ingestion` (historic rows), `ingestion_bulk` (companion rows, see section 3) and `fix_image_formats` and similar unregistered kinds do not show up there.
 - **Statistics refresh**: after any wrapped job succeeds (except `build_statistics`), the wrapper calls
   `refresh_snapshot()`. Failures are logged and swallowed. Jobs started straight from a shell bypass this.
 
@@ -122,6 +122,23 @@ A partial unique index on `batch_runs` allows one `started` row per `kind`. `cre
 | `ingest_auto_prep` children | Prints that the child is busy and ends the tick quietly (run completes); the next trigger resumes. Running Tier A over images that still lack lemma/OCR-text coverage would weaken review |
 | Comics build trigger (`POST /api/comics/{id}/build` starting `comics_pipeline`) | Busy run is swallowed with an INFO log; the built image waits for the next run |
 | Direct CLI | Raises |
+
+**Per-bulk guard (ingestion bulks).** Several ingestion bulks (`ingestion_bulks`) can be open at once, so the per-kind rule
+is not enough to keep two jobs off one bulk. `batch_runs.bulk_id` records which bulk a run worked on, and a second partial
+unique index, `ix_batch_runs_one_stage_job_per_bulk` on `batch_runs(bulk_id)` where `status = 'started'` and `kind` is a
+stage-level kind (`STAGE_LEVEL_KINDS` in `Storage/models.py`: `ingestion_auto_prep`, `ingest_find_duplicates_tier_b`,
+`ingest_text_filter`, `ingest_promote`), allows one started stage-level run per bulk (violation: `BatchAlreadyRunningError`,
+HTTP 409 from the admin trigger). A driver's children (embeddings, OCR, ...) carry the `bulk_id` but are not in the set, or
+they would collide with their driver. `ingest_auto_prep` creates its run before the bulk exists, so it attaches the bulk
+afterwards (`BatchRunRepository.set_bulk`, which the same index guards). The untracked file-moving scripts
+(`ingest_hash_dedup`, `ingest_validate_formats`, `ingest_abort`) take a Postgres advisory lock keyed on the bulk id
+(`batch/utils/bulk_lock.py`, `acquire_bulk_lock`) instead, as do the tracked stage jobs while they work, so a shell run of
+one excludes a tracked job on the same bulk. `ingest_abort` is not a tracked run: the advisory lock is its only guard. The
+per-kind index is unchanged, so only one `ingest_auto_prep` (and one OCR run, ...) runs at a time across bulks.
+
+**Companion row.** Metrics events and popularity absorptions have a foreign key to `batch_runs`, and a bulk is not a job
+run, so creating a bulk also inserts a `batch_runs` row of kind `ingestion_bulk` with `run_id` equal to the bulk id, status
+`completed`. It is not in the registry (invisible to Admin) and never `started`, so it never blocks anything.
 
 Orphan recovery exists only in the scheduler's tick (`max_runtime_minutes`). A run started from the CLI or admin that
 dies leaves a `started` row that blocks that kind until someone fails it or the scheduler's guard fires. For kinds not
@@ -147,8 +164,8 @@ Driver differences:
 
 | | `ingest_auto_prep` | `description_pipeline` |
 |---|---|---|
-| Order semantics | Strict chain; stops quietly when there is no active ingestion run | Dependency graph; a failure only skips dependents |
-| Child tracking | Steps are in-process calls. Tracked ones (embeddings, OCR, lemmas, text-heavy, OCR-text embeddings) write their own rows; hash dedup (its own `ingestion` row), validate and Tier A are separate. A `BatchAlreadyRunningError` from a child ends the tick quietly | Each child self-tracks under its own kind; a busy child is `skipped_busy` |
+| Order semantics | Strict chain over one bulk (a new one without `bulk_id`, else the given one); stops quietly when a tracked child is already running, and keeps no bulk when nothing was registered | Dependency graph; a failure only skips dependents |
+| Child tracking | Steps are in-process calls. Tracked ones (embeddings, OCR, lemmas, text-heavy, OCR-text embeddings) write their own rows; hash dedup (untracked, keeps its state on the bulk row), validate and Tier A are separate. A `BatchAlreadyRunningError` from a child ends the tick quietly | Each child self-tracks under its own kind; a busy child is `skipped_busy` |
 | Result recording | Driver row only | `stats.steps` with `ok / failed / skipped_dependency / skipped_busy / skipped_not_configured` |
 | Failure | First real error aborts the run (a busy child is not an error) | Run fails at the end if any step failed |
 
