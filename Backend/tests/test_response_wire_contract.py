@@ -19,6 +19,8 @@ from Backend.app.api import ingestion as ingestion_api
 from Backend.app.types.generated import (
     batchmetricsresponse,
     batchnamesresponse,
+    ingestionbulk,
+    ingestionbulklist,
     ingestionclusterpage,
     ingestionresolveresponse,
     ingestionrunstatus,
@@ -184,8 +186,30 @@ def test_admin_metrics_json(client, admin_service):
     }
 
 
+BULK_ITEM = {
+    "id": "b1", "name": "bulk-1", "status": "open", "stage": "tier_a_review", "created_at": TS,
+    "completed_at": None, "merged_into": None, "stats": {"registered": 3}, "pending_count": 3,
+    "tier_remaining": None, "job_running": True,
+}
+BULK_ITEM_JSON = {**BULK_ITEM, "created_at": TS_JSON}
+
+
+def test_ingestion_bulks_json(client, ingestion_service):
+    ingestion_service.list_bulks.return_value = [BULK_ITEM]
+    assert client.get("/api/ingestion/bulks").json() == {"items": [BULK_ITEM_JSON]}
+    ingestion_service.get_bulk.return_value = BULK_ITEM
+    assert client.get(f"/api/ingestion/bulks/{uuid.uuid4()}").json() == BULK_ITEM_JSON
+    ingestion_service.merge_bulks.return_value = {**BULK_ITEM, "pending_count": 5}
+    r = client.post(f"/api/ingestion/bulks/{uuid.uuid4()}/merge", json={"into": str(uuid.uuid4())})
+    assert r.json() == {**BULK_ITEM_JSON, "pending_count": 5}
+
+
 # (router, method, path as registered on the router) -> schema-generated twin of the response model
 TWINS = [
+    (ingestion_api.router, "GET", "/ingestion/bulks", ingestionbulklist.Schema),
+    (ingestion_api.router, "GET", "/ingestion/bulks/{bulk_id}", ingestionbulk.Schema),
+    (ingestion_api.router, "POST", "/ingestion/bulks/{bulk_id}/merge", ingestionbulk.Schema),
+    (ingestion_api.router, "POST", "/ingestion/bulks", runtriggerresponse.Schema),
     (ingestion_api.router, "GET", "/ingestion/run", ingestionrunstatus.Schema),
     (ingestion_api.router, "GET", "/ingestion/clusters/{tier}", ingestionclusterpage.Schema),
     (ingestion_api.router, "GET", "/ingestion/review/tier_b", ingestiontierbreviewpage.Schema),

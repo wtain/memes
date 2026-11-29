@@ -75,6 +75,30 @@ class IngestionBulkRepository:
         stmt = stmt.order_by(IngestionBulk.created_at.desc(), IngestionBulk.id).limit(limit)
         return list((await self._session.execute(stmt)).scalars())
 
+    async def running_bulk_ids(self, bulk_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """The bulks (of `bulk_ids`) that have a started batch run of any kind attached; what a merge refuses on."""
+        if not bulk_ids:
+            return set()
+        rows = await self._session.execute(
+            select(BatchRun.bulk_id).where(
+                BatchRun.status == str(RunStatus.started), BatchRun.bulk_id.in_(bulk_ids)
+            ).distinct()
+        )
+        return set(rows.scalars())
+
+    async def pending_counts(self, bulk_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+        """Images with status pending per bulk (a bulk with none maps to 0)."""
+        counts = {bid: 0 for bid in bulk_ids}
+        if not bulk_ids:
+            return counts
+        rows = await self._session.execute(
+            select(Image.ingestion_batch_id, func.count()).where(
+                Image.ingestion_batch_id.in_(bulk_ids), Image.status == "pending"
+            ).group_by(Image.ingestion_batch_id)
+        )
+        counts.update({bid: n for bid, n in rows.all()})
+        return counts
+
     async def resolve(self, bulk_id: uuid.UUID | None) -> IngestionBulk:
         if bulk_id is not None:
             bulk = await self.get(bulk_id)
@@ -155,13 +179,7 @@ class IngestionBulkRepository:
                 "not_open", f"bulks are at different stages ({source.stage} and {target.stage})")
         if source.stage == "promoted":
             raise BulkResolutionError("not_open", "bulks that reached the promoted stage cannot be merged")
-        busy = (await self._session.execute(
-            select(func.count()).select_from(BatchRun).where(
-                BatchRun.status == str(RunStatus.started),
-                BatchRun.bulk_id.in_([source_id, target_id]),
-            )
-        )).scalar_one()
-        if busy:
+        if await self.running_bulk_ids([source_id, target_id]):
             raise BulkResolutionError("not_open", "a job is running on one of the bulks")
 
         await self._session.execute(

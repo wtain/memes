@@ -23,8 +23,10 @@ ROUTER_MODULES = [
     "trends", "uploads",
 ]
 SNAPSHOT = Path(__file__).parent / "data" / "dev_route_snapshot.json"
-ADDED_BY_P5A = {   # the second one by observability O4a, the third by the shareable meme page
+ADDED_BY_P5A = {   # the second one by observability O4a, the third by the shareable meme page, the rest by ingestion bulks
     ("GET", "/api/diagnostics/capabilities"), ("POST", "/api/telemetry/pageview"), ("GET", "/api/share/{image_id}"),
+    ("GET", "/api/ingestion/bulks"), ("POST", "/api/ingestion/bulks"),
+    ("GET", "/api/ingestion/bulks/{bulk_id}"), ("POST", "/api/ingestion/bulks/{bulk_id}/merge"),
 }
 
 
@@ -64,10 +66,10 @@ def test_every_route_has_a_verdict_and_every_verdict_a_route():
     assert all(len(owners) == 1 for owners in declared.values()), "a (method, path) is declared twice"
 
 
-def test_verdict_counts_are_24_reader_and_69_dev_only_of_93():
+def test_verdict_counts_are_24_reader_and_73_dev_only_of_97():
     counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (READER, DEV_ONLY)}
-    assert counts == {READER: 24, DEV_ONLY: 69}
-    assert len(ROUTE_POLICY) == 93
+    assert counts == {READER: 24, DEV_ONLY: 73}
+    assert len(ROUTE_POLICY) == 97
 
 
 def test_every_router_is_made_by_make_router_and_every_route_is_a_stage_route():
@@ -95,7 +97,7 @@ def test_fully_dev_only_routers_carry_only_dev_only_verdicts_and_mixed_ones_do_n
     for module in ("images", "history", "diagnostics", "meme_from_text"):
         assert module not in DEV_ONLY_ROUTER_MODULES
         assert READER in by_module[module], module
-    assert sum(len(by_module[m]) for m in DEV_ONLY_ROUTER_MODULES) == 51   # design: 51 routes never mounted on prod
+    assert sum(len(by_module[m]) for m in DEV_ONLY_ROUTER_MODULES) == 55   # 51 by the P5a design plus the 4 ingestion bulk routes
 
 
 def test_dev_route_set_is_exactly_what_it_was_before_the_stage_mechanism():

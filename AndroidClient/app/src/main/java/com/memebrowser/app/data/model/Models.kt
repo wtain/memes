@@ -247,6 +247,32 @@ data class ImageDescription(
 )
 
 @Serializable
+data class IngestionBulk(
+    @SerialName("id") val id: String,
+    @SerialName("name") val name: String,
+    @SerialName("status") val status: String,
+    @SerialName("stage") val stage: String,
+    @SerialName("created_at") val created_at: String,
+    @SerialName("completed_at") val completed_at: String?,
+    @SerialName("merged_into") val merged_into: String?,
+    @SerialName("stats") val stats: JsonObject?,
+    @SerialName("pending_count") val pending_count: Int,
+    @SerialName("tier_remaining") val tier_remaining: Int?,
+    @SerialName("job_running") val job_running: Boolean
+)
+
+@Serializable
+data class IngestionBulkMergeRequest(
+    @SerialName("into") val into: String
+)
+
+@Serializable
+data class IngestionBulkStartRequest(
+    @SerialName("limit") val limit: Int? = null,
+    @SerialName("name") val name: String? = null
+)
+
+@Serializable
 data class IngestionClusterEdge(
     @SerialName("image_id1") val image_id1: String,
     @SerialName("image_id2") val image_id2: String,
@@ -459,6 +485,13 @@ data class RecutStatsBand(
 )
 
 @Serializable
+data class RunTriggerRequest(
+    @SerialName("bulk_id") val bulk_id: String? = null,
+    @SerialName("limit") val limit: Int? = null,
+    @SerialName("name") val name: String? = null
+)
+
+@Serializable
 data class RunTriggerResponse(
     @SerialName("run_id") val run_id: String,
     @SerialName("status") val status: String
@@ -643,6 +676,11 @@ data class DuplicateUndoDismissRequest(
 data class Facet(
     @SerialName("name") val name: String,
     @SerialName("buckets") val buckets: List<FacetBucket>
+)
+
+@Serializable
+data class IngestionBulkList(
+    @SerialName("items") val items: List<IngestionBulk>
 )
 
 @Serializable

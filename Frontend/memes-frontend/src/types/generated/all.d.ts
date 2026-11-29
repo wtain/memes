@@ -1486,6 +1486,102 @@ export interface IngestionUndoRejectResponse {
 }
 /**
  * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "IngestionBulk".
+ */
+export interface IngestionBulk {
+  /**
+   * The bulk's id (an image's ingestion_batch_id).
+   */
+  id: string;
+  name: string;
+  /**
+   * open | completed | aborted | merged
+   */
+  status: string;
+  /**
+   * hash_dedup | format_validation | tier_a_review | tier_b_review | promoted
+   */
+  stage: string;
+  created_at: string;
+  completed_at: string | null;
+  /**
+   * The target bulk id when status is merged.
+   */
+  merged_into: string | null;
+  stats: {
+    [k: string]: unknown;
+  } | null;
+  /**
+   * Images of the bulk with status pending.
+   */
+  pending_count: number;
+  /**
+   * Pending images still needing review in the CURRENT stage's tier (same as GET /api/ingestion/run); null when the stage has no tier.
+   */
+  tier_remaining: number | null;
+  /**
+   * A started batch run of any kind is attached to this bulk (a merge is refused while true).
+   */
+  job_running: boolean;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "IngestionBulkList".
+ */
+export interface IngestionBulkList {
+  items: IngestionBulk[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "IngestionBulkStartRequest".
+ */
+export interface IngestionBulkStartRequest {
+  /**
+   * Take at most this many files from the inbox; null takes all.
+   */
+  limit?: number | null;
+  /**
+   * Operator label (trimmed); null generates one.
+   */
+  name?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "IngestionBulkMergeRequest".
+ */
+export interface IngestionBulkMergeRequest {
+  /**
+   * The target bulk id.
+   */
+  into: string;
+  [k: string]: unknown;
+}
+/**
+ * Optional body of POST /api/admin/batches/{name}/run; only the ingestion bulk jobs accept it.
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RunTriggerRequest".
+ */
+export interface RunTriggerRequest {
+  /**
+   * An open ingestion bulk (ingest_auto_prep, ingest_find_duplicates_tier_b, ingest_text_filter, ingest_promote).
+   */
+  bulk_id?: string | null;
+  /**
+   * ingest_auto_prep only.
+   */
+  limit?: number | null;
+  /**
+   * ingest_auto_prep only.
+   */
+  name?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
  * via the `definition` "RunTriggerResponse".
  */
 export interface RunTriggerResponse {

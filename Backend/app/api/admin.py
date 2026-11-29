@@ -1,13 +1,14 @@
 from typing import AsyncGenerator, Literal
 from uuid import UUID
 
-from fastapi import Depends, HTTPException, Query
+from fastapi import Body, Depends, HTTPException, Query
 from Backend.app.stage_policy import make_router
 
 from Backend.app.types.generated.batchmetricsresponse import Schema as BatchMetricsResponse
 from Backend.app.types.generated.batchnamesresponse import Schema as BatchNamesResponse
 from Backend.app.types.generated.runlistresponse import Schema as RunListResponse
 from Backend.app.types.generated.runstatusresponse import Schema as RunStatusResponse
+from Backend.app.types.generated.runtriggerrequest import Schema as RunTriggerRequest
 from Backend.app.types.generated.runtriggerresponse import Schema as RunTriggerResponse
 from Storage.db import get_async_db
 from repository.batch_runs import BatchRunRepository
@@ -35,8 +36,16 @@ async def list_batch_names(service: AdminBatchService = Depends(get_admin_batch_
 
 
 @router.post("/{batch_name}/run", response_model=RunTriggerResponse)
-async def trigger_run(batch_name: str, service: AdminBatchService = Depends(get_admin_batch_service)):
-    return await service.trigger_run(batch_name)
+async def trigger_run(
+    batch_name: str,
+    body: RunTriggerRequest | None = Body(default=None),
+    service: AdminBatchService = Depends(get_admin_batch_service),
+):
+    """The body is optional (only the ingestion bulk jobs take parameters, see AdminBatchService)."""
+    params = body.model_dump(exclude_none=True) if body is not None else {}
+    if not params:
+        return await service.trigger_run(batch_name)
+    return await service.trigger_run(batch_name, params=params)
 
 
 @router.get("/runs/{run_id}", response_model=RunStatusResponse)

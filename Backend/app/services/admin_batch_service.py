@@ -9,7 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from Backend.app.types.generated import batchprogress
 from Backend.app.batch_subprocess import build_log_path, fire_and_forget, spawn_and_track
 from Storage.db import AsyncSessionLocal
+from Backend.app.services.ingestion_service import bulk_http_error
 from repository.batch_runs import BatchAlreadyRunningError, BatchRunRepository
+from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
 from batch.registry import BatchRegistry
 
 _logger = logging.getLogger(__name__)
@@ -50,6 +52,15 @@ DRIVER_CHILD_KINDS = {
     "recut_pipeline": ["create_recut_cuts", "build_image_embeddings", "refresh_recut_cuts"],
 }
 
+# The only scripts that take trigger parameters (POST /api/admin/batches/{name}/run body), and which ones.
+# batch/run_wrapper.py forwards them to the module's main() only where its signature has the keyword.
+BULK_PARAMS: dict[str, set[str]] = {
+    "ingest_auto_prep": {"bulk_id", "limit", "name"},
+    "ingest_find_duplicates_tier_b": {"bulk_id"},
+    "ingest_text_filter": {"bulk_id"},
+    "ingest_promote": {"bulk_id"},
+}
+
 _STATUS_MAP = {"started": "running", "completed": "completed", "failed": "failed"}
 _STORED_STATUS = {api: stored for stored, api in _STATUS_MAP.items()}
 
@@ -71,7 +82,10 @@ async def fail_run_if_still_started(run_id: uuid.UUID, reason: str) -> None:
 
 
 class AdminBatchService:
-    def __init__(self, repo: BatchRunRepository, session: AsyncSession, registry: BatchRegistry | None = None):
+    def __init__(
+        self, repo: BatchRunRepository, session: AsyncSession, registry: BatchRegistry | None = None,
+        bulks: IngestionBulkRepository | None = None,
+    ):
         self.repo = repo
         # Accepted directly (not read off repo._session) so trigger_run's explicit
         # early commit -- see below -- doesn't reach into the repository's internals.
@@ -79,17 +93,48 @@ class AdminBatchService:
         # this doesn't complicate the dependency-injection wiring at all.
         self.session = session
         self.registry = registry or BatchRegistry()
+        self.bulks = bulks if bulks is not None else IngestionBulkRepository(session)
 
-    async def trigger_run(self, batch_name: str) -> dict:
+    async def _check_params(self, batch_name: str, params: dict) -> dict:
+        """Validates and normalises the trigger parameters: only the scripts of BULK_PARAMS take them, `limit`
+        is positive, `name` is trimmed (blank is none) and `bulk_id` names an open bulk. None values are dropped."""
+        params = {k: v for k, v in params.items() if v is not None}
+        extra = set(params) - BULK_PARAMS.get(batch_name, set())
+        if extra:
+            raise HTTPException(
+                status_code=422, detail=f"{batch_name} does not take parameter(s): {', '.join(sorted(extra))}")
+        if "limit" in params and params["limit"] < 1:
+            raise HTTPException(status_code=422, detail="limit must be a positive integer")
+        if "name" in params:
+            params["name"] = params["name"].strip()
+            if len(params["name"]) > 80:
+                raise HTTPException(status_code=422, detail="name is at most 80 characters")
+            if not params["name"]:
+                del params["name"]
+        if "bulk_id" in params:
+            try:
+                await self.bulks.resolve(params["bulk_id"])
+            except BulkResolutionError as e:
+                raise bulk_http_error(e) from e
+        return params
+
+    async def trigger_run(self, batch_name: str, params: dict | None = None) -> dict:
         entry = self.registry.get(batch_name)
         if entry is None:
             raise HTTPException(status_code=404, detail=f"Unknown batch: {batch_name}")
+        params = await self._check_params(batch_name, params or {})
+        bulk_id = params.get("bulk_id")
 
         try:
-            run_id = await self.repo.create_run(kind=entry["kind"], trigger="manual")
+            if bulk_id is not None:
+                # With the bulk on the row, the per-bulk index refuses a second stage-level job on it.
+                run_id = await self.repo.create_run(kind=entry["kind"], trigger="manual", bulk_id=bulk_id)
+            else:
+                run_id = await self.repo.create_run(kind=entry["kind"], trigger="manual")
         except BatchAlreadyRunningError as e:
+            where = " for this bulk" if bulk_id is not None else ""
             raise HTTPException(
-                status_code=409, detail=f"{batch_name} is already running"
+                status_code=409, detail=f"{batch_name} is already running{where}"
             ) from e
 
         # Deliberate exception to the usual get_async_db convention: the spawned
@@ -103,6 +148,10 @@ class AdminBatchService:
         args = [sys.executable, "-m", "batch.run_wrapper",
                 "--script", batch_name, "--env", app_env, "--trigger", "manual",
                 "--run-id", str(run_id)]
+        for flag, key in (("--bulk-id", "bulk_id"), ("--limit", "limit"), ("--name", "name")):
+            if key in params:
+                args += [flag, str(params[key])]
+
         async def _on_abnormal_exit(reason: str) -> None:
             await fail_run_if_still_started(run_id, reason)
 

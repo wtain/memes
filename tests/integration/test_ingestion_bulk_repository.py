@@ -294,3 +294,31 @@ async def test_closing_an_unknown_bulk_is_refused(db_session):
     repo = IngestionBulkRepository(db_session)
     assert await _code(repo.complete(uuid.uuid4())) == "unknown_bulk"
     assert await _code(repo.abort(uuid.uuid4())) == "unknown_bulk"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_pending_counts_count_only_pending_images_of_each_bulk(db_session):
+    repo = IngestionBulkRepository(db_session)
+    a, _ = await _bulk_with_image(db_session)
+    b = await make_bulk(db_session, stage="tier_a_review")
+    for status in ("pending", "active", "rejected"):
+        db_session.add(Image(filename=f"{uuid.uuid4()}.jpg", status=status, ingestion_batch_id=a))
+    await db_session.flush()
+
+    assert await repo.pending_counts([a, b]) == {a: 2, b: 0}
+    assert await repo.pending_counts([]) == {}
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_running_bulk_ids_sees_a_started_run_of_any_kind(db_session):
+    repo = IngestionBulkRepository(db_session)
+    busy = await make_bulk(db_session, stage="tier_a_review")
+    idle = await make_bulk(db_session, stage="tier_a_review")
+    done = await make_bulk(db_session, stage="tier_a_review")
+    runs = BatchRunRepository(db_session)
+    await runs.create_run("build_ocr_lemmas", "manual", bulk_id=busy)
+    finished = await runs.create_run("build_image_embeddings", "manual", bulk_id=done)
+    await runs.fail(finished, error="x")
+
+    assert await repo.running_bulk_ids([busy, idle, done]) == {busy}
+    assert await repo.running_bulk_ids([]) == set()

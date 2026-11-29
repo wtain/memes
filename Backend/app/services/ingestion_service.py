@@ -153,6 +153,56 @@ class IngestionService:
     async def _resolve_batch_id(self, batch_id: Optional[UUID]) -> UUID:
         return (await self._open_bulk(batch_id)).id
 
+    async def _review_progress(self, bulk) -> tuple[Optional[int], Optional[int]]:
+        """(tier_remaining, blocked_total) of the bulk's current stage; (None, None) when the stage has no tier."""
+        current_tier = _tier_for_stage(bulk.stage)
+        if current_tier is None:
+            return None, None
+        tier_a_low, tier_a_high = _tier_band("tier_a")
+        tier_b_low, tier_b_high = _tier_band("tier_b")
+        return await self.repo.get_review_progress(
+            bulk.id, current_tier, tier_a_low, tier_a_high, tier_b_low, tier_b_high)
+
+    async def _bulk_items(self, bulks: list) -> list[dict]:
+        ids = [b.id for b in bulks]
+        pending = await self.bulks.pending_counts(ids)
+        running = await self.bulks.running_bulk_ids(ids)
+        items = []
+        for bulk in bulks:
+            # Only an open bulk is under review; a closed one reports no live remainder.
+            tier_remaining = (await self._review_progress(bulk))[0] if bulk.status == "open" else None
+            items.append({
+                "id": str(bulk.id),
+                "name": bulk.name or str(bulk.id),  # the column is nullable; the wire name never is
+                "status": bulk.status,
+                "stage": bulk.stage,
+                "created_at": bulk.created_at,
+                "completed_at": bulk.completed_at,
+                "merged_into": str(bulk.merged_into) if bulk.merged_into else None,
+                "stats": bulk.stats,
+                "pending_count": pending.get(bulk.id, 0),
+                "tier_remaining": tier_remaining,
+                "job_running": bulk.id in running,
+            })
+        return items
+
+    async def list_bulks(self, include_closed: bool = False) -> list[dict]:
+        return await self._bulk_items(await self.bulks.list_recent(include_closed=include_closed))
+
+    async def get_bulk(self, bulk_id: UUID) -> dict:
+        bulk = await self.bulks.get(bulk_id)
+        if bulk is None:
+            raise HTTPException(status_code=404, detail=f"no ingestion bulk {bulk_id}")
+        return (await self._bulk_items([bulk]))[0]
+
+    async def merge_bulks(self, source_id: UUID, target_id: UUID) -> dict:
+        """Folds `source_id` into `target_id` and returns the target (see IngestionBulkRepository.merge)."""
+        try:
+            target = await self.bulks.merge(source_id, target_id)
+        except BulkResolutionError as e:
+            raise bulk_http_error(e) from e
+        return (await self._bulk_items([target]))[0]
+
     async def get_run_status(self, batch_id: Optional[UUID] = None) -> dict:
         if batch_id is None:
             bulk = await self._open_bulk(None)
@@ -162,14 +212,7 @@ class IngestionService:
             if bulk is None:
                 raise HTTPException(status_code=404, detail=f"no ingestion bulk {batch_id}")
 
-        tier_remaining = None
-        blocked_total = None
-        current_tier = _tier_for_stage(bulk.stage)
-        if current_tier is not None:
-            tier_a_low, tier_a_high = _tier_band("tier_a")
-            tier_b_low, tier_b_high = _tier_band("tier_b")
-            tier_remaining, blocked_total = await self.repo.get_review_progress(
-                bulk.id, current_tier, tier_a_low, tier_a_high, tier_b_low, tier_b_high)
+        tier_remaining, blocked_total = await self._review_progress(bulk)
 
         return {
             "run_id": str(bulk.id),

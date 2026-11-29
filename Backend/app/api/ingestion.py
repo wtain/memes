@@ -1,11 +1,13 @@
 from typing import AsyncGenerator, Literal, Optional
 from uuid import UUID
 
-from fastapi import Depends, Query
+from fastapi import Body, Depends, Query
 from Backend.app.stage_policy import make_router
-from pydantic import BaseModel
+from pydantic import BaseModel, constr, field_validator
 
 from Backend.app.types.generated import (
+    ingestionbulkmergerequest,
+    ingestionbulkstartrequest,
     ingestioncluster,
     ingestionclusterpage,
     ingestionclustermember,
@@ -13,13 +15,18 @@ from Backend.app.types.generated import (
     ingestiontierbreviewitem,
     ingestiontierbreviewpage,
 )
+from Backend.app.types.generated.ingestionbulk import Schema as Bulk
+from Backend.app.types.generated.ingestionbulklist import Schema as BulkList
 from Backend.app.types.generated.ingestionpendingimage import Schema as PendingImage
+from Backend.app.types.generated.runtriggerresponse import Schema as RunTriggerResponse
 from Backend.app.types.generated.ingestionresolveresponse import Schema as ResolveResponse
 from Backend.app.types.generated.ingestionrunstatus import Schema as RunStatusResponse
 from Backend.app.types.generated.ingestionundorejectresponse import Schema as UndoRejectResponse
 from Storage.db import AsyncSessionLocal, get_async_db
 from Backend.app.repositories.ingestion_repository import IngestionRepository
+from Backend.app.services.admin_batch_service import AdminBatchService
 from Backend.app.services.ingestion_service import IngestionService
+from repository.batch_runs import BatchRunRepository
 
 router = make_router(prefix="/ingestion", tags=["ingestion"])
 
@@ -64,10 +71,59 @@ class ResolveRequest(BaseModel):
     decisions: list[Decision]
 
 
+class BulkStartRequest(ingestionbulkstartrequest.Schema):
+    name: Optional[constr(strip_whitespace=True, max_length=80)] = None
+
+    @field_validator("name")
+    @classmethod
+    def _blank_is_none(cls, value):
+        return value or None
+
+
+class BulkMergeRequest(ingestionbulkmergerequest.Schema):
+    into: UUID
+
+
 async def get_ingestion_service(
     db: AsyncSessionLocal = Depends(get_async_db),
 ) -> AsyncGenerator[IngestionService, None]:
     yield IngestionService(IngestionRepository(db))
+
+
+async def get_admin_trigger_service(
+    db: AsyncSessionLocal = Depends(get_async_db),
+) -> AsyncGenerator[AdminBatchService, None]:
+    yield AdminBatchService(BatchRunRepository(db), db)
+
+
+@router.get("/bulks", response_model=BulkList)
+async def list_bulks(
+    include_closed: bool = False,
+    service: IngestionService = Depends(get_ingestion_service),
+):
+    return {"items": await service.list_bulks(include_closed=include_closed)}
+
+
+@router.post("/bulks", response_model=RunTriggerResponse)
+async def start_bulk(
+    body: BulkStartRequest = Body(default_factory=BulkStartRequest),
+    admin: AdminBatchService = Depends(get_admin_trigger_service),
+):
+    """Starts `ingest_auto_prep` without a bulk id: it creates the bulk (and keeps none when the inbox is empty).
+    Answers the tracked run; the caller refreshes the bulk list afterwards."""
+    return await admin.trigger_run("ingest_auto_prep", params={"limit": body.limit, "name": body.name})
+
+
+@router.get("/bulks/{bulk_id}", response_model=Bulk)
+async def get_bulk(bulk_id: UUID, service: IngestionService = Depends(get_ingestion_service)):
+    return await service.get_bulk(bulk_id)
+
+
+@router.post("/bulks/{bulk_id}/merge", response_model=Bulk)
+async def merge_bulk(
+    bulk_id: UUID, body: BulkMergeRequest, service: IngestionService = Depends(get_ingestion_service),
+):
+    return await service.merge_bulks(bulk_id, body.into)
 
 
 # Every endpoint below that works on a bulk takes an optional `bulk_id`: omitted with exactly one open bulk it means
