@@ -75,8 +75,9 @@ async def test_enrichment_steps_are_counted_and_reported_after_the_lemmas(events
 
 
 @pytest.mark.asyncio
-async def test_resume_past_hash_dedup_does_not_report_it(events, monkeypatch):
-    monkeypatch.setattr(module, "_bulk_stage", AsyncMock(return_value="tier_a_review"))
+@pytest.mark.parametrize("stage", ["hash_dedup", "tier_a_review"])
+async def test_resume_does_not_report_or_run_hash_dedup(events, monkeypatch, stage):
+    monkeypatch.setattr(module, "_bulk_stage", AsyncMock(return_value=stage))
     await module._run_prep_chain(bulk_id=BULK)
 
     assert [e[3] for e in events if e[0] == "report"] == NAMES[1:]

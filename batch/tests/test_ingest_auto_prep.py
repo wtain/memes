@@ -92,20 +92,22 @@ class TestRunPrepChain:
         steps["ingest_find_duplicates"].assert_awaited_once_with(env=None, tier="tier_a", k=None, bulk_id=BULK)
 
     @pytest.mark.asyncio
-    async def test_explicit_bulk_at_hash_dedup_joins_it_and_attaches_the_run_first(self):
+    async def test_resume_of_a_bulk_at_hash_dedup_attaches_the_run_first_and_claims_no_inbox_files(self):
+        """A resume never runs hash dedup: a bulk started with a limit whose prep failed later must not absorb the
+        rest of the inbox (joining stays an explicit ingest_hash_dedup --bulk-id run)."""
         import batch.ingest_auto_prep as module
 
         events = []
         steps = _patched_steps(module)
         module._attach_run.side_effect = lambda *a: events.append("attach")
-        steps["ingest_hash_dedup"].side_effect = lambda **kw: events.append("hash_dedup")
+        steps["ingest_validate_formats"].side_effect = lambda **kw: events.append("validate")
 
         with patch.object(module.settings, "BASE_PATH", "/fake/base"):
             await module._run_prep_chain(bulk_id=BULK, limit=10, run_id=RUN)
 
-        assert events == ["attach", "hash_dedup"]
+        assert events == ["attach", "validate"]
         module._attach_run.assert_awaited_once_with(RUN, BULK)
-        steps["ingest_hash_dedup"].assert_awaited_once_with(env=None, bulk_id=BULK, limit=10)
+        steps["ingest_hash_dedup"].assert_not_awaited()
         steps["ingest_validate_formats"].assert_awaited_once_with(env=None, bulk_id=BULK)
 
     @pytest.mark.asyncio

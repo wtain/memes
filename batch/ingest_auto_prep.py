@@ -9,8 +9,8 @@ docs/superpowers/specs/2026-08-14-batch-scheduling-rollout-design.md.
 
 The driver works on one ingestion bulk (docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md):
 without a bulk id it starts a NEW bulk from the inbox (optionally the N oldest files, with a name) and
-prepares it; with a bulk id it resumes that bulk -- hash dedup joins it while it is still at the hash_dedup
-stage and is skipped once the bulk is past it. Every chained step is called with the bulk id, so the
+prepares it; with a bulk id it resumes that bulk from format validation on, without hash dedup (a resume never
+claims more inbox files; adding files to a bulk is an explicit `ingest_hash_dedup --bulk-id` run). Every chained step is called with the bulk id, so the
 `--status pending` jobs see exactly that bulk. The driver's own run is attached to the bulk as soon as it
 is known (BatchRunRepository.set_bulk), which is what the one-stage-job-per-bulk guard keys on: a second
 prep, promote or Tier B run on the same bulk fails instead of racing.
@@ -95,8 +95,9 @@ def _enrichment_plan() -> list[tuple[str, object, dict]]:
 
 async def _start_or_resume(bulk_id: uuid.UUID | None, limit: int | None, name: str | None,
                            run_id: uuid.UUID | None, step_count: int) -> uuid.UUID:
-    """Step 1: returns the bulk id. A new bulk comes from hash dedup; a named one is resumed (hash dedup joins it
-    only while it is still at hash_dedup)."""
+    """Step 1: returns the bulk id. A new bulk comes from hash dedup; a named one is resumed WITHOUT hash dedup:
+    a resume never claims more inbox files (a bulk started with a limit whose prep failed later would otherwise
+    absorb the rest of the inbox). Adding files to a bulk stays an explicit `ingest_hash_dedup --bulk-id` run."""
     if bulk_id is None:
         report_step(1, step_count, "ingest_hash_dedup")
         bulk_id = await ingest_hash_dedup.main(env=None, limit=limit, name=name)
@@ -109,11 +110,10 @@ async def _start_or_resume(bulk_id: uuid.UUID | None, limit: int | None, name: s
 
     if run_id is not None:
         await _attach_run(run_id, bulk_id)  # before any work: a guard conflict fails the run here
-    if await _bulk_stage(bulk_id) == "hash_dedup":
-        report_step(1, step_count, "ingest_hash_dedup")
-        await ingest_hash_dedup.main(env=None, bulk_id=bulk_id, limit=limit)
-    else:
-        print(f"ingest_auto_prep: bulk {bulk_id} is past hash_dedup, resuming at format validation")
+    stage = await _bulk_stage(bulk_id)  # an unknown or closed bulk raises here
+    if limit is not None or name is not None:
+        print("ingest_auto_prep: limit and name only apply to a new bulk; ignored on a resume")
+    print(f"ingest_auto_prep: resuming bulk {bulk_id} (stage {stage}) at format validation, no new inbox files")
     return bulk_id
 
 
