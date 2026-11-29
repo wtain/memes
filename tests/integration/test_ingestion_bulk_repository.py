@@ -250,3 +250,47 @@ async def test_merge_reason_message(db_session):
     with pytest.raises(BulkResolutionError) as exc:
         await repo.merge(a, b)
     assert "stage" in str(exc.value)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_locked_writes_never_act_on_a_stale_identity_map_copy(db_session):
+    """A job that waited on the bulk lock must see what the job holding it wrote meanwhile."""
+    repo = IngestionBulkRepository(db_session)
+    bulk = await repo.create("stale")  # the ORM copy stays in the identity map at hash_dedup
+    await db_session.execute(
+        text("UPDATE ingestion_bulks SET stage = 'tier_b_review', stats = '{\"registered\": 5}' WHERE id = :id"),
+        {"id": bulk.id})
+
+    assert await repo.set_stage(bulk.id, "tier_a_review") is False  # behind the real stage: no rewind
+    await repo.add_stats(bulk.id, {"registered": 2})
+
+    row = (await db_session.execute(
+        text("SELECT stage, stats FROM ingestion_bulks WHERE id = :id"), {"id": bulk.id})).one()
+    assert row.stage == "tier_b_review"
+    assert row.stats == {"registered": 7}
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("closing", ["complete", "abort"])
+@pytest.mark.parametrize("state", ["completed", "aborted", "merged"])
+async def test_closing_a_bulk_that_is_not_open_is_refused_and_keeps_completed_at(db_session, state, closing):
+    repo = IngestionBulkRepository(db_session)
+    bulk_id = await make_bulk(db_session, status=state)
+    await db_session.execute(
+        text("UPDATE ingestion_bulks SET completed_at = '2026-01-02T03:04:05+00:00' WHERE id = :id"),
+        {"id": bulk_id})
+    before = (await db_session.execute(
+        text("SELECT completed_at FROM ingestion_bulks WHERE id = :id"), {"id": bulk_id})).scalar_one()
+
+    assert await _code(getattr(repo, closing)(bulk_id)) == "not_open"
+
+    row = (await db_session.execute(
+        text("SELECT status, completed_at FROM ingestion_bulks WHERE id = :id"), {"id": bulk_id})).one()
+    assert (row.status, row.completed_at) == (state, before)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_closing_an_unknown_bulk_is_refused(db_session):
+    repo = IngestionBulkRepository(db_session)
+    assert await _code(repo.complete(uuid.uuid4())) == "unknown_bulk"
+    assert await _code(repo.abort(uuid.uuid4())) == "unknown_bulk"

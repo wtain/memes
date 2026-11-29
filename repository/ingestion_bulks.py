@@ -91,8 +91,11 @@ class IngestionBulkRepository:
         return open_bulks[0]
 
     async def _locked(self, bulk_id: uuid.UUID) -> IngestionBulk | None:
+        # populate_existing: after waiting on the row lock the identity-map copy may predate what the lock
+        # holder wrote, and the writers below act on this object.
         return (await self._session.execute(
             select(IngestionBulk).where(IngestionBulk.id == bulk_id).with_for_update()
+            .execution_options(populate_existing=True)
         )).scalar_one_or_none()
 
     async def set_stage(self, bulk_id: uuid.UUID, stage: str) -> bool:
@@ -113,11 +116,15 @@ class IngestionBulkRepository:
         await self._session.flush()
 
     async def _close(self, bulk_id: uuid.UUID, status: str) -> None:
-        await self._session.execute(
-            update(IngestionBulk).where(IngestionBulk.id == bulk_id)
-            .values(status=status, completed_at=datetime.now(timezone.utc))
-            .execution_options(synchronize_session="fetch")
-        )
+        """Only an open bulk can be closed: a completed, aborted or merged one keeps its completed_at."""
+        bulk = await self._locked(bulk_id)
+        if bulk is None:
+            raise BulkResolutionError("unknown_bulk", f"no ingestion bulk {bulk_id}")
+        if bulk.status != "open":
+            raise BulkResolutionError("not_open", f"bulk {bulk_id} is {bulk.status}, not open")
+        bulk.status = status
+        bulk.completed_at = datetime.now(timezone.utc)
+        await self._session.flush()
 
     async def complete(self, bulk_id: uuid.UUID) -> None:
         await self._close(bulk_id, "completed")
