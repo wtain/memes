@@ -1,5 +1,8 @@
 package com.memebrowser.app.ui
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -28,6 +31,8 @@ import com.memebrowser.app.ui.upload.UploadScreen
 import java.net.URLEncoder
 
 /** Routes an outside intent may open ([NavGraph]'s `requestedRoute`); anything else is ignored. */
+private const val NAV_FADE_MS = 120
+
 private val EXTERNAL_ROUTES = setOf("sync")
 
 /**
@@ -56,7 +61,16 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
         onDispose { navController.removeOnDestinationChangedListener(listener) }
     }
     StartupUpdateDialogHost()
-    NavHost(navController = navController, startDestination = "search") {
+    NavHost(
+        navController = navController,
+        startDestination = "search",
+        // Short fades: the default 700 ms leaves the leaving screen (and its Back button) on top of the next
+        // screen's buttons for long enough to swallow a quick follow-up tap.
+        enterTransition = { fadeIn(tween(NAV_FADE_MS)) },
+        exitTransition = { fadeOut(tween(NAV_FADE_MS)) },
+        popEnterTransition = { fadeIn(tween(NAV_FADE_MS)) },
+        popExitTransition = { fadeOut(tween(NAV_FADE_MS)) },
+    ) {
         composable("search") {
             SearchScreen(
                 onMemeClick = { memeId, searchId ->
