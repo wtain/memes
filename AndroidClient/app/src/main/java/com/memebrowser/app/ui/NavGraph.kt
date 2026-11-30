@@ -60,18 +60,18 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
         composable("search") {
             SearchScreen(
                 onMemeClick = { memeId, searchId ->
-                    navController.navigate(
+                    navController.safeNavigate(
                         if (searchId != null) "detail/$memeId?searchId=$searchId" else "detail/$memeId"
                     )
                 },
-                onEnvironmentsClick = { navController.navigate("environments") },
-                onFlaggedClick = { navController.navigate("flagged") },
-                onUploadClick = { navController.navigate("sync") },
-                onSettingsClick = { navController.navigate("settings") },
-                onAboutClick = { navController.navigate("about") },
-                onTrendsClick = { navController.navigate("trends") },
-                onRecommendationsClick = { navController.navigate("recommendations") },
-                onStatisticsClick = { navController.navigate("statistics") },
+                onEnvironmentsClick = { navController.safeNavigate("environments") },
+                onFlaggedClick = { navController.safeNavigate("flagged") },
+                onUploadClick = { navController.safeNavigate("sync") },
+                onSettingsClick = { navController.safeNavigate("settings") },
+                onAboutClick = { navController.safeNavigate("about") },
+                onTrendsClick = { navController.safeNavigate("trends") },
+                onRecommendationsClick = { navController.safeNavigate("recommendations") },
+                onStatisticsClick = { navController.safeNavigate("statistics") },
                 visibility = visibility
             )
         }
@@ -87,59 +87,59 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
             MemeDetailScreen(
                 memeId = memeId,
                 visibility = visibility,
-                onBack = { navController.popBackStack() },
+                onBack = { navController.safePopBackStack() },
                 onNavigateToMeme = { id, source ->
-                    navController.navigate("detail/$id?source=$source") {
+                    navController.safeNavigate("detail/$id?source=$source") {
                         popUpTo("detail/{memeId}?source={source}&searchId={searchId}") { inclusive = true }
                     }
                 },
                 onTagClick = { category, value ->
                     navController.getBackStackEntry("search")
                         .savedStateHandle["pending_tag"] = "$category:$value"
-                    navController.popBackStack()
+                    navController.safePopBackStack()
                 }
             )
         }
         composable("flagged") {
             FlaggedScreen(
-                onBack = { navController.popBackStack() },
-                onMemeClick = { memeId -> navController.navigate("detail/$memeId") }
+                onBack = { navController.safePopBackStack() },
+                onMemeClick = { memeId -> navController.safeNavigate("detail/$memeId") }
             )
         }
         composable("environments") {
             EnvironmentManagerScreen(
-                onBack = { navController.popBackStack() }
+                onBack = { navController.safePopBackStack() }
             )
         }
         composable("sync") {
             SyncScreen(
-                onBack = { navController.popBackStack() },
-                onUploadFiles = { navController.navigate("upload") },
+                onBack = { navController.safePopBackStack() },
+                onUploadFiles = { navController.safeNavigate("upload") },
                 // The menu opens a screen on top of Search, so Back goes to Search, not back to Album sync.
-                onNavigate = { route -> navController.navigate(route) { popUpTo("search") } },
+                onNavigate = { route -> navController.safeNavigate(route) { popUpTo("search") } },
                 visibility = visibility,
             )
         }
         composable("upload") {
-            UploadScreen(onBack = { navController.popBackStack() })
+            UploadScreen(onBack = { navController.safePopBackStack() })
         }
         composable("settings") {
-            SettingsScreen(onBack = { navController.popBackStack() })
+            SettingsScreen(onBack = { navController.safePopBackStack() })
         }
         composable("about") {
-            AboutScreen(onBack = { navController.popBackStack() })
+            AboutScreen(onBack = { navController.safePopBackStack() })
         }
         composable("trends") {
             TrendsScreen(
-                onBack = { navController.popBackStack() },
+                onBack = { navController.safePopBackStack() },
                 onNavigateToRecommendations = { query ->
                     val encoded = URLEncoder.encode(query, "UTF-8")
-                    navController.navigate("recommendations?q=$encoded")
+                    navController.safeNavigate("recommendations?q=$encoded")
                 }
             )
         }
         composable("statistics") {
-            StatisticsScreen(onBack = { navController.popBackStack() })
+            StatisticsScreen(onBack = { navController.safePopBackStack() })
         }
         composable(
             route = "recommendations?q={query}",
@@ -150,8 +150,8 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
             })
         ) {
             RecommendationsScreen(
-                onBack = { navController.popBackStack() },
-                onMemeClick = { memeId -> navController.navigate("detail/$memeId") }
+                onBack = { navController.safePopBackStack() },
+                onMemeClick = { memeId -> navController.safeNavigate("detail/$memeId") }
             )
         }
     }
