@@ -108,7 +108,7 @@ async def test_backfill_creates_one_bulk_per_run_and_per_referenced_run_id(db_en
 # -- the real migration functions, through the alembic CLI ----------------------------------------------------
 
 _FK_TARGET_SQL = """
-SELECT c.conname, c.confrelid::regclass::text AS target
+SELECT c.conname, c.confrelid::regclass::text AS target, c.confdeltype AS delete_rule
 FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
 WHERE c.contype = 'f' AND c.conrelid = 'images'::regclass AND a.attname = 'ingestion_batch_id'
 """
@@ -131,6 +131,11 @@ async def _fk_targets(conn) -> list[tuple[str, str]]:
     return sorted((r["conname"], r["target"]) for r in await conn.fetch(_FK_TARGET_SQL))
 
 
+async def _fk_delete_rules(conn) -> list[str]:
+    """confdeltype of the images.ingestion_batch_id FK: 'n' = ON DELETE SET NULL, 'a' = NO ACTION."""
+    return [bytes(r["delete_rule"]).decode() for r in await conn.fetch(_FK_TARGET_SQL)]
+
+
 @pytest.mark.asyncio(loop_scope="session")
 async def test_real_upgrade_downgrade_upgrade_on_a_scratch_database():
     """Runs this revision's real upgrade() and downgrade() (FK name lookup, drop, re-add, backfill, indexes) through
@@ -140,7 +145,13 @@ async def test_real_upgrade_downgrade_upgrade_on_a_scratch_database():
     name = f"ocrdb_mig_{uuid.uuid4().hex[:12]}"
     url = base_url.rsplit("/", 1)[0] + "/" + name
     admin = await asyncpg.connect(_plain(base_url))
-    await admin.execute(f'CREATE DATABASE "{name}"')
+    try:
+        await admin.execute(f'CREATE DATABASE "{name}"')
+    except asyncpg.InsufficientPrivilegeError:
+        # An error, not a skip: a skipped round trip would let a broken downgrade() through unnoticed.
+        await admin.close()
+        pytest.fail("the test database role needs CREATEDB to run the real migration round trip "
+                    "(ALTER ROLE <role> CREATEDB)")
     engine = create_async_engine(url)
     try:
         from Storage.models import Base
@@ -182,6 +193,7 @@ async def test_real_upgrade_downgrade_upgrade_on_a_scratch_database():
         db = await asyncpg.connect(_plain(url))
         try:
             assert await _fk_targets(db) == [("images_ingestion_batch_id_fkey", "ingestion_bulks")]
+            assert await _fk_delete_rules(db) == ["n"]  # ON DELETE SET NULL, as the model declares
             bulks = {r["id"]: (r["status"], r["stage"]) for r in await db.fetch(
                 "SELECT id, status, stage FROM ingestion_bulks")}
             assert bulks == {live: ("open", "tier_a_review"), done: ("completed", "promoted"),
@@ -214,6 +226,7 @@ async def test_real_upgrade_downgrade_upgrade_on_a_scratch_database():
         db = await asyncpg.connect(_plain(url))
         try:
             assert await _fk_targets(db) == [("images_ingestion_batch_id_fkey", "ingestion_bulks")]
+            assert await _fk_delete_rules(db) == ["n"]  # ON DELETE SET NULL, as the model declares
             assert await db.fetchval("SELECT version_num FROM alembic_version") == REVISION
             assert await db.fetchval("SELECT status FROM ingestion_bulks WHERE id = $1", live) == "open"
         finally:

@@ -120,9 +120,9 @@ async def abort_bulk(session, source_path: str, base_path: str, bulk_id: uuid.UU
     # The global inbox lock first: a hash dedup start hashing the inbox while this moves files back would see the
     # rows this abort is about to delete and drop those files into duplicates/ with no image row anywhere.
     if not await acquire_run_lock(session):
-        raise RuntimeError("Ingestion is busy: an ingest_hash_dedup run is in progress -- try again shortly.")
+        raise RuntimeError("Ingestion is busy: an ingest_hash_dedup run or another abort is in progress -- try again shortly.")
     if not await acquire_bulk_lock(session, bulk.id):
-        raise RuntimeError(f"Ingestion bulk {bulk.id} is busy with another job -- try again shortly.")
+        raise RuntimeError(f"Ingestion bulk {bulk.id} is busy with another job (promote, merge, discovery, a join or another abort) -- try again shortly.")
     # The status read before the lock may be stale: a job holding the lock (promote) can have closed the bulk.
     await session.refresh(bulk)
     await bulks.resolve(bulk.id)
