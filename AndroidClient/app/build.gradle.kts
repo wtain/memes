@@ -21,13 +21,22 @@ android {
         applicationId = "com.memebrowser.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
+        // CI passes its run number, so every build is newer than the one before it (an update, not a downgrade).
+        versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = System.getenv("ANDROID_VERSION") ?: "dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "ANDROID_VERSION", "\"${System.getenv("ANDROID_VERSION") ?: "dev"}\"")
     }
 
     signingConfigs {
+        // A committed debug key (the well-known android/androiddebugkey credentials, no secret): CI builds are all signed
+        // with the SAME key, so Play Protect and the installer see one publisher and a build updates the previous one.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("release") {
             val keystoreB64 = System.getenv("ANDROID_KEYSTORE_BASE64")
             if (keystoreB64 != null) {
