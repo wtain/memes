@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from repository.ocr_lemmas import matching_image_ids
-from Storage.models import Image, ImageExtras
+from Storage.models import Image, ImageExtras, ImageStatus
 
 
 class RecommendationsRepository:
@@ -27,6 +27,7 @@ class RecommendationsRepository:
         query = (
             select(img.id, img.filename, img.created_at, extras.flagged)
             .outerjoin(extras, img.id == extras.image_id)
+            .where(img.status == ImageStatus.ACTIVE)  # docs/image-status.md: a rejected image has no file (404)
             .where(or_(extras.flagged.is_(None), extras.flagged == False))
         )
 
