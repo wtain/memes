@@ -31,7 +31,6 @@ from Backend.app.types.generated.memesaves import Schema as MemeSaves
 from Backend.app.types.generated.popularitybreakdownrow import Schema as PopularityBreakdownRow
 from Backend.app.types.generated.trendingmemeitem import Schema as TrendingMemeItem
 from Backend.app.types.generated.trendingmemesresponse import Schema as TrendingMemesResponse
-from graph.uf import UnionFind
 from repository.meme_impressions import MemeImpressionRepository, window_days
 from repository.meme_saves import MemeSaveRepository
 from repository.popularity import AlreadyDiscardedError, PopularityRepository, WinnerGoneError, guarded
@@ -501,57 +500,6 @@ class ImageService:
         await self._fill_texts_and_tags(items)
 
         return self._paginate_response(rows, items, limit)
-
-    async def get_duplicates(
-            self,
-            cursor: Optional[str],
-            limit: int,
-            threshold: float
-    ) -> MemeSearchResponse:
-        cursor_created_at, cursor_id = self._decode_cursor(cursor)
-
-        ids_and_file_names = await self.repo.get_duplicates_precomputed(
-            cursor_created_at=cursor_created_at,
-            cursor_id=cursor_id,
-            limit=limit,
-            threshold=threshold
-        )
-
-        has_next = len(ids_and_file_names) > limit
-        ids_and_file_names = ids_and_file_names[:limit]  # always trim,
-
-        uf = UnionFind()
-
-        file_names = {}
-        created_at_dict = {}
-
-        for (id, image_id1, filename1, image_id2, filename2, created_at, distance,) in ids_and_file_names:
-            uf.connect(image_id1, image_id2)
-            file_names[image_id1] = filename1
-            file_names[image_id2] = filename2
-            created_at_dict[image_id1] = created_at
-            created_at_dict[image_id2] = created_at
-
-        results = []
-        for id1 in uf.list_clusters():
-            for id2 in uf.get_cluster(id1):
-                results.append((id2, file_names[id2], created_at_dict[id2]))
-
-        if has_next and ids_and_file_names:
-            last_id, _, _, _, _, last_created_at, _ = ids_and_file_names[limit - 1]
-            next_cursor = self._encode_cursor1(last_created_at, last_id)
-        else:
-            next_cursor = None
-
-        items = [
-            Meme(id=str(id), imageUrl=f"/api/images/{id}", text=[], tags=[], originalFileName=filename)
-            for (id, filename, created_at) in results
-        ]
-
-        # safe on any length
-        await self._fill_texts_and_tags(items)
-
-        return MemeSearchResponse(items=items, nextCursor=next_cursor, hasNext=has_next, facets=[])
 
     async def get_duplicates_clustered(
             self,

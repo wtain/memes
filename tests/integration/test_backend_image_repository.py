@@ -24,7 +24,6 @@ from Storage.models import (
     ImageTag,
     OCRLemma,
     OCRText,
-    TmpDuplicates,
     TmpImageClusters,
 )
 
@@ -468,47 +467,6 @@ async def test_get_no_ocr_excludes_images_with_ocr_text(db_session):
 # --------------------------------------------------------------------------
 # duplicates
 # --------------------------------------------------------------------------
-
-@pytest.mark.asyncio(loop_scope="session")
-async def test_get_duplicates_clusters_close_embeddings(db_session):
-    a = Image(filename=f"{uuid.uuid4()}.jpg")
-    b = Image(filename=f"{uuid.uuid4()}.jpg")
-    unrelated = Image(filename=f"{uuid.uuid4()}.jpg")
-    db_session.add_all([a, b, unrelated])
-    await db_session.flush()
-    close_vec = _unit_vector(0)
-    db_session.add_all([
-        Embedding(image_id=a.id, embedding=close_vec),
-        Embedding(image_id=b.id, embedding=close_vec),
-        Embedding(image_id=unrelated.id, embedding=_unit_vector(1)),
-    ])
-    await db_session.flush()
-
-    repo = ImageRepository(db_session)
-    rows = await repo.get_duplicates(cursor_created_at=None, cursor_id=None, limit=50, threshold=0.01)
-
-    ids = {r[0] for r in rows}
-    assert a.id in ids
-    assert b.id in ids
-    assert unrelated.id not in ids
-
-
-@pytest.mark.asyncio(loop_scope="session")
-async def test_get_duplicates_precomputed_reads_tmp_table(db_session):
-    a = Image(filename=f"{uuid.uuid4()}.jpg")
-    b = Image(filename=f"{uuid.uuid4()}.jpg")
-    db_session.add_all([a, b])
-    await db_session.flush()
-    db_session.add(TmpDuplicates(image_id1=a.id, image_id2=b.id, distance=0.05))
-    await db_session.flush()
-
-    repo = ImageRepository(db_session)
-    rows = await repo.get_duplicates_precomputed(cursor_created_at=None, cursor_id=None, limit=50, threshold=0.1)
-
-    matches = [r for r in rows if r[1] == a.id and r[3] == b.id]
-    assert len(matches) == 1
-    assert matches[0][6] == pytest.approx(0.05)
-
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_get_duplicates_clustered_reads_tmp_clusters_with_flagged(db_session):
