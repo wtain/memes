@@ -185,6 +185,26 @@ def test_d3_row_counts_per_table():
     assert data.check_d3({"tags": 4}, {}, unstable=True).status == WARN
 
 
+def test_row_counts_leave_out_the_images_the_completeness_floor_held_back():
+    """E5: an image promotable on dev but held back by the floor (`missing_required_table`) has rows on dev and none on prod: not a D3
+    difference. A real count difference on a shipped image still fails D3."""
+    dev = {"a": {"images": SimpleNamespace(count=1), "tags": SimpleNamespace(count=2)},
+           "b": {"images": SimpleNamespace(count=1), "tags": SimpleNamespace(count=3)}}  # b: no embeddings row on dev, held back
+    prod = {"a": {"images": SimpleNamespace(count=1), "tags": SimpleNamespace(count=2)}}
+    plan = SimpleNamespace(left_behind=[], skipped={"missing_required_table": ["b"]})
+    dev_c, prod_c, left = data.row_counts(["images", "tags"], ["a", "b"], dev, prod, plan)
+    assert dev_c == prod_c == {"images": 1, "tags": 2} and left == {"images": 0, "tags": 0}
+    assert data.check_d3(dev_c, prod_c).status == OK
+    prod["a"]["tags"] = SimpleNamespace(count=1)  # a real mismatch on a shipped image
+    dev_c, prod_c, _ = data.row_counts(["images", "tags"], ["a", "b"], dev, prod, plan)
+    c = data.check_d3(dev_c, prod_c)
+    assert c.status == ERROR and c.detail == "tables=1,tags"
+    # any other skip reason (files gate, cap) is repairable by a later promote and stays counted
+    gate = SimpleNamespace(left_behind=[], skipped={"missing_file": ["b"]})
+    prod["a"]["tags"] = SimpleNamespace(count=2)
+    assert data.check_d3(*data.row_counts(["images", "tags"], ["a", "b"], dev, prod, gate)[:2]).status == ERROR
+
+
 def test_d4_global_sets_missing_or_differing_are_errors_left_behind_is_not():
     g = {"concepts": {"added": [], "overwritten": [], "left_behind": [1, 2], "unchanged": 3}}
     assert data.check_d4(plan_with(globals_=g)).detail == "missing=0,differing=0,left_behind=2" and data.check_d4(plan_with(globals_=g)).status == OK
