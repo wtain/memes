@@ -201,6 +201,10 @@ The sshd host keys live in `state/host-keys/`, so recreating the container keeps
 renames from `work/` into `images/`, which fails with EXDEV across two bind mounts. `IMAGES_DIR` (the backend's images) is
 `state/files/images`. Checked by `tests/staging/test_staging_host.py` (docker).
 
+Note: handshake failing with `gate:free_space_below_floor` means the drive holding `state/files` has less free space than the gate's
+floor. Staging's floor is `STAGING_GATE_FREE_FLOOR_PCT` of `staging.env` (default 2 %, applied to `[it]` of `/etc/memes/gate.conf` on
+every start of the host; `up` recreates it after a change); prod keeps 10 %.
+
 ## The dev clone (service `devclone`, `clone-dev`)
 
 The sync tools' `--profile staging` reads its dev side from `environments/.env.it.staging`, which must name the database

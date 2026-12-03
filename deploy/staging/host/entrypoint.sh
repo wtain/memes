@@ -9,6 +9,7 @@
 #   3. first start only (marker file): an admin account `staging` whose only authorized key has no private half anywhere (setup-host.sh
 #      requires an admin with a key; nobody logs in as it, `docker exec` is the admin path), then deploy/prod/host/setup-host.sh it
 #      with the three public keys of `python -m tools.staging init`, unchanged, as on the VPS.
+#   3b. every start: free_floor_pct of [it] in /etc/memes/gate.conf set to STAGING_GATE_FREE_FLOOR_PCT (default 2; prod keeps 10).
 #   4. the Postgres relay: 127.0.0.1:6436 in this container -> db:5432 (the staging Postgres), so the tunnel key's only permitted
 #      target (127.0.0.1:6436, as on the VPS where Postgres publishes that loopback port) reaches it.
 #   5. exec sshd in the foreground, logging to stderr (docker logs).
@@ -23,6 +24,12 @@ ENV_ROOT=/srv/memes/it
 
 say() { echo "staging-host: $*"; }
 die() { echo "staging-host: $*" >&2; exit 1; }
+
+# The gate's free-space floor for staging (step 3b). Checked before anything else, so a bad value fails with this one line.
+GATE_FLOOR=${STAGING_GATE_FREE_FLOOR_PCT:-2}
+if ! [[ "$GATE_FLOOR" =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$GATE_FLOOR" 'BEGIN { exit !(v + 0 <= 100) }'; then
+  die "STAGING_GATE_FREE_FLOOR_PCT must be a number between 0 and 100, got '$GATE_FLOOR'"
+fi
 
 [ -f "$DEPLOY/host/setup-host.sh" ] || die "$DEPLOY is not mounted (deploy/prod, read-only)"
 for k in tunnel verb upload; do
@@ -71,6 +78,40 @@ if [ ! -f "$MARKER" ]; then
 else
   say "already set up ($MARKER); setup-host.sh not run again"
 fi
+
+# 3b. every start: free_floor_pct of [it] in gate.conf = STAGING_GATE_FREE_FLOOR_PCT (default 2). setup-host.sh copies the example's
+#     10 %, right for the VPS (where an operator edits gate.conf by hand to change a cap); state/files lives on a shared workstation
+#     drive that may be fuller than that. Only that one value changes; other keys and sections, owner and mode stay. Idempotent.
+python3 - /etc/memes/gate.conf "$GATE_FLOOR" <<'PY'
+import os, re, sys
+path, value = sys.argv[1], sys.argv[2]
+lines = open(path, encoding="utf-8").read().splitlines(keepends=True)
+out, section, done, last_it = [], None, False, None
+for line in lines:
+    head = re.match(r"\s*\[([^\]]+)\]", line)
+    if head:
+        section = head.group(1).strip()
+    elif section == "it":
+        m = re.match(r"(\s*free_floor_pct\s*=\s*)([^#\s]*)(.*)$", line, re.S)
+        if m:
+            line, done = m.group(1) + value + m.group(3), True
+    out.append(line)
+    if section == "it" and line.strip():
+        last_it = len(out)
+if last_it is None:
+    sys.exit("staging-host: gate.conf has no [it] section")
+if not done:
+    if not out[last_it - 1].endswith("\n"):
+        out[last_it - 1] += "\n"
+    out.insert(last_it, "free_floor_pct   = %s\n" % value)
+text = "".join(out)
+if text != "".join(lines):
+    tmp = path + ".staging-tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.chmod(tmp, 0o644); os.chown(tmp, 0, 0); os.replace(tmp, path)
+PY
+say "gate.conf [it] free_floor_pct = $GATE_FLOOR"
 
 # 4. Postgres relay
 socat TCP-LISTEN:6436,bind=127.0.0.1,fork,reuseaddr TCP:db:5432 &

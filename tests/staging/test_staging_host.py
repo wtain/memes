@@ -5,7 +5,7 @@ the tunnel key forwards only to 127.0.0.1:6436 (relayed by socat to `db:5432`, h
 verb key reaches only the gate (pull-list sees the bug-reports mount), the upload key lands in the chroot, password login is refused.
 
 Needs a Docker daemon and the pinned base image locally (skipped otherwise); the build needs apt (network). Throwaway containers
-`staging-t3-*`, removed afterwards; the image `memes-staging-host:t3test` is kept as a build cache. Nothing is published beyond the
+`staging-t3-*` and `staging-e4-*` (the gate's free-space floor), removed afterwards; the image `memes-staging-host:t3test` is kept as a build cache. Nothing is published beyond the
 loopback (a random port chosen by docker)."""
 import os
 import re
@@ -39,7 +39,7 @@ def _docker_ready():
     return shutil.which("docker") is not None and _run(["docker", "version", "--format", "{{.Server.Version}}"]).returncode == 0
 
 
-def _start(name, state):
+def _start(name, state, env=None):
     """docker run with the mounts of the compose service `host` (paths from `state`, laid out like deploy/staging/state/)."""
     keys = state / "keys"
     args = ["docker", "run", "-d", "--name", name, "--add-host", "db:127.0.0.1", "-p", "127.0.0.1::22",
@@ -49,6 +49,8 @@ def _start(name, state):
             "-v", f"{(ROOT / 'deploy' / 'prod').as_posix()}:/opt/deploy/prod:ro"]
     for k in steps.KEY_NAMES:
         args += ["-v", f"{(keys / (k + '.pub')).as_posix()}:/run/staging-keys/{k}.pub:ro"]
+    for key, value in (env or {}).items():
+        args += ["-e", f"{key}={value}"]
     started = _run(args + [IMAGE])
     assert started.returncode == 0, started.stderr
     for _ in range(120):
@@ -121,7 +123,8 @@ sshd_password_auth_off sshd_it_permitopen host_keys_persisted admin_key_has_no_p
 images_work_retired_one_mount rename_work_to_images verb_handshake_runs_gate verb_pull_list_through_gate verb_shell_refused
 tunnel_reaches_postgres_through_socat tunnel_not_other_port tunnel_not_db_directly tunnel_not_sshd verb_key_cannot_forward
 tunnel_runs_nothing upload_lands_in_chroot upload_cannot_list_etc upload_cannot_see_images upload_no_shell
-upload_key_not_valid_for_verb_account password_login_refused""".split()
+upload_key_not_valid_for_verb_account password_login_refused gate_conf_root_0644 gate_conf_it_floor_default
+gate_conf_it_other_keys_from_example gate_conf_only_it_section""".split()
 
 
 @pytest.mark.parametrize("check", REQUIRED)
@@ -161,3 +164,48 @@ def test_restart_skips_setup_and_recreate_keeps_the_host_key(host, results):
     _run(["docker", "rm", "-f", "-v", name])
     _start(name, host["state"])
     assert _exec(name, "cat", "/etc/ssh/ssh_host_ed25519_key.pub").stdout == before
+
+
+# ------------------------------------------------------------------------------------------------ E4: the staging gate floor
+
+GATE_FLOOR = "STAGING_GATE_FREE_FLOOR_PCT"
+
+
+def _it_floor(name):
+    out = _exec(name, "python3", "-c", "import configparser; c = configparser.ConfigParser(interpolation=None, "
+                "inline_comment_prefixes=('#',)); c.read('/etc/memes/gate.conf'); print(c['it']['free_floor_pct'])")
+    assert out.returncode == 0, out.stderr
+    return out.stdout.strip()
+
+
+def test_gate_floor_follows_the_env_var_and_is_reapplied_idempotently_on_restart(host):
+    name = "staging-e4-host-" + secrets.token_hex(4)
+    try:
+        _start(name, host["state"], env={GATE_FLOOR: "7.5"})
+        assert _it_floor(name) == "7.5"
+        before = _exec(name, "cat", "/etc/memes/gate.conf").stdout
+        assert _run(["docker", "restart", name]).returncode == 0
+        for _ in range(60):
+            logs = _run(["docker", "logs", name])
+            if (logs.stdout + logs.stderr).count("Server listening on") >= 2:
+                break
+            time.sleep(0.5)
+        else:
+            pytest.fail("sshd did not come back after the restart")
+        assert "gate.conf [it] free_floor_pct = 7.5" in logs.stdout + logs.stderr
+        assert _exec(name, "cat", "/etc/memes/gate.conf").stdout == before, "applying the floor again changes nothing"
+        assert _exec(name, "stat", "-c", "%U %G %a", "/etc/memes/gate.conf").stdout.strip() == "root root 644"
+    finally:
+        _run(["docker", "rm", "-f", "-v", name])
+
+
+@pytest.mark.parametrize("value", ["abc", "-1", "101", "100.5", "1e2", "5 ", "1.", "0x10"])
+def test_gate_floor_refuses_a_bad_value_with_one_line(host, value):
+    name = "staging-e4-bad-" + secrets.token_hex(4)
+    try:
+        run = _run(["docker", "run", "--name", name, "-e", f"{GATE_FLOOR}={value}", IMAGE], timeout=120)
+        assert run.returncode != 0
+        lines = [line for line in (run.stdout + run.stderr).splitlines() if line.strip()]
+        assert len(lines) == 1 and GATE_FLOOR in lines[0], lines
+    finally:
+        _run(["docker", "rm", "-f", "-v", name])

@@ -321,6 +321,7 @@ def test_docker_compose_config_validates_the_merged_staging_files(tmp_path):
     assert host_mounts["/opt/deploy/prod"]["read_only"] is True
     assert all(host_mounts[f"/run/staging-keys/{k}.pub"]["read_only"] for k in ("tunnel", "verb", "upload"))
     assert list(host["networks"]) == ["internal"]
+    assert host["environment"] == {"STAGING_GATE_FREE_FLOOR_PCT": "2"}, "the env file's value reaches the host"
     backend_cmd = stack_cfg["services"]["backend"]["command"]
     assert backend_cmd[backend_cmd.index("--forwarded-allow-ips") + 1] == "172.30.10.0/24"
     devclone = stack_cfg["services"]["devclone"]
@@ -340,3 +341,15 @@ def test_devclone_is_profiled_and_uses_the_db_image():
     assert devclone["volumes"] == ["staging_devclone:/var/lib/postgresql"], "a named volume, never a state/ bind mount (initdb)"
     assert "edge" not in devclone["networks"]
     assert stack["volumes"]["staging_devclone"] == {}
+
+
+def test_host_gets_the_staging_gate_free_space_floor():
+    """E4: the staging gate's free-space floor (default 2 %, prod keeps the example's 10 %) is passed to the host, whose entrypoint
+    applies it to the [it] section of /etc/memes/gate.conf on every start."""
+    host = load(STAGING / "compose.staging.yaml")["services"]["host"]
+    assert host["environment"] == {"STAGING_GATE_FREE_FLOOR_PCT": "${STAGING_GATE_FREE_FLOOR_PCT:-2}"}
+    assert env_example()["STAGING_GATE_FREE_FLOOR_PCT"] == "2"
+    entry = (STAGING / "host" / "entrypoint.sh").read_text(encoding="utf-8")
+    assert "${STAGING_GATE_FREE_FLOOR_PCT:-2}" in entry
+    assert re.search(r"^free_floor_pct\s*=\s*10\b", (PROD / "gate.conf.example").read_text(encoding="utf-8"), re.M), \
+        "prod keeps 10"

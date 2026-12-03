@@ -92,6 +92,32 @@ out=$(ssh -o BatchMode=yes -o PubkeyAuthentication=no -o PreferredAuthentication
 check password_login_refused bash -c "[ $rc -ne 0 ] && echo '$out' | grep -q 'Permission denied (publickey)'"
 usermod -p '*' staging
 
+# ------------------------------------------------------------------------------------------------------------------ gate.conf (E4)
+# The container runs without STAGING_GATE_FREE_FLOOR_PCT: the [it] floor is the staging default 2; every other key is the example's
+# [general] value with /general -> /it (what setup-host.sh writes), and no other section exists.
+cat > /tmp/gateconf.py <<'PY'
+import configparser, sys
+def load(text):
+    c = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=("#",)); c.read_string(text); return c
+conf = load(open("/etc/memes/gate.conf", encoding="utf-8").read())
+example = load(open("/opt/deploy/prod/gate.conf.example", encoding="utf-8").read())
+want = {k: v.replace("/general", "/it") for k, v in example["general"].items()}
+got = dict(conf["it"])
+what = sys.argv[1]
+if what == "floor":
+    sys.exit(0 if got.get("free_floor_pct") == "2" else "floor=%r" % got.get("free_floor_pct"))
+if what == "others":
+    diff = {k: (got.get(k), v) for k, v in want.items() if k != "free_floor_pct" and got.get(k) != v}
+    extra = set(got) - set(want)
+    sys.exit(0 if not diff and not extra else "diff=%r extra=%r" % (diff, extra))
+if what == "sections":
+    sys.exit(0 if conf.sections() == ["it"] else "sections=%r" % conf.sections())
+PY
+check gate_conf_root_0644 test "$(stat -c '%U %G %a' /etc/memes/gate.conf)" = "root root 644"
+check gate_conf_it_floor_default python3 /tmp/gateconf.py floor
+check gate_conf_it_other_keys_from_example python3 /tmp/gateconf.py others
+check gate_conf_only_it_section python3 /tmp/gateconf.py sections
+
 kill "$LISTENER" 2>/dev/null
 echo DONE
 exit 0

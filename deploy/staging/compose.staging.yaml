@@ -49,6 +49,9 @@ services:
       - "127.0.0.1:${STAGING_SSH_PORT:?set STAGING_SSH_PORT}:22"
     networks: [internal]
     depends_on: [db]
+    # the gate's free-space floor of [it] in gate.conf (prod keeps the example's 10 %; see staging.env.example)
+    environment:
+      STAGING_GATE_FREE_FLOOR_PCT: ${STAGING_GATE_FREE_FLOOR_PCT:-2}
     volumes:
       - .:/opt/deploy/prod:ro
       - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/files:/srv/memes/it/files
