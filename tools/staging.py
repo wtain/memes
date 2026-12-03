@@ -1,0 +1,231 @@
+"""Local staging stack (A0): the real prod configuration of environment `it` (Postgres, backend with APP_STAGE=prod, Caddy with TLS from
+a local CA) in Docker on the workstation. Operator guide: deploy/staging/README.md.
+
+    python -m tools.staging init [--lan-ip IP]   write deploy/staging/env/staging.env (ports, random passwords); run again keeps values
+    python -m tools.staging up                   build the images and the prod web build, provision Postgres, migrate, start everything
+    python -m tools.staging down                 stop and remove the containers (data in deploy/staging/state/ and volumes stay)
+    python -m tools.staging reset                down -v, then delete deploy/staging/state/ and the env file (asks for `reset staging`)
+    python -m tools.staging status               addresses and `docker compose ps` of both projects
+
+Every argument list comes from tools/staging_steps.py. A failed step stops `up` with one line naming it (exit 1); `down` can always
+remove what a failed `up` started. No password is ever printed or put in an argument list.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from typing import Callable, Iterable, Protocol
+
+from tools import staging_steps as steps
+from tools.staging_steps import StagingError, Step
+
+
+class Runner(Protocol):
+    def run(self, step: Step) -> int: ...
+
+
+class SubprocessRunner:
+    """Runs a step with the console attached (build and compose output is shown as it comes). The inherited environment loses every key
+    the env file sets, so a DATABASE_URL (or any other value) exported in the operator's shell can never override the staging one."""
+
+    def __init__(self, strip: Iterable[str]):
+        self.strip = set(strip)
+
+    def environment(self, step: Step) -> dict[str, str]:
+        env = {k: v for k, v in os.environ.items() if k not in self.strip}
+        env.update(step.env)
+        return env
+
+    def run(self, step: Step) -> int:
+        program = shutil.which(step.argv[0])  # finds pnpm.cmd and docker.exe on Windows
+        if program is None:
+            return 127
+        try:
+            return subprocess.run([program, *step.argv[1:]], env=self.environment(step), check=False).returncode
+        except OSError:
+            return 126
+
+
+def git_tracked(path: Path) -> bool:
+    """True when git tracks `path` in the checkout that holds it. A git that cannot answer is a refusal, not a "no"."""
+    root = steps.ROOT
+    try:
+        done = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", "--", str(path)], capture_output=True, text=True)
+    except OSError:
+        raise StagingError("git is not available to check that the env file is untracked") from None
+    if done.returncode == 0:
+        return True
+    if done.returncode == 1:
+        return False
+    if "outside repository" in done.stderr:
+        return False
+    raise StagingError("git could not tell whether the env file is tracked")
+
+
+def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
+    """Whether something accepts connections on host:port. Connects only; never binds."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.5)
+        return sock.connect_ex((host, port)) == 0
+
+
+def git_bash() -> str:
+    """Git Bash (provision.sh is a bash script). The `bash` of System32 or WindowsApps would be WSL's, which cannot run docker.exe."""
+    git = shutil.which("git")
+    if git:
+        for candidate in (Path(git).parents[1] / "bin" / "bash.exe", Path(git).parents[1] / "usr" / "bin" / "bash.exe"):
+            if candidate.is_file():
+                return candidate.as_posix()
+    return "bash"
+
+
+def _err(message: str) -> None:
+    print(f"staging: {message}", file=sys.stderr)
+
+
+def _step_failed(step: Step, code: int) -> None:
+    why = f"exit {code}"
+    if code == 127:
+        why += f", {step.argv[0]} not found"
+    _err(f"step {step.name} failed ({why})")
+
+
+# ---------------------------------------------------------------------------------------------------------------- commands
+
+def cmd_init(root: Path, lan_ip: str | None, port_in_use: Callable[..., bool], is_tracked: Callable[[Path], bool]) -> int:
+    path = steps.env_file(root)
+    try:
+        lan = steps.validate_lan_ip(lan_ip) if lan_ip is not None else None
+    except StagingError as exc:
+        _err(str(exc))
+        return 2
+    if is_tracked(path):
+        _err(f"refusing to write {path}: git tracks it (secrets only go to untracked files)")
+        return 2
+    existing = steps.parse_env(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    values, added = steps.init_values(root, existing, lan)
+    problems = steps.port_problems(values)
+    if not problems:
+        # Only new ports are probed: on a second run the kept ports may be held by the running staging stack itself.
+        for key in steps.PORT_DEFAULTS:
+            if key in added and port_in_use(int(values[key])):
+                problems.append(f"port {values[key]} ({key}) is in use on 127.0.0.1; set another value in {path.name} or free it")
+        if lan and lan != existing.get("STAGING_LAN_BIND") and port_in_use(int(values["STAGING_HTTPS_PORT"]), lan):
+            problems.append(f"{lan}:{values['STAGING_HTTPS_PORT']} (STAGING_HTTPS_PORT on the LAN address) is in use")
+    if problems:
+        for problem in problems:
+            _err(problem)
+        return 1
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(steps.render_env(values), encoding="utf-8", newline="\n")
+    try:
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        pass
+    kept = "kept the existing values" if existing else "new passwords generated"
+    print(f"staging: wrote {path} ({kept})")
+    cfg = steps.StagingConfig(values=values, root=root, env_path=path)
+    for line in steps.summary(cfg):
+        print(f"  {line}")
+    return 0
+
+
+def run_steps(runner: Runner, plan: list[Step], stop_on_failure: bool) -> int:
+    failed = 0
+    for index, step in enumerate(plan, 1):
+        print(f"staging: [{index}/{len(plan)}] {step.name}", flush=True)
+        try:
+            code = runner.run(step)
+        except KeyboardInterrupt:
+            _err(f"interrupted during step {step.name}; `python -m tools.staging down` removes what was started")
+            return 130
+        if code != 0:
+            _step_failed(step, code)
+            failed = 1
+            if stop_on_failure:
+                return 1
+    return failed
+
+
+def cmd_up(cfg: steps.StagingConfig, runner: Runner) -> int:
+    for sub in steps.STATE_SUBDIRS:
+        (cfg.state / sub).mkdir(parents=True, exist_ok=True)
+    code = run_steps(runner, steps.up_steps(cfg), stop_on_failure=True)
+    if code == 0:
+        print("staging: up")
+        for line in steps.summary(cfg):
+            print(f"  {line}")
+    return code
+
+
+def _remove_tree(path: Path) -> None:
+    def on_error(func, target, _exc):
+        os.chmod(target, stat.S_IWRITE)
+        func(target)
+    if path.exists():
+        shutil.rmtree(path, onerror=on_error)
+
+
+def cmd_reset(root: Path, runner: Runner, confirm: Callable[[str], str], bash: str) -> int:
+    path = steps.env_file(root)
+    answer = confirm(f"This removes the staging containers, volumes (Caddy's local CA too), {steps.state_dir(root)} and {path}.\n"
+                     f"Type `{steps.CONFIRM_RESET}` to go on: ")
+    if answer.strip() != steps.CONFIRM_RESET:
+        _err(f"reset refused (type exactly: {steps.CONFIRM_RESET})")
+        return 1
+    if path.is_file():
+        cfg = steps.load_config(path, root=root, check=False, bash=bash)
+        if run_steps(runner, steps.down_steps(cfg, volumes=True), stop_on_failure=False) != 0:
+            _err("reset stopped before deleting files; fix the failure and run reset again")
+            return 1
+    else:
+        print(f"staging: no {path.name}, so no compose project to take down")
+    _remove_tree(steps.state_dir(root))
+    path.unlink(missing_ok=True)
+    print("staging: reset done; `python -m tools.staging init` starts over")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m tools.staging", description="Local staging stack of environment it (A0)")
+    sub = parser.add_subparsers(dest="command", required=True)
+    init = sub.add_parser("init", help="write deploy/staging/env/staging.env (keeps existing values)")
+    init.add_argument("--lan-ip", help="also publish the HTTPS port on this LAN address of the workstation (for the phone)")
+    for name, text in (("up", "build, provision, migrate and start the stack"), ("down", "stop and remove the containers"),
+                       ("reset", "down -v and delete the state directory and the env file"), ("status", "addresses and containers")):
+        sub.add_parser(name, help=text)
+    return parser
+
+
+def main(argv: list[str] | None = None, *, root: Path = steps.ROOT, runner: Runner | None = None,
+         port_in_use: Callable[..., bool] = port_in_use, is_tracked: Callable[[Path], bool] = git_tracked,
+         confirm: Callable[[str], str] = input) -> int:
+    args = build_parser().parse_args(argv)
+    bash = git_bash()
+    try:
+        if args.command == "init":
+            return cmd_init(root, args.lan_ip, port_in_use, is_tracked)
+        if args.command == "reset":
+            return cmd_reset(root, runner or SubprocessRunner(strip=steps.example_keys()), confirm, bash)
+        cfg = steps.load_config(steps.env_file(root), root=root, bash=bash)
+        runner = runner or SubprocessRunner(strip=cfg.values)
+        if args.command == "up":
+            return cmd_up(cfg, runner)
+        if args.command == "down":
+            return run_steps(runner, steps.down_steps(cfg), stop_on_failure=False)
+        for line in steps.summary(cfg):
+            print(line)
+        return run_steps(runner, steps.status_steps(cfg), stop_on_failure=False)
+    except StagingError as exc:
+        _err(str(exc))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,36 @@
+# Overlay of deploy/prod/compose.yaml for the local staging stack (A0): environment `it` with the real prod configuration, run on the
+# workstation. Never used alone and never on the VPS. `python -m tools.staging up` runs it as
+#
+#   docker compose -p memes-staging-it -f deploy/prod/compose.yaml -f deploy/staging/compose.staging.yaml \
+#       --env-file deploy/staging/env/staging.env up -d --wait db backend metrics
+#
+# Every value that differs from prod comes from the env file (ports, subnet 172.31.13.0/24, paths under deploy/staging/state/,
+# image tag `staging`). This file changes only what an env file cannot:
+#   - the shared edge network is memes-staging-edge (172.30.10.0/24), created by this project (prod's memes-edge is external and is
+#     never created or touched on the workstation);
+#   - the backend trusts proxy headers from that subnet (the same command as prod otherwise; tests/staging pins the difference).
+
+services:
+  backend:
+    command:
+      - gunicorn
+      - Backend.app.main:app
+      - -w
+      - "2"
+      - -k
+      - uvicorn.workers.UvicornWorker
+      - --bind
+      - 0.0.0.0:8000
+      - --log-level
+      - warning
+      - --forwarded-allow-ips
+      - 172.30.10.0/24
+
+networks:
+  edge:
+    name: memes-staging-edge
+    external: false
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24

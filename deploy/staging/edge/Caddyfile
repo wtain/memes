@@ -1,0 +1,61 @@
+# Edge proxy of the LOCAL STAGING stack (A0, deploy/staging/README.md): environment `it` only, on the workstation.
+# Global options are prod's (deploy/prod/edge/Caddyfile) minus the ACME email, plus the local CA; the site rules are prod's own, from
+# the shared deploy/prod/edge/snippets.caddy. Caddy listens on 443 inside the container; the host publishes it on
+# 127.0.0.1:<STAGING_HTTPS_PORT> (and on the LAN address given at `init --lan-ip`). Host matching ignores the port.
+{
+	# No ACME (prod's email option is left out): every certificate comes from Caddy's local CA, kept in the caddy_data volume of
+	# the memes-staging-edge project (`reset` removes it). Trust it on a client by installing that CA's root certificate.
+	local_certs
+	# Only the HTTPS port is published (compose.staging.yaml), so no HTTP->HTTPS redirect listener.
+	auto_https disable_redirects
+	# Clients that connect by IP address send no SNI; they get the certificate of the LAN address (127.0.0.1 without --lan-ip).
+	default_sni {$STAGING_LAN_HOST}
+
+	# The DEFAULT logger (everything that is not an access log: http.log.error entries of failed proxy requests, which carry
+	# request>uri and request>headers) gets the same filter as the sites' access logs. Without it a 502 writes the searched text into the
+	# container log (verified on the pinned image, see README "Log suppression"). `resp_headers` goes too: GET /api/images/<id> answers
+	# with a Content-Disposition carrying the library file name, which can be a client-chosen upload name.
+	log {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				request>tls delete
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				resp_headers delete
+			}
+		}
+	}
+
+	# Request metrics of every server, as on prod (prod serves them on an internal :9180 site; staging has no scraper and no such site).
+	metrics
+
+	servers {
+		# Header size limits (the request line counts as a header): a flood of oversized headers is refused early.
+		max_header_size 16KB
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 60s
+			idle 2m
+		}
+	}
+}
+
+# The site snippets quiet_log and memes_site, shared with the prod Caddyfile (mounted at /etc/caddy/snippets.caddy).
+import snippets.caddy
+
+https://localhost {
+	tls internal
+	import memes_site it api-it
+}
+
+# The LAN address given at `init --lan-ip` (for the phone); 127.0.0.1 when none was given.
+https://{$STAGING_LAN_HOST} {
+	tls internal
+	import memes_site it api-it
+}

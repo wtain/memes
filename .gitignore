@@ -121,5 +121,7 @@ deploy/observability/.env
 # Local staging stack (deploy/staging/, A0): its env and secret files and its runtime state are never tracked.
 environments/.env.*.staging
 environments/.env.*.staging.sync
+# (the env/ rule above would hide the directory; only the example, which holds no secret, is tracked)
+!deploy/staging/env/
 deploy/staging/env/*.env
 deploy/staging/state/

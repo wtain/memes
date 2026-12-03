@@ -19,7 +19,9 @@
 # [A-Za-z0-9+/=_.~-]{24,} (for example `openssl rand -base64 33`). The bootstrap superuser has no password use at all
 # (peer over the socket via `docker exec -u postgres`; over TCP it is rejected).
 #
-# Test hook: MEMES_DB_CONTAINER names the container to use instead of the compose project's `db` service.
+# Test hooks: MEMES_DB_CONTAINER names the container to use instead of the compose project's `db` service; MEMES_PROJECT_SUBNET
+# replaces the environment's fixed project subnet in the rendered pg_hba.conf (the local staging stack, deploy/staging, runs `it` on
+# 172.31.13.0/24 so that it never overlaps a prod subnet). Neither is set on the VPS.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,13 +32,27 @@ usage() {
     exit 2
 }
 
-subnet_of() {
+fixed_subnet_of() {
     case "$1" in
         metal) echo "172.31.1.0/24" ;;
         general) echo "172.31.2.0/24" ;;
         it) echo "172.31.3.0/24" ;;
         *) echo "unknown environment: $1" >&2; exit 2 ;;
     esac
+}
+
+subnet_of() {
+    local fixed
+    fixed="$(fixed_subnet_of "$1")" || exit 2
+    if [ -n "${MEMES_PROJECT_SUBNET:-}" ]; then
+        if ! [[ "$MEMES_PROJECT_SUBNET" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]]; then
+            echo "MEMES_PROJECT_SUBNET must be an IPv4 CIDR such as 172.31.13.0/24" >&2
+            exit 2
+        fi
+        echo "$MEMES_PROJECT_SUBNET"
+        return
+    fi
+    echo "$fixed"
 }
 
 container_of() {
