@@ -59,12 +59,14 @@ volume `staging_devclone`, its own network (not the edge). It has the compose pr
    variables (`docker exec -e PGPASSWORD ...` takes each value from the tool's environment), never in an argument list.
 3. `devclone-copy-out`: `docker cp` of the dump to `state/devclone.dump` (private data, git-ignored), kept there if a later step
    fails; deleted after a successful run.
-4. `devclone-createdb`, `devclone-restore`: `DROP DATABASE IF EXISTS ocrdb_it_staging WITH (FORCE)`, create it, `pg_restore
-   --no-owner --no-privileges --exit-on-error --single-transaction` (objects owned by `ocr`, as on dev). Running `clone-dev` again
-   replaces the clone with a fresh copy.
+4. `devclone-createdb`, `devclone-restore`: into a staged database `ocrdb_it_staging_new` (a leftover one is dropped first):
+   `pg_restore --no-owner --no-privileges --exit-on-error --single-transaction` (objects owned by `ocr`, as on dev).
 5. `devclone-readonly`: role `ocr_readonly` (password `DEVCLONE_RO_PASSWORD`, passed through `PGOPTIONS`) with CONNECT, USAGE and
-   SELECT on every table and sequence plus matching default privileges.
-6. `devclone-cleanup`: removes the dump from the container.
+   SELECT on every table and sequence of the staged database plus matching default privileges.
+6. `devclone-swap`: only now `DROP DATABASE IF EXISTS ocrdb_it_staging WITH (FORCE)` and `ALTER DATABASE ocrdb_it_staging_new
+   RENAME TO ocrdb_it_staging`. Running `clone-dev` again replaces the clone with a fresh copy; a run that fails before the swap
+   leaves the previous clone and `environments/.env.it.staging` untouched (the message says so).
+7. `devclone-cleanup`: removes the dump from the container; after a failure the tool runs it too, best effort.
 
 Then it writes (both git-ignored, never committed) `environments/.env.it.staging` with `APP_ENV=it`, `DATABASE_URL` (`ocr`) and
 `DATABASE_URL_READONLY` (`ocr_readonly`) on `127.0.0.1:15446/ocrdb_it_staging` and `BASE_PATH` = the live `it` BASE_PATH (the files

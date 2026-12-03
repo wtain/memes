@@ -64,7 +64,7 @@ def test_clone_uses_readonly_url_only(tmp_path, ready, capsys):
     runner = FakeRunner()
     assert run(tmp_path, "clone-dev", runner=runner) == 0
     assert [s.name for s in runner.steps] == ["devclone-up", "devclone-dump", "devclone-copy-out", "devclone-createdb",
-                                              "devclone-restore", "devclone-readonly", "devclone-cleanup"]
+                                              "devclone-restore", "devclone-readonly", "devclone-swap", "devclone-cleanup"]
     secrets = [LIVE_RW, "live-write-secret-0123456789", LIVE_RO, "live-read-secret-0123456789"]
     for s in runner.steps:
         for arg in s.argv:
@@ -88,11 +88,22 @@ def test_clone_uses_readonly_url_only(tmp_path, ready, capsys):
     copy = by["devclone-copy-out"].argv
     assert copy == ["docker", "cp", "memes-staging-it-devclone-1:/tmp/devclone.dump",
                     (tmp_path / "deploy" / "staging" / "state" / "devclone.dump").as_posix()]
-    assert "DROP DATABASE IF EXISTS ocrdb_it_staging WITH (FORCE)" in by["devclone-createdb"].argv
-    assert "CREATE DATABASE ocrdb_it_staging" in by["devclone-createdb"].argv
+    # restore and grants go to the staged database; only the swap touches the clone itself
+    for name in ("devclone-createdb", "devclone-restore", "devclone-readonly"):
+        assert not any(arg == "ocrdb_it_staging" or "ocrdb_it_staging " in arg or arg.endswith(" ocrdb_it_staging")
+                       for arg in by[name].argv), name
+    create = by["devclone-createdb"].argv
+    assert create.index("DROP DATABASE IF EXISTS ocrdb_it_staging_new WITH (FORCE)") < create.index("CREATE DATABASE ocrdb_it_staging_new")
     restore = by["devclone-restore"].argv
-    assert restore[restore.index("pg_restore"):] == ["pg_restore", "-U", "ocr", "-d", "ocrdb_it_staging", "--no-owner",
+    assert restore[restore.index("pg_restore"):] == ["pg_restore", "-U", "ocr", "-d", "ocrdb_it_staging_new", "--no-owner",
                                                     "--no-privileges", "--exit-on-error", "--single-transaction", "/tmp/devclone.dump"]
+    readonly = by["devclone-readonly"].argv
+    assert readonly[readonly.index("-d") + 1] == "ocrdb_it_staging_new"
+    assert "GRANT CONNECT ON DATABASE ocrdb_it_staging_new TO ocr_readonly" in readonly
+    swap = by["devclone-swap"].argv
+    assert swap[swap.index("-d") + 1] == "postgres"
+    assert swap.index("DROP DATABASE IF EXISTS ocrdb_it_staging WITH (FORCE)") < \
+        swap.index("ALTER DATABASE ocrdb_it_staging_new RENAME TO ocrdb_it_staging")
     out = capsys.readouterr()
     for secret in secrets:
         assert secret not in out.out and secret not in out.err
@@ -215,10 +226,40 @@ def test_failed_restore_keeps_the_dump_and_writes_nothing(tmp_path, ready, capsy
     (ready.state / "devclone.dump").write_bytes(b"PGDMP")
     runner = FakeRunner(fail={"devclone-restore": 1})
     assert run(tmp_path, "clone-dev", runner=runner) == 1
-    assert runner.steps[-1].name == "devclone-restore"
+    assert [s.name for s in runner.steps][-2:] == ["devclone-restore", "devclone-cleanup"]
     assert (ready.state / "devclone.dump").exists()
     assert not (tmp_path / "environments" / ".env.it.staging").exists()
-    assert "staging: step devclone-restore failed" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "staging: step devclone-restore failed" in err
+    assert "previous clone" in err and "unchanged" in err and "copy of the dump removed" in err
+
+
+@pytest.mark.parametrize("failing", ["devclone-dump", "devclone-createdb", "devclone-restore", "devclone-readonly"])
+def test_failed_rerun_leaves_the_previous_clone_and_env_file(tmp_path, ready, failing, capsys):
+    """A second clone-dev that fails before the swap never touched ocrdb_it_staging (no step before devclone-swap names it), and the
+    env file that points at it is the old one, byte for byte."""
+    assert run(tmp_path, "clone-dev") == 0
+    env_path = tmp_path / "environments" / ".env.it.staging"
+    sync_path = tmp_path / "environments" / ".env.it.staging.sync"
+    before = env_path.read_bytes(), sync_path.read_bytes()
+    runner = FakeRunner(fail={failing: 1})
+    assert run(tmp_path, "clone-dev", runner=runner) == 1
+    names = [s.name for s in runner.steps]
+    assert "devclone-swap" not in names and names[-1] == "devclone-cleanup"
+    for s in runner.steps:
+        assert not any("DROP DATABASE IF EXISTS ocrdb_it_staging WITH" in arg for arg in s.argv), s.name
+        assert not any("RENAME TO" in arg for arg in s.argv), s.name
+    assert (env_path.read_bytes(), sync_path.read_bytes()) == before
+    assert "previous clone (ocrdb_it_staging), if any" in capsys.readouterr().err
+
+
+def test_failure_cleanup_is_best_effort(tmp_path, ready, capsys):
+    runner = FakeRunner(fail={"devclone-up": 1, "devclone-cleanup": 1})
+    assert run(tmp_path, "clone-dev", runner=runner) == 1
+    assert [s.name for s in runner.steps] == ["devclone-up", "devclone-cleanup"]
+    err = capsys.readouterr().err
+    assert "could not be removed" in err and "rm -f /tmp/devclone.dump" in err
+    assert "staging: step devclone-cleanup failed" not in err, "the best-effort cleanup does not report as a failed step"
 
 
 # ------------------------------------------------------------------------------------------------------------------ lifecycle

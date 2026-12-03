@@ -234,6 +234,16 @@ def cmd_clone_dev(cfg: steps.StagingConfig, runner: Runner, is_tracked: Callable
     code = run_steps(runner, plan, stop_on_failure=True)
     dump = steps.dump_file(root)
     if code != 0:
+        # Best effort: the container's copy of the dump is private data too (the container may not even be running).
+        cleanup = steps.clone_cleanup_step()
+        try:
+            cleaned = runner.run(cleanup) == 0
+        except Exception:  # noqa: BLE001 - best effort; the failure above is what the operator must see
+            cleaned = False
+        where = "removed" if cleaned else f"could not be removed (`docker exec {steps.DEVCLONE_CONTAINER} rm -f " \
+                                          f"{steps.DUMP_IN_CONTAINER}` removes it)"
+        _err(f"clone-dev failed; the previous clone ({target}), if any, and environments/{outputs[0].name} are unchanged; "
+             f"the container's copy of the dump {where}")
         if dump.exists():
             _err(f"{dump} (private data) is kept for diagnosis; delete it when done, or run clone-dev again")
         return code

@@ -422,15 +422,24 @@ def _psql(db: str, *commands: str) -> list[str]:
     return argv
 
 
+def clone_cleanup_step() -> Step:
+    """Removes the container's copy of the dump (private data). Last step of a run; the tool also runs it, best effort, after a
+    failure."""
+    return Step("devclone-cleanup", _exec([], "rm", "-f", DUMP_IN_CONTAINER), {})
+
+
 def clone_steps(cfg: StagingConfig, readonly_url: str, target: str) -> list[Step]:
     """Start devclone, dump the live database (read-only URL, inside the container), copy the dump to state/devclone.dump (it stays
-    there when a later step fails), recreate `target`, restore, create ocr_readonly, delete the container's copy. The tool deletes the
+    there when a later step fails), restore into `<target>_new` (a leftover one is dropped first), create ocr_readonly and grant it
+    there, and only then swap: drop `target`, rename `<target>_new` to it. A failure before the swap leaves the previous clone, and
+    the environments/.env.it.staging that names it, as they were. Last, delete the container's copy of the dump. The tool deletes the
     host copy after a successful run. Inside the container psql and pg_restore use the local socket (trust in the image's
     pg_hba.conf), so they need no password."""
     if not _IDENT.fullmatch(target):
         raise StagingError(f"{target!r} is not a plain database name")
     source = libpq_env(readonly_url)
     ro = DEVCLONE_RO_ROLE
+    staged = f"{target}_new"
     # The read-only role's password reaches the session as a custom setting in PGOPTIONS (environment), read with current_setting.
     password_option = {"PGOPTIONS": f"-c staging.ro_password={cfg.values['DEVCLONE_RO_PASSWORD']}"}
     create_role = (f"DO $$BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{ro}') THEN CREATE ROLE {ro}; END IF; "
@@ -440,20 +449,23 @@ def clone_steps(cfg: StagingConfig, readonly_url: str, target: str) -> list[Step
         Step("devclone-dump", _exec(sorted(source), "pg_dump", "--format=custom", "--no-owner", "--no-privileges",
                                     "--file", DUMP_IN_CONTAINER), source),
         Step("devclone-copy-out", ["docker", "cp", f"{DEVCLONE_CONTAINER}:{DUMP_IN_CONTAINER}", _p(dump_file(cfg.root))], {}),
-        Step("devclone-createdb", _exec([], *_psql("postgres", f"DROP DATABASE IF EXISTS {target} WITH (FORCE)",
-                                                    f"CREATE DATABASE {target}")), {}),
-        Step("devclone-restore", _exec([], "pg_restore", "-U", DEVCLONE_SUPERUSER, "-d", target, "--no-owner", "--no-privileges",
+        Step("devclone-createdb", _exec([], *_psql("postgres", f"DROP DATABASE IF EXISTS {staged} WITH (FORCE)",
+                                                    f"CREATE DATABASE {staged}")), {}),
+        Step("devclone-restore", _exec([], "pg_restore", "-U", DEVCLONE_SUPERUSER, "-d", staged, "--no-owner", "--no-privileges",
                                        "--exit-on-error", "--single-transaction", DUMP_IN_CONTAINER), {}),
         Step("devclone-readonly", _exec(["PGOPTIONS"], *_psql(
-            target, create_role,
-            f"GRANT CONNECT ON DATABASE {target} TO {ro}",
+            staged, create_role,
+            f"GRANT CONNECT ON DATABASE {staged} TO {ro}",
             f"GRANT USAGE ON SCHEMA public TO {ro}",
             f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {ro}",
             f"GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO {ro}",
             f"ALTER DEFAULT PRIVILEGES FOR ROLE {DEVCLONE_SUPERUSER} IN SCHEMA public GRANT SELECT ON TABLES TO {ro}",
             f"ALTER DEFAULT PRIVILEGES FOR ROLE {DEVCLONE_SUPERUSER} IN SCHEMA public GRANT SELECT ON SEQUENCES TO {ro}",
         )), password_option),
-        Step("devclone-cleanup", _exec([], "rm", "-f", DUMP_IN_CONTAINER), {}),
+        # the database grant and the default privileges belong to the database, so they survive the rename
+        Step("devclone-swap", _exec([], *_psql("postgres", f"DROP DATABASE IF EXISTS {target} WITH (FORCE)",
+                                                f"ALTER DATABASE {staged} RENAME TO {target}")), {}),
+        clone_cleanup_step(),
     ]
 
 
