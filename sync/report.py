@@ -464,13 +464,35 @@ def apply_command(tool: str, env: str, plan_hash: str | None, flags: Iterable[st
     check_member(env, ENVS, "environment")
     if not _HEX.match(plan_hash):
         raise ReportError("plan hash must be hex")
-    parts = [TOOL_COMMANDS[tool], "--env", env]
-    for f in flags:
-        if not (_FLAG.match(f) or re.match(r"^[A-Za-z0-9_,.]+$", f)):
-            raise ReportError("apply command flags must be flags or plain values")
-        parts.append(f)
+    parts = [TOOL_COMMANDS[tool], "--env", env, *command_tokens(flags)]
     parts += ["--apply", "--plan-hash", plan_hash]
     return " ".join(parts)
+
+
+_PLAIN_VALUE = re.compile(r"^[A-Za-z0-9_,.]+$")
+# The one value that may be a path: a drive letter, either slash, spaces (quoted when printed). Every other value stays plain.
+PATH_VALUE_FLAGS = frozenset({"--live-env-dir"})
+_PATH_VALUE = re.compile(r"^[A-Za-z0-9_,.:/\\ -]+$")
+
+
+def command_tokens(flags: Iterable[str]) -> list[str]:
+    """The flag tokens of a printed command (apply, resume, hint), checked and ready to join with spaces: each is a flag or a plain
+    value, except the value right after a flag of PATH_VALUE_FLAGS, which may be a path and is double-quoted when it holds a space
+    (the command is printed for copy and paste). Anything else raises ReportError."""
+    out: list[str] = []
+    previous = None
+    for f in flags:
+        f = str(f)
+        if previous in PATH_VALUE_FLAGS:
+            if not _PATH_VALUE.match(f):
+                raise ReportError(f"command value of {previous} must be a plain path")
+            out.append(f'"{f}"' if " " in f else f)
+        elif _FLAG.match(f) or _PLAIN_VALUE.match(f):
+            out.append(f)
+        else:
+            raise ReportError("apply command flags must be flags or plain values")
+        previous = f
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------

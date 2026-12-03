@@ -489,3 +489,24 @@ def test_json_dash_prints_the_combined_report_instead_of_the_summary(tmp_path):
     p = tmp_path / "copy.json"
     drive(tmp_path, "--json", str(p), run_id="20261113T120000Z-0000001b")
     assert json.loads(p.read_text())["tool"] == "sync.run"
+
+
+# --- printed commands with a --live-env-dir path (E1 round 2) ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("path", ["H:/x/y/environments", "/srv/main checkout/environments"])
+def test_dry_run_apply_command_and_resume_line_carry_a_live_env_dir_path(tmp_path, path):
+    from sync.config import absolute_dir
+
+    value = absolute_dir(path)
+    shown = f'"{value}"' if " " in value else value
+    profile = ("--profile", "staging", "--live-env-dir", path)
+    r = drive(tmp_path, *profile)
+    assert r.code == 0, r.err
+    doc = report_of(r.folder)
+    assert doc["apply_command"] == f"python -m sync.run --env general --profile staging --live-env-dir {shown} --apply --plan-hash {doc['plan_hash']}"
+    assert f"--live-env-dir {shown}" in (r.folder / "report.md").read_text()
+    f = Fakes()
+    f.fail[("files", True)] = 1
+    r = drive(tmp_path, *profile, "--apply", "--yes", fakes=f, run_id="20261113T120000Z-0000001a")
+    assert r.code == 1, r.err
+    assert f"python -m sync.run --env general --profile staging --live-env-dir {shown} --apply" in r.out

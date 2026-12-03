@@ -697,7 +697,7 @@ def _run_steps(ctx: Ctx, run_id, folder, runners, steps, handshake, plan: Plan, 
         return EXIT_OK
     step, code = failure
     not_run = [s for s in steps if s not in completed and s != step]
-    resume = " ".join(["python -m sync.run", "--env", env, *flags, "--apply"])
+    resume = " ".join(["python -m sync.run", "--env", env, *report.command_tokens(flags), "--apply"])
     out.write(f"run {run_id} stopped at step {step} (exit {code}); completed: {', '.join(completed)}"
               + (f"; not run: {', '.join(not_run)}" if not_run else "") + "\n"
               "every step is resumable: run the same command again (without --plan-hash: the completed steps changed the plan; "

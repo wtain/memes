@@ -331,7 +331,7 @@ def parity_section(res: VerifyResult) -> report.Section | None:
 def summary(res: VerifyResult, flags: list | tuple = ()) -> list:
     """`flags`: the profile tokens of the command (sync.config.profile_flags), so the printed hint targets the same stack."""
     if res.error:
-        command = " ".join(["python -m sync.promote --env <env>", *flags, "--verify-only"])
+        command = " ".join(["python -m sync.promote --env <env>", *report.command_tokens(flags), "--verify-only"])
         return [f"verify: could not run ({res.error}); run `{command}`"]
     lines = [f"verify: {res.checked_images} image(s) and {sum(res.global_checked.values())} global row(s) compared with run {res.run_id}"]
     if res.ok:

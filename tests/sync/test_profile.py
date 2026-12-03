@@ -463,3 +463,66 @@ def test_apply_commands_and_children_keep_the_live_env_dir(tmp_path):
     for step in ("pull", "files", "data"):
         argv = run_cli.child_argv(step, args, "20261203T000000Z-abcdef01", False)
         assert argv[argv.index("--live-env-dir") + 1] == envs, step
+
+
+# ------------------------------------------------------------------------------------------------ printed commands with a path (E1 round 2)
+
+WIN_DIR = "H:/x/y/environments"
+SPACE_DIR = "/srv/main checkout/environments"
+HASH = "ab" * 32
+
+
+def _printed(path: str) -> str:
+    """How the parsed (absolute) DIR shows in a printed command: double-quoted when it holds a space."""
+    value = config.absolute_dir(path)
+    return f'"{value}"' if " " in value else value
+
+
+@pytest.mark.parametrize("path", [WIN_DIR, SPACE_DIR])
+def test_apply_commands_of_every_tool_print_the_live_env_dir(path):
+    from sync.files import promote as files_promote
+    from sync.promote import cli as promote_cli
+    from sync.pull import cli as pull_cli
+    from sync.run import cli as run_cli
+    from sync import report
+
+    extra = ["--profile", "staging", "--live-env-dir", path]
+    builders = [("sync.pull", pull_cli.apply_flags(pull_cli.build_parser().parse_args(["--env", "it", *extra]))),
+                ("sync.promote", promote_cli.apply_flags(promote_cli.build_parser().parse_args(["--env", "it", *extra]))),
+                ("sync.files promote", files_promote._apply_flags(files_promote.build_parser().parse_args(["promote", "--env", "it", *extra]))),
+                ("sync.run", run_cli.apply_flags(run_cli.build_parser().parse_args(["--env", "it", *extra])))]
+    for tool, flags in builders:
+        command = report.apply_command(tool, "it", HASH, flags)
+        assert f"--profile staging --live-env-dir {_printed(path)} " in command, tool
+        assert command.endswith(f"--apply --plan-hash {HASH}"), tool
+    doc = report.combined_document("it", "20261203T000000Z-abcdef01", [], flags=builders[-1][1])
+    assert doc.apply_command is None or f"--live-env-dir {_printed(path)}" in doc.apply_command
+
+
+def test_a_path_with_a_space_is_quoted_and_a_windows_path_is_not():
+    from sync import report
+
+    assert report.command_tokens(["--live-env-dir", "H:/x/y/environments"]) == ["--live-env-dir", "H:/x/y/environments"]
+    assert report.command_tokens(["--live-env-dir", "C:\\a b\\env"]) == ["--live-env-dir", '"C:\\a b\\env"']
+    assert report.command_tokens(["--live-env-dir", SPACE_DIR]) == ["--live-env-dir", f'"{SPACE_DIR}"']
+
+
+@pytest.mark.parametrize("tokens", [
+    ["--live-env-dir", "H:/x;rm -rf /"], ["--live-env-dir", "$HOME/env"], ["--live-env-dir", 'a"b'],
+    ["--only", "H:/x/y"], ["--only", "a b"], ["H:/x/y"]])
+def test_the_generic_rule_stays_strict(tokens):
+    from sync import report
+
+    with pytest.raises(report.ReportError):
+        report.command_tokens(tokens)
+    with pytest.raises(report.ReportError):
+        report.apply_command("sync.run", "it", HASH, tokens)
+
+
+@pytest.mark.parametrize("path", [WIN_DIR, SPACE_DIR])
+def test_promote_verify_hint_prints_the_live_env_dir(path):
+    from sync.promote import verify as verify_mod
+
+    flags = ["--profile", "staging", "--live-env-dir", config.absolute_dir(path)]
+    line = verify_mod.summary(verify_mod.VerifyResult(run_id="r", error="no_tunnel"), flags)[0]
+    assert f"--profile staging --live-env-dir {_printed(path)} --verify-only`" in line
