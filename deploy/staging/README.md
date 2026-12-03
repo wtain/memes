@@ -3,7 +3,12 @@
 The real production configuration of environment `it` (Postgres, backend with `APP_STAGE=prod`, Caddy with TLS) running in Docker on
 the workstation, built from overlays on `deploy/prod/compose.yaml` and `deploy/prod/edge/compose.yaml`. Design: section 13 of
 `docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md`; plan:
-`docs/superpowers/plans/2026-12-03-a0-staging-stack.md`. (Task 5 of that plan completes this page.)
+`docs/superpowers/plans/2026-12-03-a0-staging-stack.md`. Every phase of the auth epic is accepted on this stack, not only by its
+tests.
+
+What it is for: rehearse a release, a sync and a prod-only feature against the real prod configuration before the VPS sees it. What it
+is not: a second dev environment. It never touches the live dev databases except one read-only dump (`clone-dev`), and the sync tools
+reach it only with `--profile staging`, whose guards refuse every live target (see [Sync profile](#the-sync-profile---profile-staging)).
 
 ## Commands (from the repo root, `.venv311`, `PYTHONIOENCODING=utf-8`)
 
@@ -21,6 +26,137 @@ checkout), `render-pgconf` (`provision.sh render it`), `db-up`, `provision-apply
 `provision-grants`, `build-web` (`pnpm build` with `VITE_STAGE=prod`, same-origin API, into `state/web`), `stack-up`, `edge-up`,
 `host-up` (the ssh host below, built from `host/`). A failed step stops `up` with one line `staging: step <name> failed`; `down`
 removes whatever was started (the host is a service of the stack project, so the stack's `down` covers it).
+
+## Runbook
+
+### Prerequisites
+
+- Docker Desktop (Linux containers) running.
+- Git for Windows: `up` runs `deploy/prod/postgres/provision.sh` with Git Bash (the `bash` of System32 or WindowsApps is WSL's and
+  cannot run `docker.exe`). OpenSSH (`ssh`, `sftp`) on `PATH`, as for the live sync.
+- pnpm and the frontend dependencies installed (`pnpm install` in `Frontend/memes-frontend/`): `up` builds the web app with `VITE_STAGE=prod`.
+- `.venv311`, from the repo root, with `PYTHONIOENCODING=utf-8` in the shell.
+- For `clone-dev`: the live `environments/.env.it` with `DATABASE_URL_READONLY`, and that read-only role able to read the sequences
+  as well as the tables (pg_dump reads both). If `clone-dev` fails with `permission denied for sequence`, the database owner runs once,
+  on the live `it` database: `GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO ocr_readonly;` and
+  `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON SEQUENCES TO ocr_readonly;`. Nothing else ever needs a write to a live
+  database.
+- The staging ports free (table under [What differs from prod](#what-differs-from-prod)); `init` checks them.
+
+### 1. Init
+
+```sh
+python -m tools.staging init                       # loopback only
+python -m tools.staging init --lan-ip 192.168.x.y  # also publish HTTPS on this LAN address (for a phone)
+```
+
+Writes `deploy/staging/env/staging.env` (random passwords, absolute paths), generates the three ssh keys in `state/keys/` and prints a
+`~/.ssh/config` block for `memes-staging-it`, `memes-staging-it-sync` and `memes-staging-it-up`. Add that block to your ssh config
+once (the sync tools resolve the aliases with `ssh -G` and refuse any that does not point at the loopback). Running `init` again keeps
+every existing value and key; it only fills in what is missing (for example a `--lan-ip` added later).
+
+### 2. Up
+
+```sh
+python -m tools.staging up
+python -m tools.staging status    # addresses, then `docker compose ps` of both projects
+```
+
+`up` builds the backend and migrate images and the prod web build from the current checkout, provisions and migrates the staging
+Postgres (database `memes_it`, the roles of `deploy/prod/sql/roles.it.sql`) and starts db, backend, metrics, host and Caddy. A rebuild
+after a code change is `up` again. The database is now in state `seeding`, as a freshly provisioned VPS is.
+
+Set the revision marker to the commit the images were built from (handshake H10 compares it with `git rev-parse HEAD`; on the VPS
+this is release step 3 of `deploy/prod/README.md`):
+
+```sh
+docker compose -p memes-staging-it exec -u postgres db \
+    psql -X -d memes_it -c "ALTER DATABASE memes_it SET memes.revision = '<output of git rev-parse HEAD>'"
+```
+
+Do it again after every `up` from a new commit.
+
+### 3. Clone dev
+
+```sh
+python -m tools.staging clone-dev
+```
+
+Copies the live dev `it` database, read-only, into `ocrdb_it_staging` (details under [The dev clone](#the-dev-clone-service-devclone-clone-dev))
+and writes `environments/.env.it.staging` and `environments/.env.it.staging.sync`. The sync tools treat this clone as "dev", so a
+staging run never reads or writes the live dev databases. Run it again for a fresh copy.
+
+### 4. Sync into staging
+
+Exactly the live procedure (`docs/sync/`), with `--profile staging` on every command. Reports go to `Storage/sync-state/staging-it/`,
+never to the live `Storage/sync-state/it/`.
+
+```sh
+python -m sync.doctor --env it --profile staging
+python -m sync.run    --env it --profile staging --first-seed     # dry run: read report.md of the printed run folder
+python -m sync.run    --env it --profile staging --first-seed --apply --plan-hash <hash>
+```
+
+`--first-seed` only while the database is in state `seeding`. Once seeded, mark it serving, as step 5 of "First seed" in
+`deploy/prod/README.md` does on the VPS; from then on `sync.run` runs without `--first-seed`:
+
+```sh
+docker compose -p memes-staging-it exec -u postgres db psql -X -d memes_it -c "ALTER DATABASE memes_it SET memes.state = 'serving'"
+```
+
+`sync.run` promotes the image files too (its `files` step). The single tools work the same way, each with `--profile staging`:
+`python -m sync.files promote --env it --profile staging` (dry run, then `--apply --plan-hash`), `sync.promote`, `sync.pull`,
+`sync.verify`, `sync.fetch_backup`. Every apply or resume command a staging report prints already carries `--profile staging`; copy it
+as printed.
+
+### 5. Open it
+
+- Browser on the workstation: `https://localhost:18443`. Caddy signs with its own local CA. Export the root certificate and trust it
+  (on Windows: double-click the file, Install Certificate, Current User, "Trusted Root Certification Authorities"):
+
+  ```sh
+  docker compose -p memes-staging-edge exec caddy cat /data/caddy/pki/authorities/local/root.crt > staging-root.crt
+  ```
+
+  The CA lives in the edge project's `caddy_data` volume: it survives `down`/`up`, and `reset` replaces it (trust the new one).
+  Without trusting it, `curl -k` works for quick checks.
+- A phone on the LAN: run `init --lan-ip <the workstation's LAN address>` (before `up`, or `init` then `up` again), allow inbound TCP
+  18443 on that address in the Windows firewall, install the same root certificate on the test phone (Android: Settings, Security,
+  Encryption and credentials, Install a certificate, CA certificate) and open `https://<LAN address>:18443`. Use a test phone only: a
+  trusted CA can sign for any site.
+- Quick checks: `curl -k https://localhost:18443/api/diagnostics/capabilities` answers `"stage": "prod"` and `"environment": "it"`; a
+  dev-only route such as `/api/admin/batches/runs` answers 404.
+
+### 6. Stop, start, remove
+
+```sh
+python -m tools.staging down     # containers go; Postgres data, the clone, the CA and state/ stay
+python -m tools.staging up       # back as it was (set memes.revision again only if the commit changed)
+python -m tools.staging reset    # type "reset staging": down -v, deletes state/ and staging.env
+```
+
+`reset` removes both Postgres volumes, the Caddy CA, the ssh keys and every file under `state/`. It does not touch
+`environments/.env.it.staging(.sync)` (the next `clone-dev` rewrites them), `Storage/sync-state/staging-it/` or your ssh config; delete
+those by hand if you want them gone. After a `reset`, `init` generates new ssh keys and a new host key: remove the old
+`[127.0.0.1]:12222` line from `~/.ssh/known_hosts` (`ssh-keygen -R "[127.0.0.1]:12222"`).
+
+## The sync profile (`--profile staging`)
+
+Every `sync.*` command line takes `--profile staging` except `sync.obs_tunnel` (refuses it: the observability tunnel reaches the VPS
+only) and the generators (`sync.render`, `sync.roles`, `sync.backup`) and `sync.release`, which have no target. With it:
+
+- the tracked overlay `deploy/staging/sync.it.yaml` is merged last over `environments/settings.yaml` and `settings.it.yaml`;
+- dev is `environments/.env.it.staging` (never the shell or the live `.env.it`), the sync passwords come from
+  `environments/.env.it.staging.sync`;
+- state, lock and reports are under `Storage/sync-state/staging-it/`;
+- the tunnel's local end is 127.0.0.1:17436 (`sync.prod.local_port`; `STAGING_TUNNEL_PORT` of `staging.env` only documents it, change
+  both together).
+
+Guards, checked before anything is opened (exit 2 with one line naming the problem): the overlay itself sets every target key (a key
+left out would fall back to the live value); the three ssh aliases start with `memes-staging-` and `ssh -G` resolves them to the
+loopback; `sync.prod.api_url` is a loopback URL; the local port is not a live tunnel port (16432, 16434, 16436); the state directory is
+not the live one; `sync.dev.database` (`ocrdb_it_staging`) is named by no live `environments/.env.<env>`, and both URLs of
+`environments/.env.it.staging` name it and nothing else.
 
 ## The ssh host (service `host`)
 
@@ -86,7 +222,8 @@ run (Task 5 of the plan).
 | Caddy sites | `deploy/prod/edge/Caddyfile` | `deploy/staging/edge/Caddyfile`; both import `deploy/prod/edge/snippets.caddy` |
 | data | `/srv/memes/it/...` | `deploy/staging/state/` (git-ignored); Postgres data in the named volumes `staging_pgdata` and `staging_devclone` (`reset` removes both) |
 
-The ssh host uses 12222, the dev clone 15446. Port reserved for a later task: 17436 (sync tunnel). `init` refuses a busy port
+The ssh host uses 12222, the dev clone 15446, the sync tunnel's local end 17436 (only while a `--profile staging` sync command
+runs). `init` refuses a busy port
 and the always-on dev ports (8081-8083, 5173-5175, 5432/5434/5436), the sync tunnels (16432/16434/16436), 19090 and 3300.
 
 Every staging port binds 127.0.0.1, except the Caddy HTTPS port, which also binds the `--lan-ip` address (through

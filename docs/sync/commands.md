@@ -43,6 +43,21 @@ overview and concepts are in [overview.md](overview.md).
 - **Lock.** One sync command at a time per environment (`Storage/sync-state/<env>/lock`); a second one exits 2.
 - **Banner**: `dev <env> (<dev db> @ localhost, read-only) -> prod <prod db> as <role> via ssh alias <alias>`.
 
+## `--profile staging` (the local staging stack)
+
+Every command except `sync.obs_tunnel` (which refuses it), the generators and `sync.release` takes `--profile staging`: the same command against the local
+staging stack (`deploy/staging/README.md`) instead of the VPS, with only `--env it` configured. It merges `deploy/staging/sync.it.yaml` last over the tracked
+settings, reads dev from `environments/.env.it.staging` (never the shell) and the sync passwords from `environments/.env.it.staging.sync`, and keeps state, lock
+and reports under `Storage/sync-state/staging-it/`. Printed apply and resume commands, and the steps `sync.run` starts, keep the flag. Guards, before anything is
+opened (exit 2, one line naming the problem):
+
+- the overlay sets every target key itself (`state_dir`, `dev.database`, `prod.{database, writer_role, reader_role, ssh_alias, gate_alias, upload_alias,
+  local_port, pg_host, pg_port, api_url}`), so nothing falls back to a live value;
+- the three ssh aliases start with `memes-staging-` and resolve to the loopback (`ssh -G`); `sync.prod.api_url` is a loopback URL;
+- `sync.prod.local_port` is not a live tunnel port (16432, 16434, 16436); the state directory is not the live one;
+- `sync.dev.database` (`ocrdb_it_staging`) is not named by any live `environments/.env.<env>`, and `DATABASE_URL`/`DATABASE_URL_READONLY` of
+  `environments/.env.it.staging` name it and nothing else (a missing file is refused too).
+
 ## Exit codes (all tools)
 
 | Code | Meaning |

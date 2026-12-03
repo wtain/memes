@@ -100,6 +100,7 @@ Each environment has a dev stage (the workstation) and a prod stage (a VPS stack
 `Storage/sync-state/<env>/runs/<run id>/`); `--apply --plan-hash <hash>` applies what the report showed. The single tools are `sync.doctor`, `sync.promote`, `sync.files promote`, `sync.pull`, `sync.fetch_backup` (off-VPS copy of the prod backup),
 `sync.verify`; generators `sync.render`, `sync.roles`, `sync.backup`; `sync.release` runs on the VPS. Operator and developer docs: `docs/sync/` (start with `overview.md`, flags in `commands.md`);
 design and decisions: `docs/superpowers/specs/2026-11-12-environment-data-sync/` (`interfaces.md` is the contract, `tracker.md` the status). Prod runbook: `deploy/prod/README.md`. Metrics (Prometheus on the VPS, Grafana on the workstation via `python -m sync.obs_tunnel`), log bounds and the privacy rules: `docs/observability.md`.
+Local staging (prod config of `it` in Docker on the workstation): `python -m tools.staging {init,up,status,down,reset,clone-dev}`, and every sync tool with `--profile staging` targets it instead of the VPS; runbook `deploy/staging/README.md`.
 
 ### Type generation
 
