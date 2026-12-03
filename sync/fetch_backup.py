@@ -198,7 +198,7 @@ def main(argv: list | None = None, *, settings: SyncSettings | None = None, tran
     args = build_parser().parse_args(argv)
     out = out or sys.stdout
     try:
-        settings = settings or load_cli_settings(args.env, args.profile)
+        settings = settings or load_cli_settings(args.env, args.profile, args.live_env_dir)
         if args.list:
             rows = held(backups_dir(settings), settings.env)
             for name, size in rows:

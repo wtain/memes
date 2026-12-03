@@ -136,6 +136,72 @@ def test_clone_refuses_without_the_live_env_file(tmp_path, capsys):
     assert runner.steps == [] and ".env.it" in capsys.readouterr().err
 
 
+def other_checkout(tmp_path, **files):
+    """A stand-in for <main checkout>/environments (fake values only); `files` maps an env name to its file's lines."""
+    folder = tmp_path / "main-checkout" / "environments"
+    folder.mkdir(parents=True)
+    for env, values in files.items():
+        (folder / f".env.{env}").write_text("".join(f"{k}={v}\n" for k, v in values.items()), encoding="utf-8")
+    return folder
+
+
+OTHER_RO = LIVE_RO.replace("localhost", "other.lan")
+
+
+def test_live_env_dir_reads_the_given_directory(tmp_path, capsys):
+    assert run(tmp_path, "init") == 0  # no environments/.env.it in this (worktree) root
+    live = other_checkout(tmp_path, it={"DATABASE_URL": LIVE_RW, "DATABASE_URL_READONLY": OTHER_RO, "BASE_PATH": "D:/other"})
+    runner = FakeRunner()
+    assert run(tmp_path, "clone-dev", "--live-env-dir", str(live), runner=runner) == 0
+    assert {s.name: s for s in runner.steps}["devclone-dump"].env["PGHOST"] == "other.lan"
+    assert written(tmp_path, ".env.it.staging")["BASE_PATH"] == "D:/other"
+    # the outputs stay in the repo running the tool; nothing is written next to the live files
+    assert sorted(p.name for p in live.iterdir()) == [".env.it"]
+    out = capsys.readouterr()
+    assert "live-read-secret" not in out.out + out.err
+
+
+def test_live_env_dir_wins_over_the_repo_file(tmp_path):
+    assert run(tmp_path, "init") == 0
+    live_env(tmp_path)  # the repo's own file (would point at localhost)
+    live = other_checkout(tmp_path, it={"DATABASE_URL_READONLY": OTHER_RO, "BASE_PATH": "D:/other"})
+    runner = FakeRunner()
+    assert run(tmp_path, "clone-dev", "--live-env-dir", str(live), runner=runner) == 0
+    assert {s.name: s for s in runner.steps}["devclone-dump"].env["PGHOST"] == "other.lan"
+
+
+def test_live_env_dir_must_exist(tmp_path, capsys):
+    assert run(tmp_path, "init") == 0
+    missing = tmp_path / "nowhere"
+    runner = FakeRunner()
+    assert run(tmp_path, "clone-dev", "--live-env-dir", str(missing), runner=runner) == 2
+    assert runner.steps == []
+    err = capsys.readouterr().err
+    assert missing.as_posix() in err and "Traceback" not in err
+
+
+def test_live_env_dir_must_hold_env_it(tmp_path, capsys):
+    assert run(tmp_path, "init") == 0
+    live = other_checkout(tmp_path, general={"DATABASE_URL": LIVE_RW})
+    runner = FakeRunner()
+    assert run(tmp_path, "clone-dev", "--live-env-dir", str(live), runner=runner) == 2
+    assert runner.steps == []
+    err = capsys.readouterr().err
+    assert (live / ".env.it").as_posix() in err and "live-write-secret" not in err
+
+
+@pytest.mark.parametrize("env", ["metal", "general"])
+def test_clone_target_differs_from_every_live_environment(tmp_path, env, capsys):
+    assert run(tmp_path, "init") == 0
+    live = other_checkout(tmp_path, it={"DATABASE_URL_READONLY": LIVE_RO, "BASE_PATH": LIVE_BASE},
+                          **{env: {"DATABASE_URL_READONLY": LIVE_RO.replace("/ocrdb_it", "/ocrdb_it_staging")}})
+    runner = FakeRunner()
+    assert run(tmp_path, "clone-dev", "--live-env-dir", str(live), runner=runner) == 2
+    assert runner.steps == []
+    err = capsys.readouterr().err
+    assert f".env.{env}" in err and "ocrdb_it_staging" in err and "live-read-secret" not in err
+
+
 def test_clone_refuses_a_readonly_url_equal_to_the_write_url(tmp_path, capsys):
     assert run(tmp_path, "init") == 0
     live_env(tmp_path, DATABASE_URL_READONLY=LIVE_RW)

@@ -510,11 +510,11 @@ def test_doctor_runs_all_steps_without_stopping_and_exits_by_result(facts, capsy
 
 def test_doctor_main_exit_codes(monkeypatch, capsys):
     bad = [{"step": "H1", "ok": False, "detail": "dev_db_mismatch"}]
-    monkeypatch.setattr(doctor, "run_doctor", lambda env, profile=None: (bad, "banner"))
+    monkeypatch.setattr(doctor, "run_doctor", lambda env, profile=None, live_env_dir=None: (bad, "banner"))
     assert doctor.main(["--env", ENV, "--json"]) == 2
     assert json.loads(capsys.readouterr().out)["handshake"] == bad
-    monkeypatch.setattr(doctor, "run_doctor", lambda env, profile=None: ([{"step": "H1", "ok": True, "detail": "ok"}], "banner"))
+    monkeypatch.setattr(doctor, "run_doctor", lambda env, profile=None, live_env_dir=None: ([{"step": "H1", "ok": True, "detail": "ok"}], "banner"))
     assert doctor.main(["--env", ENV]) == 0
-    monkeypatch.setattr(doctor, "run_doctor", lambda env, profile=None: (_ for _ in ()).throw(ConfigError("settings missing")))
+    monkeypatch.setattr(doctor, "run_doctor", lambda env, profile=None, live_env_dir=None: (_ for _ in ()).throw(ConfigError("settings missing")))
     assert doctor.main(["--env", ENV]) == 2
     assert "settings missing" in capsys.readouterr().err

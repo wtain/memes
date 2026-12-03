@@ -118,7 +118,18 @@ def test_init_refuses_tracked_path(tmp_path, capsys):
     assert not steps.env_file(tmp_path).exists()
 
 
-def test_init_generates_three_keypairs_and_prints_the_ssh_config(tmp_path, capsys):
+@pytest.fixture
+def posix(monkeypatch):
+    monkeypatch.setattr(steps, "is_windows", lambda: False)
+
+
+@pytest.fixture
+def windows(monkeypatch):
+    monkeypatch.setattr(steps, "is_windows", lambda: True)
+    monkeypatch.setenv("USERNAME", "alice")
+
+
+def test_init_generates_three_keypairs_and_prints_the_ssh_config(tmp_path, capsys, posix):
     runner = FakeRunner()
     assert run(tmp_path, "init", runner=runner) == 0
     keys = tmp_path / "deploy" / "staging" / "state" / "keys"
@@ -142,7 +153,7 @@ def test_init_generates_three_keypairs_and_prints_the_ssh_config(tmp_path, capsy
                                  "IdentityFile": (keys / key).as_posix(), "IdentitiesOnly": "yes"}, alias
 
 
-def test_init_keeps_existing_keys(tmp_path):
+def test_init_keeps_existing_keys(tmp_path, posix):
     keys = tmp_path / "deploy" / "staging" / "state" / "keys"
     keys.mkdir(parents=True)
     (keys / "verb").write_text("existing", encoding="utf-8")
@@ -157,6 +168,47 @@ def test_init_reports_a_failed_keygen(tmp_path, capsys):
     assert run(tmp_path, "init", runner=FakeRunner(fail={"keygen-verb": 1})) == 1
     err = capsys.readouterr().err
     assert "keygen-verb" in err and "Traceback" not in err
+
+
+def test_init_restricts_key_acls_on_windows(tmp_path, windows):
+    runner = FakeRunner()
+    assert run(tmp_path, "init", runner=runner) == 0
+    keys = tmp_path / "deploy" / "staging" / "state" / "keys"
+    assert [s.name for s in runner.steps] == ["keygen-tunnel", "keygen-verb", "keygen-upload",
+                                              "key-acl-tunnel", "key-acl-verb", "key-acl-upload"]
+    for s in runner.steps[3:]:
+        name = s.name.removeprefix("key-acl-")
+        assert s.argv == ["icacls", str(keys / name), "/inheritance:r", "/grant:r", "alice:F"] and s.env == {}
+
+
+def test_init_restricts_existing_keys_on_windows(tmp_path, windows):
+    keys = tmp_path / "deploy" / "staging" / "state" / "keys"
+    keys.mkdir(parents=True)
+    for name in ("tunnel", "verb", "upload"):
+        (keys / name).write_text("existing", encoding="utf-8")
+    runner = FakeRunner()
+    assert run(tmp_path, "init", runner=runner) == 0
+    assert [s.name for s in runner.steps] == ["key-acl-tunnel", "key-acl-verb", "key-acl-upload"], "an older state gets fixed too"
+
+
+def test_key_acl_user_falls_back_to_getuser(tmp_path, windows, monkeypatch):
+    monkeypatch.delenv("USERNAME")
+    monkeypatch.setattr(staging.getpass, "getuser", lambda: "bob")
+    runner = FakeRunner()
+    assert run(tmp_path, "init", runner=runner) == 0
+    assert runner.steps[-1].argv[-1] == "bob:F"
+
+
+def test_no_key_acl_steps_on_posix(tmp_path, posix):
+    runner = FakeRunner()
+    assert run(tmp_path, "init", runner=runner) == 0
+    assert not [s for s in runner.steps if s.name.startswith("key-acl-")]
+
+
+def test_init_reports_a_failed_key_acl(tmp_path, windows, capsys):
+    assert run(tmp_path, "init", runner=FakeRunner(fail={"key-acl-verb": 5})) == 1
+    err = capsys.readouterr().err
+    assert "key-acl-verb" in err and "Traceback" not in err
 
 
 def test_ssh_config_port_follows_the_env_file(tmp_path):

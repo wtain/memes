@@ -357,7 +357,7 @@ def run_promote(args: argparse.Namespace, *, settings: SyncSettings | None = Non
     """The whole command; the keyword arguments are the injection points of the tests, the command line passes none."""
     out, err = out or sys.stdout, err or sys.stderr
     try:
-        settings = settings or load_cli_settings(args.env, args.profile)
+        settings = settings or load_cli_settings(args.env, args.profile, args.live_env_dir)
         run_id = args.run_id or new_run_id()
         try:
             report.check_run_id(run_id)

@@ -15,10 +15,11 @@ from sync import connect
 from sync.config import ENVIRONMENTS, EXIT_OK, EXIT_PRECONDITION, SyncError, add_profile_argument, exclusive_lock, load_cli_settings
 
 
-def run_doctor(env: str, *, profile: str | None = None, settings=None, session_opener: Callable | None = None, capabilities=None,
+def run_doctor(env: str, *, profile: str | None = None, live_env_dir: str | None = None, settings=None,
+               session_opener: Callable | None = None, capabilities=None,
                transport=None, git_sha: str | None = None, lock: bool = True) -> tuple[list[dict], str]:
     """Return (handshake results, banner). Injection points exist for the tests; the command line passes only the profile."""
-    settings = settings or load_cli_settings(env, profile)
+    settings = settings or load_cli_settings(env, profile, live_env_dir)
     opener = session_opener or connect.open_session
     import contextlib
 
@@ -45,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        results, text = run_doctor(args.env, profile=args.profile)
+        results, text = run_doctor(args.env, profile=args.profile, live_env_dir=args.live_env_dir)
     except SyncError as exc:
         print(f"sync: {exc}", file=sys.stderr)
         return exc.exit_code

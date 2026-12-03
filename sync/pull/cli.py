@@ -301,7 +301,7 @@ def run_pull(args: argparse.Namespace, *, settings: SyncSettings | None = None, 
     out, err = out or sys.stdout, err or sys.stderr
     try:
         validate_args(args)
-        settings = settings or load_cli_settings(args.env, args.profile)
+        settings = settings or load_cli_settings(args.env, args.profile, args.live_env_dir)
         mode, limits = mode_from(settings), limits_from(settings)
         run_id = args.run_id or new_run_id()
         folder = run_dir(settings, run_id)
@@ -482,7 +482,7 @@ def main(argv: list | None = None) -> int:
         try:
             from sync.files.transport import SshTransport
 
-            settings = load_cli_settings(args.env, args.profile)
+            settings = load_cli_settings(args.env, args.profile, args.live_env_dir)
             transport = SshTransport.from_settings(settings)
         except SyncError as exc:
             print(f"sync: {exc}", file=sys.stderr)

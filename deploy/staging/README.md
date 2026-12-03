@@ -19,6 +19,7 @@ python -m tools.staging status                        # addresses and containers
 python -m tools.staging down                          # remove the containers; data stays
 python -m tools.staging reset                         # down -v + delete deploy/staging/state/ and the env file (type "reset staging")
 python -m tools.staging clone-dev                     # dev clone database + environments/.env.it.staging(.sync), see below
+                                                      # from a worktree: add --live-env-dir <main checkout>/environments
 ```
 
 `up` runs, in order: `build-backend`, `build-migrate` (images `memes-backend:staging`, `memes-migrate:staging` from the current
@@ -36,12 +37,31 @@ removes whatever was started (the host is a service of the stack project, so the
   cannot run `docker.exe`). OpenSSH (`ssh`, `sftp`) on `PATH`, as for the live sync.
 - pnpm and the frontend dependencies installed (`pnpm install` in `Frontend/memes-frontend/`): `up` builds the web app with `VITE_STAGE=prod`.
 - `.venv311`, from the repo root, with `PYTHONIOENCODING=utf-8` in the shell.
-- For `clone-dev`: the live `environments/.env.it` with `DATABASE_URL_READONLY`, and that read-only role able to read the sequences
+- For `clone-dev`: the live `environments/.env.it` (from a worktree, see [Running from a worktree](#running-from-a-worktree)) with
+  `DATABASE_URL_READONLY`, and that read-only role able to read the sequences
   as well as the tables (pg_dump reads both). If `clone-dev` fails with `permission denied for sequence`, the database owner runs once,
   on the live `it` database: `GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO ocr_readonly;` and
   `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON SEQUENCES TO ocr_readonly;`. Nothing else ever needs a write to a live
   database.
 - The staging ports free (table under [What differs from prod](#what-differs-from-prod)); `init` checks them.
+- On Windows, `init` restricts each private key in `state/keys/` (new or kept) to your account
+  (`icacls <key> /inheritance:r /grant:r <USERNAME>:F`, steps `key-acl-<name>`): Windows OpenSSH refuses a key that other accounts can
+  read ("Bad permissions ... Authenticated Users"). Run `init` again to fix an older state.
+
+### Running from a worktree
+
+The live `environments/.env.{metal,general,it}` are git-ignored and exist only in the main checkout; never copy them into a worktree.
+Point the tools at them instead:
+
+```sh
+python -m tools.staging clone-dev --live-env-dir <main checkout>/environments
+python -m sync.doctor --env it --profile staging --live-env-dir <main checkout>/environments
+```
+
+`clone-dev` reads `.env.it` (and `.env.metal`/`.env.general` for the database-name check) from that directory, which must exist and
+hold `.env.it` (exit 2 otherwise); the files it writes (`environments/.env.it.staging(.sync)`) stay in the worktree. Every sync command
+takes `--live-env-dir` together with `--profile` (refused without one) for its live-database guard, and printed apply and resume
+commands and `sync.run`'s steps carry it along.
 
 ### 1. Init
 
@@ -155,8 +175,9 @@ only) and the generators (`sync.render`, `sync.roles`, `sync.backup`) and `sync.
 Guards, checked before anything is opened (exit 2 with one line naming the problem): the overlay itself sets every target key (a key
 left out would fall back to the live value); the three ssh aliases start with `memes-staging-` and `ssh -G` resolves them to the
 loopback; `sync.prod.api_url` is a loopback URL; the local port is not a live tunnel port (16432, 16434, 16436); the state directory is
-not the live one; `sync.dev.database` (`ocrdb_it_staging`) is named by no live `environments/.env.<env>`, and both URLs of
-`environments/.env.it.staging` name it and nothing else.
+not the live one; `sync.dev.database` (`ocrdb_it_staging`) is named by no live `environments/.env.<env>` (read from `--live-env-dir DIR`
+when given, e.g. `<main checkout>/environments` from a worktree), and both URLs of `environments/.env.it.staging` name it and nothing
+else.
 
 ## The ssh host (service `host`)
 

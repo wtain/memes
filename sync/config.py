@@ -165,13 +165,20 @@ def add_profile_argument(parser: argparse.ArgumentParser) -> None:
     """`--profile staging` (default none: the live dev databases and the VPS). Every sync command line has it."""
     parser.add_argument("--profile", default=None, choices=PROFILES,
                         help="target the local staging stack (deploy/staging/) instead of the VPS; dev is then the staging dev database")
+    parser.add_argument("--live-env-dir", default=None, metavar="DIR",
+                        help="with --profile: the directory holding the live .env.{metal,general,it} the staging guard compares "
+                             "against (default <repo>/environments; from a worktree pass <main checkout>/environments)")
 
 
 def profile_flags(args: argparse.Namespace) -> list[str]:
-    """`["--profile", P]` when the command ran with a profile, else `[]`: printed apply and resume commands and the argv of the
-    `sync.run` children keep it, so a command copied from a staging report never targets the live environment."""
+    """`["--profile", P]` (plus `["--live-env-dir", DIR]` when given) when the command ran with a profile, else `[]`: printed apply and
+    resume commands and the argv of the `sync.run` children keep it, so a command copied from a staging report never targets the live
+    environment and keeps comparing against the same live env files."""
     profile = getattr(args, "profile", None)
-    return ["--profile", profile] if profile else []
+    if not profile:
+        return []
+    live_env_dir = getattr(args, "live_env_dir", None)
+    return ["--profile", profile] + (["--live-env-dir", str(live_env_dir)] if live_env_dir else [])
 
 
 # The keys the profile overlay itself must set: one it left out would silently fall back to the live value of settings.<env>.yaml.
@@ -225,11 +232,13 @@ def _database_names(path: Path) -> set[str]:
     return names
 
 
-def check_profile_targets(settings: SyncSettings, ssh_resolver: Callable[[str], str] = resolve_ssh_hostname) -> None:
+def check_profile_targets(settings: SyncSettings, ssh_resolver: Callable[[str], str] = resolve_ssh_hostname,
+                          live_env_dir: Path | str | None = None) -> None:
     """Guards of a profiled run, before anything is opened (ConfigError, exit 2): the overlay sets every target key itself; the three
     ssh aliases are aliases of the profile that resolve to the loopback; prod.api_url is a loopback URL; the state directory is not
     the live one; the dev database is none of the live dev databases (environments/.env.<env> of every environment) and is the one
-    the profile's dev file (environments/.env.<env>.<profile>) names."""
+    the profile's dev file (environments/.env.<env>.<profile>) names. `live_env_dir` (--live-env-dir) is where the live
+    .env.<env> files are read from instead of <root>/environments (a worktree has none of its own); it must exist."""
     profile = settings.profile
     if profile is None:
         raise ConfigError("no profile selected; check_profile_targets guards a profiled run only")
@@ -265,26 +274,36 @@ def check_profile_targets(settings: SyncSettings, ssh_resolver: Callable[[str], 
 
     dev_db = str(settings.get("dev.database"))
     env_dir = settings.root / "environments"
-    live_files = [env_dir / f".env.{other}" for other in ENVIRONMENTS]
+    if live_env_dir is None:
+        live_dir, shown_dir = env_dir, "environments"
+    else:
+        live_dir = Path(live_env_dir)
+        shown_dir = live_dir.as_posix()
+        if not live_dir.is_dir():
+            raise ConfigError(f"profile {profile}: --live-env-dir {shown_dir} is not a directory")
+    live_files = [live_dir / f".env.{other}" for other in ENVIRONMENTS]
     if not any(f.exists() for f in live_files):
         # A machine without any live env file (CI, a fresh clone) has no live dev database to compare with: the guard cannot run.
         # Said out loud rather than skipped silently; only the file names are named, never a value.
         warnings.warn(f"profile {profile}: live-database guard could not run: none of "
-                      f"{', '.join('environments/' + f.name for f in live_files)} exists", stacklevel=2)
+                      f"{', '.join(shown_dir + '/' + f.name for f in live_files)} exists", stacklevel=2)
     for path in live_files:
         if dev_db in _database_names(path):
-            raise ConfigError(f"profile {profile}: sync.dev.database {dev_db!r} is a live dev database (environments/{path.name})")
+            raise ConfigError(f"profile {profile}: sync.dev.database {dev_db!r} is a live dev database ({shown_dir}/{path.name})")
     named = _database_names(env_dir / f".env.{env}.{profile}")
     if named != {dev_db}:  # also refuses a staging dev file that names no database (or does not exist)
         raise ConfigError(f"profile {profile}: DATABASE_URL/DATABASE_URL_READONLY of environments/.env.{env}.{profile} "
                           f"must name sync.dev.database {dev_db!r} and nothing else")
 
 
-def load_cli_settings(env: str, profile: str | None = None) -> SyncSettings:
-    """What a command line loads: the settings and, with a profile, the target guards (before anything is opened)."""
+def load_cli_settings(env: str, profile: str | None = None, live_env_dir: Path | str | None = None) -> SyncSettings:
+    """What a command line loads: the settings and, with a profile, the target guards (before anything is opened). `--live-env-dir`
+    only means something to the profile guard, so it is refused without a profile."""
+    if live_env_dir is not None and profile is None:
+        raise ConfigError("--live-env-dir is only meaningful with --profile")
     settings = load_settings(env, profile=profile)
     if profile is not None:
-        check_profile_targets(settings)
+        check_profile_targets(settings, live_env_dir=live_env_dir)
     return settings
 
 

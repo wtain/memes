@@ -8,8 +8,9 @@ a local CA) in Docker on the workstation. Operator guide: deploy/staging/README.
     python -m tools.staging reset                down -v, then delete deploy/staging/state/ and the env file (asks for `reset staging`)
     python -m tools.staging status               addresses and `docker compose ps` of both projects
     python -m tools.staging clone-dev            start the dev clone database, copy the live dev `it` database into it through
-                                                 DATABASE_URL_READONLY of environments/.env.it only, write environments/.env.it.staging
-                                                 and environments/.env.it.staging.sync (the dev side of the sync tools' --profile staging)
+        [--live-env-dir DIR]                     DATABASE_URL_READONLY of environments/.env.it only, write environments/.env.it.staging
+                                                 and environments/.env.it.staging.sync (the dev side of the sync tools' --profile staging);
+                                                 from a worktree, DIR = <main checkout>/environments holds the live env files
 
 Every argument list comes from tools/staging_steps.py. A failed step stops `up` with one line naming it (exit 1); `down` can always
 remove what a failed `up` started. No password is ever printed or put in an argument list.
@@ -17,6 +18,7 @@ remove what a failed `up` started. No password is ever printed or put in an argu
 from __future__ import annotations
 
 import argparse
+import getpass
 import os
 import shutil
 import socket
@@ -142,6 +144,8 @@ def cmd_init(root: Path, lan_ip: str | None, port_in_use: Callable[..., bool], i
     (cfg.state / "keys").mkdir(parents=True, exist_ok=True)
     if run_steps(runner, steps.keygen_steps(root), stop_on_failure=True) != 0:
         return 1
+    if run_steps(runner, steps.key_acl_steps(root, key_owner()), stop_on_failure=True) != 0:
+        return 1
     print(f"staging: ssh keys in {cfg.state / 'keys'}; add this to ~/.ssh/config (the aliases of --profile staging):")
     print()
     print(steps.ssh_config_block(cfg))
@@ -204,6 +208,11 @@ def cmd_reset(root: Path, runner: Runner, confirm: Callable[[str], str], bash: s
     return 0
 
 
+def key_owner() -> str:
+    """The account that keeps full control of the private keys on Windows."""
+    return os.environ.get("USERNAME") or getpass.getuser()
+
+
 def _write_private(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="\n")
@@ -213,18 +222,27 @@ def _write_private(path: Path, text: str) -> None:
         pass
 
 
-def cmd_clone_dev(cfg: steps.StagingConfig, runner: Runner, is_tracked: Callable[[Path], bool]) -> int:
-    """Clone the live dev `it` database into the dev clone and write the two env files of --profile staging. The live env file is
-    read into a dict (python-dotenv), never into os.environ; only DATABASE_URL_READONLY and BASE_PATH are used, and the names of
-    both URLs are checked against the clone's."""
+def cmd_clone_dev(cfg: steps.StagingConfig, runner: Runner, is_tracked: Callable[[Path], bool],
+                  live_env_dir: str | None = None) -> int:
+    """Clone the live dev `it` database into the dev clone and write the two env files of --profile staging. The live env files (of
+    `live_env_dir`, default <root>/environments) are read into dicts (python-dotenv), never into os.environ; only
+    DATABASE_URL_READONLY and BASE_PATH of .env.it are used, and the database names of every live file's two URLs are checked against
+    the clone's. The outputs always go to <root>/environments, never next to the live files."""
     from dotenv import dotenv_values
 
     root = cfg.root
-    live_path = steps.live_env_file(root)
+    folder = steps.live_env_dir(root, live_env_dir)
+    if live_env_dir is not None and not folder.is_dir():
+        raise StagingError(f"--live-env-dir {folder.as_posix()} is not a directory")
+    live_path = steps.live_env_file(root, live_env_dir)
+    shown = steps.shown_live_file(live_env_dir)
     if not live_path.is_file():
-        raise StagingError(f"no environments/{live_path.name}: clone-dev reads the live dev database of it through it")
+        raise StagingError(f"no {shown}: clone-dev reads the live dev database of it through it")
     target = steps.devclone_database()
-    readonly_url, base_path = steps.clone_source(dotenv_values(live_path), target)
+    readonly_url, base_path = steps.clone_source(dotenv_values(live_path), target, shown)
+    others = {steps.shown_live_file(live_env_dir, env): dotenv_values(folder / f".env.{env}")
+              for env in steps.LIVE_ENVIRONMENTS if env != steps.LIVE_ENV and (folder / f".env.{env}").is_file()}
+    steps.check_live_names(others, target)
     outputs = (steps.clone_env_file(root), steps.clone_sync_file(root))
     for path in outputs:
         if is_tracked(path):
@@ -263,7 +281,11 @@ def build_parser() -> argparse.ArgumentParser:
     for name, text in (("up", "build, provision, migrate and start the stack"), ("down", "stop and remove the containers"),
                        ("reset", "down -v and delete the state directory and the env file"), ("status", "addresses and containers"),
                        ("clone-dev", "copy the live dev it database (read-only URL) into the dev clone, write .env.it.staging*")):
-        sub.add_parser(name, help=text)
+        command = sub.add_parser(name, help=text)
+        if name == "clone-dev":
+            command.add_argument("--live-env-dir", default=None, metavar="DIR",
+                                 help="read the live .env.{metal,general,it} from DIR instead of <repo>/environments "
+                                      "(from a worktree: <main checkout>/environments); the written files stay in this repo")
     return parser
 
 
@@ -284,7 +306,7 @@ def main(argv: list[str] | None = None, *, root: Path = steps.ROOT, runner: Runn
         if args.command == "down":
             return run_steps(runner, steps.down_steps(cfg), stop_on_failure=False)
         if args.command == "clone-dev":
-            return cmd_clone_dev(cfg, runner, is_tracked)
+            return cmd_clone_dev(cfg, runner, is_tracked, args.live_env_dir)
         for line in steps.summary(cfg):
             print(line)
         return run_steps(runner, steps.status_steps(cfg), stop_on_failure=False)

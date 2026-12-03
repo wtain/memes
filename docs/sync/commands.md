@@ -58,6 +58,11 @@ opened (exit 2, one line naming the problem):
 - `sync.dev.database` (`ocrdb_it_staging`) is not named by any live `environments/.env.<env>`, and `DATABASE_URL`/`DATABASE_URL_READONLY` of
   `environments/.env.it.staging` name it and nothing else (a missing file is refused too).
 
+`--live-env-dir DIR` (only with `--profile`; refused without one, exit 2) reads the live `.env.{metal,general,it}` of that guard from `DIR` instead of
+`environments/`. The live files exist only in the main checkout, so from a worktree run e.g.
+`python -m sync.run --env it --profile staging --live-env-dir <main checkout>/environments`. `DIR` must be a directory (exit 2 otherwise). Printed apply and
+resume commands and the steps `sync.run` starts carry it along with `--profile`.
+
 ## Exit codes (all tools)
 
 | Code | Meaning |

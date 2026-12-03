@@ -323,3 +323,113 @@ def test_promote_verify_hint_keeps_the_profile():
     res = verify_mod.VerifyResult(run_id="r", error="no_tunnel")
     assert "`python -m sync.promote --env <env> --profile staging --verify-only`" in verify_mod.summary(res, ["--profile", "staging"])[0]
     assert "`python -m sync.promote --env <env> --verify-only`" in verify_mod.summary(res)[0]
+
+
+# ------------------------------------------------------------------------------------------------ --live-env-dir (E1)
+
+def _live_dir(tmp_path, name="main-checkout-envs", **files):
+    """A stand-in for <main checkout>/environments: fake live env files only."""
+    folder = tmp_path / name
+    folder.mkdir()
+    for env, db in files.items():
+        _write(folder / f".env.{env}", f"DATABASE_URL=postgresql+asyncpg://u:p@localhost:5432/{db}\n")
+    return folder
+
+
+def test_guard_reads_the_live_env_dir(tmp_root):
+    (tmp_root / "environments" / ".env.it").unlink()  # a worktree: no live env file of its own
+    live = _live_dir(tmp_root, it="ocrdb_it", general="ocrdb_it_staging")
+    with pytest.raises(ConfigError, match="live dev database") as info:
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local, live_env_dir=live)
+    assert ".env.general" in str(info.value) and "u:p" not in str(info.value)
+
+
+def test_guard_with_a_clean_live_env_dir_passes_without_warning(tmp_root, recwarn):
+    (tmp_root / "environments" / ".env.it").unlink()
+    live = _live_dir(tmp_root, it="ocrdb_it", metal="ocrdb", general="ocrdb_general")
+    check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local, live_env_dir=live)
+    assert not [w for w in recwarn if "live-database guard" in str(w.message)]
+
+
+def test_guard_ignores_the_repo_env_files_when_a_live_env_dir_is_given(tmp_root):
+    # the repo's own .env.it names the staging database (would trip); the given directory is what counts
+    _write(tmp_root / "environments" / ".env.it", "DATABASE_URL=postgresql+asyncpg://u:p@localhost:5432/ocrdb_it_staging\n")
+    live = _live_dir(tmp_root, it="ocrdb_it")
+    check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local, live_env_dir=live)
+
+
+def test_guard_refuses_a_missing_live_env_dir(tmp_root):
+    with pytest.raises(ConfigError, match="live-env-dir") as info:
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local,
+                              live_env_dir=tmp_root / "nope")
+    assert info.value.exit_code == 2
+
+
+def test_live_env_dir_without_profile_is_refused(tmp_root, monkeypatch):
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_root)
+    with pytest.raises(ConfigError, match="--live-env-dir") as info:
+        config.load_cli_settings("it", None, live_env_dir=str(tmp_root / "environments"))
+    assert info.value.exit_code == 2
+
+
+def test_cli_refuses_live_env_dir_without_profile(tmp_root, monkeypatch, capsys):
+    from sync import doctor
+
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_root)
+    monkeypatch.setattr(connect, "open_session", lambda *a, **k: pytest.fail("must not open a session"))
+    assert doctor.main(["--env", "it", "--live-env-dir", str(tmp_root / "environments")]) == 2
+    assert "--live-env-dir" in capsys.readouterr().err
+
+
+def test_obs_tunnel_refuses_live_env_dir(capsys, monkeypatch, tmp_path):
+    from sync import obs_tunnel
+
+    monkeypatch.setattr(obs_tunnel, "start", lambda *a, **k: pytest.fail("must not start a tunnel"))
+    assert obs_tunnel.main(["--live-env-dir", str(tmp_path)]) == 2
+
+
+def test_cli_threads_the_live_env_dir_into_the_guard(tmp_root, monkeypatch):
+    from sync import doctor
+
+    (tmp_root / "environments" / ".env.it").unlink()
+    live = _live_dir(tmp_root, it="ocrdb_it_staging")  # trips the guard: proves the directory was read
+
+    class Local:
+        returncode = 0
+        stdout = "hostname 127.0.0.1\n"
+
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_root)
+    monkeypatch.setattr(config.subprocess, "run", lambda cmd, **kw: Local())
+    monkeypatch.setattr(connect, "open_session", lambda *a, **k: pytest.fail("must not open a session"))
+    with pytest.raises(ConfigError, match="live dev database"):
+        config.load_cli_settings("it", "staging", live_env_dir=str(live))
+    assert doctor.main(["--env", "it", "--profile", "staging", "--live-env-dir", str(live)]) == 2
+
+
+def test_every_sync_cli_accepts_live_env_dir():
+    for name, (parser, base) in _parsers().items():
+        assert parser.parse_args(base).live_env_dir is None, name
+        assert parser.parse_args(base + ["--profile", "staging", "--live-env-dir", "D"]).live_env_dir == "D", name
+
+
+def test_profile_flags_carry_the_live_env_dir():
+    p = argparse.ArgumentParser()
+    config.add_profile_argument(p)
+    assert config.profile_flags(p.parse_args(["--profile", "staging", "--live-env-dir", "D:/envs"])) == \
+        ["--profile", "staging", "--live-env-dir", "D:/envs"]
+    assert config.profile_flags(p.parse_args(["--profile", "staging"])) == ["--profile", "staging"]
+
+
+def test_apply_commands_and_children_keep_the_live_env_dir():
+    from sync.promote import cli as promote_cli
+    from sync.pull import cli as pull_cli
+    from sync.run import cli as run_cli
+
+    extra = ["--profile", "staging", "--live-env-dir", "D:/envs"]
+    for mod in (promote_cli, pull_cli, run_cli):
+        args = mod.build_parser().parse_args(["--env", "it", *extra])
+        assert mod.apply_flags(args)[:4] == extra, mod.__name__
+    args = run_cli.build_parser().parse_args(["--env", "it", *extra])
+    for step in ("pull", "files", "data"):
+        argv = run_cli.child_argv(step, args, "20261203T000000Z-abcdef01", False)
+        assert argv[argv.index("--live-env-dir") + 1] == "D:/envs", step

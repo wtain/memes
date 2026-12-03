@@ -163,6 +163,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.profile is not None:
         print(f"obs tunnel: --profile {args.profile} is not supported; the observability tunnel reaches the VPS only", file=sys.stderr)
         return config.EXIT_PRECONDITION
+    if args.live_env_dir is not None:
+        print("obs tunnel: --live-env-dir is only meaningful with --profile, which this command does not support", file=sys.stderr)
+        return config.EXIT_PRECONDITION
     try:
         pids = pid_file()
         if args.stop:

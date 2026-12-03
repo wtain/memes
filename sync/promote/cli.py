@@ -294,7 +294,7 @@ def run_promote(args: argparse.Namespace, *, settings: SyncSettings | None = Non
     out, err = out or sys.stdout, err or sys.stderr
     try:
         validate_args(args)
-        settings = settings or load_cli_settings(args.env, args.profile)
+        settings = settings or load_cli_settings(args.env, args.profile, args.live_env_dir)
         run_id = args.run_id or new_run_id()
         folder = run_dir(settings, run_id)
         with contextlib.ExitStack() as stack:

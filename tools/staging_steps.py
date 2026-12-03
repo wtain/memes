@@ -7,6 +7,7 @@ deploy/staging (see deploy/staging/README.md). New services add their steps here
 from __future__ import annotations
 
 import ipaddress
+import os
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -273,6 +274,21 @@ def keygen_steps(root: Path) -> list[Step]:
             for name in KEY_NAMES if not (keys / name).exists()]
 
 
+def is_windows() -> bool:
+    """The one place os.name is read for the key ACLs (tests monkeypatch this function)."""
+    return os.name == "nt"
+
+
+def key_acl_steps(root: Path, user: str) -> list[Step]:
+    """Windows only: OpenSSH refuses a private key whose inherited ACL lets other accounts read it ("Bad permissions"), so every private
+    key (new or kept, so an older state is fixed too) loses its inherited entries and keeps one: full control for `user`. Empty
+    elsewhere."""
+    if not is_windows():
+        return []
+    keys = state_dir(root) / "keys"
+    return [Step(f"key-acl-{name}", ["icacls", str(keys / name), "/inheritance:r", "/grant:r", f"{user}:F"], {}) for name in KEY_NAMES]
+
+
 def ssh_config_block(cfg: StagingConfig) -> str:
     """The ~/.ssh/config entries of the three staging aliases (the sync tools refuse aliases that do not resolve to the loopback)."""
     keys = cfg.state / "keys"
@@ -344,8 +360,21 @@ def devclone_database() -> str:
     return name
 
 
-def live_env_file(root: Path) -> Path:
-    return root / "environments" / f".env.{LIVE_ENV}"
+LIVE_ENVIRONMENTS = ("metal", "general", "it")  # the live env files the clone's database name must differ from
+
+
+def live_env_dir(root: Path, override: Path | str | None = None) -> Path:
+    """Where the live env files are read: `--live-env-dir` when given (a worktree reads the main checkout's), else <root>/environments."""
+    return Path(override) if override is not None else root / "environments"
+
+
+def live_env_file(root: Path, override: Path | str | None = None) -> Path:
+    return live_env_dir(root, override) / f".env.{LIVE_ENV}"
+
+
+def shown_live_file(override: Path | str | None, env: str = LIVE_ENV) -> str:
+    """How a live env file is named in a message: `environments/.env.<env>` by default, the full path with --live-env-dir."""
+    return f"environments/.env.{env}" if override is None else (Path(override) / f".env.{env}").as_posix()
 
 
 def clone_env_file(root: Path) -> Path:
@@ -364,10 +393,18 @@ def _db_name(url: str) -> str:
     return unquote(urlsplit(url).path.lstrip("/"))
 
 
-def clone_source(live: dict[str, str | None], target: str) -> tuple[str, str]:
-    """(DATABASE_URL_READONLY, BASE_PATH) from the live env file's values, or a refusal. Messages name keys and database names only,
-    never a URL or a password."""
-    name = f"environments/.env.{LIVE_ENV}"
+def check_live_names(others: dict[str, dict[str, str | None]], target: str) -> None:
+    """Refuses when DATABASE_URL or DATABASE_URL_READONLY of another live env file (shown name -> values) names the clone's database."""
+    for name, values in others.items():
+        for key in ("DATABASE_URL", "DATABASE_URL_READONLY"):
+            url = values.get(key)
+            if url and _db_name(url) == target:
+                raise StagingError(f"{name}: {key} names {target!r}, the clone's own database; refusing to touch a live database")
+
+
+def clone_source(live: dict[str, str | None], target: str, name: str = f"environments/.env.{LIVE_ENV}") -> tuple[str, str]:
+    """(DATABASE_URL_READONLY, BASE_PATH) from the live env file's values, or a refusal. Messages name keys, database names and the
+    file (`name`) only, never a URL or a password."""
     ro, base, rw = live.get("DATABASE_URL_READONLY"), live.get("BASE_PATH"), live.get("DATABASE_URL")
     if not ro:
         raise StagingError(f"{name} has no DATABASE_URL_READONLY: clone-dev reads the live database through the read-only role only")
