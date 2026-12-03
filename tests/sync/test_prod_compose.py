@@ -99,6 +99,12 @@ def test_caddy_joins_only_the_edge_network(edge):
     assert edge["networks"]["edge"] == {"name": "memes-edge", "external": True}
 
 
+def test_readme_validation_command_mounts_the_shared_snippet():
+    readme = (PROD / "README.md").read_text(encoding="utf-8")
+    assert "-v <path>/snippets.caddy:/etc/caddy/snippets.caddy:ro" in readme
+    assert "`edge/snippets.caddy`" in readme
+
+
 def test_caddy_mounts_the_caddyfile_and_its_shared_snippet_read_only(edge):
     volumes = edge["services"]["caddy"]["volumes"]
     assert "./Caddyfile:/etc/caddy/Caddyfile:ro" in volumes

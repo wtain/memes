@@ -54,7 +54,7 @@ def test_init_writes_env_with_defaults_and_random_passwords(tmp_path, capsys):
     assert values["MEMES_ENV"] == "it" and values["PROJECT_SUBNET"] == "172.31.13.0/24" and values["BACKEND_TAG"] == "staging"
     assert values["STAGING_LAN_BIND"] == "" and values["STAGING_LAN_HOST"] == "127.0.0.1"
     state = (tmp_path / "deploy" / "staging" / "state").as_posix()
-    assert values["PGDATA_DIR"] == f"{state}/pgdata" and values["WEB_ROOT_IT"] == f"{state}/web"
+    assert values["PGDATA_DIR"] == "staging_pgdata" and values["WEB_ROOT_IT"] == f"{state}/web"
     # every key of the example, nothing more
     example = steps.load_config(steps.ROOT / "deploy" / "staging" / "env" / "staging.env.example", root=tmp_path, check=False).values
     assert set(values) == set(example)
@@ -169,7 +169,8 @@ def test_up_runs_every_step_and_creates_the_state_tree(tmp_path):
     assert run(tmp_path, "up", runner=runner) == 0
     assert [s.name for s in runner.steps][-1] == "edge-up"
     state = tmp_path / "deploy" / "staging" / "state"
-    for sub in ("pgdata", "pgconf", "images", "bug-reports", "logs/backend", "logs/postgres", "logs/caddy", "web", "keys"):
+    assert not (state / "pgdata").exists(), "the Postgres data is a named volume, not a state directory"
+    for sub in ("pgconf", "images", "bug-reports", "logs/backend", "logs/postgres", "logs/caddy", "web", "keys"):
         assert (state / sub).is_dir(), sub
 
 

@@ -30,7 +30,7 @@ A failed step stops `up` with one line `staging: step <name> failed`; `down` rem
 | Postgres loopback port | 6436 | 16446 |
 | Caddy | 80/443 on every address, ACME | 127.0.0.1:18443 (+ the `--lan-ip` address), `tls internal` (local CA) |
 | Caddy sites | `deploy/prod/edge/Caddyfile` | `deploy/staging/edge/Caddyfile`; both import `deploy/prod/edge/snippets.caddy` |
-| data | `/srv/memes/it/...` | `deploy/staging/state/` (git-ignored) |
+| data | `/srv/memes/it/...` | `deploy/staging/state/` (git-ignored); Postgres data in the named volume `staging_pgdata` (`reset` removes it) |
 
 Ports reserved for later tasks: 12222 (ssh host container), 15446 (dev clone Postgres), 17436 (sync tunnel). `init` refuses a busy port
 and the always-on dev ports (8081-8083, 5173-5175, 5432/5434/5436), the sync tunnels (16432/16434/16436), 19090 and 3300.
@@ -43,5 +43,5 @@ Every staging port binds 127.0.0.1, except the Caddy HTTPS port, which also bind
 - `compose.staging.yaml`: overlay of the prod stack (edge network, trusted proxy subnet).
 - `edge/compose.staging.yaml`, `edge/compose.lan.yaml`, `edge/Caddyfile`: overlay and sites of the edge.
 - `env/staging.env.example`: the keys; `env/staging.env` (written by `init`, never committed) holds the passwords.
-- `state/`: `pgdata/`, `pgconf/`, `images/`, `bug-reports/`, `logs/{backend,postgres,caddy}/`, `web/`, `web-unused/`, `keys/`.
+- `state/`: `pgconf/`, `images/`, `bug-reports/`, `logs/{backend,postgres,caddy}/`, `web/`, `web-unused/`, `keys/`.
 - `sync.it.yaml`: the `--profile staging` overlay of the sync tools.

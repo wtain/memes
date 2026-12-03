@@ -6,7 +6,7 @@ Design: `docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-p5-p
 
 | Project | Files | Services |
 |---|---|---|
-| `memes-edge` | `edge/compose.yaml`, `edge/Caddyfile`, `env/edge.prod.env` | `caddy` (the only public ports, 80 and 443) |
+| `memes-edge` | `edge/compose.yaml`, `edge/Caddyfile`, `edge/snippets.caddy` (the site snippets the Caddyfile imports; the staging Caddyfile imports them too), `env/edge.prod.env` | `caddy` (the only public ports, 80 and 443) |
 | `memes-metal`, `memes-general`, `memes-it` | `compose.yaml`, `env/<env>.prod.env` | `db` (pgvector Postgres 18), `backend`, `metrics` (sidecar, port 9102, alias `metrics-<env>` on `memes-edge`), `migrate` (profile `ops`, a job) |
 | `memes-obs` | `obs/compose.yaml`, `obs/prometheus.yml` | `prometheus` (published on the host loopback `127.0.0.1:9090` only), `node-exporter`, `postgres-exporter-metal`, `postgres-exporter-general`, `postgres-exporter-it` |
 
@@ -53,7 +53,7 @@ The tracked overlays `environments/settings.<env>.prod.yaml` use `https://<env>.
 
 - Postgres: `pgvector/pgvector:pg18-trixie` pinned by digest in `compose.yaml` (plain `postgres:18` has no pgvector). Update: `docker pull pgvector/pgvector:pg18-trixie`, read `docker inspect --format '{{index .RepoDigests 0}}' pgvector/pgvector:pg18-trixie`, replace the digest, run `tests/sync/`. Pinned on 2026-11-16 at PostgreSQL 18.7.
 - Caddy: `caddy:2.10-alpine` pinned by digest in `edge/compose.yaml` (v2.10.2). The Caddyfile was checked with
-  `docker run --rm -v <path>/Caddyfile:/etc/caddy/Caddyfile:ro -e ACME_EMAIL=... -e METAL_HOST=... -e GENERAL_HOST=... -e IT_HOST=... caddy:2.10-alpine@sha256:... caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`
+  `docker run --rm -v <path>/Caddyfile:/etc/caddy/Caddyfile:ro -v <path>/snippets.caddy:/etc/caddy/snippets.caddy:ro -e ACME_EMAIL=... -e METAL_HOST=... -e GENERAL_HOST=... -e IT_HOST=... caddy:2.10-alpine@sha256:... caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`
   and, on a loopback port with plain-http site addresses, for the log filter (no `uri`, no `headers`, `path` appended), the 404 prefixes and the security headers. Repeat both after any Caddy bump.
 - Backend and migrate images: `memes-backend:<git sha>` and `memes-migrate:<git sha>`, built on the workstation, never `latest`, loaded with `docker save | gzip | ssh <admin> docker load`.
 

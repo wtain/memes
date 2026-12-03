@@ -82,13 +82,21 @@ def test_overlay_only_adds_staging_values():
     for name, svc in prod["services"].items():
         for key in ("read_only", "cap_drop", "security_opt", "image", "user", "volumes", "tmpfs", "mem_limit", "pids_limit",
                     "healthcheck", "network_mode", "profiles", "environment"):
+            if (name, key) == ("db", "volumes"):
+                continue  # the data mount, checked below
             assert stack["services"][name].get(key) == svc.get(key), f"{name}.{key} differs from prod"
+    db_prod = [v for v in prod["services"]["db"]["volumes"] if not v.endswith(":/var/lib/postgresql")]
+    db_staging = stack["services"]["db"]["volumes"]
+    assert [v for v in db_staging if not v.endswith(":/var/lib/postgresql")] == db_prod
+    assert [v for v in db_staging if v.endswith(":/var/lib/postgresql")] == ["staging_pgdata:/var/lib/postgresql"]
+    assert stack["volumes"]["staging_pgdata"] == {}
     backend = stack["services"]["backend"]
     assert backend["environment"]["APP_STAGE"] == "prod"
     assert backend["environment"]["APP_ENV"] == "${MEMES_ENV:?set MEMES_ENV}"
     example = env_example()
     assert example["MEMES_ENV"] == "it" and example["EDGE_ALIAS"] == "api-it" and example["BACKEND_TAG"] == "staging"
     assert example["PROJECT_SUBNET"] == "172.31.13.0/24"
+    assert example["PGDATA_DIR"] == "staging_pgdata", "prod's own data line names the named volume too"
 
 
 def test_backend_command_differs_from_prod_only_in_the_trusted_proxy_subnet():
@@ -140,6 +148,10 @@ def test_staging_caddyfile_imports_shared_snippet():
     text = (STAGING / "edge" / "Caddyfile").read_text(encoding="utf-8")
     assert re.search(r"^import snippets\.caddy$", text, re.M)
     assert text.count("import memes_site it api-it") == 2
+    # HSTS off (ruling R3): no_hsts comes first in each site, so its deferred delete wraps memes_site's header (proved by
+    # test_staging_caddy_container.py on the pinned image)
+    assert text.count("\timport no_hsts\n\timport memes_site it api-it") == 2
+    assert re.search(r"\(no_hsts\) \{\s*header \{\s*-Strict-Transport-Security\s*defer\s*\}\s*\}", text)
     assert text.count("tls internal") == 2
     assert "local_certs" in text
     assert "basic_auth" not in text
@@ -236,7 +248,7 @@ def test_docker_compose_config_validates_the_merged_staging_files(tmp_path):
     envfile = tmp_path / "staging.env"
     values = dict(env_example())
     for key, value in list(values.items()):
-        if not value:
+        if not value and key != "STAGING_LAN_BIND":
             values[key] = "x" * 24 if key.startswith("MEMES_PW_") or "PASSWORD" in key or "URL" in key else (tmp_path / key.lower()).as_posix()
     values["STAGING_LAN_BIND"] = "192.168.1.50"
     values["STAGING_LAN_HOST"] = "192.168.1.50"
@@ -264,5 +276,8 @@ def test_docker_compose_config_validates_the_merged_staging_files(tmp_path):
     mounts = {v["target"]: v.get("source", "") for v in edge_cfg["services"]["caddy"]["volumes"]}
     assert mounts["/etc/caddy/Caddyfile"].replace("\\", "/").endswith("deploy/staging/edge/Caddyfile")
     assert mounts["/etc/caddy/snippets.caddy"].replace("\\", "/").endswith("deploy/prod/edge/snippets.caddy")
+    data = [v for v in stack_cfg["services"]["db"]["volumes"] if v["target"] == "/var/lib/postgresql"]
+    assert len(data) == 1 and data[0]["type"] == "volume" and data[0]["source"] == "staging_pgdata"
+    assert stack_cfg["volumes"]["staging_pgdata"]["name"] == "memes-staging-it_staging_pgdata"
     backend_cmd = stack_cfg["services"]["backend"]["command"]
     assert backend_cmd[backend_cmd.index("--forwarded-allow-ips") + 1] == "172.30.10.0/24"

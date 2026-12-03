@@ -8,9 +8,16 @@
 # image tag `staging`). This file changes only what an env file cannot:
 #   - the shared edge network is memes-staging-edge (172.30.10.0/24), created by this project (prod's memes-edge is external and is
 #     never created or touched on the workstation);
-#   - the backend trusts proxy headers from that subnet (the same command as prod otherwise; tests/staging pins the difference).
+#   - the backend trusts proxy headers from that subnet (the same command as prod otherwise; tests/staging pins the difference);
+#   - the Postgres data is the named volume staging_pgdata, not a host directory: a Docker Desktop bind mount from NTFS breaks the
+#     entrypoint's chown/chmod and Postgres' 0700 check of its data directory. `reset` (down -v) removes it. The env file sets
+#     PGDATA_DIR=staging_pgdata, so even prod's own line names this volume; the entry below replaces it (same target).
 
 services:
+  db:
+    volumes:
+      - staging_pgdata:/var/lib/postgresql
+
   backend:
     command:
       - gunicorn
@@ -25,6 +32,9 @@ services:
       - warning
       - --forwarded-allow-ips
       - 172.30.10.0/24
+
+volumes:
+  staging_pgdata: {}
 
 networks:
   edge:

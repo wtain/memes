@@ -41,8 +41,9 @@ PASSWORD_KEYS = ("MEMES_PW_OWNER", "MEMES_PW_APP", "MEMES_PW_SYNC_W", "MEMES_PW_
 PASSWORD_RE = re.compile(r"[A-Za-z0-9+/=_.~-]{24,}")
 SECRET_KEYS = frozenset(PASSWORD_KEYS + ("POSTGRES_PASSWORD", "DATABASE_URL", "DATABASE_URL_OWNER"))
 
-# Directories under deploy/staging/state/ (git-ignored). images/ is filled by the sync files promote, not by this tool.
-STATE_SUBDIRS = ("pgdata", "pgconf", "images", "bug-reports", "logs/backend", "logs/postgres", "logs/caddy", "web", "web-unused", "keys")
+# Directories under deploy/staging/state/ (git-ignored). images/ is filled by the sync files promote, not by this tool. The Postgres data
+# is the named volume staging_pgdata (compose.staging.yaml), not a directory here.
+STATE_SUBDIRS = ("pgconf", "images", "bug-reports", "logs/backend", "logs/postgres", "logs/caddy", "web", "web-unused", "keys")
 
 
 class StagingError(Exception):
@@ -137,7 +138,6 @@ def init_values(root: Path, existing: dict[str, str], lan_ip: str | None) -> tup
     defaults.update({
         "IMAGES_DIR": f"{state}/images",
         "BUG_REPORTS_DIR": f"{state}/bug-reports",
-        "PGDATA_DIR": f"{state}/pgdata",
         "PGCONF_DIR": f"{state}/pgconf",
         "LOGS_DIR": f"{state}/logs",
         "WEB_ROOT_IT": f"{state}/web",
