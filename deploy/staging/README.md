@@ -60,7 +60,7 @@ python -m sync.doctor --env it --profile staging --live-env-dir <main checkout>/
 
 `clone-dev` reads `.env.it` (and `.env.metal`/`.env.general` for the database-name check) from that directory, which must exist and
 hold `.env.it` (exit 2 otherwise); the files it writes (`environments/.env.it.staging(.sync)`) stay in the worktree. Every sync command
-takes `--live-env-dir` together with `--profile` (refused without one) for its live-database guard, and printed apply and resume
+takes `--live-env-dir` together with `--profile` (refused without one; DIR must hold `.env.it`, made absolute when parsed) for its live-database guard, and printed apply and resume
 commands and `sync.run`'s steps carry it along.
 
 ### 1. Init

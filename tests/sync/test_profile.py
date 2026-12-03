@@ -365,6 +365,20 @@ def test_guard_refuses_a_missing_live_env_dir(tmp_root):
     assert info.value.exit_code == 2
 
 
+def test_guard_refuses_a_live_env_dir_without_the_env_file(tmp_root, recwarn):
+    # the checkout root given instead of its environments/ folder: holds no .env.it, so the guard could not run; refused, not a warning
+    with pytest.raises(ConfigError, match=r"holds no \.env\.it") as info:
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local, live_env_dir=tmp_root)
+    assert info.value.exit_code == 2 and tmp_root.as_posix() in str(info.value)
+    assert not [w for w in recwarn if "live-database guard" in str(w.message)]
+
+
+def test_guard_refuses_a_live_env_dir_with_only_other_env_files(tmp_root):
+    live = _live_dir(tmp_root, metal="ocrdb", general="ocrdb_general")  # no .env.it for --env it
+    with pytest.raises(ConfigError, match=r"holds no \.env\.it"):
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local, live_env_dir=live)
+
+
 def test_live_env_dir_without_profile_is_refused(tmp_root, monkeypatch):
     monkeypatch.setattr(config, "REPO_ROOT", tmp_root)
     with pytest.raises(ConfigError, match="--live-env-dir") as info:
@@ -406,30 +420,46 @@ def test_cli_threads_the_live_env_dir_into_the_guard(tmp_root, monkeypatch):
     assert doctor.main(["--env", "it", "--profile", "staging", "--live-env-dir", str(live)]) == 2
 
 
-def test_every_sync_cli_accepts_live_env_dir():
+def test_every_sync_cli_accepts_live_env_dir(tmp_path):
+    envs = (tmp_path / "envs").as_posix()
     for name, (parser, base) in _parsers().items():
         assert parser.parse_args(base).live_env_dir is None, name
-        assert parser.parse_args(base + ["--profile", "staging", "--live-env-dir", "D"]).live_env_dir == "D", name
+        assert parser.parse_args(base + ["--profile", "staging", "--live-env-dir", envs]).live_env_dir == envs, name
 
 
-def test_profile_flags_carry_the_live_env_dir():
+def test_profile_flags_carry_the_live_env_dir(tmp_path):
     p = argparse.ArgumentParser()
     config.add_profile_argument(p)
-    assert config.profile_flags(p.parse_args(["--profile", "staging", "--live-env-dir", "D:/envs"])) == \
-        ["--profile", "staging", "--live-env-dir", "D:/envs"]
+    envs = (tmp_path / "envs").as_posix()
+    assert config.profile_flags(p.parse_args(["--profile", "staging", "--live-env-dir", envs])) == \
+        ["--profile", "staging", "--live-env-dir", envs]
     assert config.profile_flags(p.parse_args(["--profile", "staging"])) == ["--profile", "staging"]
 
 
-def test_apply_commands_and_children_keep_the_live_env_dir():
+def test_a_relative_live_env_dir_is_made_absolute_once(tmp_path, monkeypatch):
+    """Printed apply/resume commands must stay right when re-run from another directory: the relative DIR is resolved at parse time."""
+    from sync.run import cli as run_cli
+
+    monkeypatch.chdir(tmp_path)
+    args = run_cli.build_parser().parse_args(["--env", "it", "--profile", "staging", "--live-env-dir", "main/environments"])
+    expected = (tmp_path / "main" / "environments").as_posix()
+    assert args.live_env_dir == expected and Path(expected).is_absolute()
+    assert run_cli.apply_flags(args)[:4] == ["--profile", "staging", "--live-env-dir", expected]
+    argv = run_cli.child_argv("pull", args, "20261203T000000Z-abcdef01", False)
+    assert argv[argv.index("--live-env-dir") + 1] == expected
+
+
+def test_apply_commands_and_children_keep_the_live_env_dir(tmp_path):
     from sync.promote import cli as promote_cli
     from sync.pull import cli as pull_cli
     from sync.run import cli as run_cli
 
-    extra = ["--profile", "staging", "--live-env-dir", "D:/envs"]
+    envs = (tmp_path / "envs").as_posix()
+    extra = ["--profile", "staging", "--live-env-dir", envs]
     for mod in (promote_cli, pull_cli, run_cli):
         args = mod.build_parser().parse_args(["--env", "it", *extra])
         assert mod.apply_flags(args)[:4] == extra, mod.__name__
     args = run_cli.build_parser().parse_args(["--env", "it", *extra])
     for step in ("pull", "files", "data"):
         argv = run_cli.child_argv(step, args, "20261203T000000Z-abcdef01", False)
-        assert argv[argv.index("--live-env-dir") + 1] == "D:/envs", step
+        assert argv[argv.index("--live-env-dir") + 1] == envs, step

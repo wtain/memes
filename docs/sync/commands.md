@@ -60,7 +60,7 @@ opened (exit 2, one line naming the problem):
 
 `--live-env-dir DIR` (only with `--profile`; refused without one, exit 2) reads the live `.env.{metal,general,it}` of that guard from `DIR` instead of
 `environments/`. The live files exist only in the main checkout, so from a worktree run e.g.
-`python -m sync.run --env it --profile staging --live-env-dir <main checkout>/environments`. `DIR` must be a directory (exit 2 otherwise). Printed apply and
+`python -m sync.run --env it --profile staging --live-env-dir <main checkout>/environments`. `DIR` must be a directory holding `.env.<env>` of the synced environment (exit 2 otherwise: the guard never silently skips with an explicit `DIR`); it is made absolute when parsed. Printed apply and
 resume commands and the steps `sync.run` starts carry it along with `--profile`.
 
 ## Exit codes (all tools)

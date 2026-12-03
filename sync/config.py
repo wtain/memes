@@ -161,11 +161,16 @@ def load_settings(env: str, root: Path | None = None, profile: str | None = None
 
 # ---------------------------------------------------------------------------------------------------- profiles
 
+def absolute_dir(text: str) -> str:
+    """`--live-env-dir` made absolute once, at parse time: the printed apply and resume commands then stay right from any cwd."""
+    return Path(os.path.abspath(text)).as_posix()
+
+
 def add_profile_argument(parser: argparse.ArgumentParser) -> None:
     """`--profile staging` (default none: the live dev databases and the VPS). Every sync command line has it."""
     parser.add_argument("--profile", default=None, choices=PROFILES,
                         help="target the local staging stack (deploy/staging/) instead of the VPS; dev is then the staging dev database")
-    parser.add_argument("--live-env-dir", default=None, metavar="DIR",
+    parser.add_argument("--live-env-dir", default=None, metavar="DIR", type=absolute_dir,
                         help="with --profile: the directory holding the live .env.{metal,general,it} the staging guard compares "
                              "against (default <repo>/environments; from a worktree pass <main checkout>/environments)")
 
@@ -281,8 +286,12 @@ def check_profile_targets(settings: SyncSettings, ssh_resolver: Callable[[str], 
         shown_dir = live_dir.as_posix()
         if not live_dir.is_dir():
             raise ConfigError(f"profile {profile}: --live-env-dir {shown_dir} is not a directory")
+        if not (live_dir / f".env.{env}").is_file():
+            # An explicit directory is a promise that the guard can run: a wrong one (the checkout root instead of its environments/)
+            # is refused, never downgraded to the warning below.
+            raise ConfigError(f"profile {profile}: --live-env-dir {shown_dir} holds no .env.{env}")
     live_files = [live_dir / f".env.{other}" for other in ENVIRONMENTS]
-    if not any(f.exists() for f in live_files):
+    if live_env_dir is None and not any(f.exists() for f in live_files):
         # A machine without any live env file (CI, a fresh clone) has no live dev database to compare with: the guard cannot run.
         # Said out loud rather than skipped silently; only the file names are named, never a value.
         warnings.warn(f"profile {profile}: live-database guard could not run: none of "
