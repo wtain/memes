@@ -1,0 +1,34 @@
+# Auth and roles epic: tracker
+
+Status: planned
+Design: `2026-12-03-auth-and-roles-design.md` (approved 2026-12-03)
+
+One plan per phase, written when the phase before it lands, so each plan is built on real interfaces. Every phase is accepted on
+the local staging stack (A0), not only by its tests. Execution: subagent-driven (`superpowers:subagent-driven-development`), one
+worktree per phase.
+
+| Phase | What | Depends on | Plan | Status |
+|---|---|---|---|---|
+| A0 | Local staging stack: prod compose + Caddy + a VPS-like host container on the workstation, a dev-side clone database, `--profile staging` for the sync tools | — | `docs/superpowers/plans/2026-12-03-a0-staging-stack.md` | planned |
+| A1 | Identity core: users/identities/invites/sessions, prod-only sync class Q, roles in the route policy, Google web login and Android token exchange (backend), bootstrap admin, `anonymous_access`, image-only share page | A0 (acceptance only) | `docs/superpowers/plans/2026-12-03-a1-identity-core.md` | planned |
+| A2 | People management on prod: `/api/people/*`, `auth_audit`, `/admin/people` page | A1 | to write | — |
+| A3 | Web sign-in UX: sign-in page, account menu, capabilities with role, visibility | A1 | to write | — |
+| A4 | Contributions on prod: notes and flag suggestions, My suggestions | A1, A3 | to write | — |
+| A5 | Review on dev and sync: `contribution_decisions` (D), pull of contributions/users, `/admin/contributions` | A4 | to write | — |
+| A6 | Uploads on prod: `/api/contributions/uploads`, prod inbox, gate pull of inbox files, decision 9 superseded | A4, A5 | to write | — |
+| A7 | Android: Credential Manager sign-in, token storage, interceptor, contributor actions, debug-only user CA trust for staging | A1 (A4 for actions) | to write | — |
+| A8 | Rollout: Google clients per environment, runbook, docs, board item 135 closed | all | to write | — |
+
+## Decisions made while planning (2026-12-03)
+
+- **Staging is a sync profile, not a fourth environment.** The environment names `metal`/`general`/`it` are hard-coded in about
+  forty CLIs and the provisioning scripts. The staging stack therefore runs environment `it` (APP_ENV=it, roles.it.sql, marker
+  `memes.environment = 'it'`), and the sync tools gain `--profile staging`, which loads `deploy/staging/sync.<env>.yaml` over the
+  tracked settings and refuses any target that is not a `memes-staging-*` ssh alias resolving to 127.0.0.1, and any dev database
+  whose name equals the live one.
+- **Caddy snippets move to a shared file** (`deploy/prod/edge/snippets.caddy`) imported by both the prod and the staging
+  Caddyfile, so staging tests the same site rules instead of a copy.
+- **New sync class `Q`** ("prod-only, never synced", prod writer `backend_app`) for `user_identities`, `invites`,
+  `auth_sessions` (and `auth_audit` in A2). Backed up on prod except `auth_sessions`.
+- **JWT verification with PyJWT[crypto]** (its `PyJWKClient` uses urllib, matching the backend's no-HTTP-client rule from
+  `parse/`); the code exchange also uses urllib in a worker thread.
