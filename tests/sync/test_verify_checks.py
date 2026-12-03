@@ -500,3 +500,45 @@ def test_verify_json_carries_only_codes_counts_and_anomaly_paths():
 def test_plan_helpers_are_the_promote_plan_over_the_whole_set():
     # the drift is computed by P2's own planner with no files gate: a new image is `added`, not `waiting` or `files_gate_miss`
     assert plan_mod.ENTRY == "images" and data.SECTION == "verify" and data.TOOL == "sync.verify"
+
+
+# --- the https client and sync.prod.ca_file --------------------------------------------------------------------------------------------
+
+
+class _FakeHttps:
+    made: list = []
+
+    def __init__(self, host, port, timeout=None, context=None):
+        _FakeHttps.made.append({"host": host, "port": port, "context": context})
+
+    def putrequest(self, *a, **k):
+        pass
+
+    def putheader(self, *a):
+        pass
+
+    def endheaders(self):
+        pass
+
+    def getresponse(self):
+        return SimpleNamespace(status=200, getheaders=lambda: [], read=lambda n: b"{}")
+
+    def close(self):
+        pass
+
+
+def test_default_http_trusts_the_ca_file_and_refuses_a_missing_one(tmp_path, monkeypatch):
+    _FakeHttps.made = []
+    sentinel = object()
+    seen = []
+    monkeypatch.setattr(net.http.client, "HTTPSConnection", _FakeHttps)
+    monkeypatch.setattr(connect.ssl, "create_default_context", lambda **kw: seen.append(kw) or sentinel)
+    ca = tmp_path / "root.crt"
+    ca.write_text("x", encoding="utf-8")
+    assert net.default_http("GET", "https://localhost:18443/api/diagnostics/health", ca_file=str(ca)).status == 200
+    assert seen == [{"cafile": str(ca)}] and _FakeHttps.made[-1]["context"] is sentinel
+    net.default_http("GET", "https://localhost:18443/x")
+    assert _FakeHttps.made[-1]["context"] is None and len(seen) == 1, "no ca_file: the default context"
+    with pytest.raises(net.NetUnavailable) as info:
+        net.default_http("GET", "https://localhost:18443/x", ca_file=str(tmp_path / "absent.crt"))
+    assert info.value.code == "ca_file_missing"

@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import ssl
 import subprocess
 import urllib.error
 import urllib.parse
@@ -259,17 +260,50 @@ class CapabilitiesError(PreconditionError):
         self.code = code
 
 
-def fetch_capabilities(api_url: str, *, timeout: float = 10.0, opener: Callable[..., Any] | None = None) -> dict:
-    """GET <api_url>/api/diagnostics/capabilities (public, standard library). https only, except for a loopback host (tests)."""
+def ca_file_setting(settings: SyncSettings) -> str | None:
+    """`sync.prod.ca_file` as an absolute path (a relative one resolves against the settings root), or None when it is unset (the
+    live environments: the system CA store). The staging overlay points it at the local Caddy CA that `tools.staging up` exports."""
+    raw = settings.get("prod.ca_file")
+    if not raw:
+        return None
+    path = Path(str(raw))
+    return str(path if path.is_absolute() else settings.root / path)
+
+
+def ssl_context(ca_file: str | None) -> ssl.SSLContext | None:
+    """None (the default context) without a CA file; else the default context (certificate and hostname verification on) whose CA
+    store is that file. Raises CapabilitiesError ca_file_missing / ca_file_invalid."""
+    if ca_file is None:
+        return None
+    if not Path(ca_file).is_file():
+        raise CapabilitiesError("ca_file_missing")
+    try:
+        return ssl.create_default_context(cafile=ca_file)
+    except (ssl.SSLError, OSError, ValueError):
+        raise CapabilitiesError("ca_file_invalid") from None
+
+
+def capabilities_fetcher(settings: SyncSettings) -> Callable[[str], dict]:
+    """The default capabilities callable (api_url -> payload) of the handshake: fetch_capabilities with the settings' CA file."""
+    ca_file = ca_file_setting(settings)
+    return lambda api_url: fetch_capabilities(api_url, ca_file=ca_file)
+
+
+def fetch_capabilities(api_url: str, *, timeout: float = 10.0, opener: Callable[..., Any] | None = None,
+                       ca_file: str | None = None) -> dict:
+    """GET <api_url>/api/diagnostics/capabilities (public, standard library). https only, except for a loopback host (tests).
+    `ca_file` (sync.prod.ca_file) replaces the system CA store; verification stays on."""
     parts = urllib.parse.urlsplit(api_url)
     if parts.scheme not in ("https", "http") or not parts.hostname:
         raise CapabilitiesError("api_url_invalid")
     if parts.scheme == "http" and parts.hostname not in ("127.0.0.1", "::1", "localhost"):
         raise CapabilitiesError("api_url_not_https")
+    context = ssl_context(ca_file)
+    extra = {"context": context} if context is not None else {}
     url = api_url.rstrip("/") + CAPABILITIES_PATH
     request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "memes-sync"})
     try:
-        with (opener or urllib.request.urlopen)(request, timeout=timeout) as response:
+        with (opener or urllib.request.urlopen)(request, timeout=timeout, **extra) as response:
             status = getattr(response, "status", 200)
             body = response.read(_MAX_BODY + 1)
     except urllib.error.HTTPError as exc:
@@ -428,7 +462,7 @@ def handshake(env: str, tool: str, mode: str = "normal", *, settings: SyncSettin
 
     With fail_fast (default) the first failure raises HandshakeError (a PreconditionError, exit 2, one-line reason, `.results`
     holding the steps so far); with fail_fast=False every step runs (doctor). `mode` is `normal` or `first-seed` (H9).
-    `capabilities` is a callable api_url -> payload (default fetch_capabilities); `transport` supplies the gate step H6.
+    `capabilities` is a callable api_url -> payload (default fetch_capabilities with sync.prod.ca_file); `transport` supplies the gate step H6.
     `steps` restricts the run to those steps (still only the ones `tool` runs): `promote --verify-only` asks for H1 to H4 and H10.
     """
     if tool not in TOOLS:
@@ -502,7 +536,7 @@ def handshake(env: str, tool: str, mode: str = "normal", *, settings: SyncSettin
         return (True, "ok") if _setting(prod_conn(), "memes.environment") == env else (False, "prod_environment_mismatch")
 
     def h5():
-        payload = (capabilities or fetch_capabilities)(str(settings.require("prod.api_url")))
+        payload = (capabilities or capabilities_fetcher(settings))(str(settings.require("prod.api_url")))
         problems = []
         if payload.get("environment") != env:
             problems.append("environment_mismatch")

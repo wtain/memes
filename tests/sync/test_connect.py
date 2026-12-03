@@ -247,6 +247,111 @@ def test_capabilities_client_refuses_plain_http_off_loopback_and_unreachable():
     assert info.value.code == "unreachable"
 
 
+class _Resp:
+    status = 200
+
+    def read(self, n=-1):
+        return b'{"stage": "prod", "environment": "it"}'
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_capabilities_client_trusts_the_configured_ca_file(tmp_path, monkeypatch):
+    ca = tmp_path / "caddy-root.crt"
+    ca.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
+    made, calls = [], []
+    sentinel = object()
+
+    def fake_context(*args, **kwargs):
+        made.append((args, kwargs))
+        return sentinel
+
+    def opener(request, **kwargs):
+        calls.append(kwargs)
+        return _Resp()
+
+    monkeypatch.setattr(connect.ssl, "create_default_context", fake_context)
+    data = connect.fetch_capabilities("https://localhost:18443", opener=opener, ca_file=str(ca))
+    assert data["environment"] == "it"
+    # the default context (certificate verification and hostname check stay on) with the file as its CA store
+    assert made == [((), {"cafile": str(ca)})]
+    assert calls[0]["context"] is sentinel
+
+
+def test_capabilities_client_without_a_ca_file_keeps_the_default_context(monkeypatch):
+    calls = []
+    monkeypatch.setattr(connect.ssl, "create_default_context", lambda *a, **k: pytest.fail("no custom context without ca_file"))
+
+    def opener(request, **kwargs):
+        calls.append(kwargs)
+        return _Resp()
+
+    connect.fetch_capabilities("https://localhost:18443", opener=opener)
+    assert "context" not in calls[0]
+
+
+def test_capabilities_client_refuses_a_missing_ca_file(tmp_path):
+    with pytest.raises(connect.CapabilitiesError) as info:
+        connect.fetch_capabilities("https://localhost:18443", opener=lambda *a, **k: pytest.fail("no request"),
+                                   ca_file=str(tmp_path / "absent.crt"))
+    assert info.value.code == "ca_file_missing"
+
+
+def test_capabilities_client_reports_an_unreadable_ca_file(tmp_path):
+    ca = tmp_path / "garbage.crt"
+    ca.write_text("not a certificate", encoding="utf-8")
+    with pytest.raises(connect.CapabilitiesError) as info:
+        connect.fetch_capabilities("https://localhost:18443", opener=lambda *a, **k: pytest.fail("no request"), ca_file=str(ca))
+    assert info.value.code == "ca_file_invalid"
+
+
+def test_ca_file_setting_resolves_against_the_settings_root(tmp_path):
+    assert connect.ca_file_setting(make_settings()) is None
+    assert connect.ca_file_setting(make_settings(prod={"api_url": "https://x", "ca_file": ""})) is None
+    rel = SyncSettings(ENV, {"prod": {"ca_file": "deploy/staging/state/caddy-root.crt"}}, root=tmp_path)
+    assert connect.ca_file_setting(rel) == str(tmp_path / "deploy" / "staging" / "state" / "caddy-root.crt")
+    absolute = tmp_path / "abs.crt"
+    assert connect.ca_file_setting(SyncSettings(ENV, {"prod": {"ca_file": str(absolute)}}, root=tmp_path / "x")) == str(absolute)
+
+
+def test_default_capabilities_callable_passes_the_ca_file(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(connect, "fetch_capabilities", lambda url, **kw: seen.append((url, kw)) or {})
+    connect.capabilities_fetcher(SyncSettings(ENV, {"prod": {"ca_file": "ca.crt"}}, root=tmp_path))("https://localhost:18443")
+    assert seen == [("https://localhost:18443", {"ca_file": str(tmp_path / "ca.crt")})]
+    seen.clear()
+    connect.capabilities_fetcher(make_settings())("https://h")
+    assert seen == [("https://h", {"ca_file": None})]
+
+
+def test_handshake_h5_passes_the_ca_file_by_default(monkeypatch):
+    seen = []
+
+    def fake(url, **kw):
+        seen.append(kw)
+        raise connect.CapabilitiesError("ca_file_missing")
+
+    monkeypatch.setattr(connect, "fetch_capabilities", fake)
+    settings = make_settings(prod={**make_settings().data["prod"], "ca_file": "nowhere.crt"})
+    with pytest.raises(connect.HandshakeError) as info:
+        connect.handshake(ENV, "D", settings=settings, dev=None, prod=None, fail_fast=True, steps=("H5",))
+    assert seen and seen[0]["ca_file"].endswith("nowhere.crt")
+    assert info.value.results[-1] == {"step": "H5", "ok": False, "detail": "capabilities:ca_file_missing"}
+
+
+def test_ca_file_is_empty_live_and_set_by_the_staging_overlay():
+    from sync.config import REPO_ROOT, load_settings
+    for env in ("metal", "general", "it"):
+        assert connect.ca_file_setting(load_settings(env)) is None, env
+    staging = load_settings("it", profile="staging")
+    assert staging.get("prod.ca_file") == "deploy/staging/state/caddy-root.crt"
+    assert connect.ca_file_setting(staging) == str(REPO_ROOT / "deploy" / "staging" / "state" / "caddy-root.crt")
+
+
 # ------------------------------------------------------------------------------------------------ role evaluation
 
 def test_good_roles_have_no_problems():

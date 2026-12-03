@@ -174,11 +174,26 @@ def test_init_restricts_key_acls_on_windows(tmp_path, windows):
     runner = FakeRunner()
     assert run(tmp_path, "init", runner=runner) == 0
     keys = tmp_path / "deploy" / "staging" / "state" / "keys"
-    assert [s.name for s in runner.steps] == ["keygen-tunnel", "keygen-verb", "keygen-upload",
+    assert [s.name for s in runner.steps] == ["env-acl", "keygen-tunnel", "keygen-verb", "keygen-upload",
                                               "key-acl-tunnel", "key-acl-verb", "key-acl-upload"]
-    for s in runner.steps[3:]:
+    for s in runner.steps[4:]:
         name = s.name.removeprefix("key-acl-")
         assert s.argv == ["icacls", str(keys / name), "/inheritance:r", "/grant:r", "alice:F"] and s.env == {}
+
+
+def test_init_restricts_the_env_file_on_windows(tmp_path, windows):
+    runner = FakeRunner()
+    assert run(tmp_path, "init", runner=runner) == 0
+    acl = runner.steps[0]
+    assert acl.name == "env-acl" and acl.env == {}
+    assert acl.argv == ["icacls", str(steps.env_file(tmp_path)), "/inheritance:r", "/grant:r", "alice:F"]
+
+
+def test_init_reports_a_failed_env_acl(tmp_path, windows, capsys):
+    runner = FakeRunner(fail={"env-acl": 5})
+    assert run(tmp_path, "init", runner=runner) == 1
+    assert [s.name for s in runner.steps] == ["env-acl"]
+    assert "env-acl" in capsys.readouterr().err
 
 
 def test_init_restricts_existing_keys_on_windows(tmp_path, windows):
@@ -188,7 +203,8 @@ def test_init_restricts_existing_keys_on_windows(tmp_path, windows):
         (keys / name).write_text("existing", encoding="utf-8")
     runner = FakeRunner()
     assert run(tmp_path, "init", runner=runner) == 0
-    assert [s.name for s in runner.steps] == ["key-acl-tunnel", "key-acl-verb", "key-acl-upload"], "an older state gets fixed too"
+    assert [s.name for s in runner.steps] == ["env-acl", "key-acl-tunnel", "key-acl-verb", "key-acl-upload"], \
+        "an older state gets fixed too"
 
 
 def test_key_acl_user_falls_back_to_getuser(tmp_path, windows, monkeypatch):
@@ -202,7 +218,7 @@ def test_key_acl_user_falls_back_to_getuser(tmp_path, windows, monkeypatch):
 def test_no_key_acl_steps_on_posix(tmp_path, posix):
     runner = FakeRunner()
     assert run(tmp_path, "init", runner=runner) == 0
-    assert not [s for s in runner.steps if s.name.startswith("key-acl-")]
+    assert not [s for s in runner.steps if "acl" in s.name]
 
 
 def test_init_reports_a_failed_key_acl(tmp_path, windows, capsys):
@@ -270,7 +286,7 @@ def test_up_runs_every_step_and_creates_the_state_tree(tmp_path):
     initialised(tmp_path)
     runner = FakeRunner()
     assert run(tmp_path, "up", runner=runner) == 0
-    assert [s.name for s in runner.steps][-2:] == ["edge-up", "host-up"]
+    assert [s.name for s in runner.steps][-3:] == ["edge-up", "host-up", "export-ca"]
     state = tmp_path / "deploy" / "staging" / "state"
     assert not (state / "pgdata").exists(), "the Postgres data is a named volume, not a state directory"
     for sub in ("pgconf", "files/images", "files/work", "files/retired", "bug-reports", "logs/backend", "logs/postgres", "logs/caddy",
@@ -294,6 +310,83 @@ def test_up_without_init_says_so(tmp_path, capsys):
     assert run(tmp_path, "up") == 2
     err = capsys.readouterr().err
     assert "init" in err and "Traceback" not in err
+
+
+# ------------------------------------------------------------------------------------------------------------- export-ca
+
+class FlakyRunner(FakeRunner):
+    """Fails `export-ca` the first `failures` times (Caddy has not created its CA yet)."""
+
+    def __init__(self, failures):
+        super().__init__()
+        self.failures = failures
+
+    def run(self, step):
+        self.steps.append(step)
+        if step.name == "export-ca" and self.failures > 0:
+            self.failures -= 1
+            return 1
+        return 0
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+        self.sleeps = []
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+    def __call__(self):
+        return self.now
+
+
+def test_export_ca_copies_caddys_local_root_into_the_state_dir(tmp_path):
+    cfg = initialised(tmp_path)
+    step = steps.export_ca_step(cfg)
+    assert step.name == "export-ca" and step.env == {}
+    assert step.argv[:4] == ["docker", "compose", "-p", "memes-staging-edge"]
+    assert step.argv[-3:] == ["cp", "caddy:/data/caddy/pki/authorities/local/root.crt",
+                              (tmp_path / "deploy" / "staging" / "state" / "caddy-root.crt").as_posix()]
+    assert step.argv[:-3] == steps.compose_edge(cfg), "the edge project's own compose files"
+
+
+def test_export_ca_subcommand_runs_only_that_step(tmp_path, capsys):
+    initialised(tmp_path)
+    runner = FakeRunner()
+    assert run(tmp_path, "export-ca", runner=runner) == 0
+    assert [s.name for s in runner.steps] == ["export-ca"]
+    assert "caddy-root.crt" in capsys.readouterr().out
+
+
+def test_export_ca_retries_while_caddy_creates_its_ca(tmp_path):
+    cfg = initialised(tmp_path)
+    runner, clock = FlakyRunner(failures=3), FakeClock()
+    assert staging.export_ca(cfg, runner, sleep=clock.sleep, clock=clock) == 0
+    assert [s.name for s in runner.steps] == ["export-ca"] * 4
+    assert clock.sleeps == [steps.EXPORT_CA_INTERVAL_S] * 3
+
+
+def test_export_ca_gives_up_after_30_seconds_with_one_line(tmp_path, capsys):
+    cfg = initialised(tmp_path)
+    capsys.readouterr()
+    runner, clock = FlakyRunner(failures=1000), FakeClock()
+    assert staging.export_ca(cfg, runner, sleep=clock.sleep, clock=clock) == 1
+    assert 30.0 <= clock.now <= 30.0 + steps.EXPORT_CA_INTERVAL_S
+    assert len(runner.steps) == int(30.0 / steps.EXPORT_CA_INTERVAL_S) + 1
+    err = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+    assert len(err) == 1 and "export-ca" in err[0] and "Traceback" not in err[0]
+
+
+def test_up_fails_when_export_ca_fails(tmp_path, monkeypatch):
+    initialised(tmp_path)
+    clock = FakeClock()
+    monkeypatch.setattr(staging, "_sleep", clock.sleep)
+    monkeypatch.setattr(staging, "_clock", clock)
+    runner = FlakyRunner(failures=1000)
+    assert run(tmp_path, "up", runner=runner) == 1
+    assert runner.steps[-1].name == "export-ca"
 
 
 def test_real_runner_reports_a_missing_program_without_a_traceback(capsys):

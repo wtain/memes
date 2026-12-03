@@ -279,14 +279,45 @@ def is_windows() -> bool:
     return os.name == "nt"
 
 
-def key_acl_steps(root: Path, user: str) -> list[Step]:
-    """Windows only: OpenSSH refuses a private key whose inherited ACL lets other accounts read it ("Bad permissions"), so every private
-    key (new or kept, so an older state is fixed too) loses its inherited entries and keeps one: full control for `user`. Empty
-    elsewhere."""
+def private_file_acl_steps(files: list[tuple[str, Path]], user: str) -> list[Step]:
+    """Windows only (chmod 600 is a no-op there): each (step name, path) loses its inherited ACL entries and keeps one, full control
+    for `user`. Empty elsewhere."""
     if not is_windows():
         return []
+    return [Step(name, ["icacls", str(path), "/inheritance:r", "/grant:r", f"{user}:F"], {}) for name, path in files]
+
+
+def key_acl_steps(root: Path, user: str) -> list[Step]:
+    """OpenSSH refuses a private key whose inherited ACL lets other accounts read it ("Bad permissions"), so every private key (new or
+    kept, so an older state is fixed too) is restricted to `user` (Windows only)."""
     keys = state_dir(root) / "keys"
-    return [Step(f"key-acl-{name}", ["icacls", str(keys / name), "/inheritance:r", "/grant:r", f"{user}:F"], {}) for name in KEY_NAMES]
+    return private_file_acl_steps([(f"key-acl-{name}", keys / name) for name in KEY_NAMES], user)
+
+
+def env_acl_steps(root: Path, user: str) -> list[Step]:
+    """deploy/staging/env/staging.env (every staging password) restricted to `user` after init writes it (Windows only)."""
+    return private_file_acl_steps([("env-acl", env_file(root))], user)
+
+
+def clone_acl_steps(root: Path, user: str) -> list[Step]:
+    """environments/.env.it.staging and .env.it.staging.sync restricted to `user` after clone-dev writes them (Windows only): the sync
+    tools warn about a secrets file other accounts can read."""
+    return private_file_acl_steps([("clone-env-acl", clone_env_file(root)), ("clone-sync-acl", clone_sync_file(root))], user)
+
+
+# Caddy's local root CA (`tls internal`): created lazily on its first TLS start, in the caddy_data volume of the edge project. `up` (and
+# `export-ca`) copy it to state/caddy-root.crt: the file to trust in a browser or on a phone, and sync.prod.ca_file of the staging profile.
+CADDY_ROOT_IN_CONTAINER = "/data/caddy/pki/authorities/local/root.crt"
+EXPORT_CA_TIMEOUT_S = 30.0
+EXPORT_CA_INTERVAL_S = 2.0
+
+
+def ca_file(root: Path) -> Path:
+    return state_dir(root) / "caddy-root.crt"
+
+
+def export_ca_step(cfg: StagingConfig) -> Step:
+    return Step("export-ca", compose_edge(cfg) + ["cp", f"caddy:{CADDY_ROOT_IN_CONTAINER}", _p(ca_file(cfg.root))], {})
 
 
 def ssh_config_block(cfg: StagingConfig) -> str:

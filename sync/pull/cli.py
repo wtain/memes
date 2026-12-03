@@ -325,7 +325,7 @@ def _locked(args, settings: SyncSettings, mode: str, limits, run_id: str, folder
     cache: dict = {}
 
     def caps(url: str) -> dict:  # the handshake's H5 call, kept for the ratings consistency note
-        payload = (capabilities or connect.fetch_capabilities)(url)
+        payload = (capabilities or connect.capabilities_fetcher(settings))(url)
         cache["payload"] = payload
         return payload
 

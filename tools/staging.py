@@ -3,7 +3,9 @@ a local CA) in Docker on the workstation. Operator guide: deploy/staging/README.
 
     python -m tools.staging init [--lan-ip IP]   write deploy/staging/env/staging.env (ports, random passwords) and the ssh host's three
                                                  keypairs in deploy/staging/state/keys/; run again keeps values and keys
-    python -m tools.staging up                   build the images and the prod web build, provision Postgres, migrate, start everything
+    python -m tools.staging up                   build the images and the prod web build, provision Postgres, migrate, start everything,
+                                                 then export Caddy's local root CA to deploy/staging/state/caddy-root.crt
+    python -m tools.staging export-ca            only that last step (a stack that is already up)
     python -m tools.staging down                 stop and remove the containers (data in deploy/staging/state/ and volumes stay)
     python -m tools.staging reset                down -v, then delete deploy/staging/state/ and the env file (asks for `reset staging`)
     python -m tools.staging status               addresses and `docker compose ps` of both projects
@@ -25,6 +27,7 @@ import socket
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Callable, Iterable, Protocol
 
@@ -129,12 +132,10 @@ def cmd_init(root: Path, lan_ip: str | None, port_in_use: Callable[..., bool], i
         for problem in problems:
             _err(problem)
         return 1
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(steps.render_env(values), encoding="utf-8", newline="\n")
-    try:
-        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
-    except OSError:
-        pass
+    _write_private(path, steps.render_env(values))
+    if run_steps(runner, steps.env_acl_steps(root, key_owner()), stop_on_failure=True) != 0:
+        _err(f"{path} holds every staging password: restrict it to your account by hand (icacls) before going on")
+        return 1
     kept = "kept the existing values" if existing else "new passwords generated"
     print(f"staging: wrote {path} ({kept})")
     cfg = steps.StagingConfig(values=values, root=root, env_path=path)
@@ -169,10 +170,40 @@ def run_steps(runner: Runner, plan: list[Step], stop_on_failure: bool) -> int:
     return failed
 
 
+_sleep = time.sleep      # the retry clock of export_ca (tests replace both)
+_clock = time.monotonic
+
+
+def export_ca(cfg: steps.StagingConfig, runner: Runner, *, sleep: Callable[[float], None] | None = None,
+              clock: Callable[[], float] | None = None, timeout: float = steps.EXPORT_CA_TIMEOUT_S) -> int:
+    """Copy Caddy's local root CA to state/caddy-root.crt. Caddy creates it lazily on its first TLS start, so a failed copy is retried
+    every EXPORT_CA_INTERVAL_S for up to `timeout` seconds; only the last failure is reported."""
+    sleep, clock = sleep or _sleep, clock or _clock
+    step = steps.export_ca_step(cfg)
+    print(f"staging: {step.name} (Caddy's local root CA, waiting up to {int(timeout)} s)", flush=True)
+    deadline = clock() + timeout
+    while True:
+        try:
+            code = runner.run(step)
+        except KeyboardInterrupt:
+            _err(f"interrupted during step {step.name}")
+            return 130
+        if code == 0:
+            print(f"staging: Caddy's root CA in {steps.ca_file(cfg.root)} (trust it in a browser or on the phone; the sync tools' "
+                  "--profile staging read it through sync.prod.ca_file)")
+            return 0
+        if clock() >= deadline:
+            _step_failed(step, code)
+            return 1
+        sleep(steps.EXPORT_CA_INTERVAL_S)
+
+
 def cmd_up(cfg: steps.StagingConfig, runner: Runner) -> int:
     for sub in steps.STATE_SUBDIRS:
         (cfg.state / sub).mkdir(parents=True, exist_ok=True)
     code = run_steps(runner, steps.up_steps(cfg), stop_on_failure=True)
+    if code == 0:
+        code = export_ca(cfg, runner)
     if code == 0:
         print("staging: up")
         for line in steps.summary(cfg):
@@ -268,6 +299,10 @@ def cmd_clone_dev(cfg: steps.StagingConfig, runner: Runner, is_tracked: Callable
     dump.unlink(missing_ok=True)
     _write_private(outputs[0], steps.render_clone_env(cfg, target, base_path))
     _write_private(outputs[1], steps.render_clone_sync(cfg))
+    if run_steps(runner, steps.clone_acl_steps(root, key_owner()), stop_on_failure=True) != 0:
+        _err(f"environments/{outputs[0].name} and environments/{outputs[1].name} hold passwords: restrict them to your account by "
+             "hand (icacls) or run clone-dev again")
+        return 1
     print(f"staging: dev clone {target} on 127.0.0.1:{cfg.values['STAGING_DEVCLONE_PORT']}; wrote environments/{outputs[0].name} "
           f"and environments/{outputs[1].name}")
     return 0
@@ -280,7 +315,8 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--lan-ip", help="also publish the HTTPS port on this LAN address of the workstation (for the phone)")
     for name, text in (("up", "build, provision, migrate and start the stack"), ("down", "stop and remove the containers"),
                        ("reset", "down -v and delete the state directory and the env file"), ("status", "addresses and containers"),
-                       ("clone-dev", "copy the live dev it database (read-only URL) into the dev clone, write .env.it.staging*")):
+                       ("clone-dev", "copy the live dev it database (read-only URL) into the dev clone, write .env.it.staging*"),
+                       ("export-ca", "copy Caddy's local root CA to deploy/staging/state/caddy-root.crt (up does it too)")):
         command = sub.add_parser(name, help=text)
         if name == "clone-dev":
             command.add_argument("--live-env-dir", default=None, metavar="DIR",
@@ -307,6 +343,8 @@ def main(argv: list[str] | None = None, *, root: Path = steps.ROOT, runner: Runn
             return run_steps(runner, steps.down_steps(cfg), stop_on_failure=False)
         if args.command == "clone-dev":
             return cmd_clone_dev(cfg, runner, is_tracked, args.live_env_dir)
+        if args.command == "export-ca":
+            return export_ca(cfg, runner)
         for line in steps.summary(cfg):
             print(line)
         return run_steps(runner, steps.status_steps(cfg), stop_on_failure=False)

@@ -17,3 +17,4 @@ sync:
     pg_host: 127.0.0.1
     pg_port: 6436               # as on the VPS: the host container forwards its loopback 6436 to db:5432
     api_url: https://localhost:18443
+    ca_file: deploy/staging/state/caddy-root.crt   # Caddy's local root CA (tls internal), exported by `tools.staging up` / `export-ca`

@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime as _dt
+import functools
 import json
 import os
 import sys
@@ -190,7 +191,8 @@ def run_verify(args: argparse.Namespace, *, settings: SyncSettings | None = None
                 opener = connect.open_session
                 if transport is None:
                     transport = SshTransport.from_settings(settings)
-            return _locked(args, settings, run_id, folder, opener, capabilities, transport, http or net.default_http, git_sha,
+            http = http or functools.partial(net.default_http, ca_file=connect.ca_file_setting(settings))
+            return _locked(args, settings, run_id, folder, opener, capabilities, transport, http, git_sha,
                            now or _now(), base_dir, plan_only, accounts_probe, out)
     except SyncError as exc:
         print(f"sync: {exc}", file=err)

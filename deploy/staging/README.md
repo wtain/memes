@@ -14,7 +14,8 @@ reach it only with `--profile staging`, whose guards refuse every live target (s
 
 ```sh
 python -m tools.staging init [--lan-ip 192.168.x.y]   # writes deploy/staging/env/staging.env (git-ignored) and the ssh keys; again: keeps both
-python -m tools.staging up                            # build images + prod web build, provision, migrate, start
+python -m tools.staging up                            # build images + prod web build, provision, migrate, start, export the CA
+python -m tools.staging export-ca                     # only copy Caddy's local root CA to state/caddy-root.crt (stack already up)
 python -m tools.staging status                        # addresses and containers
 python -m tools.staging down                          # remove the containers; data stays
 python -m tools.staging reset                         # down -v + delete deploy/staging/state/ and the env file (type "reset staging")
@@ -25,7 +26,9 @@ python -m tools.staging clone-dev                     # dev clone database + env
 `up` runs, in order: `build-backend`, `build-migrate` (images `memes-backend:staging`, `memes-migrate:staging` from the current
 checkout), `render-pgconf` (`provision.sh render it`), `db-up`, `provision-apply`, `migrate` (the prod `migrate` service),
 `provision-grants`, `build-web` (`pnpm build` with `VITE_STAGE=prod`, same-origin API, into `state/web`), `stack-up`, `edge-up`,
-`host-up` (the ssh host below, built from `host/`). A failed step stops `up` with one line `staging: step <name> failed`; `down`
+`host-up` (the ssh host below, built from `host/`), `export-ca` (copies Caddy's local root CA,
+`/data/caddy/pki/authorities/local/root.crt` of the edge project's `caddy` service, to `state/caddy-root.crt`, retrying for up to 30 s
+because Caddy creates the CA on its first TLS start). A failed step stops `up` with one line `staging: step <name> failed`; `down`
 removes whatever was started (the host is a service of the stack project, so the stack's `down` covers it).
 
 ## Runbook
@@ -46,7 +49,10 @@ removes whatever was started (the host is a service of the stack project, so the
 - The staging ports free (table under [What differs from prod](#what-differs-from-prod)); `init` checks them.
 - On Windows, `init` restricts each private key in `state/keys/` (new or kept) to your account
   (`icacls <key> /inheritance:r /grant:r <USERNAME>:F`, steps `key-acl-<name>`): Windows OpenSSH refuses a key that other accounts can
-  read ("Bad permissions ... Authenticated Users"). Run `init` again to fix an older state.
+  read ("Bad permissions ... Authenticated Users"). Run `init` again to fix an older state. The same way `init` restricts
+  `deploy/staging/env/staging.env` (step `env-acl`) and `clone-dev` restricts `environments/.env.it.staging` and
+  `environments/.env.it.staging.sync` (steps `clone-env-acl`, `clone-sync-acl`; the sync tools warn about a secrets file other
+  accounts can read). `chmod 600` does that elsewhere.
 
 ### Running from a worktree
 
@@ -131,17 +137,15 @@ as printed.
 
 ### 5. Open it
 
-- Browser on the workstation: `https://localhost:18443`. Caddy signs with its own local CA. Export the root certificate and trust it
-  (on Windows: double-click the file, Install Certificate, Current User, "Trusted Root Certification Authorities"):
-
-  ```sh
-  docker compose -p memes-staging-edge exec caddy cat /data/caddy/pki/authorities/local/root.crt > staging-root.crt
-  ```
-
-  The CA lives in the edge project's `caddy_data` volume: it survives `down`/`up`, and `reset` replaces it (trust the new one).
-  Without trusting it, `curl -k` works for quick checks.
+- Browser on the workstation: `https://localhost:18443`. Caddy signs with its own local CA, whose root certificate `up` exports to
+  `deploy/staging/state/caddy-root.crt` (`python -m tools.staging export-ca` exports it again without the rest of `up`). Trust that
+  file (on Windows: double-click it, Install Certificate, Current User, "Trusted Root Certification Authorities"). The sync tools'
+  `--profile staging` trust it without that: `deploy/staging/sync.it.yaml` sets `sync.prod.ca_file` to it (H5 and the verify https
+  checks fail with `ca_file_missing` when the file is not there; empty for the live environments, which use the system store).
+  The CA lives in the edge project's `caddy_data` volume: it survives `down`/`up`, and `reset` replaces it (trust the new one, `up`
+  exports it). Without trusting it, `curl -k` works for quick checks.
 - A phone on the LAN: run `init --lan-ip <the workstation's LAN address>` (before `up`, or `init` then `up` again), allow inbound TCP
-  18443 on that address in the Windows firewall, install the same root certificate on the test phone (Android: Settings, Security,
+  18443 on that address in the Windows firewall, install the same `caddy-root.crt` on the test phone (Android: Settings, Security,
   Encryption and credentials, Install a certificate, CA certificate) and open `https://<LAN address>:18443`. Use a test phone only: a
   trusted CA can sign for any site.
 - Quick checks: `curl -k https://localhost:18443/api/diagnostics/capabilities` answers `"stage": "prod"` and `"environment": "it"`; a

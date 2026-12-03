@@ -40,6 +40,12 @@ def live_env(tmp_path, **values):
     path.write_text("".join(f"{k}={v}\n" for k, v in values.items() if v is not None), encoding="utf-8")
 
 
+@pytest.fixture(autouse=True)
+def posix(monkeypatch):
+    """The step lists below are the POSIX ones; the Windows ACL steps have their own tests (which switch is_windows back on)."""
+    monkeypatch.setattr(steps, "is_windows", lambda: False)
+
+
 @pytest.fixture
 def ready(tmp_path):
     assert run(tmp_path, "init") == 0
@@ -107,6 +113,37 @@ def test_clone_uses_readonly_url_only(tmp_path, ready, capsys):
     out = capsys.readouterr()
     for secret in secrets:
         assert secret not in out.out and secret not in out.err
+
+
+def test_clone_restricts_the_written_env_files_on_windows(tmp_path, ready, monkeypatch):
+    monkeypatch.setattr(steps, "is_windows", lambda: True)
+    monkeypatch.setenv("USERNAME", "alice")
+    seen = {}
+
+    def on_run(step):  # the ACL steps run on files that already hold their content
+        if step.name.endswith("-acl"):
+            seen[step.name] = (tmp_path / "environments" / step.argv[1].replace("\\", "/").rsplit("/", 1)[1]).is_file()
+
+    runner = FakeRunner(on_run=on_run)
+    assert run(tmp_path, "clone-dev", runner=runner) == 0
+    assert [s.name for s in runner.steps][-3:] == ["devclone-cleanup", "clone-env-acl", "clone-sync-acl"]
+    by = {s.name: s for s in runner.steps}
+    for name, path in (("clone-env-acl", steps.clone_env_file(tmp_path)), ("clone-sync-acl", steps.clone_sync_file(tmp_path))):
+        assert by[name].argv == ["icacls", str(path), "/inheritance:r", "/grant:r", "alice:F"] and by[name].env == {}
+    assert seen == {"clone-env-acl": True, "clone-sync-acl": True}
+
+
+def test_clone_reports_a_failed_acl(tmp_path, ready, monkeypatch, capsys):
+    monkeypatch.setattr(steps, "is_windows", lambda: True)
+    assert run(tmp_path, "clone-dev", runner=FakeRunner(fail={"clone-sync-acl": 5})) == 1
+    err = capsys.readouterr().err
+    assert "clone-sync-acl" in err and ".env.it.staging.sync" in err and "Traceback" not in err
+
+
+def test_clone_has_no_acl_steps_on_posix(tmp_path, ready):
+    runner = FakeRunner()
+    assert run(tmp_path, "clone-dev", runner=runner) == 0
+    assert not [s for s in runner.steps if "acl" in s.name]
 
 
 def test_clone_does_not_export_the_live_values(tmp_path, ready, monkeypatch):
