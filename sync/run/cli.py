@@ -40,7 +40,7 @@ from typing import Any, Callable
 
 from sync import connect, registry, report
 from sync.config import (ENVIRONMENTS, EXIT_FAILURE, EXIT_GUARD, EXIT_OK, EXIT_VERIFY, PreconditionError, SyncError, SyncSettings, atomic_write,
-                         exclusive_lock, load_settings, new_run_id, run_dir)
+                         add_profile_argument, exclusive_lock, load_cli_settings, new_run_id, profile_flags, run_dir)
 from sync.files import promote as files_cli
 from sync.model import Klass
 from sync.promote import cli as promote_cli
@@ -101,6 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sync.run", description="Driver of the dev/prod sync: handshake, pull, files, data, verify. "
                                 "Dry run with one combined report unless --apply.")
     p.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    add_profile_argument(p)
     p.add_argument("--apply", action="store_true", help="perform the sync (otherwise a dry run that writes only the report folder)")
     p.add_argument("--yes", action="store_true", help="with --apply: skip only the typed confirmation '<env> <prod database>'")
     p.add_argument("--plan-hash", default=None, help="with --apply: refuse (exit 3) if the re-planned combined hash differs from the dry run's")
@@ -161,7 +162,7 @@ def selected_steps(args: argparse.Namespace) -> list:
 
 def apply_flags(args: argparse.Namespace) -> list:
     """The tokens an apply needs besides `--env --apply --plan-hash`: the plan-changing flags and the lifts the dry run was given."""
-    flags: list = []
+    flags: list = profile_flags(args)
     if args.first_seed:
         flags.append("--first-seed")
     if args.stop_after is not None:
@@ -189,7 +190,7 @@ def child_argv(step: str, args: argparse.Namespace, run_id: str, apply: bool) ->
     """The command line of one child (parsed by the child's own parser, so its own validation applies). Lifting flags go to the step that
     owns them; an apply passes `--yes` (the driver asked once) and never a `--plan-hash` (the driver bound the combined hash)."""
     d_shrink, p_shrink = split_shrink(args.allow_shrink)
-    tail = ["--run-id", run_id] + (["--apply", "--yes"] if apply else [])
+    tail = profile_flags(args) + ["--run-id", run_id] + (["--apply", "--yes"] if apply else [])
     if step == "pull":
         argv = ["--env", args.env]
         if args.skip_files:
@@ -299,7 +300,7 @@ def run_verify_step(ctx: Ctx, run_id: str, apply: bool) -> StepResult:
     """P6. Plan (`apply` False): the handshake for tool V and the drift only, handed back as the document of the `verify` section.
     Apply: the whole `sync.verify` (every check), `verify.json` into this run's folder; stand-alone files (report.json) are not written."""
     docs: list = []
-    args = verify_cli.build_parser().parse_args(["--env", ctx.env, "--run-id", run_id])
+    args = verify_cli.build_parser().parse_args(["--env", ctx.env, *profile_flags(ctx.args), "--run-id", run_id])
     args.document_sink = docs.append
     out = _Prefixed(ctx.out, "[verify] ") if apply else io.StringIO()
     code = verify_cli.run_verify(args, settings=ctx.settings, session_opener=ctx.opener, capabilities=ctx.capabilities, transport=ctx.transport,
@@ -514,7 +515,7 @@ def run_driver(args: argparse.Namespace, *, settings: SyncSettings | None = None
     out, err = out or sys.stdout, err or sys.stderr
     try:
         validate_args(args)
-        settings = settings or load_settings(args.env)
+        settings = settings or load_cli_settings(args.env, args.profile)
         run_id = args.run_id or new_run_id()
         folder = run_dir(settings, run_id)
         with contextlib.ExitStack() as stack:

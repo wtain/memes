@@ -7,8 +7,10 @@ Secrets are returned as a dict and never put into os.environ.
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
 import datetime as _dt
+import ipaddress
 import os
 import secrets
 import subprocess
@@ -16,9 +18,11 @@ import sys
 import time
 import warnings
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Callable, Iterator, Mapping
+from urllib.parse import urlsplit
 
 ENVIRONMENTS = ("metal", "general", "it")
+PROFILES = ("staging",)  # `--profile staging`: the local staging stack (deploy/staging/) instead of the live dev databases and the VPS
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Exit codes of every sync tool (interfaces.md i).
@@ -73,15 +77,35 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def load_sync_settings(env: str, root: Path | None = None) -> dict:
-    """The `sync` group of settings.yaml merged with settings.<env>.yaml, as a plain dict with lower-case keys.
+def _check_profile(profile: str | None) -> str | None:
+    if profile is not None and profile not in PROFILES:
+        raise ConfigError(f"unknown profile {profile!r}; expected one of {', '.join(PROFILES)}")
+    return profile
 
-    Built from the two files only: the process environment cannot override a value ("no env-var fallback"), and the
+
+def profile_overlay_path(env: str, profile: str, root: Path | None = None) -> Path:
+    """The tracked overlay of a profile, merged last: `deploy/<profile>/sync.<env>.yaml`."""
+    base = Path(root) if root is not None else REPO_ROOT
+    return base / "deploy" / profile / f"sync.{env}.yaml"
+
+
+def load_sync_settings(env: str, root: Path | None = None, profile: str | None = None) -> dict:
+    """The `sync` group of settings.yaml merged with settings.<env>.yaml (with a profile, deploy/<profile>/sync.<env>.yaml is
+    merged last), as a plain dict with lower-case keys.
+
+    Built from these files only: the process environment cannot override a value ("no env-var fallback"), and the
     global `config.settings` object is not touched, so this works whatever APP_ENV the shell has.
     """
     _check_env(env)
+    _check_profile(profile)
     base = Path(root) if root is not None else REPO_ROOT
     files = [base / "environments" / "settings.yaml", base / "environments" / f"settings.{env}.yaml"]
+    if profile is not None:
+        files.append(profile_overlay_path(env, profile, base))
+    return _read_sync_group(files)
+
+
+def _read_sync_group(files: list[Path]) -> dict:
     missing = [str(f) for f in files if not f.exists()]
     if missing:
         raise ConfigError(f"settings file not found: {', '.join(missing)}")
@@ -102,10 +126,11 @@ def load_sync_settings(env: str, root: Path | None = None) -> dict:
 class SyncSettings:
     """Dotted-path access to the `sync.*` settings of one environment."""
 
-    def __init__(self, env: str, data: dict, root: Path | None = None):
+    def __init__(self, env: str, data: dict, root: Path | None = None, profile: str | None = None):
         self.env = _check_env(env)
         self.data = data
         self.root = Path(root) if root is not None else REPO_ROOT
+        self.profile = _check_profile(profile)
 
     def get(self, path: str, default: Any = None) -> Any:
         node: Any = self.data
@@ -130,8 +155,126 @@ class SyncSettings:
         return state_dir(self)
 
 
-def load_settings(env: str, root: Path | None = None) -> SyncSettings:
-    return SyncSettings(env, load_sync_settings(env, root), root)
+def load_settings(env: str, root: Path | None = None, profile: str | None = None) -> SyncSettings:
+    return SyncSettings(env, load_sync_settings(env, root, profile), root, profile)
+
+
+# ---------------------------------------------------------------------------------------------------- profiles
+
+def add_profile_argument(parser: argparse.ArgumentParser) -> None:
+    """`--profile staging` (default none: the live dev databases and the VPS). Every sync command line has it."""
+    parser.add_argument("--profile", default=None, choices=PROFILES,
+                        help="target the local staging stack (deploy/staging/) instead of the VPS; dev is then the staging dev database")
+
+
+def profile_flags(args: argparse.Namespace) -> list[str]:
+    """`["--profile", P]` when the command ran with a profile, else `[]`: printed apply and resume commands and the argv of the
+    `sync.run` children keep it, so a command copied from a staging report never targets the live environment."""
+    profile = getattr(args, "profile", None)
+    return ["--profile", profile] if profile else []
+
+
+# The keys the profile overlay itself must set: one it left out would silently fall back to the live value of settings.<env>.yaml.
+PROFILE_KEYS = ("state_dir", "dev.database", "prod.database", "prod.writer_role", "prod.reader_role", "prod.ssh_alias",
+                "prod.gate_alias", "prod.upload_alias", "prod.local_port", "prod.pg_host", "prod.pg_port", "prod.api_url")
+_ALIAS_KEYS = ("prod.ssh_alias", "prod.gate_alias", "prod.upload_alias")
+
+
+def resolve_ssh_hostname(alias: str, ssh_bin: str | None = None) -> str:
+    """The host an ssh alias really connects to: the `hostname` line of `ssh -G <alias>` (reads the ssh config, connects to nothing)."""
+    try:
+        result = subprocess.run([ssh_bin or "ssh", "-G", alias], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ConfigError(f"cannot resolve ssh alias {alias!r} ({type(exc).__name__})") from None
+    if result.returncode != 0:
+        raise ConfigError(f"cannot resolve ssh alias {alias!r} (ssh -G exit {result.returncode})")
+    for line in result.stdout.splitlines():
+        key, _, value = line.strip().partition(" ")
+        if key.lower() == "hostname":
+            return value.strip()
+    raise ConfigError(f"ssh -G {alias} printed no hostname")
+
+
+def _is_loopback(host: str | None) -> bool:
+    if not host:
+        return False
+    host = host.strip().strip("[]").lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _database_names(path: Path) -> set[str]:
+    """The database names of DATABASE_URL and DATABASE_URL_READONLY in one env file (never the URLs themselves)."""
+    if not path.exists():
+        return set()
+    from dotenv import dotenv_values
+
+    values = dotenv_values(path)
+    names = set()
+    for key in ("DATABASE_URL", "DATABASE_URL_READONLY"):
+        url = values.get(key)
+        if url:
+            name = urlsplit(url).path.lstrip("/")
+            if name:
+                names.add(name)
+    return names
+
+
+def check_profile_targets(settings: SyncSettings, ssh_resolver: Callable[[str], str] = resolve_ssh_hostname) -> None:
+    """Guards of a profiled run, before anything is opened (ConfigError, exit 2): the overlay sets every target key itself; the three
+    ssh aliases are aliases of the profile that resolve to the loopback; prod.api_url is a loopback URL; the state directory is not
+    the live one; the dev database is none of the live dev databases (environments/.env.<env> of every environment) and is the one
+    the profile's dev file (environments/.env.<env>.<profile>) names."""
+    profile = settings.profile
+    if profile is None:
+        raise ConfigError("no profile selected; check_profile_targets guards a profiled run only")
+    env = settings.env
+    overlay = profile_overlay_path(env, profile, settings.root)
+    shown = f"deploy/{profile}/{overlay.name}"
+    own = SyncSettings(env, _read_sync_group([overlay]), settings.root, profile)
+    for key in PROFILE_KEYS:
+        value = own.get(key)
+        if value is None or value == "" or value == 0:
+            raise ConfigError(f"profile {profile}: sync.{key} is not set in {shown}")
+
+    if ssh_resolver is resolve_ssh_hostname:  # the real resolver asks the configured ssh binary
+        ssh_bin = settings.get("ssh_bin")
+        ssh_resolver = lambda alias: resolve_ssh_hostname(alias, ssh_bin)  # noqa: E731
+    prefix = f"memes-{profile}-"
+    for key in _ALIAS_KEYS:
+        alias = str(settings.get(key))
+        if not alias.startswith(prefix):
+            raise ConfigError(f"profile {profile}: sync.{key} {alias!r} is not a {profile} alias (expected {prefix}*)")
+        host = ssh_resolver(alias)
+        if not _is_loopback(host):
+            raise ConfigError(f"profile {profile}: ssh alias {alias!r} resolves to {host!r}, not to the loopback")
+    if not _is_loopback(urlsplit(str(settings.get("prod.api_url"))).hostname):
+        raise ConfigError(f"profile {profile}: sync.prod.api_url is not a loopback URL")
+
+    if state_dir(settings).resolve() == state_dir(load_settings(env, settings.root)).resolve():
+        raise ConfigError(f"profile {profile}: sync.state_dir is the live state directory")
+
+    dev_db = str(settings.get("dev.database"))
+    env_dir = settings.root / "environments"
+    for other in ENVIRONMENTS:
+        if dev_db in _database_names(env_dir / f".env.{other}"):
+            raise ConfigError(f"profile {profile}: sync.dev.database {dev_db!r} is a live dev database (environments/.env.{other})")
+    named = _database_names(env_dir / f".env.{env}.{profile}")
+    if named and named != {dev_db}:
+        raise ConfigError(f"profile {profile}: DATABASE_URL/DATABASE_URL_READONLY of environments/.env.{env}.{profile} "
+                          f"do not name sync.dev.database {dev_db!r}")
+
+
+def load_cli_settings(env: str, profile: str | None = None) -> SyncSettings:
+    """What a command line loads: the settings and, with a profile, the target guards (before anything is opened)."""
+    settings = load_settings(env, profile=profile)
+    if profile is not None:
+        check_profile_targets(settings)
+    return settings
 
 
 # ------------------------------------------------------------------------------------------------- secrets file
@@ -183,22 +326,29 @@ def ambient_prod_variables() -> list[str]:
     return sorted(k for k in os.environ if k.upper().startswith("PROD_"))
 
 
-def load_secrets(env: str, root: Path | None = None) -> dict[str, str]:
-    """`environments/.env.<env>.sync` as a dict (never os.environ). Refuses a git-tracked file, warns about readability by
-    other Windows accounts, and warns (naming the variables, never their values) about ambient PROD_* variables, which are ignored."""
+def secrets_file_name(env: str, profile: str | None = None) -> str:
+    return f".env.{env}.{profile}.sync" if profile else f".env.{env}.sync"
+
+
+def load_secrets(env: str, root: Path | None = None, profile: str | None = None) -> dict[str, str]:
+    """`environments/.env.<env>.sync` (with a profile `environments/.env.<env>.<profile>.sync`) as a dict (never os.environ).
+    Refuses a git-tracked file, warns about readability by other Windows accounts, and warns (naming the variables, never their
+    values) about ambient PROD_* variables, which are ignored."""
     _check_env(env)
+    _check_profile(profile)
     base = Path(root) if root is not None else REPO_ROOT
-    path = base / "environments" / f".env.{env}.sync"
+    name = secrets_file_name(env, profile)
+    path = base / "environments" / name
     ambient = ambient_prod_variables()
     if ambient:
         warnings.warn(f"ignoring ambient environment variables {', '.join(ambient)}: sync reads only {path.name}", stacklevel=2)
     if not path.exists():
-        raise ConfigError(f"secrets file not found: environments/.env.{env}.sync")
+        raise ConfigError(f"secrets file not found: environments/{name}")
     if _git_tracks(path, base):
-        raise ConfigError(f"environments/.env.{env}.sync is tracked by git; refusing to read it")
+        raise ConfigError(f"environments/{name} is tracked by git; refusing to read it")
     readers = other_accounts_can_read(path)
     if readers:
-        warnings.warn(f"environments/.env.{env}.sync is readable by other accounts: {', '.join(readers)}", stacklevel=2)
+        warnings.warn(f"environments/{name} is readable by other accounts: {', '.join(readers)}", stacklevel=2)
     from dotenv import dotenv_values
 
     return {k: v for k, v in dotenv_values(path).items() if v is not None}

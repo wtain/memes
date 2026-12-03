@@ -149,12 +149,20 @@ def stop(pids: Path, *, alive: Callable[[int], bool] = process_alive, killer: Ca
     return message
 
 
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m sync.obs_tunnel", description=__doc__.split("\n\n")[0])
     parser.add_argument("--env", default="general", choices=config.ENVIRONMENTS,
                         help="settings overlay that supplies sync.ssh_bin (default general)")
+    config.add_profile_argument(parser)  # shared by every sync command line; this one refuses any profile (see main)
     parser.add_argument("--stop", action="store_true", help="stop the running tunnel")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.profile is not None:
+        print(f"obs tunnel: --profile {args.profile} is not supported; the observability tunnel reaches the VPS only", file=sys.stderr)
+        return config.EXIT_PRECONDITION
     try:
         pids = pid_file()
         if args.stop:

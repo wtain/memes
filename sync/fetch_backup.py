@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sync.config import (EXIT_FAILURE, EXIT_OK, PreconditionError, SyncError, SyncSettings, VerificationError, atomic_write,
-                         exclusive_lock, load_settings, replace_with_retry, state_dir)
+                         add_profile_argument, exclusive_lock, load_cli_settings, replace_with_retry, state_dir)
 from sync.files.transport import SshTransport, Transport
 
 TOOL = "sync.fetch_backup"
@@ -187,6 +187,7 @@ def fetch(settings: SyncSettings, transport: Transport, *, force: bool = False, 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sync.fetch_backup", description="Fetch the newest prod class P dump to dev (off-VPS copy).")
     p.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    add_profile_argument(p)
     p.add_argument("--list", action="store_true", help="list the dumps dev holds and exit (no connection to prod)")
     p.add_argument("--force", action="store_true", help="fetch again even when the newest dump is already held")
     return p
@@ -197,7 +198,7 @@ def main(argv: list | None = None, *, settings: SyncSettings | None = None, tran
     args = build_parser().parse_args(argv)
     out = out or sys.stdout
     try:
-        settings = settings or load_settings(args.env)
+        settings = settings or load_cli_settings(args.env, args.profile)
         if args.list:
             rows = held(backups_dir(settings), settings.env)
             for name, size in rows:

@@ -29,7 +29,7 @@ from typing import Any, Callable
 
 from sync import connect, registry, report
 from sync.config import (ENVIRONMENTS, EXIT_FAILURE, EXIT_GUARD, EXIT_OK, EXIT_VERIFY, PreconditionError, SyncError, SyncSettings, exclusive_lock,
-                         load_settings, mark_dry, new_run_id, run_dir, state_dir)
+                         add_profile_argument, load_cli_settings, mark_dry, new_run_id, profile_flags, run_dir, state_dir)
 from sync.files.manifest import manifest_sha256
 from sync.model import Klass
 from sync.promote import apply as apply_mod
@@ -85,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sync.promote", description="Promote the class D data of the promotable images to prod "
                                 "(additions and overwrites only). Dry run with a report unless --apply.")
     p.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    add_profile_argument(p)
     p.add_argument("--apply", action="store_true", help="perform the promote (otherwise a dry run that writes only the report folder)")
     p.add_argument("--yes", action="store_true", help="with --apply: skip only the typed confirmation '<env> <prod database>'")
     p.add_argument("--plan-hash", default=None, help="with --apply: refuse (exit 3) if the re-planned hash differs from the dry run's")
@@ -158,7 +159,7 @@ def validate_args(args: argparse.Namespace) -> None:
 
 def apply_flags(args: argparse.Namespace) -> list:
     """The tokens an apply needs besides `--env --apply --plan-hash` (plan-changing flags and the lifts the dry run was given)."""
-    flags: list = []
+    flags: list = profile_flags(args)
     if args.first_seed:
         flags.append("--first-seed")
     only = only_tables(args)
@@ -293,7 +294,7 @@ def run_promote(args: argparse.Namespace, *, settings: SyncSettings | None = Non
     out, err = out or sys.stdout, err or sys.stderr
     try:
         validate_args(args)
-        settings = settings or load_settings(args.env)
+        settings = settings or load_cli_settings(args.env, args.profile)
         run_id = args.run_id or new_run_id()
         folder = run_dir(settings, run_id)
         with contextlib.ExitStack() as stack:

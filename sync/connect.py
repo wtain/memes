@@ -27,7 +27,7 @@ from typing import Any, Callable, Iterator, Protocol
 import psycopg2
 
 from sync import registry
-from sync.config import REPO_ROOT, ConfigError, PreconditionError, SyncError, SyncSettings, load_secrets
+from sync.config import REPO_ROOT, ConfigError, PreconditionError, SyncError, SyncSettings, load_secrets, secrets_file_name
 from sync.model import Klass
 
 # ------------------------------------------------------------------------------------------------------ errors
@@ -155,21 +155,34 @@ class DevUrls:
     ro: str | None = field(default=None, repr=False)
 
 
-def load_dev_urls(env: str, base_dir: Path | None = None) -> DevUrls:
-    """Load environments/.env.<env> through config.settings.load_env and read the three values. Runtime only; nothing is printed."""
+def load_dev_urls(env: str, base_dir: Path | None = None, profile: str | None = None) -> DevUrls:
+    """Load environments/.env.<env> through config.settings.load_env and read the three values. Runtime only; nothing is printed.
+
+    With a profile, environments/.env.<env>.<profile> is loaded instead (into os.environ, like load_env, so BASE_PATH follows),
+    and the live environments/.env.<env> is never read."""
     import os
 
-    from config.settings import load_env
-
+    base = base_dir or (REPO_ROOT / "environments")
     try:
-        load_env(env, base_dir or (REPO_ROOT / "environments"))
+        if profile is None:
+            from config.settings import load_env
+
+            load_env(env, base)
+        else:
+            from dotenv import load_dotenv
+
+            path = base / f".env.{env}.{profile}"
+            if not path.exists():
+                raise FileNotFoundError(path.name)
+            load_dotenv(path, override=True)
     except Exception as exc:  # a missing file or env: the type is enough, never the message
-        raise ConfigError(f"cannot load the dev environment file for {env!r} ({type(exc).__name__})") from None
+        raise ConfigError(f"cannot load the dev environment file for {env!r}"
+                          + (f" profile {profile!r}" if profile else "") + f" ({type(exc).__name__})") from None
     return DevUrls(os.environ.get("APP_ENV"), os.environ.get("DATABASE_URL"), os.environ.get("DATABASE_URL_READONLY"))
 
 
-def _dev(kind: str, env: str, dev_urls: DevUrls | None, connector: Callable[..., Any]) -> SyncConnection:
-    urls = dev_urls if dev_urls is not None else load_dev_urls(env)
+def _dev(kind: str, env: str, dev_urls: DevUrls | None, connector: Callable[..., Any], profile: str | None = None) -> SyncConnection:
+    urls = dev_urls if dev_urls is not None else load_dev_urls(env, profile=profile)
     if not urls.ro:
         raise PreconditionError("H1 dev_ro_url_missing")
     if kind == DEV_RO:
@@ -186,14 +199,16 @@ def _dev(kind: str, env: str, dev_urls: DevUrls | None, connector: Callable[...,
     return SyncConnection(raw, kind, None, None, urls.app_env)
 
 
-def dev_ro(env: str, *, dev_urls: DevUrls | None = None, connector: Callable[..., Any] = psycopg2.connect) -> SyncConnection:
+def dev_ro(env: str, *, dev_urls: DevUrls | None = None, connector: Callable[..., Any] = psycopg2.connect,
+           profile: str | None = None) -> SyncConnection:
     """Dev database through DATABASE_URL_READONLY, session read-only (promote, files, verify, doctor)."""
-    return _dev(DEV_RO, env, dev_urls, connector)
+    return _dev(DEV_RO, env, dev_urls, connector, profile)
 
 
-def dev_rw(env: str, *, dev_urls: DevUrls | None = None, connector: Callable[..., Any] = psycopg2.connect) -> SyncConnection:
+def dev_rw(env: str, *, dev_urls: DevUrls | None = None, connector: Callable[..., Any] = psycopg2.connect,
+           profile: str | None = None) -> SyncConnection:
     """Dev database through DATABASE_URL (write-capable); only sync.pull uses it."""
-    return _dev(DEV_RW, env, dev_urls, connector)
+    return _dev(DEV_RW, env, dev_urls, connector, profile)
 
 
 _SECRET_KEYS = {PROD_WRITER: "SYNC_WRITER_PASSWORD", PROD_WRITER_RO: "SYNC_WRITER_PASSWORD", PROD_READER: "SYNC_READER_PASSWORD"}
@@ -203,10 +218,11 @@ def _prod(kind: str, settings: SyncSettings, secrets: dict | None, connector: Ca
     role = str(settings.require("prod.reader_role" if kind == PROD_READER else "prod.writer_role"))
     database = str(settings.require("prod.database"))
     port = int(settings.require("prod.local_port"))
-    secrets = secrets if secrets is not None else load_secrets(settings.env, settings.root)
+    profile = getattr(settings, "profile", None)
+    secrets = secrets if secrets is not None else load_secrets(settings.env, settings.root, profile)
     password = secrets.get(_SECRET_KEYS[kind])
     if not password:
-        raise ConfigError(f"{_SECRET_KEYS[kind]} is not set in environments/.env.{settings.env}.sync")
+        raise ConfigError(f"{_SECRET_KEYS[kind]} is not set in environments/{secrets_file_name(settings.env, profile)}")
     raw = _open(connector, kind != PROD_WRITER, host=LOOPBACK, port=port, dbname=database, user=role, password=password,
                 connect_timeout=15, application_name="memes-sync")
     return SyncConnection(raw, kind, LOOPBACK, port)
@@ -553,7 +569,7 @@ def open_session(env: str, tool: str, mode: str = "normal", *, settings: SyncSet
     with contextlib.ExitStack() as stack:
         if tool != "F":  # the files tool talks to the gate (ssh verbs and sftp) only, never to Postgres
             stack.enter_context((open_tunnel_fn or open_tunnel)(settings))
-        dev = stack.enter_context(_dev(_DEV_KIND.get(tool, DEV_RO), env, dev_urls, connector))
+        dev = stack.enter_context(_dev(_DEV_KIND.get(tool, DEV_RO), env, dev_urls, connector, getattr(settings, "profile", None)))
         prod_kind = _PROD_KIND.get(tool, PROD_WRITER)
         factory = {PROD_WRITER: prod_writer, PROD_READER: prod_reader, PROD_WRITER_RO: prod_writer_readonly}[prod_kind]
         prod = stack.enter_context(factory(settings, secrets, connector=connector)) if tool != "F" else None

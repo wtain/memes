@@ -24,7 +24,7 @@ from typing import Any, Callable
 
 from sync import connect, registry, report
 from sync.config import (ENVIRONMENTS, EXIT_GUARD, EXIT_OK, ConfigError, PreconditionError, SyncError, SyncSettings, exclusive_lock,
-                         load_settings, mark_dry, new_run_id, run_dir, state_dir)
+                         add_profile_argument, load_cli_settings, mark_dry, new_run_id, profile_flags, run_dir, state_dir)
 from sync.model import Klass
 from sync.pull import apply as apply_mod
 from sync.pull import bugreports, state
@@ -62,6 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sync.pull", description="Pull the readers' activity (the six class P tables) from prod to dev. "
                                 "Dry run with a report unless --apply.")
     p.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    add_profile_argument(p)
     p.add_argument("--apply", action="store_true", help="perform the pull (otherwise a dry run that writes only the report folder)")
     p.add_argument("--yes", action="store_true", help="with --apply: skip only the typed confirmation '<env> <dev database>'")
     p.add_argument("--plan-hash", default=None, help="with --apply: refuse (exit 3) if the re-planned hash differs from the dry run's")
@@ -104,7 +105,7 @@ def validate_args(args: argparse.Namespace) -> None:
 
 def apply_flags(args: argparse.Namespace) -> list:
     """The tokens an apply needs besides `--env --apply --plan-hash`: the plan-changing flag and the lifts the dry run was given."""
-    flags: list = []
+    flags: list = profile_flags(args)
     if args.skip_files:
         flags.append("--skip-files")
     if args.allow_empty_source:
@@ -300,7 +301,7 @@ def run_pull(args: argparse.Namespace, *, settings: SyncSettings | None = None, 
     out, err = out or sys.stdout, err or sys.stderr
     try:
         validate_args(args)
-        settings = settings or load_settings(args.env)
+        settings = settings or load_cli_settings(args.env, args.profile)
         mode, limits = mode_from(settings), limits_from(settings)
         run_id = args.run_id or new_run_id()
         folder = run_dir(settings, run_id)
@@ -481,7 +482,7 @@ def main(argv: list | None = None) -> int:
         try:
             from sync.files.transport import SshTransport
 
-            settings = load_settings(args.env)
+            settings = load_cli_settings(args.env, args.profile)
             transport = SshTransport.from_settings(settings)
         except SyncError as exc:
             print(f"sync: {exc}", file=sys.stderr)

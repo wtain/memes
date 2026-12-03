@@ -25,7 +25,8 @@ from typing import Any, Callable
 
 from sync import connect, report
 from sync.config import (ENVIRONMENTS, EXIT_FAILURE, EXIT_GUARD, EXIT_OK, EXIT_PRECONDITION, PreconditionError, SyncError,
-                         SyncSettings, atomic_write, exclusive_lock, load_settings, mark_dry, new_run_id, run_dir)
+                         SyncSettings, add_profile_argument, atomic_write, exclusive_lock, load_cli_settings, mark_dry, new_run_id,
+                         profile_flags, run_dir)
 from sync.files import batches as batches_mod
 from sync.files import diff as diff_mod
 from sync.files import manifest as manifest_mod
@@ -53,6 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     p = sub.add_parser("promote", help="promote the image files of the promotable images to prod (dry run unless --apply)")
     p.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    add_profile_argument(p)
     p.add_argument("--apply", action="store_true", help="send the files (otherwise a dry run that writes only the report folder)")
     p.add_argument("--deep", action="store_true", help="re-read every dev file and let the gate re-hash its files before sending")
     p.add_argument("--batch-mb", type=float, default=None, help="tar batch target in MB, 150 to 500 (default sync.files.batch_mb, 300)")
@@ -166,7 +168,7 @@ def make_plan(settings: SyncSettings, args: argparse.Namespace, dev: Any, transp
 
 
 def _apply_flags(args: argparse.Namespace) -> list:
-    flags = []
+    flags = profile_flags(args)
     if args.deep:
         flags.append("--deep")
     if args.batch_mb is not None:
@@ -355,7 +357,7 @@ def run_promote(args: argparse.Namespace, *, settings: SyncSettings | None = Non
     """The whole command; the keyword arguments are the injection points of the tests, the command line passes none."""
     out, err = out or sys.stdout, err or sys.stderr
     try:
-        settings = settings or load_settings(args.env)
+        settings = settings or load_cli_settings(args.env, args.profile)
         run_id = args.run_id or new_run_id()
         try:
             report.check_run_id(run_id)

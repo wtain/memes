@@ -28,7 +28,7 @@ from typing import Any, Callable
 
 from sync import connect, report
 from sync.config import (ENVIRONMENTS, EXIT_OK, PreconditionError, SyncError, SyncSettings, atomic_write, exclusive_lock,
-                         load_settings, mark_dry, new_run_id, run_dir, state_dir)
+                         add_profile_argument, load_cli_settings, mark_dry, new_run_id, run_dir, state_dir)
 from sync.files import diff as diff_mod
 from sync.pull import state as pull_state
 from sync.verify import data as data_mod
@@ -52,6 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sync.verify", description="Read-only drift and health report of one environment "
                                 "(prod against dev, identity, files, schema, grants, growth, freshness). Writes nothing on either side.")
     p.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    add_profile_argument(p)
     p.add_argument("--json", dest="json_path", default=None, metavar="PATH", help="also write verify.json to PATH ('-' for stdout)")
     p.add_argument("--deep-files", action="store_true", help="F3: re-hash every file on prod (gate `hash`) and on dev")
     p.add_argument("--deep-net", action="store_true", help="A4: also the declared Content-Length and the rate-limit burst against the public site")
@@ -173,7 +174,7 @@ def run_verify(args: argparse.Namespace, *, settings: SyncSettings | None = None
     out, err = out or sys.stdout, err or sys.stderr
     try:
         validate_args(args)
-        settings = settings or load_settings(args.env)
+        settings = settings or load_cli_settings(args.env, args.profile)
         run_id = args.run_id or new_run_id()
         folder = run_dir(settings, run_id, create=not plan_only)
         with contextlib.ExitStack() as stack:

@@ -1,0 +1,267 @@
+"""`--profile staging` of the sync tools (A0 task 1): the staging overlay, the staging secret and dev files, and the guards that keep
+a staging run off the live dev databases and the real VPS. Temporary roots and a fake ssh resolver only: no database, no ssh."""
+import argparse
+import shutil
+from pathlib import Path
+
+import pytest
+
+from sync import config, connect
+from sync.config import ConfigError, check_profile_targets, load_secrets, load_settings
+
+REPO = Path(config.__file__).resolve().parents[1]
+
+OVERLAY = """\
+sync:
+  state_dir: Storage/sync-state/staging-{env}
+  dev:
+    database: ocrdb_it_staging
+  prod:
+    database: memes_it
+    writer_role: memes_it_sync_w
+    reader_role: memes_it_sync_r
+    ssh_alias: memes-staging-it
+    gate_alias: memes-staging-it-sync
+    upload_alias: memes-staging-it-up
+    local_port: 17436
+    pg_host: 127.0.0.1
+    pg_port: 6436
+    api_url: https://localhost:18443
+"""
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def tmp_root(tmp_path, monkeypatch):
+    env_dir = tmp_path / "environments"
+    env_dir.mkdir()
+    for name in ("settings.yaml", "settings.it.yaml"):  # tracked files: the real values, so the merge order is tested for real
+        shutil.copy(REPO / "environments" / name, env_dir / name)
+    _write(tmp_path / "deploy" / "staging" / "sync.it.yaml", OVERLAY)
+    _write(env_dir / ".env.it.sync", "SYNC_WRITER_PASSWORD=live-pw\nSYNC_READER_PASSWORD=live-r\n")
+    _write(env_dir / ".env.it.staging.sync", "SYNC_WRITER_PASSWORD=staging-pw\nSYNC_READER_PASSWORD=staging-r\n")
+    _write(env_dir / ".env.it", "APP_ENV=it\nDATABASE_URL=postgresql+asyncpg://u:p@localhost:5432/ocrdb_it\n"
+                                "DATABASE_URL_READONLY=postgresql://r:p@localhost:5432/ocrdb_it\n")
+    _write(env_dir / ".env.it.staging", "APP_ENV=it\nDATABASE_URL=postgresql+asyncpg://u:p@localhost:5432/ocrdb_it_staging\n"
+                                        "DATABASE_URL_READONLY=postgresql://r:p@localhost:5432/ocrdb_it_staging\nBASE_PATH=/tmp/x\n")
+    monkeypatch.setattr(config, "_git_tracks", lambda p, c: False)
+    monkeypatch.setattr(config, "other_accounts_can_read", lambda p: [])
+    return tmp_path
+
+
+def local(alias: str) -> str:
+    return "127.0.0.1"
+
+
+# ------------------------------------------------------------------------------------------------ settings and secrets
+
+def test_no_profile_ignores_staging_files(tmp_root):
+    s = load_settings("it", root=tmp_root)
+    assert s.profile is None and s.get("prod.ssh_alias") == "memes-prod-it"
+    assert s.state_dir == tmp_root / "Storage" / "sync-state" / "it"
+
+
+def test_staging_profile_overlays_last(tmp_root):
+    s = load_settings("it", root=tmp_root, profile="staging")
+    assert s.profile == "staging"
+    assert s.get("prod.ssh_alias") == "memes-staging-it" and s.get("prod.local_port") == 17436
+    assert s.get("dev.database") == "ocrdb_it_staging" and s.get("prod.api_url") == "https://localhost:18443"
+    assert s.get("tunnel.connect_timeout_s") == 20  # untouched keys still come from settings.yaml
+    assert s.state_dir == tmp_root / "Storage" / "sync-state" / "staging-it"
+
+
+def test_unknown_profile_rejected(tmp_root):
+    with pytest.raises(ConfigError):
+        load_settings("it", root=tmp_root, profile="prod")
+
+
+def test_missing_overlay_file_rejected(tmp_root):
+    with pytest.raises(ConfigError, match="sync.metal.yaml"):
+        load_settings("metal", root=tmp_root, profile="staging")
+
+
+def test_staging_secrets_file_name(tmp_root):
+    assert load_secrets("it", root=tmp_root, profile="staging")["SYNC_WRITER_PASSWORD"] == "staging-pw"
+    assert load_secrets("it", root=tmp_root)["SYNC_WRITER_PASSWORD"] == "live-pw"
+
+
+def test_staging_dev_urls_come_from_the_staging_file(tmp_root, monkeypatch):
+    for key in ("APP_ENV", "DATABASE_URL", "DATABASE_URL_READONLY", "BASE_PATH"):
+        monkeypatch.delenv(key, raising=False)
+    urls = connect.load_dev_urls("it", base_dir=tmp_root / "environments", profile="staging")
+    assert urls.rw.endswith("/ocrdb_it_staging") and urls.ro.endswith("/ocrdb_it_staging")
+
+
+def test_prod_connection_takes_the_staging_secrets(tmp_root):
+    from tests.sync.test_connect import FakeRaw
+
+    seen = {}
+
+    def connector(**kw):
+        seen.update(kw)
+        return FakeRaw()
+
+    s = load_settings("it", root=tmp_root, profile="staging")
+    connect.prod_reader(s, connector=connector)
+    assert seen["password"] == "staging-r" and seen["port"] == 17436
+
+
+# ------------------------------------------------------------------------------------------------ guards
+
+def test_staging_targets_pass(tmp_root):
+    check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+
+
+@pytest.mark.parametrize("alias,host,ok", [
+    ("memes-staging-it", "127.0.0.1", True), ("memes-staging-it", "localhost", True),
+    ("memes-prod-it", "127.0.0.1", False), ("memes-staging-it", "203.0.113.5", False)])
+def test_targets_must_be_local_staging_aliases(tmp_root, alias, host, ok):
+    _write(tmp_root / "deploy" / "staging" / "sync.it.yaml", OVERLAY.replace("ssh_alias: memes-staging-it", f"ssh_alias: {alias}"))
+    s = load_settings("it", root=tmp_root, profile="staging")
+    if ok:
+        check_profile_targets(s, ssh_resolver=lambda a: host)
+    else:
+        with pytest.raises(ConfigError) as info:
+            check_profile_targets(s, ssh_resolver=lambda a: host)
+        assert info.value.exit_code == 2
+
+
+def test_api_url_must_be_local(tmp_root):
+    _write(tmp_root / "deploy" / "staging" / "sync.it.yaml", OVERLAY.replace("https://localhost:18443", "https://memes.example.org"))
+    with pytest.raises(ConfigError, match="api_url"):
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+
+
+def test_dev_database_must_differ_from_live(tmp_root):
+    _write(tmp_root / "environments" / ".env.it", "DATABASE_URL=postgresql+asyncpg://u:p@localhost:5432/ocrdb_it_staging\n")
+    with pytest.raises(ConfigError, match="live dev database"):
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+
+
+def test_dev_database_must_differ_from_every_live_environment(tmp_root):
+    _write(tmp_root / "environments" / ".env.general", "DATABASE_URL_READONLY=postgresql://r:p@localhost:5432/ocrdb_it_staging\n")
+    with pytest.raises(ConfigError, match="live dev database"):
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+
+
+def test_staging_dev_file_must_name_the_staging_database(tmp_root):
+    _write(tmp_root / "environments" / ".env.it.staging", "DATABASE_URL=postgresql+asyncpg://u:p@localhost:5432/ocrdb_it\n")
+    with pytest.raises(ConfigError, match="DATABASE_URL") as info:
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+    assert "u:p" not in str(info.value)  # never the URL itself
+
+
+def test_state_dir_must_differ_from_live(tmp_root):
+    _write(tmp_root / "deploy" / "staging" / "sync.it.yaml", OVERLAY.replace("staging-{env}", "{env}"))
+    with pytest.raises(ConfigError, match="state_dir"):
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+
+
+def test_missing_overlay_key_exits_2(tmp_root):
+    _write(tmp_root / "deploy" / "staging" / "sync.it.yaml", OVERLAY.replace("    ssh_alias: memes-staging-it\n", ""))
+    s = load_settings("it", root=tmp_root, profile="staging")
+    with pytest.raises(ConfigError, match="sync.prod.ssh_alias") as info:
+        check_profile_targets(s, ssh_resolver=local)
+    assert info.value.exit_code == 2
+
+
+def test_no_profile_is_not_checked(tmp_root):
+    with pytest.raises(ConfigError, match="no profile"):
+        check_profile_targets(load_settings("it", root=tmp_root), ssh_resolver=local)
+
+
+def test_resolve_ssh_hostname_reads_the_hostname_line(monkeypatch):
+    calls = []
+
+    class Done:
+        returncode = 0
+        stdout = "user me\nhostname 127.0.0.1\nport 12222\n"
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        return Done()
+
+    monkeypatch.setattr(config.subprocess, "run", run)
+    assert config.resolve_ssh_hostname("memes-staging-it", ssh_bin="ssh-x") == "127.0.0.1"
+    assert calls == [["ssh-x", "-G", "memes-staging-it"]]
+
+
+# ------------------------------------------------------------------------------------------------ command lines
+
+def _parsers():
+    from sync import doctor, fetch_backup, obs_tunnel
+    from sync.files import promote as files_promote
+    from sync.promote import cli as promote_cli
+    from sync.pull import cli as pull_cli
+    from sync.run import cli as run_cli
+    from sync.verify import cli as verify_cli
+
+    return {
+        "doctor": (doctor.build_parser(), ["--env", "it"]),
+        "fetch_backup": (fetch_backup.build_parser(), ["--env", "it"]),
+        "files": (files_promote.build_parser(), ["promote", "--env", "it"]),
+        "obs_tunnel": (obs_tunnel.build_parser(), []),
+        "promote": (promote_cli.build_parser(), ["--env", "it"]),
+        "pull": (pull_cli.build_parser(), ["--env", "it"]),
+        "run": (run_cli.build_parser(), ["--env", "it"]),
+        "verify": (verify_cli.build_parser(), ["--env", "it"]),
+    }
+
+
+def test_every_sync_cli_accepts_profile():
+    for name, (parser, base) in _parsers().items():
+        assert parser.parse_args(base).profile is None, name
+        assert parser.parse_args(base + ["--profile", "staging"]).profile == "staging", name
+        with pytest.raises(SystemExit):
+            parser.parse_args(base + ["--profile", "prod"])
+
+
+def test_add_profile_argument():
+    p = argparse.ArgumentParser()
+    config.add_profile_argument(p)
+    assert p.parse_args([]).profile is None
+    assert config.PROFILES == ("staging",)
+
+
+def test_obs_tunnel_refuses_staging_profile(capsys, monkeypatch):
+    from sync import obs_tunnel
+
+    monkeypatch.setattr(obs_tunnel, "start", lambda *a, **k: pytest.fail("must not start a tunnel"))
+    assert obs_tunnel.main(["--profile", "staging"]) == 2
+    err = capsys.readouterr().err
+    assert len(err.strip().splitlines()) == 1 and "staging" in err
+
+
+def test_cli_with_profile_checks_targets_before_opening_anything(tmp_root, monkeypatch):
+    from sync import doctor
+
+    monkeypatch.setattr(config, "REPO_ROOT", tmp_root)
+    calls = []
+
+    class Remote:  # `ssh -G` says the alias points at a public address
+        returncode = 0
+        stdout = "hostname 203.0.113.5\n"
+
+    monkeypatch.setattr(config.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or Remote())
+    monkeypatch.setattr(connect, "open_session", lambda *a, **k: pytest.fail("must not open a session"))
+    assert doctor.main(["--env", "it", "--profile", "staging"]) == 2
+    assert calls and calls[0][1:] == ["-G", "memes-staging-it"] and calls[0][0].endswith("ssh.exe")  # the configured ssh binary
+
+
+def test_apply_commands_keep_the_profile():
+    from sync.promote import cli as promote_cli
+    from sync.pull import cli as pull_cli
+    from sync.run import cli as run_cli
+
+    for mod in (promote_cli, pull_cli, run_cli):
+        args = mod.build_parser().parse_args(["--env", "it", "--profile", "staging"])
+        assert mod.apply_flags(args)[:2] == ["--profile", "staging"], mod.__name__
+        assert "--profile" not in mod.apply_flags(mod.build_parser().parse_args(["--env", "it"]))
+    args = run_cli.build_parser().parse_args(["--env", "it", "--profile", "staging"])
+    for step in ("pull", "files", "data"):
+        argv = run_cli.child_argv(step, args, "20261203T000000Z-abcdef01", False)
+        assert argv[argv.index("--profile") + 1] == "staging", step
