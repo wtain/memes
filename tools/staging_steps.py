@@ -12,6 +12,9 @@ import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NamedTuple
+from urllib.parse import parse_qsl, quote, unquote, urlsplit
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "deploy" / "staging" / "env" / "staging.env.example"
@@ -22,6 +25,8 @@ EDGE_NETWORK = "memes-staging-edge"
 EDGE_SUBNET = "172.30.10.0/24"
 PROJECT_SUBNET = "172.31.13.0/24"
 DB_CONTAINER = f"{STACK_PROJECT}-db-1"  # compose's name for the first container of service db
+DEVCLONE_CONTAINER = f"{STACK_PROJECT}-devclone-1"
+DEVCLONE_PROFILE = "devclone"  # compose profile of the dev clone database: `up` never starts it, `clone-dev` does
 BACKEND_IMAGE = "memes-backend:staging"
 MIGRATE_IMAGE = "memes-migrate:staging"
 CONFIRM_RESET = "reset staging"
@@ -38,8 +43,9 @@ PORT_DEFAULTS = {
 RESERVED_PORTS = frozenset({8081, 8082, 8083, 5173, 5174, 5175, 5432, 5434, 5436, 16432, 16434, 16436, 19090, 3300})
 
 PASSWORD_KEYS = ("MEMES_PW_OWNER", "MEMES_PW_APP", "MEMES_PW_SYNC_W", "MEMES_PW_SYNC_R", "MEMES_PW_RO")
+DEVCLONE_PASSWORD_KEYS = ("DEVCLONE_PASSWORD", "DEVCLONE_RO_PASSWORD")
 PASSWORD_RE = re.compile(r"[A-Za-z0-9+/=_.~-]{24,}")
-SECRET_KEYS = frozenset(PASSWORD_KEYS + ("POSTGRES_PASSWORD", "DATABASE_URL", "DATABASE_URL_OWNER"))
+SECRET_KEYS = frozenset(PASSWORD_KEYS + DEVCLONE_PASSWORD_KEYS + ("POSTGRES_PASSWORD", "DATABASE_URL", "DATABASE_URL_OWNER"))
 
 # Directories under deploy/staging/state/ (git-ignored). files/images/ is filled by the sync files promote, not by this tool; files/ is ONE
 # mount of the ssh host holding images/, work/ and retired/, because the gate renames from work/ into images/ and a rename across two bind
@@ -144,7 +150,7 @@ def init_values(root: Path, existing: dict[str, str], lan_ip: str | None) -> tup
     state = state_dir(root).as_posix()
     defaults = parse_env(EXAMPLE.read_text(encoding="utf-8"))
     defaults.update({key: str(port) for key, port in PORT_DEFAULTS.items()})
-    defaults.update({key: new_password() for key in PASSWORD_KEYS + ("POSTGRES_PASSWORD",)})
+    defaults.update({key: new_password() for key in PASSWORD_KEYS + DEVCLONE_PASSWORD_KEYS + ("POSTGRES_PASSWORD",)})
     defaults.update({
         "STAGING_STATE_DIR": state,
         "IMAGES_DIR": f"{state}/files/images",
@@ -282,17 +288,18 @@ def ssh_config_block(cfg: StagingConfig) -> str:
 
 
 def down_steps(cfg: StagingConfig, volumes: bool = False) -> list[Step]:
-    """Edge first (it uses the network the stack project owns), then the stack. `volumes` adds -v (reset only)."""
+    """Edge first (it uses the network the stack project owns), then the stack. `volumes` adds -v (reset only). The stack's down
+    names both profiles (ops, devclone), so the dev clone goes too and reset's -v removes its volume."""
     tail = ["down", "-v"] if volumes else ["down"]
     return [
         Step("edge-down", compose_edge(cfg) + tail, {}),
-        Step("stack-down", compose_stack(cfg) + ["--profile", "ops"] + tail, {}),
+        Step("stack-down", compose_stack(cfg) + ["--profile", "ops", "--profile", DEVCLONE_PROFILE] + tail, {}),
     ]
 
 
 def status_steps(cfg: StagingConfig) -> list[Step]:
     return [
-        Step("stack-status", compose_stack(cfg) + ["ps", "-a"], {}),
+        Step("stack-status", compose_stack(cfg) + ["--profile", DEVCLONE_PROFILE, "ps", "-a"], {}),
         Step("edge-status", compose_edge(cfg) + ["ps", "-a"], {}),
     ]
 
@@ -303,9 +310,177 @@ def summary(cfg: StagingConfig) -> list[str]:
     lines = [
         f"web and API: https://localhost:{v['STAGING_HTTPS_PORT']}",
         f"projects: {STACK_PROJECT} (db, backend, metrics, host), {EDGE_PROJECT} (caddy); network {EDGE_NETWORK} {EDGE_SUBNET}",
-        f"staging db on 127.0.0.1:{v['PG_PORT']}; ssh host on 127.0.0.1:{v['STAGING_SSH_PORT']}; reserved: dev clone "
-        f"{v['STAGING_DEVCLONE_PORT']}, sync tunnel {v['STAGING_TUNNEL_PORT']}",
+        f"staging db on 127.0.0.1:{v['PG_PORT']}; ssh host on 127.0.0.1:{v['STAGING_SSH_PORT']}; dev clone (clone-dev) on "
+        f"127.0.0.1:{v['STAGING_DEVCLONE_PORT']}; reserved: sync tunnel {v['STAGING_TUNNEL_PORT']}",
     ]
     if cfg.lan_ip:
         lines.insert(1, f"LAN: https://{cfg.lan_ip}:{v['STAGING_HTTPS_PORT']}")
     return lines
+
+
+# ---------------------------------------------------------------------------------------------------------------- dev clone
+# `clone-dev`: the live dev database of `it` (environments/.env.it, read through DATABASE_URL_READONLY only) copied into the devclone
+# service's database, plus the two env files the sync tools' --profile staging reads. pg_dump and pg_restore run inside the devclone
+# container (the image's own client tools, version 18), so the workstation needs no Postgres client.
+
+DEVCLONE_SUPERUSER = "ocr"           # POSTGRES_USER of the devclone service: owns the restored objects (--no-owner), like dev's ocr
+DEVCLONE_RO_ROLE = "ocr_readonly"    # as on dev: SELECT only
+DUMP_IN_CONTAINER = "/tmp/devclone.dump"
+CONTAINER_HOST = "host.docker.internal"  # the workstation as seen from a container
+LIVE_ENV = "it"
+STAGING_SYNC_OVERLAY = ROOT / "deploy" / "staging" / "sync.it.yaml"
+_IDENT = re.compile(r"[a-z_][a-z0-9_]*")
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+# query parameters of the source URL that have a libpq variable; any other one is refused rather than silently dropped
+_QUERY_TO_LIBPQ = {"sslmode": "PGSSLMODE", "connect_timeout": "PGCONNECT_TIMEOUT"}
+
+
+def devclone_database() -> str:
+    """sync.dev.database of the --profile staging overlay: the one name the sync tools accept in environments/.env.it.staging."""
+    data = yaml.safe_load(STAGING_SYNC_OVERLAY.read_text(encoding="utf-8"))
+    name = str(data["sync"]["dev"]["database"])
+    if not _IDENT.fullmatch(name):
+        raise StagingError(f"sync.dev.database {name!r} in {STAGING_SYNC_OVERLAY.name} is not a plain database name")
+    return name
+
+
+def live_env_file(root: Path) -> Path:
+    return root / "environments" / f".env.{LIVE_ENV}"
+
+
+def clone_env_file(root: Path) -> Path:
+    return root / "environments" / f".env.{LIVE_ENV}.staging"
+
+
+def clone_sync_file(root: Path) -> Path:
+    return root / "environments" / f".env.{LIVE_ENV}.staging.sync"
+
+
+def dump_file(root: Path) -> Path:
+    return state_dir(root) / "devclone.dump"
+
+
+def _db_name(url: str) -> str:
+    return unquote(urlsplit(url).path.lstrip("/"))
+
+
+def clone_source(live: dict[str, str | None], target: str) -> tuple[str, str]:
+    """(DATABASE_URL_READONLY, BASE_PATH) from the live env file's values, or a refusal. Messages name keys and database names only,
+    never a URL or a password."""
+    name = f"environments/.env.{LIVE_ENV}"
+    ro, base, rw = live.get("DATABASE_URL_READONLY"), live.get("BASE_PATH"), live.get("DATABASE_URL")
+    if not ro:
+        raise StagingError(f"{name} has no DATABASE_URL_READONLY: clone-dev reads the live database through the read-only role only")
+    if not base:
+        raise StagingError(f"{name} has no BASE_PATH (the staging dev file needs the live image directory)")
+    if rw and rw == ro:
+        raise StagingError(f"{name}: DATABASE_URL_READONLY equals DATABASE_URL; refusing to dump through the write-capable URL")
+    for key, url in (("DATABASE_URL", rw), ("DATABASE_URL_READONLY", ro)):
+        if url and _db_name(url) == target:
+            raise StagingError(f"{name}: {key} names {target!r}, the clone's own database; refusing to touch a live database")
+    if not _db_name(ro):
+        raise StagingError(f"{name}: DATABASE_URL_READONLY names no database")
+    return ro, base
+
+
+def libpq_env(url: str) -> dict[str, str]:
+    """The libpq variables of a postgresql URL (any +driver) for a client inside a container: a loopback host becomes
+    host.docker.internal, everything else is kept."""
+    parts = urlsplit(url)
+    if not parts.scheme.startswith("postgresql") or not parts.username or not parts.hostname:
+        raise StagingError(f"environments/.env.{LIVE_ENV}: DATABASE_URL_READONLY is not a postgresql URL with a user and a host")
+    host = parts.hostname
+    env = {
+        "PGHOST": CONTAINER_HOST if host in _LOOPBACK_HOSTS else host,
+        "PGPORT": str(parts.port or 5432),
+        "PGUSER": unquote(parts.username),
+        "PGDATABASE": _db_name(url),
+    }
+    if parts.password:
+        env["PGPASSWORD"] = unquote(parts.password)
+    for key, value in parse_qsl(parts.query):
+        if key not in _QUERY_TO_LIBPQ:
+            raise StagingError(f"environments/.env.{LIVE_ENV}: DATABASE_URL_READONLY has the parameter {key!r}, which clone-dev "
+                               "does not pass on")
+        env[_QUERY_TO_LIBPQ[key]] = value
+    env.setdefault("PGCONNECT_TIMEOUT", "15")
+    return env
+
+
+def _exec(env_names: list[str], *command: str) -> list[str]:
+    """`docker exec` in the devclone container; each `-e NAME` takes its value from the step's environment (never from argv)."""
+    argv = ["docker", "exec"]
+    for name in env_names:
+        argv += ["-e", name]
+    return argv + [DEVCLONE_CONTAINER, *command]
+
+
+def _psql(db: str, *commands: str) -> list[str]:
+    argv = ["psql", "-v", "ON_ERROR_STOP=1", "-U", DEVCLONE_SUPERUSER, "-d", db]
+    for command in commands:
+        argv += ["-c", command]
+    return argv
+
+
+def clone_steps(cfg: StagingConfig, readonly_url: str, target: str) -> list[Step]:
+    """Start devclone, dump the live database (read-only URL, inside the container), copy the dump to state/devclone.dump (it stays
+    there when a later step fails), recreate `target`, restore, create ocr_readonly, delete the container's copy. The tool deletes the
+    host copy after a successful run. Inside the container psql and pg_restore use the local socket (trust in the image's
+    pg_hba.conf), so they need no password."""
+    if not _IDENT.fullmatch(target):
+        raise StagingError(f"{target!r} is not a plain database name")
+    source = libpq_env(readonly_url)
+    ro = DEVCLONE_RO_ROLE
+    # The read-only role's password reaches the session as a custom setting in PGOPTIONS (environment), read with current_setting.
+    password_option = {"PGOPTIONS": f"-c staging.ro_password={cfg.values['DEVCLONE_RO_PASSWORD']}"}
+    create_role = (f"DO $$BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{ro}') THEN CREATE ROLE {ro}; END IF; "
+                   f"EXECUTE format('ALTER ROLE {ro} LOGIN PASSWORD %L', current_setting('staging.ro_password')); END$$")
+    return [
+        Step("devclone-up", compose_stack(cfg) + ["--profile", DEVCLONE_PROFILE, "up", "-d", "--wait", "devclone"], {}),
+        Step("devclone-dump", _exec(sorted(source), "pg_dump", "--format=custom", "--no-owner", "--no-privileges",
+                                    "--file", DUMP_IN_CONTAINER), source),
+        Step("devclone-copy-out", ["docker", "cp", f"{DEVCLONE_CONTAINER}:{DUMP_IN_CONTAINER}", _p(dump_file(cfg.root))], {}),
+        Step("devclone-createdb", _exec([], *_psql("postgres", f"DROP DATABASE IF EXISTS {target} WITH (FORCE)",
+                                                    f"CREATE DATABASE {target}")), {}),
+        Step("devclone-restore", _exec([], "pg_restore", "-U", DEVCLONE_SUPERUSER, "-d", target, "--no-owner", "--no-privileges",
+                                       "--exit-on-error", "--single-transaction", DUMP_IN_CONTAINER), {}),
+        Step("devclone-readonly", _exec(["PGOPTIONS"], *_psql(
+            target, create_role,
+            f"GRANT CONNECT ON DATABASE {target} TO {ro}",
+            f"GRANT USAGE ON SCHEMA public TO {ro}",
+            f"GRANT SELECT ON ALL TABLES IN SCHEMA public TO {ro}",
+            f"GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO {ro}",
+            f"ALTER DEFAULT PRIVILEGES FOR ROLE {DEVCLONE_SUPERUSER} IN SCHEMA public GRANT SELECT ON TABLES TO {ro}",
+            f"ALTER DEFAULT PRIVILEGES FOR ROLE {DEVCLONE_SUPERUSER} IN SCHEMA public GRANT SELECT ON SEQUENCES TO {ro}",
+        )), password_option),
+        Step("devclone-cleanup", _exec([], "rm", "-f", DUMP_IN_CONTAINER), {}),
+    ]
+
+
+def _env_value(value: str) -> str:
+    """A value python-dotenv reads back unchanged: in single quotes (literal) when it has a space or a '#'."""
+    if any(c in value for c in "'\"\r\n"):
+        raise StagingError("BASE_PATH of the live env file has a quote or a line break; write environments/.env.it.staging by hand")
+    return f"'{value}'" if (" " in value or "#" in value) else value
+
+
+def render_clone_env(cfg: StagingConfig, target: str, base_path: str) -> str:
+    """environments/.env.it.staging: the dev side of --profile staging. Both URLs on the dev clone (127.0.0.1, its port), BASE_PATH
+    the live one (the files promote only reads it)."""
+    port = cfg.values["STAGING_DEVCLONE_PORT"]
+
+    def url(user: str, key: str) -> str:
+        return f"postgresql+asyncpg://{user}:{quote(cfg.values[key], safe='')}@127.0.0.1:{port}/{target}"
+
+    return ("# Written by `python -m tools.staging clone-dev` (never commit): the dev side of --profile staging.\n"
+            f"APP_ENV={LIVE_ENV}\n"
+            f"DATABASE_URL={url(DEVCLONE_SUPERUSER, 'DEVCLONE_PASSWORD')}\n"
+            f"DATABASE_URL_READONLY={url(DEVCLONE_RO_ROLE, 'DEVCLONE_RO_PASSWORD')}\n"
+            f"BASE_PATH={_env_value(base_path)}\n")
+
+
+def render_clone_sync(cfg: StagingConfig) -> str:
+    """environments/.env.it.staging.sync: the passwords of the staging stack's sync roles (the profile's secrets file)."""
+    return ("# Written by `python -m tools.staging clone-dev` (git-ignored, never commit): passwords of the staging sync roles.\n"
+            f"SYNC_WRITER_PASSWORD={cfg.values['MEMES_PW_SYNC_W']}\n"
+            f"SYNC_READER_PASSWORD={cfg.values['MEMES_PW_SYNC_R']}\n")

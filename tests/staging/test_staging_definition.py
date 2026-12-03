@@ -78,7 +78,8 @@ STAGING_COMPOSE_FILES = [PROD / "compose.yaml", STAGING / "compose.staging.yaml"
 def test_overlay_only_adds_staging_values():
     prod = load(PROD / "compose.yaml")
     stack = merged_stack()
-    assert set(stack["services"]) == set(prod["services"]) | {"host"}, "the overlay adds only the ssh host and removes nothing"
+    assert set(stack["services"]) == set(prod["services"]) | {"host", "devclone"}, \
+        "the overlay adds only the ssh host and the dev clone and removes nothing"
     for name, svc in prod["services"].items():
         for key in ("read_only", "cap_drop", "security_opt", "image", "user", "volumes", "tmpfs", "mem_limit", "pids_limit",
                     "healthcheck", "network_mode", "profiles", "environment"):
@@ -229,7 +230,7 @@ def test_example_env_has_every_variable():
 def test_example_env_holds_no_secret():
     example = env_example()
     for key, value in example.items():
-        if key.startswith("MEMES_PW_") or key in ("POSTGRES_PASSWORD", "DATABASE_URL", "DATABASE_URL_OWNER"):
+        if key.startswith("MEMES_PW_") or "PASSWORD" in key or key in ("DATABASE_URL", "DATABASE_URL_OWNER"):
             assert value == "", key
     assert "\r" not in (STAGING / "env" / "staging.env.example").read_text(encoding="utf-8")
 
@@ -286,7 +287,8 @@ def test_docker_compose_config_validates_the_merged_staging_files(tmp_path):
     values["STAGING_LAN_HOST"] = "192.168.1.50"
     envfile.write_text("".join(f"{k}={v}\n" for k, v in values.items()), encoding="utf-8")
     stack = subprocess.run(["docker", "compose", "-p", "memes-staging-it", "-f", str(PROD / "compose.yaml"), "-f",
-                            str(STAGING / "compose.staging.yaml"), "--env-file", str(envfile), "--profile", "ops", "config", "--format", "json"],
+                            str(STAGING / "compose.staging.yaml"), "--env-file", str(envfile), "--profile", "ops", "--profile", "devclone",
+                            "config", "--format", "json"],
                            capture_output=True, text=True)
     if "Cannot connect" in stack.stderr or "error during connect" in stack.stderr:
         pytest.skip("docker cli cannot run compose here")
@@ -321,3 +323,20 @@ def test_docker_compose_config_validates_the_merged_staging_files(tmp_path):
     assert list(host["networks"]) == ["internal"]
     backend_cmd = stack_cfg["services"]["backend"]["command"]
     assert backend_cmd[backend_cmd.index("--forwarded-allow-ips") + 1] == "172.30.10.0/24"
+    devclone = stack_cfg["services"]["devclone"]
+    assert [(p.get("host_ip"), p.get("published"), p["target"]) for p in devclone["ports"]] == [("127.0.0.1", "15446", 5432)]
+    volumes = [(v["type"], v["source"], v["target"]) for v in devclone["volumes"]]
+    assert volumes == [("volume", "staging_devclone", "/var/lib/postgresql")]
+    assert stack_cfg["volumes"]["staging_devclone"]["name"] == "memes-staging-it_staging_devclone"
+    assert list(devclone["networks"]) == ["devclone"] and devclone["image"] == stack_cfg["services"]["db"]["image"]
+
+
+def test_devclone_is_profiled_and_uses_the_db_image():
+    stack = merged_stack()
+    devclone = stack["services"]["devclone"]
+    assert devclone["profiles"] == ["devclone"], "`up` never starts the dev clone; clone-dev does"
+    assert devclone["image"] == stack["services"]["db"]["image"] and "@sha256:" in devclone["image"]
+    assert devclone["ports"] == ["127.0.0.1:${STAGING_DEVCLONE_PORT:?set STAGING_DEVCLONE_PORT}:5432"]
+    assert devclone["volumes"] == ["staging_devclone:/var/lib/postgresql"], "a named volume, never a state/ bind mount (initdb)"
+    assert "edge" not in devclone["networks"]
+    assert stack["volumes"]["staging_devclone"] == {}

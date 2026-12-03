@@ -7,6 +7,9 @@ a local CA) in Docker on the workstation. Operator guide: deploy/staging/README.
     python -m tools.staging down                 stop and remove the containers (data in deploy/staging/state/ and volumes stay)
     python -m tools.staging reset                down -v, then delete deploy/staging/state/ and the env file (asks for `reset staging`)
     python -m tools.staging status               addresses and `docker compose ps` of both projects
+    python -m tools.staging clone-dev            start the dev clone database, copy the live dev `it` database into it through
+                                                 DATABASE_URL_READONLY of environments/.env.it only, write environments/.env.it.staging
+                                                 and environments/.env.it.staging.sync (the dev side of the sync tools' --profile staging)
 
 Every argument list comes from tools/staging_steps.py. A failed step stops `up` with one line naming it (exit 1); `down` can always
 remove what a failed `up` started. No password is ever printed or put in an argument list.
@@ -201,13 +204,55 @@ def cmd_reset(root: Path, runner: Runner, confirm: Callable[[str], str], bash: s
     return 0
 
 
+def _write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    try:
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        pass
+
+
+def cmd_clone_dev(cfg: steps.StagingConfig, runner: Runner, is_tracked: Callable[[Path], bool]) -> int:
+    """Clone the live dev `it` database into the dev clone and write the two env files of --profile staging. The live env file is
+    read into a dict (python-dotenv), never into os.environ; only DATABASE_URL_READONLY and BASE_PATH are used, and the names of
+    both URLs are checked against the clone's."""
+    from dotenv import dotenv_values
+
+    root = cfg.root
+    live_path = steps.live_env_file(root)
+    if not live_path.is_file():
+        raise StagingError(f"no environments/{live_path.name}: clone-dev reads the live dev database of it through it")
+    target = steps.devclone_database()
+    readonly_url, base_path = steps.clone_source(dotenv_values(live_path), target)
+    outputs = (steps.clone_env_file(root), steps.clone_sync_file(root))
+    for path in outputs:
+        if is_tracked(path):
+            raise StagingError(f"refusing to write environments/{path.name}: git tracks it (secrets only go to untracked files)")
+    plan = steps.clone_steps(cfg, readonly_url, target)  # refusals (a bad URL) before anything runs
+    cfg.state.mkdir(parents=True, exist_ok=True)
+    code = run_steps(runner, plan, stop_on_failure=True)
+    dump = steps.dump_file(root)
+    if code != 0:
+        if dump.exists():
+            _err(f"{dump} (private data) is kept for diagnosis; delete it when done, or run clone-dev again")
+        return code
+    dump.unlink(missing_ok=True)
+    _write_private(outputs[0], steps.render_clone_env(cfg, target, base_path))
+    _write_private(outputs[1], steps.render_clone_sync(cfg))
+    print(f"staging: dev clone {target} on 127.0.0.1:{cfg.values['STAGING_DEVCLONE_PORT']}; wrote environments/{outputs[0].name} "
+          f"and environments/{outputs[1].name}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m tools.staging", description="Local staging stack of environment it (A0)")
     sub = parser.add_subparsers(dest="command", required=True)
     init = sub.add_parser("init", help="write deploy/staging/env/staging.env (keeps existing values)")
     init.add_argument("--lan-ip", help="also publish the HTTPS port on this LAN address of the workstation (for the phone)")
     for name, text in (("up", "build, provision, migrate and start the stack"), ("down", "stop and remove the containers"),
-                       ("reset", "down -v and delete the state directory and the env file"), ("status", "addresses and containers")):
+                       ("reset", "down -v and delete the state directory and the env file"), ("status", "addresses and containers"),
+                       ("clone-dev", "copy the live dev it database (read-only URL) into the dev clone, write .env.it.staging*")):
         sub.add_parser(name, help=text)
     return parser
 
@@ -228,6 +273,8 @@ def main(argv: list[str] | None = None, *, root: Path = steps.ROOT, runner: Runn
             return cmd_up(cfg, runner)
         if args.command == "down":
             return run_steps(runner, steps.down_steps(cfg), stop_on_failure=False)
+        if args.command == "clone-dev":
+            return cmd_clone_dev(cfg, runner, is_tracked)
         for line in steps.summary(cfg):
             print(line)
         return run_steps(runner, steps.status_steps(cfg), stop_on_failure=False)

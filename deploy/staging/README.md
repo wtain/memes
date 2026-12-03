@@ -13,6 +13,7 @@ python -m tools.staging up                            # build images + prod web 
 python -m tools.staging status                        # addresses and containers
 python -m tools.staging down                          # remove the containers; data stays
 python -m tools.staging reset                         # down -v + delete deploy/staging/state/ and the env file (type "reset staging")
+python -m tools.staging clone-dev                     # dev clone database + environments/.env.it.staging(.sync), see below
 ```
 
 `up` runs, in order: `build-backend`, `build-migrate` (images `memes-backend:staging`, `memes-migrate:staging` from the current
@@ -39,6 +40,38 @@ The sshd host keys live in `state/host-keys/`, so recreating the container keeps
 renames from `work/` into `images/`, which fails with EXDEV across two bind mounts. `IMAGES_DIR` (the backend's images) is
 `state/files/images`. Checked by `tests/staging/test_staging_host.py` (docker).
 
+## The dev clone (service `devclone`, `clone-dev`)
+
+The sync tools' `--profile staging` reads its dev side from `environments/.env.it.staging`, which must name the database
+`ocrdb_it_staging` (`sync.dev.database` of `sync.it.yaml`) and nothing else. That database lives in the service `devclone`: the same
+pinned `pgvector/pgvector:pg18-trixie` image as `db`, published on 127.0.0.1:15446 (`STAGING_DEVCLONE_PORT`), data in the named
+volume `staging_devclone`, its own network (not the edge). It has the compose profile `devclone`, so `up` never starts it; `down` and
+`reset` name the profile, so they remove it (and `reset`'s `down -v` its volume).
+
+`python -m tools.staging clone-dev` (after `init`) runs:
+
+1. `devclone-up`: starts the service (superuser `ocr`, password `DEVCLONE_PASSWORD` of `staging.env`).
+2. `devclone-dump`: `pg_dump --format=custom --no-owner --no-privileges` of the live dev `it` database, connecting with
+   `DATABASE_URL_READONLY` of `environments/.env.it` and nothing else. The file is read into a dict, never exported; the write-capable
+   `DATABASE_URL` is only compared (the read-only URL must differ from it, and neither may name `ocrdb_it_staging`). pg_dump and
+   pg_restore run inside the devclone container (the image's own version 18 tools: the workstation needs no Postgres client, and an 18
+   pg_dump reads an older server); a loopback host in the URL becomes `host.docker.internal`. The connection travels as libpq
+   variables (`docker exec -e PGPASSWORD ...` takes each value from the tool's environment), never in an argument list.
+3. `devclone-copy-out`: `docker cp` of the dump to `state/devclone.dump` (private data, git-ignored), kept there if a later step
+   fails; deleted after a successful run.
+4. `devclone-createdb`, `devclone-restore`: `DROP DATABASE IF EXISTS ocrdb_it_staging WITH (FORCE)`, create it, `pg_restore
+   --no-owner --no-privileges --exit-on-error --single-transaction` (objects owned by `ocr`, as on dev). Running `clone-dev` again
+   replaces the clone with a fresh copy.
+5. `devclone-readonly`: role `ocr_readonly` (password `DEVCLONE_RO_PASSWORD`, passed through `PGOPTIONS`) with CONNECT, USAGE and
+   SELECT on every table and sequence plus matching default privileges.
+6. `devclone-cleanup`: removes the dump from the container.
+
+Then it writes (both git-ignored, never committed) `environments/.env.it.staging` with `APP_ENV=it`, `DATABASE_URL` (`ocr`) and
+`DATABASE_URL_READONLY` (`ocr_readonly`) on `127.0.0.1:15446/ocrdb_it_staging` and `BASE_PATH` = the live `it` BASE_PATH (the files
+promote only reads it), and `environments/.env.it.staging.sync` with `SYNC_WRITER_PASSWORD`/`SYNC_READER_PASSWORD` =
+`MEMES_PW_SYNC_W`/`MEMES_PW_SYNC_R` of `staging.env`. The live server's version (the dump source) is recorded in the acceptance
+run (Task 5 of the plan).
+
 ## What differs from prod
 
 | | prod (`it`) | staging |
@@ -49,9 +82,9 @@ renames from `work/` into `images/`, which fails with EXDEV across two bind moun
 | Postgres loopback port | 6436 | 16446 |
 | Caddy | 80/443 on every address, ACME | 127.0.0.1:18443 (+ the `--lan-ip` address), `tls internal` (local CA) |
 | Caddy sites | `deploy/prod/edge/Caddyfile` | `deploy/staging/edge/Caddyfile`; both import `deploy/prod/edge/snippets.caddy` |
-| data | `/srv/memes/it/...` | `deploy/staging/state/` (git-ignored); Postgres data in the named volume `staging_pgdata` (`reset` removes it) |
+| data | `/srv/memes/it/...` | `deploy/staging/state/` (git-ignored); Postgres data in the named volumes `staging_pgdata` and `staging_devclone` (`reset` removes both) |
 
-The ssh host uses 12222. Ports reserved for later tasks: 15446 (dev clone Postgres), 17436 (sync tunnel). `init` refuses a busy port
+The ssh host uses 12222, the dev clone 15446. Port reserved for a later task: 17436 (sync tunnel). `init` refuses a busy port
 and the always-on dev ports (8081-8083, 5173-5175, 5432/5434/5436), the sync tunnels (16432/16434/16436), 19090 and 3300.
 
 Every staging port binds 127.0.0.1, except the Caddy HTTPS port, which also binds the `--lan-ip` address (through
@@ -59,7 +92,7 @@ Every staging port binds 127.0.0.1, except the Caddy HTTPS port, which also bind
 
 ## Files
 
-- `compose.staging.yaml`: overlay of the prod stack (edge network, trusted proxy subnet).
+- `compose.staging.yaml`: overlay of the prod stack (edge network, trusted proxy subnet) plus the services `host` and `devclone`.
 - `edge/compose.staging.yaml`, `edge/compose.lan.yaml`, `edge/Caddyfile`: overlay and sites of the edge.
 - `env/staging.env.example`: the keys; `env/staging.env` (written by `init`, never committed) holds the passwords.
 - `host/`: Dockerfile (debian:trixie-slim pinned by digest) and entrypoint of the ssh host.
