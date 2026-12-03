@@ -96,6 +96,20 @@ def test_staging_dev_urls_come_from_the_staging_file(tmp_root, monkeypatch):
     assert urls.rw.endswith("/ocrdb_it_staging") and urls.ro.endswith("/ocrdb_it_staging")
 
 
+def test_staging_dev_urls_never_fall_back_to_the_shell(tmp_root, monkeypatch):
+    # values of a live environment loaded earlier in the process; the staging file sets only DATABASE_URL
+    monkeypatch.setenv("APP_ENV", "general")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost/ocrdb")
+    monkeypatch.setenv("DATABASE_URL_READONLY", "postgresql://r:p@localhost/ocrdb")
+    monkeypatch.setenv("BASE_PATH", "/live/images")
+    _write(tmp_root / "environments" / ".env.it.staging", "DATABASE_URL=postgresql://u:p@localhost:5432/ocrdb_it_staging\n")
+    urls = connect.load_dev_urls("it", base_dir=tmp_root / "environments", profile="staging")
+    import os
+
+    assert urls.rw.endswith("/ocrdb_it_staging") and urls.ro is None and urls.app_env is None
+    assert "BASE_PATH" not in os.environ
+
+
 def test_prod_connection_takes_the_staging_secrets(tmp_root):
     from tests.sync.test_connect import FakeRaw
 
@@ -153,6 +167,41 @@ def test_staging_dev_file_must_name_the_staging_database(tmp_root):
     with pytest.raises(ConfigError, match="DATABASE_URL") as info:
         check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
     assert "u:p" not in str(info.value)  # never the URL itself
+
+
+@pytest.mark.parametrize("content", ["APP_ENV=it\n", "DATABASE_URL=\n"])
+def test_staging_dev_file_naming_no_database_is_refused(tmp_root, content):
+    _write(tmp_root / "environments" / ".env.it.staging", content)
+    with pytest.raises(ConfigError, match="must name sync.dev.database") as info:
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+    assert info.value.exit_code == 2
+
+
+def test_missing_staging_dev_file_is_refused(tmp_root):
+    (tmp_root / "environments" / ".env.it.staging").unlink()
+    with pytest.raises(ConfigError, match="must name sync.dev.database"):
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+
+
+def test_warns_when_no_live_env_file_exists(tmp_root):
+    (tmp_root / "environments" / ".env.it").unlink()
+    with pytest.warns(UserWarning, match="live-database guard could not run") as rec:
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+    text = "".join(str(w.message) for w in rec)
+    assert "environments/.env.metal" in text and "environments/.env.it" in text and "ocrdb" not in text
+
+
+def test_no_warning_when_a_live_env_file_exists(tmp_root, recwarn):
+    check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+    assert not [w for w in recwarn if "live-database guard" in str(w.message)]
+
+
+@pytest.mark.parametrize("port", [16432, 16434, 16436])
+def test_live_tunnel_ports_refused(tmp_root, port):
+    _write(tmp_root / "deploy" / "staging" / "sync.it.yaml", OVERLAY.replace("local_port: 17436", f"local_port: {port}"))
+    with pytest.raises(ConfigError, match="live tunnel port") as info:
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+    assert info.value.exit_code == 2
 
 
 def test_state_dir_must_differ_from_live(tmp_root):
@@ -249,7 +298,8 @@ def test_cli_with_profile_checks_targets_before_opening_anything(tmp_root, monke
     monkeypatch.setattr(config.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or Remote())
     monkeypatch.setattr(connect, "open_session", lambda *a, **k: pytest.fail("must not open a session"))
     assert doctor.main(["--env", "it", "--profile", "staging"]) == 2
-    assert calls and calls[0][1:] == ["-G", "memes-staging-it"] and calls[0][0].endswith("ssh.exe")  # the configured ssh binary
+    ssh_bin = load_settings("it", root=tmp_root, profile="staging").get("ssh_bin")
+    assert calls and calls[0] == [ssh_bin, "-G", "memes-staging-it"]  # the configured ssh binary
 
 
 def test_apply_commands_keep_the_profile():
@@ -265,3 +315,11 @@ def test_apply_commands_keep_the_profile():
     for step in ("pull", "files", "data"):
         argv = run_cli.child_argv(step, args, "20261203T000000Z-abcdef01", False)
         assert argv[argv.index("--profile") + 1] == "staging", step
+
+
+def test_promote_verify_hint_keeps_the_profile():
+    from sync.promote import verify as verify_mod
+
+    res = verify_mod.VerifyResult(run_id="r", error="no_tunnel")
+    assert "`python -m sync.promote --env <env> --profile staging --verify-only`" in verify_mod.summary(res, ["--profile", "staging"])[0]
+    assert "`python -m sync.promote --env <env> --verify-only`" in verify_mod.summary(res)[0]

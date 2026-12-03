@@ -178,6 +178,7 @@ def profile_flags(args: argparse.Namespace) -> list[str]:
 PROFILE_KEYS = ("state_dir", "dev.database", "prod.database", "prod.writer_role", "prod.reader_role", "prod.ssh_alias",
                 "prod.gate_alias", "prod.upload_alias", "prod.local_port", "prod.pg_host", "prod.pg_port", "prod.api_url")
 _ALIAS_KEYS = ("prod.ssh_alias", "prod.gate_alias", "prod.upload_alias")
+LIVE_TUNNEL_PORTS = (16432, 16434, 16436)  # sync.prod.local_port of metal, general and it (environments/settings.<env>.yaml)
 
 
 def resolve_ssh_hostname(alias: str, ssh_bin: str | None = None) -> str:
@@ -254,19 +255,29 @@ def check_profile_targets(settings: SyncSettings, ssh_resolver: Callable[[str], 
             raise ConfigError(f"profile {profile}: ssh alias {alias!r} resolves to {host!r}, not to the loopback")
     if not _is_loopback(urlsplit(str(settings.get("prod.api_url"))).hostname):
         raise ConfigError(f"profile {profile}: sync.prod.api_url is not a loopback URL")
+    local_port = int(settings.get("prod.local_port"))
+    if local_port in LIVE_TUNNEL_PORTS:
+        raise ConfigError(f"profile {profile}: sync.prod.local_port {local_port} is a live tunnel port "
+                          f"({', '.join(map(str, LIVE_TUNNEL_PORTS))})")
 
     if state_dir(settings).resolve() == state_dir(load_settings(env, settings.root)).resolve():
         raise ConfigError(f"profile {profile}: sync.state_dir is the live state directory")
 
     dev_db = str(settings.get("dev.database"))
     env_dir = settings.root / "environments"
-    for other in ENVIRONMENTS:
-        if dev_db in _database_names(env_dir / f".env.{other}"):
-            raise ConfigError(f"profile {profile}: sync.dev.database {dev_db!r} is a live dev database (environments/.env.{other})")
+    live_files = [env_dir / f".env.{other}" for other in ENVIRONMENTS]
+    if not any(f.exists() for f in live_files):
+        # A machine without any live env file (CI, a fresh clone) has no live dev database to compare with: the guard cannot run.
+        # Said out loud rather than skipped silently; only the file names are named, never a value.
+        warnings.warn(f"profile {profile}: live-database guard could not run: none of "
+                      f"{', '.join('environments/' + f.name for f in live_files)} exists", stacklevel=2)
+    for path in live_files:
+        if dev_db in _database_names(path):
+            raise ConfigError(f"profile {profile}: sync.dev.database {dev_db!r} is a live dev database (environments/{path.name})")
     named = _database_names(env_dir / f".env.{env}.{profile}")
-    if named and named != {dev_db}:
+    if named != {dev_db}:  # also refuses a staging dev file that names no database (or does not exist)
         raise ConfigError(f"profile {profile}: DATABASE_URL/DATABASE_URL_READONLY of environments/.env.{env}.{profile} "
-                          f"do not name sync.dev.database {dev_db!r}")
+                          f"must name sync.dev.database {dev_db!r} and nothing else")
 
 
 def load_cli_settings(env: str, profile: str | None = None) -> SyncSettings:

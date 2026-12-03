@@ -155,11 +155,14 @@ class DevUrls:
     ro: str | None = field(default=None, repr=False)
 
 
+PROFILE_CLEARED_VARIABLES = ("DATABASE_URL", "DATABASE_URL_READONLY", "BASE_PATH", "APP_ENV")
+
+
 def load_dev_urls(env: str, base_dir: Path | None = None, profile: str | None = None) -> DevUrls:
     """Load environments/.env.<env> through config.settings.load_env and read the three values. Runtime only; nothing is printed.
 
     With a profile, environments/.env.<env>.<profile> is loaded instead (into os.environ, like load_env, so BASE_PATH follows),
-    and the live environments/.env.<env> is never read."""
+    the live environments/.env.<env> is never read, and PROFILE_CLEARED_VARIABLES are removed from os.environ first."""
     import os
 
     base = base_dir or (REPO_ROOT / "environments")
@@ -172,6 +175,9 @@ def load_dev_urls(env: str, base_dir: Path | None = None, profile: str | None = 
             from dotenv import load_dotenv
 
             path = base / f".env.{env}.{profile}"
+            # Never fall back to the shell: a value the profile file leaves out must not come from a live environment loaded earlier.
+            for key in PROFILE_CLEARED_VARIABLES:
+                os.environ.pop(key, None)
             if not path.exists():
                 raise FileNotFoundError(path.name)
             load_dotenv(path, override=True)
