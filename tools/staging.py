@@ -1,7 +1,8 @@
 """Local staging stack (A0): the real prod configuration of environment `it` (Postgres, backend with APP_STAGE=prod, Caddy with TLS from
 a local CA) in Docker on the workstation. Operator guide: deploy/staging/README.md.
 
-    python -m tools.staging init [--lan-ip IP]   write deploy/staging/env/staging.env (ports, random passwords); run again keeps values
+    python -m tools.staging init [--lan-ip IP]   write deploy/staging/env/staging.env (ports, random passwords) and the ssh host's three
+                                                 keypairs in deploy/staging/state/keys/; run again keeps values and keys
     python -m tools.staging up                   build the images and the prod web build, provision Postgres, migrate, start everything
     python -m tools.staging down                 stop and remove the containers (data in deploy/staging/state/ and volumes stay)
     python -m tools.staging reset                down -v, then delete deploy/staging/state/ and the env file (asks for `reset staging`)
@@ -98,7 +99,8 @@ def _step_failed(step: Step, code: int) -> None:
 
 # ---------------------------------------------------------------------------------------------------------------- commands
 
-def cmd_init(root: Path, lan_ip: str | None, port_in_use: Callable[..., bool], is_tracked: Callable[[Path], bool]) -> int:
+def cmd_init(root: Path, lan_ip: str | None, port_in_use: Callable[..., bool], is_tracked: Callable[[Path], bool],
+             runner: Runner) -> int:
     path = steps.env_file(root)
     try:
         lan = steps.validate_lan_ip(lan_ip) if lan_ip is not None else None
@@ -133,6 +135,13 @@ def cmd_init(root: Path, lan_ip: str | None, port_in_use: Callable[..., bool], i
     cfg = steps.StagingConfig(values=values, root=root, env_path=path)
     for line in steps.summary(cfg):
         print(f"  {line}")
+    # The ssh host's keys (missing ones only): the private halves stay in state/keys/ and are never printed.
+    (cfg.state / "keys").mkdir(parents=True, exist_ok=True)
+    if run_steps(runner, steps.keygen_steps(root), stop_on_failure=True) != 0:
+        return 1
+    print(f"staging: ssh keys in {cfg.state / 'keys'}; add this to ~/.ssh/config (the aliases of --profile staging):")
+    print()
+    print(steps.ssh_config_block(cfg))
     return 0
 
 
@@ -210,7 +219,7 @@ def main(argv: list[str] | None = None, *, root: Path = steps.ROOT, runner: Runn
     bash = git_bash()
     try:
         if args.command == "init":
-            return cmd_init(root, args.lan_ip, port_in_use, is_tracked)
+            return cmd_init(root, args.lan_ip, port_in_use, is_tracked, runner or SubprocessRunner(strip=()))
         if args.command == "reset":
             return cmd_reset(root, runner or SubprocessRunner(strip=steps.example_keys()), confirm, bash)
         cfg = steps.load_config(steps.env_file(root), root=root, bash=bash)

@@ -118,6 +118,54 @@ def test_init_refuses_tracked_path(tmp_path, capsys):
     assert not steps.env_file(tmp_path).exists()
 
 
+def test_init_generates_three_keypairs_and_prints_the_ssh_config(tmp_path, capsys):
+    runner = FakeRunner()
+    assert run(tmp_path, "init", runner=runner) == 0
+    keys = tmp_path / "deploy" / "staging" / "state" / "keys"
+    assert [s.name for s in runner.steps] == ["keygen-tunnel", "keygen-verb", "keygen-upload"]
+    for s, name in zip(runner.steps, ("tunnel", "verb", "upload")):
+        assert s.argv[0] == "ssh-keygen" and s.env == {}
+        assert s.argv[s.argv.index("-t") + 1] == "ed25519"
+        assert s.argv[s.argv.index("-N") + 1] == ""
+        assert s.argv[s.argv.index("-f") + 1] == (keys / name).as_posix()
+    assert keys.is_dir()
+    out = capsys.readouterr().out
+    blocks = {}
+    for block in out.split("Host ")[1:]:
+        alias, *lines = block.strip().splitlines()
+        blocks[alias.strip()] = dict(line.strip().split(None, 1) for line in lines if line.startswith("    "))
+    assert set(blocks) == {"memes-staging-it", "memes-staging-it-sync", "memes-staging-it-up"}
+    expected = {"memes-staging-it": ("memesync-it", "tunnel"), "memes-staging-it-sync": ("memesync-it", "verb"),
+                "memes-staging-it-up": ("memeup-it", "upload")}
+    for alias, (user, key) in expected.items():
+        assert blocks[alias] == {"HostName": "127.0.0.1", "Port": "12222", "User": user,
+                                 "IdentityFile": (keys / key).as_posix(), "IdentitiesOnly": "yes"}, alias
+
+
+def test_init_keeps_existing_keys(tmp_path):
+    keys = tmp_path / "deploy" / "staging" / "state" / "keys"
+    keys.mkdir(parents=True)
+    (keys / "verb").write_text("existing", encoding="utf-8")
+    (keys / "verb.pub").write_text("ssh-ed25519 AAAA existing", encoding="utf-8")
+    runner = FakeRunner()
+    assert run(tmp_path, "init", runner=runner) == 0
+    assert [s.name for s in runner.steps] == ["keygen-tunnel", "keygen-upload"]
+    assert (keys / "verb").read_text(encoding="utf-8") == "existing"
+
+
+def test_init_reports_a_failed_keygen(tmp_path, capsys):
+    assert run(tmp_path, "init", runner=FakeRunner(fail={"keygen-verb": 1})) == 1
+    err = capsys.readouterr().err
+    assert "keygen-verb" in err and "Traceback" not in err
+
+
+def test_ssh_config_port_follows_the_env_file(tmp_path):
+    cfg = initialised(tmp_path)
+    cfg.values["STAGING_SSH_PORT"] = "12999"
+    assert all(line != "    Port 12222" for line in steps.ssh_config_block(cfg).splitlines())
+    assert steps.ssh_config_block(cfg).count("    Port 12999") == 3
+
+
 # -------------------------------------------------------------------------------------------------------------------- up
 
 def initialised(tmp_path, *extra):
@@ -129,7 +177,7 @@ def test_up_step_order(tmp_path):
     cfg = initialised(tmp_path)
     plan = steps.up_steps(cfg)
     assert [s.name for s in plan] == ["build-backend", "build-migrate", "render-pgconf", "db-up", "provision-apply", "migrate",
-                                      "provision-grants", "build-web", "stack-up", "edge-up"]
+                                      "provision-grants", "build-web", "stack-up", "edge-up", "host-up"]
     by = {s.name: s for s in plan}
     for name in ("render-pgconf", "provision-apply", "provision-grants"):
         assert by[name].env["MEMES_PROJECT_SUBNET"] == "172.31.13.0/24", name
@@ -153,6 +201,9 @@ def test_up_step_order(tmp_path):
     edge_up = by["edge-up"].argv
     assert edge_up[:4] == ["docker", "compose", "-p", "memes-staging-edge"]
     assert not any(arg.endswith("compose.lan.yaml") for arg in edge_up), "no LAN bind without --lan-ip"
+    host_up = by["host-up"].argv
+    assert host_up[:4] == ["docker", "compose", "-p", "memes-staging-it"]
+    assert host_up[-5:] == ["up", "-d", "--build", "--wait", "host"]
     for s in plan:
         assert "memes-edge" not in s.argv and "memes-it" not in s.argv
 
@@ -167,10 +218,11 @@ def test_up_runs_every_step_and_creates_the_state_tree(tmp_path):
     initialised(tmp_path)
     runner = FakeRunner()
     assert run(tmp_path, "up", runner=runner) == 0
-    assert [s.name for s in runner.steps][-1] == "edge-up"
+    assert [s.name for s in runner.steps][-2:] == ["edge-up", "host-up"]
     state = tmp_path / "deploy" / "staging" / "state"
     assert not (state / "pgdata").exists(), "the Postgres data is a named volume, not a state directory"
-    for sub in ("pgconf", "images", "bug-reports", "logs/backend", "logs/postgres", "logs/caddy", "web", "keys"):
+    for sub in ("pgconf", "files/images", "files/work", "files/retired", "bug-reports", "logs/backend", "logs/postgres", "logs/caddy",
+                "web", "keys", "host-keys"):
         assert (state / sub).is_dir(), sub
 
 
@@ -214,6 +266,10 @@ def test_down_and_reset_targets(tmp_path, capsys):
     assert [s.name for s in runner.steps] == ["edge-down", "stack-down"]
     for s, project in zip(runner.steps, ("memes-staging-edge", "memes-staging-it")):
         assert s.argv[:4] == ["docker", "compose", "-p", project] and s.argv[-1] == "down" and "-v" not in s.argv
+    # the host service is part of the stack project: its down names the overlay that defines it, with no service filter
+    stack_down = runner.steps[1].argv
+    assert (tmp_path / "deploy" / "staging" / "compose.staging.yaml").as_posix() in stack_down
+    assert "host" not in stack_down and stack_down[-1] == "down"
 
     state = tmp_path / "deploy" / "staging" / "state"
     (state / "pgdata").mkdir(parents=True)

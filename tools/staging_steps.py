@@ -41,9 +41,19 @@ PASSWORD_KEYS = ("MEMES_PW_OWNER", "MEMES_PW_APP", "MEMES_PW_SYNC_W", "MEMES_PW_
 PASSWORD_RE = re.compile(r"[A-Za-z0-9+/=_.~-]{24,}")
 SECRET_KEYS = frozenset(PASSWORD_KEYS + ("POSTGRES_PASSWORD", "DATABASE_URL", "DATABASE_URL_OWNER"))
 
-# Directories under deploy/staging/state/ (git-ignored). images/ is filled by the sync files promote, not by this tool. The Postgres data
-# is the named volume staging_pgdata (compose.staging.yaml), not a directory here.
-STATE_SUBDIRS = ("pgconf", "images", "bug-reports", "logs/backend", "logs/postgres", "logs/caddy", "web", "web-unused", "keys")
+# Directories under deploy/staging/state/ (git-ignored). files/images/ is filled by the sync files promote, not by this tool; files/ is ONE
+# mount of the ssh host holding images/, work/ and retired/, because the gate renames from work/ into images/ and a rename across two bind
+# mounts fails (EXDEV). host-keys/ keeps the host's sshd keys across container recreation. The Postgres data is the named volume
+# staging_pgdata (compose.staging.yaml), not a directory here.
+STATE_SUBDIRS = ("pgconf", "files/images", "files/work", "files/retired", "bug-reports", "logs/backend", "logs/postgres", "logs/caddy",
+                 "web", "web-unused", "keys", "host-keys")
+
+# The ssh host (service `host`): one ed25519 keypair per role in state/keys/<name> (private, never printed or committed) and <name>.pub
+# (mounted read-only into the host, given to deploy/prod/host/setup-host.sh). The ssh alias of each role (deploy/staging/sync.it.yaml) and
+# the account setup-host.sh puts the key on.
+KEY_NAMES = ("tunnel", "verb", "upload")
+SSH_ALIASES = {"tunnel": ("memes-staging-it", "memesync-it"), "verb": ("memes-staging-it-sync", "memesync-it"),
+               "upload": ("memes-staging-it-up", "memeup-it")}
 
 
 class StagingError(Exception):
@@ -136,7 +146,8 @@ def init_values(root: Path, existing: dict[str, str], lan_ip: str | None) -> tup
     defaults.update({key: str(port) for key, port in PORT_DEFAULTS.items()})
     defaults.update({key: new_password() for key in PASSWORD_KEYS + ("POSTGRES_PASSWORD",)})
     defaults.update({
-        "IMAGES_DIR": f"{state}/images",
+        "STAGING_STATE_DIR": state,
+        "IMAGES_DIR": f"{state}/files/images",
         "BUG_REPORTS_DIR": f"{state}/bug-reports",
         "PGCONF_DIR": f"{state}/pgconf",
         "LOGS_DIR": f"{state}/logs",
@@ -243,7 +254,31 @@ def up_steps(cfg: StagingConfig) -> list[Step]:
              {"VITE_STAGE": "prod", "VITE_BACKEND_API_URL": ""}),
         Step("stack-up", stack + ["up", "-d", "--wait", "db", "backend", "metrics"], {}),
         Step("edge-up", edge + ["up", "-d", "--wait"], {}),
+        # The VPS-like ssh host (deploy/staging/host); --build so a changed entrypoint is picked up.
+        Step("host-up", stack + ["up", "-d", "--build", "--wait", "host"], {}),
     ]
+
+
+def keygen_steps(root: Path) -> list[Step]:
+    """ssh-keygen for every role whose private key is missing in state/keys/ (an existing key is never replaced)."""
+    keys = state_dir(root) / "keys"
+    return [Step(f"keygen-{name}", ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"{SSH_ALIASES[name][0]}-{name}",
+                                    "-f", _p(keys / name)], {})
+            for name in KEY_NAMES if not (keys / name).exists()]
+
+
+def ssh_config_block(cfg: StagingConfig) -> str:
+    """The ~/.ssh/config entries of the three staging aliases (the sync tools refuse aliases that do not resolve to the loopback)."""
+    keys = cfg.state / "keys"
+    out = []
+    for name in KEY_NAMES:
+        alias, user = SSH_ALIASES[name]
+        identity = _p(keys / name)
+        if " " in identity:
+            identity = f'"{identity}"'
+        out += [f"Host {alias}", "    HostName 127.0.0.1", f"    Port {cfg.values['STAGING_SSH_PORT']}", f"    User {user}",
+                f"    IdentityFile {identity}", "    IdentitiesOnly yes", ""]
+    return "\n".join(out)
 
 
 def down_steps(cfg: StagingConfig, volumes: bool = False) -> list[Step]:
@@ -267,9 +302,9 @@ def summary(cfg: StagingConfig) -> list[str]:
     v = cfg.values
     lines = [
         f"web and API: https://localhost:{v['STAGING_HTTPS_PORT']}",
-        f"projects: {STACK_PROJECT} (db, backend, metrics), {EDGE_PROJECT} (caddy); network {EDGE_NETWORK} {EDGE_SUBNET}",
-        f"staging db on 127.0.0.1:{v['PG_PORT']}; reserved: ssh {v['STAGING_SSH_PORT']}, dev clone {v['STAGING_DEVCLONE_PORT']}, "
-        f"sync tunnel {v['STAGING_TUNNEL_PORT']}",
+        f"projects: {STACK_PROJECT} (db, backend, metrics, host), {EDGE_PROJECT} (caddy); network {EDGE_NETWORK} {EDGE_SUBNET}",
+        f"staging db on 127.0.0.1:{v['PG_PORT']}; ssh host on 127.0.0.1:{v['STAGING_SSH_PORT']}; reserved: dev clone "
+        f"{v['STAGING_DEVCLONE_PORT']}, sync tunnel {v['STAGING_TUNNEL_PORT']}",
     ]
     if cfg.lan_ip:
         lines.insert(1, f"LAN: https://{cfg.lan_ip}:{v['STAGING_HTTPS_PORT']}")

@@ -8,7 +8,7 @@ the workstation, built from overlays on `deploy/prod/compose.yaml` and `deploy/p
 ## Commands (from the repo root, `.venv311`, `PYTHONIOENCODING=utf-8`)
 
 ```sh
-python -m tools.staging init [--lan-ip 192.168.x.y]   # writes deploy/staging/env/staging.env (git-ignored); again: keeps values
+python -m tools.staging init [--lan-ip 192.168.x.y]   # writes deploy/staging/env/staging.env (git-ignored) and the ssh keys; again: keeps both
 python -m tools.staging up                            # build images + prod web build, provision, migrate, start
 python -m tools.staging status                        # addresses and containers
 python -m tools.staging down                          # remove the containers; data stays
@@ -17,8 +17,27 @@ python -m tools.staging reset                         # down -v + delete deploy/
 
 `up` runs, in order: `build-backend`, `build-migrate` (images `memes-backend:staging`, `memes-migrate:staging` from the current
 checkout), `render-pgconf` (`provision.sh render it`), `db-up`, `provision-apply`, `migrate` (the prod `migrate` service),
-`provision-grants`, `build-web` (`pnpm build` with `VITE_STAGE=prod`, same-origin API, into `state/web`), `stack-up`, `edge-up`.
-A failed step stops `up` with one line `staging: step <name> failed`; `down` removes whatever was started.
+`provision-grants`, `build-web` (`pnpm build` with `VITE_STAGE=prod`, same-origin API, into `state/web`), `stack-up`, `edge-up`,
+`host-up` (the ssh host below, built from `host/`). A failed step stops `up` with one line `staging: step <name> failed`; `down`
+removes whatever was started (the host is a service of the stack project, so the stack's `down` covers it).
+
+## The ssh host (service `host`)
+
+A Debian container that plays the VPS for the sync tools' `--profile staging`: on its first start `host/entrypoint.sh` runs the real
+`deploy/prod/host/setup-host.sh it --admin-user staging --tunnel-key ... --verb-key ... --upload-key ... --skip-systemd` (deploy/prod
+is mounted read-only; nothing of it is copied or changed), so the accounts, the sshd drop-in, the key files and `memesync-gate.py` are
+those of the VPS. sshd listens on 127.0.0.1:12222 (`STAGING_SSH_PORT`). Inside, socat relays 127.0.0.1:6436 to `db:5432`, the one
+target the tunnel key may forward to (as on the VPS, where Postgres publishes that loopback port).
+
+`init` generates three ed25519 keys in `state/keys/` (`tunnel`, `verb`, `upload`; only missing ones, never replaced) and prints the
+`~/.ssh/config` block for `memes-staging-it` (tunnel, `memesync-it`), `memes-staging-it-sync` (verb, `memesync-it`) and
+`memes-staging-it-up` (upload, `memeup-it`), all `HostName 127.0.0.1`, `Port 12222`, `IdentitiesOnly yes`. The admin account
+`staging` exists only because setup-host.sh demands one; its key's private half is thrown away, `docker exec` is the admin path.
+The sshd host keys live in `state/host-keys/`, so recreating the container keeps the host key your `known_hosts` holds.
+
+`state/files/` is one mount holding `images/`, `work/` and `retired/` (symlinked at `/srv/memes/it/{images,work,retired}`): the gate
+renames from `work/` into `images/`, which fails with EXDEV across two bind mounts. `IMAGES_DIR` (the backend's images) is
+`state/files/images`. Checked by `tests/staging/test_staging_host.py` (docker).
 
 ## What differs from prod
 
@@ -32,7 +51,7 @@ A failed step stops `up` with one line `staging: step <name> failed`; `down` rem
 | Caddy sites | `deploy/prod/edge/Caddyfile` | `deploy/staging/edge/Caddyfile`; both import `deploy/prod/edge/snippets.caddy` |
 | data | `/srv/memes/it/...` | `deploy/staging/state/` (git-ignored); Postgres data in the named volume `staging_pgdata` (`reset` removes it) |
 
-Ports reserved for later tasks: 12222 (ssh host container), 15446 (dev clone Postgres), 17436 (sync tunnel). `init` refuses a busy port
+The ssh host uses 12222. Ports reserved for later tasks: 15446 (dev clone Postgres), 17436 (sync tunnel). `init` refuses a busy port
 and the always-on dev ports (8081-8083, 5173-5175, 5432/5434/5436), the sync tunnels (16432/16434/16436), 19090 and 3300.
 
 Every staging port binds 127.0.0.1, except the Caddy HTTPS port, which also binds the `--lan-ip` address (through
@@ -43,5 +62,7 @@ Every staging port binds 127.0.0.1, except the Caddy HTTPS port, which also bind
 - `compose.staging.yaml`: overlay of the prod stack (edge network, trusted proxy subnet).
 - `edge/compose.staging.yaml`, `edge/compose.lan.yaml`, `edge/Caddyfile`: overlay and sites of the edge.
 - `env/staging.env.example`: the keys; `env/staging.env` (written by `init`, never committed) holds the passwords.
-- `state/`: `pgconf/`, `images/`, `bug-reports/`, `logs/{backend,postgres,caddy}/`, `web/`, `web-unused/`, `keys/`.
+- `host/`: Dockerfile (debian:trixie-slim pinned by digest) and entrypoint of the ssh host.
+- `state/`: `pgconf/`, `files/{images,work,retired}/`, `bug-reports/`, `logs/{backend,postgres,caddy}/`, `web/`, `web-unused/`,
+  `keys/` (the three ssh keypairs), `host-keys/` (the host's sshd keys).
 - `sync.it.yaml`: the `--profile staging` overlay of the sync tools.

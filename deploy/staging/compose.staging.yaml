@@ -4,6 +4,8 @@
 #   docker compose -p memes-staging-it -f deploy/prod/compose.yaml -f deploy/staging/compose.staging.yaml \
 #       --env-file deploy/staging/env/staging.env up -d --wait db backend metrics
 #
+# and, after the edge, `... up -d --build --wait host` (the ssh host below, the only service prod does not have).
+#
 # Every value that differs from prod comes from the env file (ports, subnet 172.31.13.0/24, paths under deploy/staging/state/,
 # image tag `staging`). This file changes only what an env file cannot:
 #   - the shared edge network is memes-staging-edge (172.30.10.0/24), created by this project (prod's memes-edge is external and is
@@ -32,6 +34,36 @@ services:
       - warning
       - --forwarded-allow-ips
       - 172.30.10.0/24
+
+  # The VPS-like ssh host (staging only; prod's host is the VPS itself). deploy/staging/host/entrypoint.sh runs the real
+  # deploy/prod/host/setup-host.sh (mounted read-only, unchanged) on its first start, relays 127.0.0.1:6436 to db:5432 with socat (the
+  # tunnel key may forward only to 127.0.0.1:6436, as on the VPS) and runs sshd on 127.0.0.1:${STAGING_SSH_PORT} (12222). Relative paths
+  # resolve against deploy/prod, the directory of the first compose file. files/ is one mount holding images/, work/ and retired/ (the gate
+  # renames between them; two bind mounts would fail with EXDEV); IMAGES_DIR, the backend's mount, is its images/.
+  host:
+    build: ../staging/host
+    image: memes-staging-host:staging
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${STAGING_SSH_PORT:?set STAGING_SSH_PORT}:22"
+    networks: [internal]
+    depends_on: [db]
+    volumes:
+      - .:/opt/deploy/prod:ro
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/files:/srv/memes/it/files
+      - ${BUG_REPORTS_DIR:?set BUG_REPORTS_DIR}:/srv/memes/it/bug-reports
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/host-keys:/var/lib/staging-host/hostkeys
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/keys/tunnel.pub:/run/staging-keys/tunnel.pub:ro
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/keys/verb.pub:/run/staging-keys/verb.pub:ro
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/keys/upload.pub:/run/staging-keys/upload.pub:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/lib/staging-host/setup.done && pgrep -x sshd >/dev/null && pgrep -x socat >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
 
 volumes:
   staging_pgdata: {}

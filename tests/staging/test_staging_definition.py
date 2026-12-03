@@ -78,7 +78,7 @@ STAGING_COMPOSE_FILES = [PROD / "compose.yaml", STAGING / "compose.staging.yaml"
 def test_overlay_only_adds_staging_values():
     prod = load(PROD / "compose.yaml")
     stack = merged_stack()
-    assert set(stack["services"]) == set(prod["services"]), "the overlay adds or removes no service"
+    assert set(stack["services"]) == set(prod["services"]) | {"host"}, "the overlay adds only the ssh host and removes nothing"
     for name, svc in prod["services"].items():
         for key in ("read_only", "cap_drop", "security_opt", "image", "user", "volumes", "tmpfs", "mem_limit", "pids_limit",
                     "healthcheck", "network_mode", "profiles", "environment"):
@@ -97,6 +97,38 @@ def test_overlay_only_adds_staging_values():
     assert example["MEMES_ENV"] == "it" and example["EDGE_ALIAS"] == "api-it" and example["BACKEND_TAG"] == "staging"
     assert example["PROJECT_SUBNET"] == "172.31.13.0/24"
     assert example["PGDATA_DIR"] == "staging_pgdata", "prod's own data line names the named volume too"
+
+
+def test_host_service_runs_the_prod_provisioning_on_the_loopback():
+    host = load(STAGING / "compose.staging.yaml")["services"]["host"]
+    assert host["build"] == "../staging/host", "relative to deploy/prod, the directory of the first compose file"
+    assert (PROD / host["build"]).resolve() == (STAGING / "host").resolve()
+    assert host["ports"] == ["127.0.0.1:${STAGING_SSH_PORT:?set STAGING_SSH_PORT}:22"]
+    assert host["networks"] == ["internal"]
+    volumes = host["volumes"]
+    assert ".:/opt/deploy/prod:ro" in volumes, "deploy/prod read-only: setup-host.sh, the sshd templates and the gate, unchanged"
+    state = "${STAGING_STATE_DIR:?set STAGING_STATE_DIR}"
+    assert f"{state}/files:/srv/memes/it/files" in volumes
+    assert "${BUG_REPORTS_DIR:?set BUG_REPORTS_DIR}:/srv/memes/it/bug-reports" in volumes
+    assert f"{state}/host-keys:/var/lib/staging-host/hostkeys" in volumes
+    key_mounts = [v for v in volumes if "}/keys" in v]
+    assert key_mounts == [f"{state}/keys/{k}.pub:/run/staging-keys/{k}.pub:ro" for k in ("tunnel", "verb", "upload")], \
+        "only the public keys, read-only"
+    # the backend serves the directory the host's gate commits into
+    example = env_example()
+    assert "IMAGES_DIR" in example and "STAGING_STATE_DIR" in example
+
+
+def test_host_dockerfile_is_pinned_and_runs_setup_host_unchanged():
+    dockerfile = (STAGING / "host" / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"^FROM debian:trixie-slim@sha256:[0-9a-f]{64}$", dockerfile, re.M)
+    for pkg in ("openssh-server", "openssh-client", "python3", "findutils", "procps", "socat"):
+        assert pkg in dockerfile, pkg
+    entry = (STAGING / "host" / "entrypoint.sh").read_text(encoding="utf-8")
+    assert 'bash "$DEPLOY/host/setup-host.sh" it --admin-user staging' in entry
+    assert "--skip-systemd" in entry and "DEPLOY=/opt/deploy/prod" in entry
+    assert "socat TCP-LISTEN:6436,bind=127.0.0.1,fork,reuseaddr TCP:db:5432" in entry
+    assert entry.rstrip().endswith("exec /usr/sbin/sshd -D -e")
 
 
 def test_backend_command_differs_from_prod_only_in_the_trusted_proxy_subnet():
@@ -279,5 +311,13 @@ def test_docker_compose_config_validates_the_merged_staging_files(tmp_path):
     data = [v for v in stack_cfg["services"]["db"]["volumes"] if v["target"] == "/var/lib/postgresql"]
     assert len(data) == 1 and data[0]["type"] == "volume" and data[0]["source"] == "staging_pgdata"
     assert stack_cfg["volumes"]["staging_pgdata"]["name"] == "memes-staging-it_staging_pgdata"
+    host = stack_cfg["services"]["host"]
+    assert [(p.get("host_ip"), p.get("published"), p["target"]) for p in host["ports"]] == [("127.0.0.1", "12222", 22)]
+    assert host["build"]["context"].replace("\\", "/").endswith("deploy/staging/host")
+    host_mounts = {v["target"]: v for v in host["volumes"]}
+    assert host_mounts["/opt/deploy/prod"]["source"].replace("\\", "/").endswith("deploy/prod")
+    assert host_mounts["/opt/deploy/prod"]["read_only"] is True
+    assert all(host_mounts[f"/run/staging-keys/{k}.pub"]["read_only"] for k in ("tunnel", "verb", "upload"))
+    assert list(host["networks"]) == ["internal"]
     backend_cmd = stack_cfg["services"]["backend"]["command"]
     assert backend_cmd[backend_cmd.index("--forwarded-allow-ips") + 1] == "172.30.10.0/24"
