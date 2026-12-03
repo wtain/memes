@@ -21,6 +21,10 @@ on:
       - 'tests/integration/**'
       - 'sync/**'
       - 'tests/sync/**'
+      - 'tests/staging/**'
+      - 'tools/staging*.py'
+      - 'deploy/staging/**'
+      - 'deploy/prod/**'
       - 'docs/sync-registry.md'
       - '.github/workflows/integration-tests.yml'
   pull_request:
@@ -43,6 +47,10 @@ on:
       - 'tests/integration/**'
       - 'sync/**'
       - 'tests/sync/**'
+      - 'tests/staging/**'
+      - 'tools/staging*.py'
+      - 'deploy/staging/**'
+      - 'deploy/prod/**'
       - 'docs/sync-registry.md'
       - '.github/workflows/integration-tests.yml'
 
@@ -132,3 +140,9 @@ jobs:
       - name: Run sync registry guard tests
         if: always()
         run: pytest tests/sync/ -v --tb=short
+
+      # The local staging stack (deploy/staging/, tools/staging.py). The docker-marked tests (the staging Caddy and the ssh host
+      # container) run here because the runner has a Docker daemon, like tests/sync's prod Caddy container test; they skip without one.
+      - name: Run staging stack tests
+        if: always()
+        run: pytest tests/staging/ -v --tb=short
