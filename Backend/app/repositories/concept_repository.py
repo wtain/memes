@@ -1,7 +1,7 @@
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from Storage.models import Concept, Embedding, Image, ConceptImageSet, ConceptImage
+from Storage.models import Concept, Embedding, ConceptImageSet, ConceptImage
 from repository.concepts import ConceptRepositoryBase
 
 
@@ -20,16 +20,6 @@ class ConceptRepository(ConceptRepositoryBase):
             select(Concept.embedding).where(Concept.id == concept_id)
         )
         return result.scalar_one()
-
-    # deprecate
-    async def get_top_images(self, concept_embedding, limit: int = 10):
-        result = await self.session.execute(
-            select(Embedding.image_id, Embedding.embedding.cosine_distance(concept_embedding), Image.filename)
-            .join(Image, Image.id == Embedding.image_id)
-            .order_by(Embedding.embedding.cosine_distance(concept_embedding))
-            .limit(limit)
-        )
-        return result.all()
 
     async def get_image_embedding(self, image_id: str):
         result = await self.session.execute(
