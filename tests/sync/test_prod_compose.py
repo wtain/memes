@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.sync.caddy_helpers import effective_prod_caddyfile
+
 ROOT = Path(__file__).resolve().parents[2]
 PROD = ROOT / "deploy" / "prod"
 ENVS = ("metal", "general", "it")
@@ -95,6 +97,19 @@ def test_migrate_has_no_network_and_is_an_ops_profile_job(stack):
 def test_caddy_joins_only_the_edge_network(edge):
     assert edge["services"]["caddy"]["networks"] == ["edge"]
     assert edge["networks"]["edge"] == {"name": "memes-edge", "external": True}
+
+
+def test_readme_validation_command_mounts_the_shared_snippet():
+    readme = (PROD / "README.md").read_text(encoding="utf-8")
+    assert "-v <path>/snippets.caddy:/etc/caddy/snippets.caddy:ro" in readme
+    assert "`edge/snippets.caddy`" in readme
+
+
+def test_caddy_mounts_the_caddyfile_and_its_shared_snippet_read_only(edge):
+    volumes = edge["services"]["caddy"]["volumes"]
+    assert "./Caddyfile:/etc/caddy/Caddyfile:ro" in volumes
+    assert "./snippets.caddy:/etc/caddy/snippets.caddy:ro" in volumes
+    assert "import snippets.caddy" in (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
 
 
 # ------------------------------------------------------------------------------------------------------------- hardening
@@ -215,7 +230,7 @@ def test_nothing_publishes_the_exporter_port(stack, edge):
     for which, name, svc in all_services(stack, edge):
         for port in svc.get("ports", []):
             assert "9102" not in str(port), f"{which}/{name}"
-    assert "9102" not in (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    assert "9102" not in effective_prod_caddyfile()
 
 
 def test_backend_log_directory_is_required_and_matches_the_setting(stack):
@@ -229,6 +244,13 @@ def test_backend_log_directory_is_required_and_matches_the_setting(stack):
 def test_gunicorn_config_is_shipped_in_the_image():
     assert "COPY deploy/prod/gunicorn.conf.py ./gunicorn.conf.py" in (ROOT / "Dockerfile.backend").read_text(encoding="utf-8")
     assert "!deploy/prod/gunicorn.conf.py" in (ROOT / ".dockerignore").read_text(encoding="utf-8")
+
+
+def test_sync_state_never_reaches_the_build_context():
+    """Storage/sync-state holds sync reports and fetched prod backups (class P data, search text); Dockerfile.backend copies Storage/."""
+    lines = [line.strip() for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()]
+    assert "Storage/sync-state" in lines
+    assert not any(line.startswith("!Storage/sync-state") for line in lines)
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="needs docker")
@@ -297,7 +319,7 @@ def test_no_filled_env_file_is_tracked_here():
 # --------------------------------------------------------------------------------------------------------------- Caddyfile
 
 def test_caddyfile_keeps_log_filter_headers_limits_and_404s():
-    text = (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    text = effective_prod_caddyfile()
     assert re.search(r"request>uri delete", text) and re.search(r"request>headers delete", text)
     assert "log_append path {http.request.uri.path}" in text
     assert "Referrer-Policy no-referrer" in text and "X-Content-Type-Options nosniff" in text
@@ -312,7 +334,7 @@ def test_caddyfile_keeps_log_filter_headers_limits_and_404s():
 
 
 def test_caddyfile_filters_the_default_logger_too():
-    text = (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    text = effective_prod_caddyfile()
     # the global options block is the first brace block; its own `log` (no name) configures the default logger
     head = text.split("(quiet_log)", 1)[0]
     m = re.search(r"^	log \{(.*?)^	\}", head, re.M | re.S)
@@ -323,14 +345,14 @@ def test_caddyfile_filters_the_default_logger_too():
 
 
 def test_caddyfile_refuses_writes_and_framing():
-    text = (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    text = effective_prod_caddyfile()
     assert re.search(r"@writes \{\s*path /api/\*\s*method PUT PATCH DELETE\s*\}", text)
     assert "X-Frame-Options DENY" in text and "frame-ancestors 'none'" in text
     assert "sandbox; default-src 'none'" in text
 
 
 def test_caddyfile_holds_no_literal_hostname_or_secret():
-    text = (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    text = effective_prod_caddyfile()
     assert "{$METAL_HOST}" in text and "{$GENERAL_HOST}" in text and "{$IT_HOST}" in text
     assert not re.search(r"\b[a-z0-9-]+\.(com|org|net|io|dev)\b", text)
 
@@ -494,5 +516,5 @@ def test_read_password_rejects_values_with_a_newline_or_a_short_or_odd_value():
 
 
 def test_deploy_files_use_lf_line_endings():
-    for path in list(PROD.rglob("*.yaml")) + list(PROD.rglob("*.sh")) + list(PROD.rglob("Caddyfile")) + list(PROD.rglob("*.example")):
+    for path in list(PROD.rglob("*.yaml")) + list(PROD.rglob("*.sh")) + list(PROD.rglob("Caddyfile")) + list(PROD.rglob("*.caddy")) + list(PROD.rglob("*.example")):
         assert b"\r" not in path.read_bytes(), path

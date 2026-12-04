@@ -331,6 +331,8 @@ sync:                           # dev/prod data sync (docs/superpowers/specs/202
     pg_host: 127.0.0.1
     pg_port: 0
     api_url: ""                 # public base URL; owner item, not yet known
+    ca_file: ""                 # optional CA bundle the https checks trust instead of the system store (repo-relative or absolute);
+                                # empty = the system store. Only the staging profile sets it (its Caddy's local CA, tools.staging up)
   tunnel:
     connect_timeout_s: 20       # seconds to wait for the local port to accept connections
     keepalive_interval_s: 15

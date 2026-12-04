@@ -1,0 +1,24 @@
+# Overlay of the sync tools for `--profile staging` (environment it): merged LAST, after environments/settings.yaml and
+# environments/settings.it.yaml, by sync/config.py load_settings(..., profile="staging"). Every target key is set here on purpose:
+# check_profile_targets refuses a key this file leaves out (it would fall back to the live value). The local staging stack runs
+# the real prod configuration of `it` in Docker; its ssh host container answers the three memes-staging-it* aliases on 127.0.0.1:12222.
+sync:
+  state_dir: Storage/sync-state/staging-{env}   # never the live Storage/sync-state/<env>
+  dev:
+    database: ocrdb_it_staging  # the staging dev database; never a live dev database (checked against environments/.env.*)
+  prod:
+    database: memes_it          # the names in deploy/prod/sql/roles.it.sql
+    writer_role: memes_it_sync_w
+    reader_role: memes_it_sync_r
+    ssh_alias: memes-staging-it
+    gate_alias: memes-staging-it-sync
+    upload_alias: memes-staging-it-up
+    local_port: 17436
+    pg_host: 127.0.0.1
+    pg_port: 6436               # as on the VPS: the host container forwards its loopback 6436 to db:5432
+    api_url: https://localhost:18443
+    ca_file: deploy/staging/state/caddy-root.crt   # Caddy's local root CA (tls internal), exported by `tools.staging up` / `export-ca`
+  pull:
+    bug_reports:
+      dev_dir: deploy/staging/state/dev-bug-reports  # pulled bug reports land here, never in <BASE_PATH>/bug_reports: the staging
+                                                     # dev file's BASE_PATH is the live it library (the clone serves it read-only)

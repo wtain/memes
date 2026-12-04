@@ -1,0 +1,115 @@
+# Overlay of deploy/prod/compose.yaml for the local staging stack (A0): environment `it` with the real prod configuration, run on the
+# workstation. Never used alone and never on the VPS. `python -m tools.staging up` runs it as
+#
+#   docker compose -p memes-staging-it -f deploy/prod/compose.yaml -f deploy/staging/compose.staging.yaml \
+#       --env-file deploy/staging/env/staging.env up -d --wait db backend metrics
+#
+# and, after the edge, `... up -d --build --wait host` (the ssh host below). `python -m tools.staging clone-dev` starts the dev clone
+# database (`... --profile devclone up -d --wait devclone`). These two are the services prod does not have.
+#
+# Every value that differs from prod comes from the env file (ports, subnet 172.31.13.0/24, paths under deploy/staging/state/,
+# image tag `staging`). This file changes only what an env file cannot:
+#   - the shared edge network is memes-staging-edge (172.30.10.0/24), created by this project (prod's memes-edge is external and is
+#     never created or touched on the workstation);
+#   - the backend trusts proxy headers from that subnet (the same command as prod otherwise; tests/staging pins the difference);
+#   - the Postgres data is the named volume staging_pgdata, not a host directory: a Docker Desktop bind mount from NTFS breaks the
+#     entrypoint's chown/chmod and Postgres' 0700 check of its data directory. `reset` (down -v) removes it. The env file sets
+#     PGDATA_DIR=staging_pgdata, so even prod's own line names this volume; the entry below replaces it (same target).
+
+services:
+  db:
+    volumes:
+      - staging_pgdata:/var/lib/postgresql
+
+  backend:
+    command:
+      - gunicorn
+      - Backend.app.main:app
+      - -w
+      - "2"
+      - -k
+      - uvicorn.workers.UvicornWorker
+      - --bind
+      - 0.0.0.0:8000
+      - --log-level
+      - warning
+      - --forwarded-allow-ips
+      - 172.30.10.0/24
+
+  # The VPS-like ssh host (staging only; prod's host is the VPS itself). deploy/staging/host/entrypoint.sh runs the real
+  # deploy/prod/host/setup-host.sh (mounted read-only, unchanged) on its first start, relays 127.0.0.1:6436 to db:5432 with socat (the
+  # tunnel key may forward only to 127.0.0.1:6436, as on the VPS) and runs sshd on 127.0.0.1:${STAGING_SSH_PORT} (12222). Relative paths
+  # resolve against deploy/prod, the directory of the first compose file. files/ is one mount holding images/, work/ and retired/ (the gate
+  # renames between them; two bind mounts would fail with EXDEV); IMAGES_DIR, the backend's mount, is its images/.
+  host:
+    build: ../staging/host
+    image: memes-staging-host:staging
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${STAGING_SSH_PORT:?set STAGING_SSH_PORT}:22"
+    networks: [internal]
+    depends_on: [db]
+    # the gate's free-space floor of [it] in gate.conf (prod keeps the example's 10 %; see staging.env.example)
+    environment:
+      STAGING_GATE_FREE_FLOOR_PCT: ${STAGING_GATE_FREE_FLOOR_PCT:-2}
+    volumes:
+      - .:/opt/deploy/prod:ro
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/files:/srv/memes/it/files
+      - ${BUG_REPORTS_DIR:?set BUG_REPORTS_DIR}:/srv/memes/it/bug-reports
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/host-keys:/var/lib/staging-host/hostkeys
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/keys/tunnel.pub:/run/staging-keys/tunnel.pub:ro
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/keys/verb.pub:/run/staging-keys/verb.pub:ro
+      - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/keys/upload.pub:/run/staging-keys/upload.pub:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /var/lib/staging-host/setup.done && pgrep -x sshd >/dev/null && pgrep -x socat >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  # The dev clone database (staging only): plays the workstation's dev Postgres of `it` for the sync tools' --profile staging
+  # (environments/.env.it.staging). Profile `devclone`: `up` never starts it; `python -m tools.staging clone-dev` starts it, dumps the
+  # live dev `it` database through its read-only URL (pg_dump/pg_restore run inside this container, so the workstation needs no
+  # Postgres client tools; the live database is reached at host.docker.internal) and restores into ocrdb_it_staging. Same pinned image
+  # as db (restoring an older major's custom-format dump into 18 is supported). Data in the named volume staging_devclone (a Docker
+  # Desktop bind mount breaks initdb, see db); down/reset name the profile, so reset's down -v removes it. Not on the edge network.
+  devclone:
+    image: pgvector/pgvector:pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+    profiles: [devclone]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ocr
+      POSTGRES_PASSWORD: ${DEVCLONE_PASSWORD:?set DEVCLONE_PASSWORD}
+    ports:
+      - "127.0.0.1:${STAGING_DEVCLONE_PORT:?set STAGING_DEVCLONE_PORT}:5432"
+    volumes:
+      - staging_devclone:/var/lib/postgresql
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks: [devclone]
+    healthcheck:
+      # over TCP: the entrypoint's initdb server listens on the socket only, so this turns healthy once the real server runs
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U ocr -d ocr"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+volumes:
+  staging_pgdata: {}
+  staging_devclone: {}
+
+networks:
+  edge:
+    name: memes-staging-edge
+    external: false
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24
+  devclone:
+    driver: bridge

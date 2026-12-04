@@ -55,6 +55,8 @@ batch/data/*
 # read .gitignore, so this was being sent as build context on every build
 # even though Dockerfile.backend never references it.
 Storage/backups
+# Storage/sync-state/ holds the sync tools' reports and fetched prod backups: class P data, search text included. Never in an image.
+Storage/sync-state
 Storage/__pycache__
 .pytest_cache
 htmlcov

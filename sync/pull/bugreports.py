@@ -93,10 +93,33 @@ def caps_from(settings: Any) -> Caps:
     return Caps(exts, int(float(get("max_file_mb", 10)) * MIB), int(get("max_files", 200)), int(float(get("max_total_mb", 200)) * MIB))
 
 
+def _is_within(path: Path, base: Path) -> bool:
+    """`path` is `base` or below it (both resolved, so `..` and case on Windows cannot hide it)."""
+    try:
+        path.resolve().relative_to(base.resolve())
+    except ValueError:
+        return False
+    return True
+
+
 def dev_dir(settings: Any) -> Path:
     """Where received files land: tracked `sync.pull.bug_reports.dev_dir` when set (tests, odd layouts), else the backend's own rule
-    (`BUG_REPORTS_PATH`, default `BASE_PATH/bug_reports`, Backend/app/services/image_store.py)."""
+    (`BUG_REPORTS_PATH`, default `BASE_PATH/bug_reports`, Backend/app/services/image_store.py).
+
+    With a profile (`--profile staging`) only the tracked key counts, resolved against the repo root: the shell is never read (its
+    BUG_REPORTS_PATH or BASE_PATH belong to a live environment, and the staging dev file's BASE_PATH is the live library folder), and
+    a directory at or under BASE_PATH is refused."""
     raw = settings.get("pull.bug_reports.dev_dir") if settings is not None else None
+    if getattr(settings, "profile", None):
+        if not raw:
+            raise PreconditionError(f"profile {settings.profile}: sync.pull.bug_reports.dev_dir is not set (never the shell's)")
+        path = Path(str(raw))
+        if not path.is_absolute():
+            path = Path(settings.root) / path
+        base = os.environ.get("BASE_PATH")
+        if base and _is_within(path, Path(base)):
+            raise PreconditionError(f"profile {settings.profile}: sync.pull.bug_reports.dev_dir is under the dev BASE_PATH")
+        return path
     raw = raw or os.environ.get("BUG_REPORTS_PATH")
     if raw:
         return Path(str(raw))

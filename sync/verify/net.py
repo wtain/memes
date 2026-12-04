@@ -53,12 +53,20 @@ class HttpResult:
 Http = Callable[..., HttpResult]
 
 
-def default_http(method: str, url: str, headers: dict | None = None, timeout: float = 10.0) -> HttpResult:
+def default_http(method: str, url: str, headers: dict | None = None, timeout: float = 10.0, *,
+                 ca_file: str | None = None) -> HttpResult:
+    """`ca_file` (sync.prod.ca_file, bound by the command) replaces the system CA store of an https request; verification stays on."""
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("https", "http") or not parts.hostname:
         raise NetUnavailable("api_url_invalid")
-    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    conn = cls(parts.hostname, parts.port, timeout=timeout)
+    if parts.scheme == "https":
+        try:
+            context = connect.ssl_context(ca_file)
+        except connect.CapabilitiesError as exc:
+            raise NetUnavailable(exc.code) from None
+        conn = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=timeout, context=context)
+    else:
+        conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=timeout)
     try:
         conn.putrequest(method, (parts.path or "/") + (("?" + parts.query) if parts.query else ""), skip_accept_encoding=True)
         for k, v in {"User-Agent": "memes-sync-verify", "Accept": "application/json", **(headers or {})}.items():

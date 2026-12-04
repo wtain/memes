@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import ssl
 import subprocess
 import urllib.error
 import urllib.parse
@@ -27,7 +28,7 @@ from typing import Any, Callable, Iterator, Protocol
 import psycopg2
 
 from sync import registry
-from sync.config import REPO_ROOT, ConfigError, PreconditionError, SyncError, SyncSettings, load_secrets
+from sync.config import REPO_ROOT, ConfigError, PreconditionError, SyncError, SyncSettings, load_secrets, secrets_file_name
 from sync.model import Klass
 
 # ------------------------------------------------------------------------------------------------------ errors
@@ -155,21 +156,42 @@ class DevUrls:
     ro: str | None = field(default=None, repr=False)
 
 
-def load_dev_urls(env: str, base_dir: Path | None = None) -> DevUrls:
-    """Load environments/.env.<env> through config.settings.load_env and read the three values. Runtime only; nothing is printed."""
+# BUG_REPORTS_PATH and PATH_INGESTION_SOURCE: directories of a live environment the shell may still hold; a profiled run must not
+# write there (the bug-report pull takes sync.pull.bug_reports.dev_dir of the overlay only).
+PROFILE_CLEARED_VARIABLES = ("DATABASE_URL", "DATABASE_URL_READONLY", "BASE_PATH", "APP_ENV", "BUG_REPORTS_PATH", "PATH_INGESTION_SOURCE")
+
+
+def load_dev_urls(env: str, base_dir: Path | None = None, profile: str | None = None) -> DevUrls:
+    """Load environments/.env.<env> through config.settings.load_env and read the three values. Runtime only; nothing is printed.
+
+    With a profile, environments/.env.<env>.<profile> is loaded instead (into os.environ, like load_env, so BASE_PATH follows),
+    the live environments/.env.<env> is never read, and PROFILE_CLEARED_VARIABLES are removed from os.environ first."""
     import os
 
-    from config.settings import load_env
-
+    base = base_dir or (REPO_ROOT / "environments")
     try:
-        load_env(env, base_dir or (REPO_ROOT / "environments"))
+        if profile is None:
+            from config.settings import load_env
+
+            load_env(env, base)
+        else:
+            from dotenv import load_dotenv
+
+            path = base / f".env.{env}.{profile}"
+            # Never fall back to the shell: a value the profile file leaves out must not come from a live environment loaded earlier.
+            for key in PROFILE_CLEARED_VARIABLES:
+                os.environ.pop(key, None)
+            if not path.exists():
+                raise FileNotFoundError(path.name)
+            load_dotenv(path, override=True)
     except Exception as exc:  # a missing file or env: the type is enough, never the message
-        raise ConfigError(f"cannot load the dev environment file for {env!r} ({type(exc).__name__})") from None
+        raise ConfigError(f"cannot load the dev environment file for {env!r}"
+                          + (f" profile {profile!r}" if profile else "") + f" ({type(exc).__name__})") from None
     return DevUrls(os.environ.get("APP_ENV"), os.environ.get("DATABASE_URL"), os.environ.get("DATABASE_URL_READONLY"))
 
 
-def _dev(kind: str, env: str, dev_urls: DevUrls | None, connector: Callable[..., Any]) -> SyncConnection:
-    urls = dev_urls if dev_urls is not None else load_dev_urls(env)
+def _dev(kind: str, env: str, dev_urls: DevUrls | None, connector: Callable[..., Any], profile: str | None = None) -> SyncConnection:
+    urls = dev_urls if dev_urls is not None else load_dev_urls(env, profile=profile)
     if not urls.ro:
         raise PreconditionError("H1 dev_ro_url_missing")
     if kind == DEV_RO:
@@ -186,14 +208,16 @@ def _dev(kind: str, env: str, dev_urls: DevUrls | None, connector: Callable[...,
     return SyncConnection(raw, kind, None, None, urls.app_env)
 
 
-def dev_ro(env: str, *, dev_urls: DevUrls | None = None, connector: Callable[..., Any] = psycopg2.connect) -> SyncConnection:
+def dev_ro(env: str, *, dev_urls: DevUrls | None = None, connector: Callable[..., Any] = psycopg2.connect,
+           profile: str | None = None) -> SyncConnection:
     """Dev database through DATABASE_URL_READONLY, session read-only (promote, files, verify, doctor)."""
-    return _dev(DEV_RO, env, dev_urls, connector)
+    return _dev(DEV_RO, env, dev_urls, connector, profile)
 
 
-def dev_rw(env: str, *, dev_urls: DevUrls | None = None, connector: Callable[..., Any] = psycopg2.connect) -> SyncConnection:
+def dev_rw(env: str, *, dev_urls: DevUrls | None = None, connector: Callable[..., Any] = psycopg2.connect,
+           profile: str | None = None) -> SyncConnection:
     """Dev database through DATABASE_URL (write-capable); only sync.pull uses it."""
-    return _dev(DEV_RW, env, dev_urls, connector)
+    return _dev(DEV_RW, env, dev_urls, connector, profile)
 
 
 _SECRET_KEYS = {PROD_WRITER: "SYNC_WRITER_PASSWORD", PROD_WRITER_RO: "SYNC_WRITER_PASSWORD", PROD_READER: "SYNC_READER_PASSWORD"}
@@ -203,10 +227,11 @@ def _prod(kind: str, settings: SyncSettings, secrets: dict | None, connector: Ca
     role = str(settings.require("prod.reader_role" if kind == PROD_READER else "prod.writer_role"))
     database = str(settings.require("prod.database"))
     port = int(settings.require("prod.local_port"))
-    secrets = secrets if secrets is not None else load_secrets(settings.env, settings.root)
+    profile = getattr(settings, "profile", None)
+    secrets = secrets if secrets is not None else load_secrets(settings.env, settings.root, profile)
     password = secrets.get(_SECRET_KEYS[kind])
     if not password:
-        raise ConfigError(f"{_SECRET_KEYS[kind]} is not set in environments/.env.{settings.env}.sync")
+        raise ConfigError(f"{_SECRET_KEYS[kind]} is not set in environments/{secrets_file_name(settings.env, profile)}")
     raw = _open(connector, kind != PROD_WRITER, host=LOOPBACK, port=port, dbname=database, user=role, password=password,
                 connect_timeout=15, application_name="memes-sync")
     return SyncConnection(raw, kind, LOOPBACK, port)
@@ -237,17 +262,50 @@ class CapabilitiesError(PreconditionError):
         self.code = code
 
 
-def fetch_capabilities(api_url: str, *, timeout: float = 10.0, opener: Callable[..., Any] | None = None) -> dict:
-    """GET <api_url>/api/diagnostics/capabilities (public, standard library). https only, except for a loopback host (tests)."""
+def ca_file_setting(settings: SyncSettings) -> str | None:
+    """`sync.prod.ca_file` as an absolute path (a relative one resolves against the settings root), or None when it is unset (the
+    live environments: the system CA store). The staging overlay points it at the local Caddy CA that `tools.staging up` exports."""
+    raw = settings.get("prod.ca_file")
+    if not raw:
+        return None
+    path = Path(str(raw))
+    return str(path if path.is_absolute() else settings.root / path)
+
+
+def ssl_context(ca_file: str | None) -> ssl.SSLContext | None:
+    """None (the default context) without a CA file; else the default context (certificate and hostname verification on) whose CA
+    store is that file. Raises CapabilitiesError ca_file_missing / ca_file_invalid."""
+    if ca_file is None:
+        return None
+    if not Path(ca_file).is_file():
+        raise CapabilitiesError("ca_file_missing")
+    try:
+        return ssl.create_default_context(cafile=ca_file)
+    except (ssl.SSLError, OSError, ValueError):
+        raise CapabilitiesError("ca_file_invalid") from None
+
+
+def capabilities_fetcher(settings: SyncSettings) -> Callable[[str], dict]:
+    """The default capabilities callable (api_url -> payload) of the handshake: fetch_capabilities with the settings' CA file."""
+    ca_file = ca_file_setting(settings)
+    return lambda api_url: fetch_capabilities(api_url, ca_file=ca_file)
+
+
+def fetch_capabilities(api_url: str, *, timeout: float = 10.0, opener: Callable[..., Any] | None = None,
+                       ca_file: str | None = None) -> dict:
+    """GET <api_url>/api/diagnostics/capabilities (public, standard library). https only, except for a loopback host (tests).
+    `ca_file` (sync.prod.ca_file) replaces the system CA store; verification stays on."""
     parts = urllib.parse.urlsplit(api_url)
     if parts.scheme not in ("https", "http") or not parts.hostname:
         raise CapabilitiesError("api_url_invalid")
     if parts.scheme == "http" and parts.hostname not in ("127.0.0.1", "::1", "localhost"):
         raise CapabilitiesError("api_url_not_https")
+    context = ssl_context(ca_file)
+    extra = {"context": context} if context is not None else {}
     url = api_url.rstrip("/") + CAPABILITIES_PATH
     request = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "memes-sync"})
     try:
-        with (opener or urllib.request.urlopen)(request, timeout=timeout) as response:
+        with (opener or urllib.request.urlopen)(request, timeout=timeout, **extra) as response:
             status = getattr(response, "status", 200)
             body = response.read(_MAX_BODY + 1)
     except urllib.error.HTTPError as exc:
@@ -406,7 +464,7 @@ def handshake(env: str, tool: str, mode: str = "normal", *, settings: SyncSettin
 
     With fail_fast (default) the first failure raises HandshakeError (a PreconditionError, exit 2, one-line reason, `.results`
     holding the steps so far); with fail_fast=False every step runs (doctor). `mode` is `normal` or `first-seed` (H9).
-    `capabilities` is a callable api_url -> payload (default fetch_capabilities); `transport` supplies the gate step H6.
+    `capabilities` is a callable api_url -> payload (default fetch_capabilities with sync.prod.ca_file); `transport` supplies the gate step H6.
     `steps` restricts the run to those steps (still only the ones `tool` runs): `promote --verify-only` asks for H1 to H4 and H10.
     """
     if tool not in TOOLS:
@@ -480,7 +538,7 @@ def handshake(env: str, tool: str, mode: str = "normal", *, settings: SyncSettin
         return (True, "ok") if _setting(prod_conn(), "memes.environment") == env else (False, "prod_environment_mismatch")
 
     def h5():
-        payload = (capabilities or fetch_capabilities)(str(settings.require("prod.api_url")))
+        payload = (capabilities or capabilities_fetcher(settings))(str(settings.require("prod.api_url")))
         problems = []
         if payload.get("environment") != env:
             problems.append("environment_mismatch")
@@ -553,7 +611,7 @@ def open_session(env: str, tool: str, mode: str = "normal", *, settings: SyncSet
     with contextlib.ExitStack() as stack:
         if tool != "F":  # the files tool talks to the gate (ssh verbs and sftp) only, never to Postgres
             stack.enter_context((open_tunnel_fn or open_tunnel)(settings))
-        dev = stack.enter_context(_dev(_DEV_KIND.get(tool, DEV_RO), env, dev_urls, connector))
+        dev = stack.enter_context(_dev(_DEV_KIND.get(tool, DEV_RO), env, dev_urls, connector, getattr(settings, "profile", None)))
         prod_kind = _PROD_KIND.get(tool, PROD_WRITER)
         factory = {PROD_WRITER: prod_writer, PROD_READER: prod_reader, PROD_WRITER_RO: prod_writer_readonly}[prod_kind]
         prod = stack.enter_context(factory(settings, secrets, connector=connector)) if tool != "F" else None

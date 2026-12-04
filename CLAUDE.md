@@ -71,6 +71,10 @@ pytest tests/sync/
 # otherwise. Runs in CI as part of Backend Docker Build.
 pytest tests/docker/
 
+# Local staging stack (tools.staging step lists, deploy/staging files; docker-marked tests need Docker) and tools/ (tools.dev_roles)
+pytest tests/staging/
+pytest tests/tools/
+
 # Single test file
 cd Backend && pytest tests/test_images_endpoints.py
 pytest tests/rules/test_engine.py
@@ -100,6 +104,7 @@ Each environment has a dev stage (the workstation) and a prod stage (a VPS stack
 `Storage/sync-state/<env>/runs/<run id>/`); `--apply --plan-hash <hash>` applies what the report showed. The single tools are `sync.doctor`, `sync.promote`, `sync.files promote`, `sync.pull`, `sync.fetch_backup` (off-VPS copy of the prod backup),
 `sync.verify`; generators `sync.render`, `sync.roles`, `sync.backup`; `sync.release` runs on the VPS. Operator and developer docs: `docs/sync/` (start with `overview.md`, flags in `commands.md`);
 design and decisions: `docs/superpowers/specs/2026-11-12-environment-data-sync/` (`interfaces.md` is the contract, `tracker.md` the status). Prod runbook: `deploy/prod/README.md`. Metrics (Prometheus on the VPS, Grafana on the workstation via `python -m sync.obs_tunnel`), log bounds and the privacy rules: `docs/observability.md`.
+Local staging (prod config of `it` in Docker on the workstation): `python -m tools.staging {init,up,status,down,reset,clone-dev,export-ca}`, and every sync tool with `--profile staging` targets it instead of the VPS; runbook `deploy/staging/README.md`.
 
 ### Type generation
 
@@ -1056,10 +1061,14 @@ status line:
 ### Live database access for agents
 
 Each `environments/.env.<environment>` file has a `DATABASE_URL_READONLY` alongside the normal
-`DATABASE_URL` — same host/port/database, but connects as `ocr_readonly`, a role granted `SELECT`
-only (`GRANT SELECT ON ALL TABLES IN SCHEMA public`, plus a matching `ALTER DEFAULT PRIVILEGES` so
-it stays readable after future migrations — no `INSERT`/`UPDATE`/`DELETE`/DDL rights at all,
-verified by a real rejected `DELETE` at role-creation time, 2026-08-06).
+`DATABASE_URL` — same host/port/database, but connects as `ocr_readonly`, a role with `SELECT` on
+every table and sequence in `public` (sequences since 2026-12-04, `pg_dump` needs them) plus matching
+default privileges so it stays readable after future migrations, and no write or DDL rights at all.
+The role is tracked in `Storage/dev_roles.sql` (idempotent, dev only, deliberately not a migration):
+`python -m tools.dev_roles --env <env>` applies it as the owner and then checks it, `--check` only
+checks, read-only, through `DATABASE_URL_READONLY` (exit 1 names each table or sequence with a wrong
+privilege). It was first created by hand on 2026-08-06 and verified by a real rejected `DELETE`.
+Agents may run only `python -m tools.dev_roles --env <env> --check`; the apply mode (owner connection) is the owner's.
 
 **Rule:** a subagent must never be handed the main `DATABASE_URL` to run ad hoc queries against a
 live metal/general/IT database — only `DATABASE_URL_READONLY`, and the dispatch prompt must say so

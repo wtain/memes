@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from sync import backup as backup_tables
+from tests.sync.caddy_helpers import effective_prod_caddyfile
 from sync import registry
 from sync.model import Klass
 from sync.verify import runtime
@@ -362,7 +363,7 @@ def test_log_bounds_are_the_documented_arithmetic_and_match_their_sources():
     assert "max_bytes: 10485760" in prod and "backup_count: 4" in prod
     gun = (DEPLOY / "gunicorn.conf.py").read_text(encoding="utf-8")
     assert "MASTER_MAX_BYTES = 5 * 1024 * 1024" in gun and "MASTER_BACKUPS = 2" in gun
-    caddy = (DEPLOY / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    caddy = effective_prod_caddyfile()
     assert "roll_size 10MiB" in caddy and "roll_keep 5" in caddy
 
 

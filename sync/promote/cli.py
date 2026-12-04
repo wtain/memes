@@ -29,7 +29,7 @@ from typing import Any, Callable
 
 from sync import connect, registry, report
 from sync.config import (ENVIRONMENTS, EXIT_FAILURE, EXIT_GUARD, EXIT_OK, EXIT_VERIFY, PreconditionError, SyncError, SyncSettings, exclusive_lock,
-                         load_settings, mark_dry, new_run_id, run_dir, state_dir)
+                         add_profile_argument, load_cli_settings, mark_dry, new_run_id, profile_flags, run_dir, state_dir)
 from sync.files.manifest import manifest_sha256
 from sync.model import Klass
 from sync.promote import apply as apply_mod
@@ -85,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sync.promote", description="Promote the class D data of the promotable images to prod "
                                 "(additions and overwrites only). Dry run with a report unless --apply.")
     p.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    add_profile_argument(p)
     p.add_argument("--apply", action="store_true", help="perform the promote (otherwise a dry run that writes only the report folder)")
     p.add_argument("--yes", action="store_true", help="with --apply: skip only the typed confirmation '<env> <prod database>'")
     p.add_argument("--plan-hash", default=None, help="with --apply: refuse (exit 3) if the re-planned hash differs from the dry run's")
@@ -158,7 +159,7 @@ def validate_args(args: argparse.Namespace) -> None:
 
 def apply_flags(args: argparse.Namespace) -> list:
     """The tokens an apply needs besides `--env --apply --plan-hash` (plan-changing flags and the lifts the dry run was given)."""
-    flags: list = []
+    flags: list = profile_flags(args)
     if args.first_seed:
         flags.append("--first-seed")
     only = only_tables(args)
@@ -293,7 +294,7 @@ def run_promote(args: argparse.Namespace, *, settings: SyncSettings | None = Non
     out, err = out or sys.stdout, err or sys.stderr
     try:
         validate_args(args)
-        settings = settings or load_settings(args.env)
+        settings = settings or load_cli_settings(args.env, args.profile, args.live_env_dir)
         run_id = args.run_id or new_run_id()
         folder = run_dir(settings, run_id)
         with contextlib.ExitStack() as stack:
@@ -339,7 +340,7 @@ def _verify_only(args, settings: SyncSettings, run_id: str, folder: Path, opener
     mark_dry(folder)
     _emit(doc, folder, args, settings, out)
     out.write(f"verified against run {committed['run_id']} ({path.parent.name})\n")
-    for line in verify_mod.summary(res):
+    for line in verify_mod.summary(res, profile_flags(args)):
         out.write(line + "\n")
     if not res.ok:
         raise VerificationFailed(f"verification found {res.difference_count} difference(s) against run {committed['run_id']}; "
@@ -420,7 +421,7 @@ def _after_plan(args, settings, run_id, folder, inp: plan_mod.PlanInput, hs, pre
     doc = report.Document(env=env, run_id=run_id, tool=TOOL, dry=False, sections=[p.section], handshake=hs, preconditions=pre,
                           result=result_of(p, outcome))
     _emit(doc, folder, args, settings, out)
-    _print_result(p, outcome, out)
+    _print_result(p, outcome, out, profile_flags(args))
     _print_seed_steps(args, settings, pre, out)
     if not outcome.ok:
         raise ApplyFailed(f"apply stopped: {outcome.failure}; {outcome.batches} batch(es) committed by this run"
@@ -457,7 +458,7 @@ def result_of(p: plan_mod.Plan, outcome: apply_mod.ApplyOutcome) -> dict:
     return result
 
 
-def _print_result(p: plan_mod.Plan, outcome: apply_mod.ApplyOutcome, out) -> None:
+def _print_result(p: plan_mod.Plan, outcome: apply_mod.ApplyOutcome, out, flags: list | tuple = ()) -> None:
     skipped = ", ".join(f"{r} {len(v)}" for r, v in sorted(outcome.skipped.items()))
     out.write(f"applied: {len(outcome.added)} added, {len(outcome.overwritten)} overwritten in {outcome.batches} batch(es)"
               + (f"; skipped: {skipped}" if skipped else "") + "\n")
@@ -468,7 +469,7 @@ def _print_result(p: plan_mod.Plan, outcome: apply_mod.ApplyOutcome, out) -> Non
     if outcome.setvals:
         out.write("sequences moved: " + ", ".join(sorted(outcome.setvals)) + "\n")
     if outcome.verify is not None:
-        for line in verify_mod.summary(outcome.verify):
+        for line in verify_mod.summary(outcome.verify, flags):
             out.write(line + "\n")
 
 

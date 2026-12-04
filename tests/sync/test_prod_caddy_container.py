@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.sync.caddy_helpers import caddy_mounts, effective_prod_caddyfile
+
 PROD = Path(__file__).resolve().parents[2] / "deploy" / "prod"
 
 
@@ -34,12 +36,11 @@ pytestmark = pytest.mark.skipif(not (IMAGE and _docker_ok()), reason="needs dock
 
 def test_no_query_text_or_cookie_in_the_caddy_log_on_a_failed_proxy_request():
     name = "p5d-g-caddy-" + uuid.uuid4().hex[:8]
-    caddyfile = PROD / "edge" / "Caddyfile"
     try:
         run = subprocess.run(
             ["docker", "run", "-d", "--name", name, "-p", "127.0.0.1::8080",
              "-e", "ACME_EMAIL=ops@example.test", "-e", "METAL_HOST=http://:8080", "-e", "GENERAL_HOST=http://:8081", "-e", "IT_HOST=http://:8082",
-             "-v", f"{caddyfile}:/etc/caddy/Caddyfile:ro", IMAGE],
+             *caddy_mounts(), IMAGE],
             capture_output=True, text=True, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
         if run.returncode != 0:
             pytest.skip("cannot start the pinned caddy image here: " + run.stderr[-200:])
@@ -73,7 +74,7 @@ def test_no_query_text_or_cookie_in_the_caddy_log_on_a_failed_proxy_request():
 # ------------------------------------------------------------------------------------------------------------------ O6b: metrics and file log
 
 def _caddyfile():
-    return (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    return effective_prod_caddyfile()
 
 
 def _deleted_fields(text):
@@ -136,12 +137,11 @@ def _wait_port(name):
 @pytest.mark.skipif(not (IMAGE and _docker_ok()), reason="needs docker and the pinned caddy image")
 def test_metrics_internal_only_and_file_log_holds_no_query_cookie_or_authorization():
     name = "o6b-caddy-" + uuid.uuid4().hex[:8]
-    caddyfile = PROD / "edge" / "Caddyfile"
     try:
         run = subprocess.run(
             ["docker", "run", "-d", "--name", name, "-p", "127.0.0.1::8080",
              "-e", "ACME_EMAIL=ops@example.test", "-e", "METAL_HOST=http://:8080", "-e", "GENERAL_HOST=http://:8081", "-e", "IT_HOST=http://:8082",
-             "-v", f"{caddyfile}:/etc/caddy/Caddyfile:ro", IMAGE],
+             *caddy_mounts(), IMAGE],
             capture_output=True, text=True, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
         if run.returncode != 0:
             pytest.skip("cannot start the pinned caddy image here: " + run.stderr[-200:])
@@ -186,7 +186,6 @@ def test_response_headers_such_as_content_disposition_never_reach_the_logs():
     # so the absence of the header in its logs is not vacuous.
     suffix = uuid.uuid4().hex[:8]
     network, upstream, edge = "o6b-net-" + suffix, "o6b-up-" + suffix, "o6b-edge-" + suffix
-    caddyfile = PROD / "edge" / "Caddyfile"
     env = {**os.environ, "MSYS_NO_PATHCONV": "1"}
     try:
         if subprocess.run(["docker", "network", "create", network], capture_output=True).returncode != 0:
@@ -202,7 +201,7 @@ def test_response_headers_such_as_content_disposition_never_reach_the_logs():
         run = subprocess.run(
             ["docker", "run", "-d", "--name", edge, "--network", network, "-p", "127.0.0.1::8080",
              "-e", "ACME_EMAIL=ops@example.test", "-e", "METAL_HOST=http://:8080", "-e", "GENERAL_HOST=http://:8081", "-e", "IT_HOST=http://:8082",
-             "-v", f"{caddyfile}:/etc/caddy/Caddyfile:ro", IMAGE],
+             *caddy_mounts(), IMAGE],
             capture_output=True, text=True, env=env)
         if run.returncode != 0:
             pytest.skip("cannot start the pinned caddy image here: " + run.stderr[-200:])

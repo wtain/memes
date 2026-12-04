@@ -39,6 +39,24 @@ Grafana for the prod metrics runs on this workstation (`deploy/observability/`),
 | Prometheus tunnel (local end, ssh alias `memes-prod-obs`) | 19090 | only while `python -m sync.obs_tunnel` runs; stop with `--stop` |
 | Grafana (`deploy/observability/compose.yaml`) | 3300 | datasource `http://host.docker.internal:19090`; admin password from the untracked `deploy/observability/.env` |
 
+## Staging (workstation, Docker)
+
+The local staging stack (`deploy/staging/README.md`, `python -m tools.staging`) runs the prod configuration of `it` in Docker on this workstation, only while
+the owner has it up (`status` shows whether it is). Every port binds 127.0.0.1, except HTTPS, which also binds the LAN address given at `init --lan-ip`. The
+defaults are below (`deploy/staging/env/staging.env` can override them; `init` refuses a busy port and every port above). **Agents must not bind these ports
+while staging is up**, nor touch its compose projects or network.
+
+| What | Port (127.0.0.1) | Notes |
+|---|---|---|
+| Caddy HTTPS (web and API) | 18443 | `https://localhost:18443`, local CA (`STAGING_HTTPS_PORT`) |
+| ssh host (plays the VPS for `--profile staging`) | 12222 | aliases `memes-staging-it`, `memes-staging-it-sync`, `memes-staging-it-up` (`STAGING_SSH_PORT`) |
+| dev clone Postgres (`ocrdb_it_staging`) | 15446 | service `devclone`, only after `clone-dev` (`STAGING_DEVCLONE_PORT`) |
+| staging Postgres (`memes_it`) | 16446 | the prod `db` service's loopback port (`PG_PORT`) |
+| sync tunnel, local end | 17436 | only while a `python -m sync.* --profile staging` command runs (`sync.prod.local_port` of `deploy/staging/sync.it.yaml`) |
+
+Compose projects `memes-staging-it` (db, backend, metrics, host, devclone) and `memes-staging-edge` (caddy); edge network `memes-staging-edge` 172.30.10.0/24,
+project subnet 172.31.13.0/24 (both distinct from the prod ones above); named volumes `staging_pgdata` and `staging_devclone`.
+
 ## Building environment
 
 ### Create .env.[environment-name] and fill:

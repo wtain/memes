@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime as _dt
+import functools
 import json
 import os
 import sys
@@ -28,7 +29,7 @@ from typing import Any, Callable
 
 from sync import connect, report
 from sync.config import (ENVIRONMENTS, EXIT_OK, PreconditionError, SyncError, SyncSettings, atomic_write, exclusive_lock,
-                         load_settings, mark_dry, new_run_id, run_dir, state_dir)
+                         add_profile_argument, load_cli_settings, mark_dry, profile_flags, new_run_id, run_dir, state_dir)
 from sync.files import diff as diff_mod
 from sync.pull import state as pull_state
 from sync.verify import data as data_mod
@@ -52,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sync.verify", description="Read-only drift and health report of one environment "
                                 "(prod against dev, identity, files, schema, grants, growth, freshness). Writes nothing on either side.")
     p.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    add_profile_argument(p)
     p.add_argument("--json", dest="json_path", default=None, metavar="PATH", help="also write verify.json to PATH ('-' for stdout)")
     p.add_argument("--deep-files", action="store_true", help="F3: re-hash every file on prod (gate `hash`) and on dev")
     p.add_argument("--deep-net", action="store_true", help="A4: also the declared Content-Length and the rate-limit burst against the public site")
@@ -173,7 +175,7 @@ def run_verify(args: argparse.Namespace, *, settings: SyncSettings | None = None
     out, err = out or sys.stdout, err or sys.stderr
     try:
         validate_args(args)
-        settings = settings or load_settings(args.env)
+        settings = settings or load_cli_settings(args.env, args.profile, args.live_env_dir)
         run_id = args.run_id or new_run_id()
         folder = run_dir(settings, run_id, create=not plan_only)
         with contextlib.ExitStack() as stack:
@@ -189,7 +191,8 @@ def run_verify(args: argparse.Namespace, *, settings: SyncSettings | None = None
                 opener = connect.open_session
                 if transport is None:
                     transport = SshTransport.from_settings(settings)
-            return _locked(args, settings, run_id, folder, opener, capabilities, transport, http or net.default_http, git_sha,
+            http = http or functools.partial(net.default_http, ca_file=connect.ca_file_setting(settings))
+            return _locked(args, settings, run_id, folder, opener, capabilities, transport, http, git_sha,
                            now or _now(), base_dir, plan_only, accounts_probe, out)
     except SyncError as exc:
         print(f"sync: {exc}", file=err)
@@ -315,7 +318,8 @@ def _full(args, settings, run_id, folder, hs, dev, prod, reader, gate, capabilit
     cx.run("S4b", "error", lambda: rt.check_s4b(accounts_probe() if accounts_probe else None))
     _net_checks(cx, settings, http, args, skip)
 
-    checks = cx.ordered
+    flags = profile_flags(args)  # a fix command printed from a staging run targets the staging stack too
+    checks = [model.with_profile(c, flags) for c in cx.ordered]
     code = model.exit_code(checks, args.fail_on == "warn")
     doc_json = _verify_json(env, run_id, now, checks, classp["growth"], entries, ff, code, hs)
     _write_outputs(args, settings, run_id, folder, hs, entries, checks, doc_json, out)
@@ -404,6 +408,10 @@ def _growth(cx: Collector, settings, run_id, sdir, dev, prod, reader, bug, now, 
     return {"growth": trend, "prod_counts": prod_counts, "dev_counts": dev_counts, "rows": rows, "history": history}
 
 
+CONTAINER_FACT_CHECKS = ("A3", "S8")  # judged from the facts memes-facts.py writes on the VPS host (docker inspect, df)
+STAGING_NO_CONTAINER_FACTS = "staging_no_container_facts"
+
+
 def _gate_facts(cx: Collector, gate, settings, now, skip, classp) -> None:
     def facts_json(verb):
         reply = getattr(gate, verb)()
@@ -417,6 +425,9 @@ def _gate_facts(cx: Collector, gate, settings, now, skip, classp) -> None:
     def run(cid, severity, verb, judge):
         if cid in skip:
             cx.add(model.skipped(cid, severity, "skipped_by_flag"))
+        elif getattr(settings, "profile", None) and cid in CONTAINER_FACT_CHECKS:
+            # The staging host container has no docker and no systemd timer for memes-facts.py, so its facts files are never written.
+            cx.add(model.skipped(cid, severity, STAGING_NO_CONTAINER_FACTS))
         elif gate is None:
             cx.add(model.skipped(cid, severity, "no_gate_transport"))
         else:

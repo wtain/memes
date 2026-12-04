@@ -1,0 +1,23 @@
+# Overlay of deploy/prod/edge/compose.yaml for the local staging stack (A0). `python -m tools.staging up` runs it as
+#
+#   docker compose -p memes-staging-edge -f deploy/prod/edge/compose.yaml -f deploy/staging/edge/compose.staging.yaml \
+#       [-f deploy/staging/edge/compose.lan.yaml] --env-file deploy/staging/env/staging.env up -d --wait
+#
+# Relative paths resolve against deploy/prod/edge (the directory of the first file), hence ../../staging/edge/Caddyfile.
+# Changes against prod: one published port, the loopback HTTPS port (prod's 80/443 are replaced, not merged); the staging Caddyfile
+# in place of prod's (same target, so the mount is replaced; the shared snippets.caddy mount of prod stays); the network
+# memes-staging-edge, created by the memes-staging-it project. The prod-only variables (ACME_EMAIL, METAL_HOST, ...) still have to
+# be set in the env file because the prod file requires them; the staging Caddyfile does not read them.
+
+services:
+  caddy:
+    ports: !override
+      - "127.0.0.1:${STAGING_HTTPS_PORT:?set STAGING_HTTPS_PORT}:443"
+    environment:
+      STAGING_LAN_HOST: ${STAGING_LAN_HOST:?set STAGING_LAN_HOST (127.0.0.1 without --lan-ip)}
+    volumes:
+      - ../../staging/edge/Caddyfile:/etc/caddy/Caddyfile:ro
+
+networks:
+  edge:
+    name: memes-staging-edge

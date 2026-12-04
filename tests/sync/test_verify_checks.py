@@ -185,6 +185,26 @@ def test_d3_row_counts_per_table():
     assert data.check_d3({"tags": 4}, {}, unstable=True).status == WARN
 
 
+def test_row_counts_leave_out_the_images_the_completeness_floor_held_back():
+    """E5: an image promotable on dev but held back by the floor (`missing_required_table`) has rows on dev and none on prod: not a D3
+    difference. A real count difference on a shipped image still fails D3."""
+    dev = {"a": {"images": SimpleNamespace(count=1), "tags": SimpleNamespace(count=2)},
+           "b": {"images": SimpleNamespace(count=1), "tags": SimpleNamespace(count=3)}}  # b: no embeddings row on dev, held back
+    prod = {"a": {"images": SimpleNamespace(count=1), "tags": SimpleNamespace(count=2)}}
+    plan = SimpleNamespace(left_behind=[], skipped={"missing_required_table": ["b"]})
+    dev_c, prod_c, left = data.row_counts(["images", "tags"], ["a", "b"], dev, prod, plan)
+    assert dev_c == prod_c == {"images": 1, "tags": 2} and left == {"images": 0, "tags": 0}
+    assert data.check_d3(dev_c, prod_c).status == OK
+    prod["a"]["tags"] = SimpleNamespace(count=1)  # a real mismatch on a shipped image
+    dev_c, prod_c, _ = data.row_counts(["images", "tags"], ["a", "b"], dev, prod, plan)
+    c = data.check_d3(dev_c, prod_c)
+    assert c.status == ERROR and c.detail == "tables=1,tags"
+    # any other skip reason (files gate, cap) is repairable by a later promote and stays counted
+    gate = SimpleNamespace(left_behind=[], skipped={"missing_file": ["b"]})
+    prod["a"]["tags"] = SimpleNamespace(count=2)
+    assert data.check_d3(*data.row_counts(["images", "tags"], ["a", "b"], dev, prod, gate)[:2]).status == ERROR
+
+
 def test_d4_global_sets_missing_or_differing_are_errors_left_behind_is_not():
     g = {"concepts": {"added": [], "overwritten": [], "left_behind": [1, 2], "unchanged": 3}}
     assert data.check_d4(plan_with(globals_=g)).detail == "missing=0,differing=0,left_behind=2" and data.check_d4(plan_with(globals_=g)).status == OK
@@ -500,3 +520,108 @@ def test_verify_json_carries_only_codes_counts_and_anomaly_paths():
 def test_plan_helpers_are_the_promote_plan_over_the_whole_set():
     # the drift is computed by P2's own planner with no files gate: a new image is `added`, not `waiting` or `files_gate_miss`
     assert plan_mod.ENTRY == "images" and data.SECTION == "verify" and data.TOOL == "sync.verify"
+
+
+# --- the https client and sync.prod.ca_file --------------------------------------------------------------------------------------------
+
+
+class _FakeHttps:
+    made: list = []
+
+    def __init__(self, host, port, timeout=None, context=None):
+        _FakeHttps.made.append({"host": host, "port": port, "context": context})
+
+    def putrequest(self, *a, **k):
+        pass
+
+    def putheader(self, *a):
+        pass
+
+    def endheaders(self):
+        pass
+
+    def getresponse(self):
+        return SimpleNamespace(status=200, getheaders=lambda: [], read=lambda n: b"{}")
+
+    def close(self):
+        pass
+
+
+def test_default_http_trusts_the_ca_file_and_refuses_a_missing_one(tmp_path, monkeypatch):
+    _FakeHttps.made = []
+    sentinel = object()
+    seen = []
+    monkeypatch.setattr(net.http.client, "HTTPSConnection", _FakeHttps)
+    monkeypatch.setattr(connect.ssl, "create_default_context", lambda **kw: seen.append(kw) or sentinel)
+    ca = tmp_path / "root.crt"
+    ca.write_text("x", encoding="utf-8")
+    assert net.default_http("GET", "https://localhost:18443/api/diagnostics/health", ca_file=str(ca)).status == 200
+    assert seen == [{"cafile": str(ca)}] and _FakeHttps.made[-1]["context"] is sentinel
+    net.default_http("GET", "https://localhost:18443/x")
+    assert _FakeHttps.made[-1]["context"] is None and len(seen) == 1, "no ca_file: the default context"
+    with pytest.raises(net.NetUnavailable) as info:
+        net.default_http("GET", "https://localhost:18443/x", ca_file=str(tmp_path / "absent.crt"))
+    assert info.value.code == "ca_file_missing"
+
+
+# --- staging profile (A0 final review I3 and minor 2) ----------------------------------------------------------------------------------
+
+class _FactsGate:
+    """A gate whose `disk` and `containment` verbs answer facts that would fail A3 and S8."""
+
+    def __init__(self):
+        self.asked = []
+
+    def _reply(self, verb, doc):
+        from sync.files.transport import GateReply
+
+        self.asked.append(verb)
+        return GateReply(0, (json.dumps(doc) + "\n").encode())
+
+    def disk(self):
+        return self._reply("disk", {"/": {"free_pct": 1}})
+
+    def containment(self):
+        return self._reply("containment", {"read_only_root": False})
+
+    def fetch_backup_meta(self):
+        from sync.files.transport import GateReply
+
+        return GateReply(1, b"", "gate: no_backup: none")
+
+
+def _gate_fact_checks(profile):
+    from sync.config import SyncSettings
+
+    settings = SyncSettings("it", {}, profile=profile)
+    cx = cli.Collector(set())
+    gate = _FactsGate()
+    classp = {"history": [], "rows": None, "growth": {"facts": {}}}
+    cli._gate_facts(cx, gate, settings, NOW, set(), classp)
+    return cx.items, gate.asked
+
+
+def test_staging_profile_skips_the_container_facts():
+    items, asked = _gate_fact_checks("staging")
+    for cid in ("A3", "S8"):
+        assert (items[cid].status, items[cid].skipped_reason) == (SKIPPED, "staging_no_container_facts"), cid
+    assert "disk" not in asked and "containment" not in asked
+
+
+def test_live_run_still_judges_the_container_facts():
+    items, asked = _gate_fact_checks(None)
+    assert items["A3"].status == ERROR and items["S8"].status == ERROR
+    assert {"disk", "containment"} <= set(asked)
+
+
+def test_fix_hints_carry_the_profile_tokens():
+    from sync.verify import data as vdata
+
+    flags = ["--profile", "staging", "--live-env-dir", "H:/x/environments"]
+    for fix in (vdata.FIX_PROMOTE, vfiles.FIX_FILES, vfiles.FIX_DEEP, vfiles.FIX_DRAIN, rt.FIX_PULL):
+        check = model.fail("P1", "warn", "x", fix)
+        got = model.with_profile(check, flags).fix
+        assert got.startswith(fix.split(" --env <env>")[0] + " --env <env> --profile staging --live-env-dir H:/x/environments"), fix
+        assert model.with_profile(check, []).fix == fix
+    owner = model.fail("S8", "error", "x", rt.FIX_CONTAIN)
+    assert model.with_profile(owner, flags).fix == rt.FIX_CONTAIN, "an owner hint is not a command"
