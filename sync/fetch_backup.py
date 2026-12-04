@@ -1,12 +1,14 @@
 """The off-VPS copy of the prod backup (epic environment-data-sync, P5d, dev side).
 
-    python -m sync.fetch_backup --env metal            # fetch the newest class P dump unless dev already holds it
+    python -m sync.fetch_backup --env metal            # fetch the newest prod backup dump unless dev already holds it
     python -m sync.fetch_backup --env metal --list     # what dev holds (nothing is fetched)
     python -m sync.fetch_backup --env metal --force    # fetch again even when the newest dump is already here
 
 Run it on the dev workstation after a pull (a dump on the same disk as the data is not a backup). It asks the gate for the newest
 dump with the read-only verb `fetch-backup`, checks the answer, and keeps it under `<state dir>/backups/` (default
 `Storage/sync-state/<env>/backups/`) together with its manifest. It changes nothing on prod and nothing in either database.
+The dump holds the class P tables and the backed-up class Q tables (`invites`, `user_identities`: invited emails, Google
+subjects), so the fetched files carry personal data: handle them like `users` on dev (docs/security/admin-permissions-todo.md).
 
 What is checked before a file is kept (a dump that fails any of these is deleted, never kept as "the latest"):
   * the name is `memes-<env>-classp-<UTC stamp>.dump` (the remote name is untrusted; it never becomes a path in any other form);
@@ -185,7 +187,7 @@ def fetch(settings: SyncSettings, transport: Transport, *, force: bool = False, 
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="python -m sync.fetch_backup", description="Fetch the newest prod class P dump to dev (off-VPS copy).")
+    p = argparse.ArgumentParser(prog="python -m sync.fetch_backup", description="Fetch the newest prod backup dump to dev (off-VPS copy).")
     p.add_argument("--env", required=True, choices=ENVIRONMENTS)
     add_profile_argument(p)
     p.add_argument("--list", action="store_true", help="list the dumps dev holds and exit (no connection to prod)")

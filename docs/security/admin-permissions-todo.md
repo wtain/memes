@@ -107,10 +107,15 @@ writes a `search` row; the personal data is created by routes that look like pla
 **Accounts (auth A1).** `users` holds each account's email, display name and role; `user_identities` the
 Google subject; `invites` invited emails; `auth_sessions` session token hashes. No route returns an email
 (`/api/auth/me` answers display name and role only) and no log line or metric carries one. On prod the
-last three are class Q (never synced, `sync/registry.py`). `users` is class P: pulled to dev so dev can
-show who contributed, so **`users` on dev holds emails — handle it like `search_history`**: readable by
-`ocr_readonly` (`DATABASE_URL_READONLY`), present in every dev dump under `Storage/backups/`, and never
-pasted into an agent prompt, a bug report or a log.
+last three are class Q (`sync/registry.py`): never pulled or promoted by sync. But `invites` and
+`user_identities` are in the prod backup (`auth_sessions` is not), so they leave the VPS inside the backup
+dump that `sync.fetch_backup` copies to `Storage/sync-state/<env>/backups/` on dev. `users` is class P:
+pulled to dev so dev can show who contributed, so **`users` on dev holds emails — handle it like
+`search_history`**: readable by `ocr_readonly` (`DATABASE_URL_READONLY`), present in every dev dump under
+`Storage/backups/`, and never pasted into an agent prompt, a bug report or a log. **The fetched backup dumps
+under `Storage/sync-state/<env>/backups/` get the same rule**: they hold invited emails (also of people who
+never signed up or whose invite was revoked) and Google subjects; never opened by an agent, never pasted into
+an agent prompt, a bug report or a log.
 
 ### Served on prod (`ANON` and `USER`)
 

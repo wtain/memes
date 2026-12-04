@@ -40,8 +40,9 @@ def _p(name, key, level, setval=False, pull_first=False, notes=""):
 
 
 def _q(name, key, notes, backup=True):
-    """Prod-only, never synced: the prod backend writes it, no sync tool reads or writes it. `backup=False` for rows worthless
-    after a restore (sessions)."""
+    """Prod-only, never pulled or promoted: the prod backend writes it, no sync tool loads it. A backed-up Q table (the default)
+    still leaves the VPS inside the backup dump that `sync.fetch_backup` copies to dev, so that dump carries personal data.
+    `backup=False` for rows worthless after a restore (sessions)."""
     return TableSync(name, Q, SKIP, NEVER, tuple(key), None, None, "backend_app", (), False, False, False, notes, backup=backup)
 
 
@@ -108,7 +109,7 @@ _ENTRIES = (
     _p("meme_text_ratings", ("id",), 0, pull_first=True,
        notes="FK to images with CASCADE: pull before any promote retires an image; skip ratings of images missing on dev"),
     _p("users", ("id",), 0, notes="prod-origin accounts; pulled so dev can show who contributed"),
-    # ---- class Q: prod-only, never synced (auth epic A1) -------------------------------------------------------------
+    # ---- class Q: prod-only, never pulled or promoted (auth epic A1); backed-up ones reach dev in the fetched dump ----
     _q("user_identities", ("provider", "subject"), "Google account links of prod users"),
     _q("invites", ("id",), "registration invites"),
     _q("auth_sessions", ("id",), "login sessions (token hashes); worthless after a restore", backup=False),

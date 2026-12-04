@@ -3,7 +3,8 @@
 Generated from `sync/registry.py` by `python -m sync.render --write`; do not edit by hand (`tests/sync/` fails when this page is
 stale). It lists every table of `Storage/models.py` with its dev/prod sync class: **D** dev-origin, promoted dev to prod; **P**
 prod-origin reader activity, pulled prod to dev; **X** dev-only, never synced; **Q** prod-only, never synced (written by the prod
-backend, never pulled, promoted or counted as dev scratch). A new table needs an entry in the registry. The rationale of each class
+backend, never pulled, promoted or counted as dev scratch; the backed-up Q tables leave the VPS only inside the backup dump that
+`sync.fetch_backup` copies to dev, so those dumps carry personal data). A new table needs an entry in the registry. The rationale of each class
 is in `docs/superpowers/specs/2026-11-12-environment-data-sync/` (S1 classification, decisions log in the README); class Q comes
 from the auth epic (`docs/superpowers/specs/2026-12-03-auth-and-roles/`).
 

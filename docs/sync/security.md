@@ -64,6 +64,15 @@ Names arrive NUL-separated on stdin and are validated by the gate, never by a sh
 - Rating text, when the pull would overwrite or delete a dev rating, goes to the local `ratings_archive.jsonl` (restricted permissions), never to prod.
 - Prod-origin tables are never written by a dev-to-prod command: the registry's class decides, the role's grants enforce it, H3 checks it.
 
+## What leaves prod
+
+- The class P tables, by the pull (`users` included: **`users` on dev holds emails — handle it like `search_history`**, see
+  `docs/security/admin-permissions-todo.md`), and the bug-report files.
+- Class Q is never pulled or promoted. But the backed-up class Q tables `invites` and `user_identities` (`auth_sessions` is not backed
+  up) leave the VPS inside the backup dump that `sync.fetch_backup` copies to `Storage/sync-state/<env>/backups/` (newest 7 kept). Those
+  dumps hold invited emails (also of people who never signed up or whose invite was revoked) and Google subjects: same handling as
+  `users`, never opened by an agent, never pasted into an agent prompt, a bug report or a log.
+
 ## Credentials: where they may and may not be
 
 - **Secrets file:** `environments/.env.<env>.sync`, git-ignored, restricted permissions, keys `SYNC_WRITER_PASSWORD` and `SYNC_READER_PASSWORD` only. Read into a dict, never

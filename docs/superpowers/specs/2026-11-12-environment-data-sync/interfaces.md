@@ -177,7 +177,7 @@ client flag): `max_member_mb` 200, `max_members` 5000, `max_batch_mb` 600, free-
 | `pull-list` | | P4 | flat regular non-hidden files in `bug-reports` older than 60 s: name, size, sha256; anomalies reported |
 | `pull-tar` | | P4 | the named bug reports as a tar on stdout (names validated against `^[0-9TZ_-]+_[0-9a-f-]{36}\.[a-z0-9]{1,8}$`) |
 | `delete-verified` | L | P4 | deletes the named bug reports after re-checking each sha256 against the one sent |
-| `fetch-backup` | | P5 | read-only: newest class P dump of this environment and its metadata (size, mtime, `pg_restore --list` result recorded by `backup.sh`). P6 sends only `fetch-backup --meta` and reads `meta.pg_restore_list == "ok"` |
+| `fetch-backup` | | P5 | read-only: newest backup dump (class P plus the backed-up class Q tables `invites`, `user_identities`) of this environment and its metadata (size, mtime, `pg_restore --list` result recorded by `backup.sh`). P6 sends only `fetch-backup --meta` and reads `meta.pg_restore_list == "ok"` |
 | `disk` | | P5 (needed by P6 A3) | prints `/var/lib/memes/<env>/disk.json`: free space per mount of this environment (database volume, images, staging, backups, container logs). The shape P6 reads: `{"mounts": {"<mount>": {"free_pct": n}}}` (or `free_bytes` and `total_bytes`), also the bare mount map; any other shape makes A3 skipped (`facts_unusable`) |
 | `containment` | | P5 (needed by P6 S8) | prints `/var/lib/memes/<env>/containment.json`: the backend container's mount modes, read-only root, `cap_drop`, `no-new-privileges`, user, published ports. The shape P6 reads: `{read_only_root: bool, cap_drop: [..], no_new_privileges: bool, user: str, base_path_read_only: bool, published_ports: [str]}` |
 
@@ -248,7 +248,7 @@ Exit codes (all tools): 0 clean (or dry run, **also when the report says a guard
 | Routine sync (by hand, no schedule) | owner on dev | `sync.run --env E` (dry run: writes the combined `report.json` / `report.md` of section k, prints its summary and the `plan_hash`), the owner **reads the report**, then `--apply [--plan-hash H]`: step 0 handshake, 1 `sync.pull`, 2 `sync.files promote`, 3 `sync.promote` (reads `files-promoted.json`, writes `committed.json`), 4 `sync.verify`. The retire steps (data then files) are deferred, decision 27 | P7 driver |
 | After a run, daily glance | owner | read `verify.json` growth lines A1 to A3 | P6 |
 | Nightly | VPS timers | `backup.sh`, `sweep` | P5d |
-| On the dev side, each pull | `sync.pull` | `fetch-backup` of the newest class P dump (off-VPS copy) | P4, P5 |
+| On the dev side, each pull | `sync.pull` | `fetch-backup` of the newest backup dump (off-VPS copy; class P plus the backed-up class Q tables, personal data) | P4, P5 |
 | After a bad run | owner | re-run the same command (resume); there is no restore verb until removals are built | P3, P7 |
 
 Order is a contract: files before rows when adding. Pull before promote (ratings cascade) and rows before files when removing apply once removals are built (decision 27); the pull stays in `sync.run` as step 1 but is no longer a precondition of the promote.

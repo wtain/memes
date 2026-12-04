@@ -37,10 +37,10 @@ MAX_NEXT_CHARS = 512
 MAX_COOKIE_CHARS = 3000          # a packed state is about 1.1 KB at most (next is capped at 512 characters)
 EXCHANGE_TIMEOUT_S = 10
 MAX_TOKEN_RESPONSE_BYTES = 64 * 1024
-FUTURE_SKEW_S = 60
+FUTURE_SKEW_S = 60               # a state issued slightly "in the future" (clock step) is still accepted
 # What `python -m tools.staging init` writes for the two Google values until the owner fills real ones: counts as unset, so
 # the login refuses cleanly instead of sending the browser to Google with client_id=not-configured.
-GOOGLE_PLACEHOLDER = "not-configured"               # a state issued slightly "in the future" (clock step) is still accepted
+GOOGLE_PLACEHOLDER = "not-configured"
 
 _time = time.time                # replaced by tests
 

@@ -14,8 +14,9 @@ wins). Status of the work: `tracker.md` in the same folder.
 
 Every table of `Storage/models.py` has exactly one class in `sync/registry.py`. The full list, with load mode and scope per table,
 is the generated page [docs/sync-registry.md](../sync-registry.md) (never edit it by hand; `python -m sync.render --write`
-regenerates it). Today: 51 tables, 22 class D, 7 class P, 19 class X, 3 class Q (prod-only, never synced: the auth tables
-`user_identities`, `invites`, `auth_sessions`, written by the prod backend; no sync tool reads or writes them).
+regenerates it). Today: 51 tables, 22 class D, 7 class P, 19 class X, 3 class Q (prod-only, never pulled or promoted: the auth tables
+`user_identities`, `invites`, `auth_sessions`, written by the prod backend; `user_identities` and `invites` are backed up, so they
+reach dev only inside the backup dump that `sync.fetch_backup` copies, see [security.md](security.md)).
 
 | Class | Meaning | Origin | Direction | Tool |
 |---|---|---|---|---|

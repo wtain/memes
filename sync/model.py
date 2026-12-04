@@ -12,7 +12,9 @@ class Klass(str, Enum):
     D = "D"  # dev-origin, promoted dev -> prod
     P = "P"  # prod-origin reader activity, pulled prod -> dev
     X = "X"  # dev-only scratch, never synced
-    Q = "Q"  # prod-only, never synced: written by the prod backend, never pulled, shipped or counted as dev scratch (auth epic A1)
+    # prod-only: written by the prod backend, never pulled, promoted or counted as dev scratch (auth epic A1); the backed-up
+    # Q tables (invites, user_identities) still reach dev inside the backup dump that sync.fetch_backup copies
+    Q = "Q"
 
 
 class Mode(str, Enum):

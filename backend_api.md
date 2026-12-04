@@ -63,7 +63,7 @@ The login, callback and token routes share one per-client limit, `abuse.auth_per
 
 - `next` (optional): where to land after sign-in; only a same-origin path is kept (one leading `/`, no `//`, no backslash, no control character, at most 512 characters), anything else becomes `/`.
 - **Response**: `302` to Google's authorization endpoint (authorization code with PKCE `S256`, `state`, `nonce`, scope `openid email profile`, `prompt=select_account`, redirect URI `<first cors.origins entry>/api/auth/callback/google`), `Cache-Control: no-store`, and the flow cookie `__Host-memes_oauth` (HMAC-signed with `AUTH_STATE_SECRET`, 10 minutes, Secure, HttpOnly, SameSite=Lax, Path=/).
-- When sign-in is not configured (no client id, state secret or origin): `302` to `/signin?error=not_invited`.
+- When sign-in is not configured (no client id, state secret or origin; the placeholder `not-configured` that `python -m tools.staging init` writes for the Google client id and secret counts as unset): `302` to `/signin?error=not_invited`.
 
 ### Google callback (web)
 
