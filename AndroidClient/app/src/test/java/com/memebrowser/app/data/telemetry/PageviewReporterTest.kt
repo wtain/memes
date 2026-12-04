@@ -62,6 +62,28 @@ class PageviewReporterTest {
     }
 
     @Test
+    fun resumeAfterSignInRestartsBeaconsStoppedBy401() {
+        coEvery { api.pageview(any()) } returns
+            Response.error(401, "".toResponseBody("text/plain".toMediaType()))
+        reporter.report("search")
+        coEvery { api.pageview(any()) } returns Response.success(Unit)
+        reporter.resume()
+        reporter.report("about")
+        reporter.report("settings")
+        coVerify(exactly = 3) { api.pageview(any()) }
+    }
+
+    @Test
+    fun `resume does not restart beacons stopped by 404`() {
+        coEvery { api.pageview(any()) } returns
+            Response.error(404, "".toResponseBody("text/plain".toMediaType()))
+        reporter.report("search")
+        reporter.resume()
+        reporter.report("about")
+        coVerify(exactly = 1) { api.pageview(any()) }
+    }
+
+    @Test
     fun `exceptions are swallowed and sending continues`() {
         coEvery { api.pageview(any()) } throws IOException("down")
         reporter.report("search")

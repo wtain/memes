@@ -2,6 +2,8 @@ package com.memebrowser.app.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.memebrowser.app.data.auth.AuthRepository
+import com.memebrowser.app.data.auth.AuthState
 import com.memebrowser.app.data.settings.AppSettingsStore
 import com.memebrowser.app.data.tracker.TrackerSettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -17,12 +19,31 @@ data class SettingsUiState(
     val uploadBatchSize: Int = TrackerSettingsStore.DEFAULT_BATCH_SIZE,
     val resultsPerPage: Int = AppSettingsStore.DEFAULT_RESULTS_PER_PAGE,
     val gridMinSizeDp: Int = AppSettingsStore.DEFAULT_GRID_MIN_SIZE_DP,
+    val account: AccountRow = AccountRow.Hidden,
 )
+
+/** The Account section of Settings for the selected backend. */
+sealed interface AccountRow {
+    /** Not a prod backend: no sign-in. */
+    object Hidden : AccountRow
+
+    /** Prod, signed out (anonymous browsing allowed, otherwise the gate covers Settings). */
+    object SignIn : AccountRow
+
+    data class SignedIn(val label: String) : AccountRow
+}
+
+internal fun accountRow(state: AuthState): AccountRow = when (state) {
+    AuthState.NotRequired -> AccountRow.Hidden
+    AuthState.SignedOut -> AccountRow.SignIn
+    is AuthState.SignedIn -> AccountRow.SignedIn("Signed in as ${state.displayName} (${state.role})")
+}
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val app: AppSettingsStore,
     private val tracker: TrackerSettingsStore,
+    private val auth: AuthRepository,
 ) : ViewModel() {
 
     val state: StateFlow<SettingsUiState> = combine(
@@ -30,7 +51,10 @@ class SettingsViewModel @Inject constructor(
         tracker.batchSize,
         app.resultsPerPage,
         app.gridMinSizeDp,
-    ) { check, batch, perPage, grid -> SettingsUiState(check, batch, perPage, grid) }
+        auth.state,
+    ) { check, batch, perPage, grid, authState ->
+        SettingsUiState(check, batch, perPage, grid, accountRow(authState))
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
     fun setCheckUpdatesOnStartup(enabled: Boolean) {
@@ -47,5 +71,9 @@ class SettingsViewModel @Inject constructor(
 
     fun setGridMinSizeDp(size: Int) {
         viewModelScope.launch { app.setGridMinSizeDp(size) }
+    }
+
+    fun signOut() {
+        viewModelScope.launch { auth.signOut() }
     }
 }

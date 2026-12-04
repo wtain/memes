@@ -34,20 +34,36 @@ object PageviewDestinations {
     fun strip(route: String): String = route.substringBefore('?').substringBefore('/')
 }
 
-/** Best-effort page-visit beacon: never blocks, never throws, stops for the session after a 404 or 401. */
+/**
+ * Best-effort page-visit beacon: never blocks, never throws, stops for the session after a 404 or 401. A 401 stop is
+ * lifted by [resume] (a successful sign-in); a 404 stop is not.
+ */
 class PageviewReporter(private val api: TelemetryApi, private val scope: CoroutineScope) {
-    private val disabled = AtomicBoolean(false)
+    /** 404: this backend does not serve telemetry. */
+    private val notServed = AtomicBoolean(false)
+
+    /** 401: the backend wants a signed-in user. */
+    private val unauthorized = AtomicBoolean(false)
+
+    private fun disabled() = notServed.get() || unauthorized.get()
+
+    /** A sign-in succeeded: beacons that a 401 stopped start again. */
+    fun resume() {
+        unauthorized.set(false)
+    }
 
     fun report(destination: String) {
-        if (disabled.get()) return
+        if (disabled()) return
         val page = PageviewDestinations.strip(destination)
         if (page !in PageviewDestinations.ALLOWED) return
         scope.launch {
             try {
-                if (disabled.get()) return@launch
+                if (disabled()) return@launch
                 val response = api.pageview(PageViewBeacon(client = "android", page = page))
-                // 404: backend without telemetry; 401: a prod backend that wants a signed-in user. Either way, stop.
-                if (response.code() == 404 || response.code() == 401) disabled.set(true)
+                when (response.code()) {
+                    404 -> notServed.set(true)
+                    401 -> unauthorized.set(true)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

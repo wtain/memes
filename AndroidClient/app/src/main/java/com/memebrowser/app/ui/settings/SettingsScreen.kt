@@ -19,6 +19,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,6 +39,7 @@ import com.memebrowser.app.data.tracker.TrackerSettingsStore
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    onSignIn: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -62,6 +64,8 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            AccountSection(state.account, onSignIn = onSignIn, onSignOut = viewModel::signOut)
+
             SectionTitle("Updates")
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -116,6 +120,34 @@ fun SettingsScreen(
             )
         }
     }
+}
+
+@Composable
+private fun AccountSection(account: AccountRow, onSignIn: () -> Unit, onSignOut: () -> Unit) {
+    if (account == AccountRow.Hidden) return
+    SectionTitle("Account")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        when (account) {
+            is AccountRow.SignedIn -> {
+                Text(
+                    account.label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f).testTag("account_label")
+                )
+                TextButton(onClick = onSignOut, modifier = Modifier.testTag("sign_out_button")) { Text("Sign out") }
+            }
+            AccountRow.SignIn -> {
+                Text("Not signed in", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                TextButton(onClick = onSignIn, modifier = Modifier.testTag("sign_in_row")) { Text("Sign in") }
+            }
+            AccountRow.Hidden -> Unit
+        }
+    }
+    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 }
 
 @Composable

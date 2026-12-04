@@ -2,6 +2,7 @@ package com.memebrowser.app.data.capabilities
 
 import com.memebrowser.app.data.api.MemeApiService
 import com.memebrowser.app.data.api.UrlProvider
+import com.memebrowser.app.data.model.CapabilitiesAuth
 import com.memebrowser.app.data.model.CapabilitiesResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -9,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -97,6 +99,9 @@ class CapabilitiesRepository @Inject constructor(
             emit(responses[url])
         }
     }.distinctUntilChanged()
+
+    /** The `auth` block of [capabilities] (same flow, no second request); null when unknown or an older backend. */
+    val auth: Flow<CapabilitiesAuth?> = capabilities.map { it?.auth }.distinctUntilChanged()
 
     private suspend fun load(url: String): FeatureVisibility = loadLock.withLock { loadLocked(url) }
 

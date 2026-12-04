@@ -1,0 +1,120 @@
+package com.memebrowser.app.ui.auth
+
+import android.app.Activity
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.memebrowser.app.data.auth.AuthRepository
+import com.memebrowser.app.data.auth.AuthState
+import com.memebrowser.app.data.auth.GoogleIdTokenProvider
+import com.memebrowser.app.data.auth.IdTokenResult
+import com.memebrowser.app.data.auth.SignInResult
+import com.memebrowser.app.data.capabilities.CapabilitiesRepository
+import com.memebrowser.app.data.model.CapabilitiesAuth
+import com.memebrowser.app.data.telemetry.PageviewReporter
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+/** User-facing sign-in texts. */
+object SignInMessages {
+    const val NOT_SET_UP = "Sign-in is not set up for this server."
+    const val NOT_INVITED = "This account is not invited."
+    const val RATE_LIMITED = "Too many attempts, try again in a minute."
+    const val UNAVAILABLE = "Could not reach the server."
+    const val NO_ACCOUNT = "Add a Google account to this phone to sign in."
+    const val FAILED = "Google sign-in did not work, try again."
+}
+
+data class SignInUiState(
+    val authState: AuthState = AuthState.NotRequired,
+    /** Full-screen gate: prod, anonymous access `closed`, signed out. */
+    val gateVisible: Boolean = false,
+    /** False when the server publishes no Google web client id (no sign-in button). */
+    val signInAvailable: Boolean = false,
+    val inProgress: Boolean = false,
+    val message: String? = null,
+)
+
+/** True when the selected backend requires a signed-in user before anything else can be used. */
+internal fun gateVisible(state: AuthState, auth: CapabilitiesAuth?): Boolean =
+    state == AuthState.SignedOut && (auth?.anonymousAccess ?: CLOSED) == CLOSED
+
+private const val CLOSED = "closed"
+
+@HiltViewModel
+class SignInViewModel @Inject constructor(
+    private val auth: AuthRepository,
+    capabilities: CapabilitiesRepository,
+    private val provider: GoogleIdTokenProvider,
+    private val pageviews: PageviewReporter,
+) : ViewModel() {
+
+    private data class Local(val inProgress: Boolean = false, val message: String? = null)
+
+    private val local = MutableStateFlow(Local())
+
+    /** The selected backend's capabilities `auth` block; null when unknown or an older backend. */
+    private val capsAuth: StateFlow<CapabilitiesAuth?> =
+        capabilities.auth.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val state: StateFlow<SignInUiState> =
+        combine(auth.state, capsAuth, local) { authState, caps, local ->
+            SignInUiState(
+                authState = authState,
+                gateVisible = gateVisible(authState, caps),
+                signInAvailable = caps?.googleWebClientId != null,
+                inProgress = local.inProgress,
+                message = local.message,
+            )
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, SignInUiState())
+
+    /** Runs the Google account picker on [activity] (used for this call only, never stored), then the exchange. */
+    fun signIn(activity: Activity) {
+        val clientId = capsAuth.value?.googleWebClientId ?: return
+        if (local.value.inProgress) return
+        local.value = Local(inProgress = true)
+        viewModelScope.launch {
+            var message: String? = null
+            try {
+                message = attempt(activity, clientId)
+            } finally {
+                local.update { Local(inProgress = false, message = message) }
+            }
+        }
+    }
+
+    fun dismissMessage() {
+        local.update { it.copy(message = null) }
+    }
+
+    private suspend fun attempt(activity: Activity, clientId: String): String? {
+        val nonce = try {
+            auth.nonce()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return SignInMessages.UNAVAILABLE
+        }
+        return when (val token = provider.idToken(activity, clientId, nonce)) {
+            is IdTokenResult.Token -> when (auth.exchange(token.idToken)) {
+                SignInResult.Ok -> {
+                    pageviews.resume()
+                    null
+                }
+                SignInResult.NotInvited -> SignInMessages.NOT_INVITED
+                SignInResult.RateLimited -> SignInMessages.RATE_LIMITED
+                SignInResult.Unavailable -> SignInMessages.UNAVAILABLE
+            }
+            IdTokenResult.Cancelled -> null
+            IdTokenResult.NoAccount -> SignInMessages.NO_ACCOUNT
+            is IdTokenResult.Failed -> SignInMessages.FAILED
+        }
+    }
+}

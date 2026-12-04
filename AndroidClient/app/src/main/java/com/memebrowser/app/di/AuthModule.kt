@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
 import com.memebrowser.app.data.auth.AuthApi
+import com.memebrowser.app.data.auth.CredentialManagerIdTokenProvider
+import com.memebrowser.app.data.auth.GoogleIdTokenProvider
 import com.memebrowser.app.data.auth.KeystoreTokenCipher
 import com.memebrowser.app.data.auth.SessionStore
 import com.memebrowser.app.data.auth.TokenCipher
@@ -37,6 +39,10 @@ object AuthModule {
     @Provides
     @Singleton
     fun provideAuthApi(retrofit: Retrofit): AuthApi = retrofit.create(AuthApi::class.java)
+
+    @Provides
+    @Singleton
+    fun provideGoogleIdTokenProvider(): GoogleIdTokenProvider = CredentialManagerIdTokenProvider()
 
     @Provides
     @Singleton
