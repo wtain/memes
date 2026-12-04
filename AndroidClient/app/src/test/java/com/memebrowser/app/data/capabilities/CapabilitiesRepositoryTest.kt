@@ -13,7 +13,9 @@ import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import com.memebrowser.app.di.NetworkModule
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import kotlinx.serialization.decodeFromString
 import org.junit.Test
@@ -109,5 +111,29 @@ class CapabilitiesRepositoryTest {
         assertTrue(decoded.features.concepts)
         assertFalse(decoded.features.trends)
         assertFalse(FeatureVisibility(decoded).showTrends)
+    }
+
+    @Test
+    fun `an answer without auth from an older backend still decodes to the same visibility`() {
+        val features = """"features":{"memeFromText":false,"concepts":true,"trends":false,"comics":true,
+            "ratings":false,"statistics":false,"uploads":true,"history":false,"admin":false}"""
+        val withoutAuth = NetworkModule.json.decodeFromString<CapabilitiesResponse>(
+            """{"stage":"prod","environment":"general",$features}"""
+        )
+        val withAuth = NetworkModule.json.decodeFromString<CapabilitiesResponse>(
+            """{"stage":"prod","environment":"general",$features,
+            "auth":{"googleWebClientId":"web-client.apps.example","anonymousAccess":"closed"}}"""
+        )
+        assertNull(withoutAuth.auth)
+        assertEquals("web-client.apps.example", withAuth.auth?.googleWebClientId)
+        val a = FeatureVisibility(withoutAuth)
+        val b = FeatureVisibility(withAuth)
+        assertEquals(
+            listOf(b.showFlagged, b.showFlagToggle, b.showDescriptionFeedback, b.showHistory, b.showTrends,
+                b.showStatistics, b.showComics, b.showAlbumSync),
+            listOf(a.showFlagged, a.showFlagToggle, a.showDescriptionFeedback, a.showHistory, a.showTrends,
+                a.showStatistics, a.showComics, a.showAlbumSync)
+        )
+        assertFalse(a.showTrends)
     }
 }

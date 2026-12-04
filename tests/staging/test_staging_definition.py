@@ -97,7 +97,7 @@ def test_overlay_only_adds_staging_values():
     assert backend["environment"]["APP_STAGE"] == "prod"
     assert backend["environment"]["APP_ENV"] == "${MEMES_ENV:?set MEMES_ENV}"
     # auth A1 (R10): the only environment staging adds is the backend's CORS block (its own origins: the redirect URI and the
-    # cookie Origin check); the four auth variables come from prod's own lines, filled from staging.env
+    # cookie Origin check); the five auth variables come from prod's own lines, filled from staging.env
     assert backend["environment"] == {**prod["services"]["backend"]["environment"],
                                       "CORS": "${STAGING_BACKEND_CORS:?run python -m tools.staging init again}"}
     for key in ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AUTH_STATE_SECRET", "AUTH_BOOTSTRAP_ADMIN_EMAIL",

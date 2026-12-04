@@ -20,7 +20,7 @@ FUTURE_SKEW_S = 60               # a nonce issued slightly "in the future" (cloc
 RANDOM_BYTES = 16
 MAX_NONCE_CHARS = 128            # 10 + 1 + 22 + 1 + 43 today
 _DOMAIN = b"memes-android-nonce|"
-_SHAPE = re.compile(r"(\d{1,12})\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})")
+_SHAPE = re.compile(r"([0-9]{1,12})\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})")   # ASCII digits only (\d is Unicode)
 
 
 def _b64encode(raw: bytes) -> str:

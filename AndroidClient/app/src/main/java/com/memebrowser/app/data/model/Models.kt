@@ -854,7 +854,7 @@ data class CapabilitiesResponse(
     @SerialName("stage") val stage: String,
     @SerialName("environment") val environment: String,
     @SerialName("features") val features: CapabilitiesFeatures,
-    @SerialName("auth") val auth: CapabilitiesAuth
+    @SerialName("auth") val auth: CapabilitiesAuth? = null
 )
 
 @Serializable

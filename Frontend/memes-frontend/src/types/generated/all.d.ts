@@ -1846,7 +1846,7 @@ export interface CapabilitiesFeatures {
   [k: string]: unknown;
 }
 /**
- * GET /api/diagnostics/capabilities. Public. Deliberately carries no revision, schema head or git SHA.
+ * GET /api/diagnostics/capabilities. Public. Deliberately carries no revision, schema head or git SHA. The backend always sends auth (since auth A7a); it is optional so a client still decodes an older backend's answer.
  *
  * This interface was referenced by `AllSchema`'s JSON-Schema
  * via the `definition` "CapabilitiesResponse".
@@ -1858,7 +1858,7 @@ export interface CapabilitiesResponse {
    */
   environment: string;
   features: CapabilitiesFeatures;
-  auth: CapabilitiesAuth;
+  auth?: CapabilitiesAuth;
   [k: string]: unknown;
 }
 /**

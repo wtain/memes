@@ -57,3 +57,8 @@ def test_none_and_garbage_are_invalid():
                 123, b"bytes"):
         assert not nonce_valid(bad, SECRET, T + 1), bad
     assert not nonce_valid(nonce, "", T + 1)
+
+
+def test_non_ascii_digit_timestamp_is_invalid_and_does_not_raise():
+    _ts, rand, mac = issue_nonce(SECRET, T).split(".")
+    assert nonce_valid("\u0661\u0662\u0663." + rand + "." + mac, SECRET, T + 1) is False   # Arabic-Indic digits

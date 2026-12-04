@@ -193,20 +193,20 @@ def verdict_for(method: str, full_path: str) -> str | None:
     return ROUTE_POLICY.get((method.upper(), full_path))
 
 
-def anonymous_access() -> str:
-    """The configured `auth.anonymous_access` mode (default closed); RuntimeError for an unknown value."""
-    mode = str(settings.get("auth.anonymous_access", "closed"))
+def _check_mode(mode: str) -> str:
     if mode not in ANONYMOUS_ACCESS_MODES:
         raise RuntimeError(f"auth.anonymous_access must be one of {', '.join(ANONYMOUS_ACCESS_MODES)} (got {mode!r})")
     return mode
 
 
+def anonymous_access() -> str:
+    """The configured `auth.anonymous_access` mode (default closed); RuntimeError for an unknown value."""
+    return _check_mode(str(settings.get("auth.anonymous_access", "closed")))
+
+
 def effective_verdict(verdict: str, mode: str | None = None) -> str:
     """The verdict enforced on prod: `auth.anonymous_access` `browse` lowers USER to ANON; `closed` keeps it."""
-    if mode is None:
-        mode = anonymous_access()
-    elif mode not in ANONYMOUS_ACCESS_MODES:
-        raise RuntimeError(f"auth.anonymous_access must be one of {', '.join(ANONYMOUS_ACCESS_MODES)} (got {mode!r})")
+    mode = anonymous_access() if mode is None else _check_mode(mode)
     return ANON if mode == "browse" and verdict == USER else verdict
 
 

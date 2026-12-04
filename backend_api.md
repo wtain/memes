@@ -55,7 +55,7 @@ On prod:
 - `auth.anonymous_access: browse` lowers every `user` verdict to `anon` (anonymous browsing); `closed` (default) keeps them.
 - Privacy: no route answers with an email. The sign-in routes never log an email, name, token, nonce, code or state; `auth_signin_total{outcome}` counts each attempt (see `docs/observability.md`).
 
-The login, callback, token and nonce routes share one per-client limit, `abuse.auth_per_min` (10 per minute): over it they answer `429` (counted as outcome `rate_limited`, except a refused nonce call, which is not a sign-in attempt). `me` and `logout` are not limited.
+The login, callback, token and nonce routes share one per-client limit, `abuse.auth_per_min` (10 per minute): over it they answer `429` (counted as outcome `rate_limited`, except a nonce call over the limit, which is not a sign-in attempt). `me` and `logout` are not limited.
 
 ### Start Google sign-in (web)
 
@@ -1443,7 +1443,7 @@ Tells a client which feature groups this backend serves and which environment an
   - `stage`: `dev` or `prod` (`APP_STAGE`; unset means `dev`)
   - `environment`: `APP_ENV` of the backend (`metal`, `general` or `it`)
   - `features`: booleans `memeFromText` (true only when a query parser is configured, `parse.model`), `concepts`, `trends`, `comics`, `ratings`, `statistics`, `uploads`, `history`, `admin`. On `dev` every group that has routes is true; on `prod` only `concepts` can be true (and `memeFromText` where a parser is configured; the prod overlay switches it off)
-  - `auth` (`CapabilitiesAuth`, `shared/schemas/capabilitiesauth.schema.json`, auth A7a): `googleWebClientId` is the Google web client id the Android app asks an ID token for (`GOOGLE_OAUTH_CLIENT_ID`; `null` when unset or the staging placeholder `not-configured`), `anonymousAccess` is `auth.anonymous_access` (`closed` or `browse`). On `dev` always `{"googleWebClientId": null, "anonymousAccess": "browse"}` (dev enforces nothing)
+  - `auth` (`CapabilitiesAuth`, `shared/schemas/capabilitiesauth.schema.json`, auth A7a; always sent, optional in the schema so clients still decode an older backend's answer): `googleWebClientId` is the Google web client id the Android app asks an ID token for (`GOOGLE_OAUTH_CLIENT_ID`; `null` when unset or the staging placeholder `not-configured`), `anonymousAccess` is `auth.anonymous_access` (`closed` or `browse`). On `dev` always `{"googleWebClientId": null, "anonymousAccess": "browse"}` (dev enforces nothing)
 - **Example**: `GET /api/diagnostics/capabilities` on a prod backend
 
 ```json
