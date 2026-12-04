@@ -27,6 +27,9 @@ sync:
     pg_host: 127.0.0.1
     pg_port: 6436
     api_url: https://localhost:18443
+  pull:
+    bug_reports:
+      dev_dir: deploy/staging/state/dev-bug-reports
 """
 
 
@@ -526,3 +529,72 @@ def test_promote_verify_hint_prints_the_live_env_dir(path):
     flags = ["--profile", "staging", "--live-env-dir", config.absolute_dir(path)]
     line = verify_mod.summary(verify_mod.VerifyResult(run_id="r", error="no_tunnel"), flags)[0]
     assert f"--profile staging --live-env-dir {_printed(path)} --verify-only`" in line
+
+
+# ------------------------------------------------------------------------------------------------ dev writes stay staging-local (final review I1)
+
+def test_overlay_without_a_bug_report_dir_is_refused(tmp_root):
+    _write(tmp_root / "deploy" / "staging" / "sync.it.yaml",
+           OVERLAY.replace("      dev_dir: deploy/staging/state/dev-bug-reports\n", "      max_files: 5\n"))
+    with pytest.raises(ConfigError, match="sync.pull.bug_reports.dev_dir"):
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+
+
+def test_staging_bug_report_dir_is_the_overlay_one_never_the_shell(tmp_root, monkeypatch):
+    from sync.pull import bugreports
+
+    monkeypatch.setenv("BUG_REPORTS_PATH", "/live/bug_reports")
+    monkeypatch.setenv("BASE_PATH", "/live/images")
+    s = load_settings("it", root=tmp_root, profile="staging")
+    got = bugreports.dev_dir(s)
+    assert got == tmp_root / "deploy" / "staging" / "state" / "dev-bug-reports"
+    assert not got.is_relative_to("/live/images") and got != Path("/live/bug_reports")
+
+
+def test_staging_bug_report_dir_without_the_key_never_falls_back_to_the_shell(tmp_root, monkeypatch):
+    from sync.config import PreconditionError
+    from sync.pull import bugreports
+
+    monkeypatch.setenv("BUG_REPORTS_PATH", "/live/bug_reports")
+    monkeypatch.setenv("BASE_PATH", "/live/images")
+    s = config.SyncSettings("it", {"state_dir": "x"}, root=tmp_root, profile="staging")
+    with pytest.raises(PreconditionError, match="dev_dir"):
+        bugreports.dev_dir(s)
+
+
+def test_staging_bug_report_dir_under_the_base_path_is_refused(tmp_root, monkeypatch):
+    from sync.config import PreconditionError
+    from sync.pull import bugreports
+
+    base = tmp_root / "live-images"
+    monkeypatch.setenv("BASE_PATH", str(base))
+    s = config.SyncSettings("it", {"pull": {"bug_reports": {"dev_dir": str(base / "bug_reports")}}}, root=tmp_root, profile="staging")
+    with pytest.raises(PreconditionError, match="BASE_PATH"):
+        bugreports.dev_dir(s)
+
+
+@pytest.mark.parametrize("env_file", [".env.it.staging", ".env.it", ".env.general"])
+def test_guard_refuses_a_bug_report_dir_under_a_base_path(tmp_root, env_file):
+    base = (tmp_root / "live-images").as_posix()
+    path = tmp_root / "environments" / env_file
+    old = path.read_text(encoding="utf-8").replace("BASE_PATH=/tmp/x\n", "") if path.exists() else ""
+    _write(path, old + f"BASE_PATH={base}\n")
+    _write(tmp_root / "deploy" / "staging" / "sync.it.yaml",
+           OVERLAY.replace("deploy/staging/state/dev-bug-reports", f"{base}/bug_reports"))
+    with pytest.raises(ConfigError, match="bug_reports.dev_dir"):
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+
+
+def test_profile_clears_the_shell_paths(tmp_root, monkeypatch):
+    import os
+
+    monkeypatch.setenv("BUG_REPORTS_PATH", "/live/bug_reports")
+    monkeypatch.setenv("PATH_INGESTION_SOURCE", "/live/inbox")
+    connect.load_dev_urls("it", base_dir=tmp_root / "environments", profile="staging")
+    assert "BUG_REPORTS_PATH" not in os.environ and "PATH_INGESTION_SOURCE" not in os.environ
+
+
+def test_the_real_overlay_keeps_bug_reports_in_the_staging_state():
+    s = load_settings("it", profile="staging")
+    raw = Path(str(s.get("pull.bug_reports.dev_dir")))
+    assert not raw.is_absolute() and raw.as_posix().startswith("deploy/staging/state/")

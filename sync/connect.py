@@ -156,7 +156,9 @@ class DevUrls:
     ro: str | None = field(default=None, repr=False)
 
 
-PROFILE_CLEARED_VARIABLES = ("DATABASE_URL", "DATABASE_URL_READONLY", "BASE_PATH", "APP_ENV")
+# BUG_REPORTS_PATH and PATH_INGESTION_SOURCE: directories of a live environment the shell may still hold; a profiled run must not
+# write there (the bug-report pull takes sync.pull.bug_reports.dev_dir of the overlay only).
+PROFILE_CLEARED_VARIABLES = ("DATABASE_URL", "DATABASE_URL_READONLY", "BASE_PATH", "APP_ENV", "BUG_REPORTS_PATH", "PATH_INGESTION_SOURCE")
 
 
 def load_dev_urls(env: str, base_dir: Path | None = None, profile: str | None = None) -> DevUrls:

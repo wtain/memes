@@ -18,3 +18,7 @@ sync:
     pg_port: 6436               # as on the VPS: the host container forwards its loopback 6436 to db:5432
     api_url: https://localhost:18443
     ca_file: deploy/staging/state/caddy-root.crt   # Caddy's local root CA (tls internal), exported by `tools.staging up` / `export-ca`
+  pull:
+    bug_reports:
+      dev_dir: deploy/staging/state/dev-bug-reports  # pulled bug reports land here, never in <BASE_PATH>/bug_reports: the staging
+                                                     # dev file's BASE_PATH is the live it library (the clone serves it read-only)

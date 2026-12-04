@@ -188,7 +188,8 @@ def profile_flags(args: argparse.Namespace) -> list[str]:
 
 # The keys the profile overlay itself must set: one it left out would silently fall back to the live value of settings.<env>.yaml.
 PROFILE_KEYS = ("state_dir", "dev.database", "prod.database", "prod.writer_role", "prod.reader_role", "prod.ssh_alias",
-                "prod.gate_alias", "prod.upload_alias", "prod.local_port", "prod.pg_host", "prod.pg_port", "prod.api_url")
+                "prod.gate_alias", "prod.upload_alias", "prod.local_port", "prod.pg_host", "prod.pg_port", "prod.api_url",
+                "pull.bug_reports.dev_dir")
 _ALIAS_KEYS = ("prod.ssh_alias", "prod.gate_alias", "prod.upload_alias")
 LIVE_TUNNEL_PORTS = (16432, 16434, 16436)  # sync.prod.local_port of metal, general and it (environments/settings.<env>.yaml)
 
@@ -235,6 +236,23 @@ def _database_names(path: Path) -> set[str]:
             if name:
                 names.add(name)
     return names
+
+
+def _base_path(path: Path) -> str | None:
+    """BASE_PATH of one env file (the library folder; used only to keep staging writes out of it, never printed)."""
+    if not path.exists():
+        return None
+    from dotenv import dotenv_values
+
+    return dotenv_values(path).get("BASE_PATH") or None
+
+
+def _under(path: Path, base: Path) -> bool:
+    try:
+        path.resolve().relative_to(base.resolve())
+    except ValueError:
+        return False
+    return True
 
 
 def check_profile_targets(settings: SyncSettings, ssh_resolver: Callable[[str], str] = resolve_ssh_hostname,
@@ -299,6 +317,15 @@ def check_profile_targets(settings: SyncSettings, ssh_resolver: Callable[[str], 
     for path in live_files:
         if dev_db in _database_names(path):
             raise ConfigError(f"profile {profile}: sync.dev.database {dev_db!r} is a live dev database ({shown_dir}/{path.name})")
+    # Files the profile writes on this machine (pulled bug reports) stay out of every library folder: the staging dev file's BASE_PATH is
+    # the live one (the clone serves the live images read-only), and so are the live env files' ones.
+    bug_dir = Path(str(settings.get("pull.bug_reports.dev_dir")))
+    if not bug_dir.is_absolute():
+        bug_dir = settings.root / bug_dir
+    for path in [env_dir / f".env.{env}.{profile}", *live_files]:
+        base = _base_path(path)
+        if base and _under(bug_dir, Path(base)):
+            raise ConfigError(f"profile {profile}: sync.pull.bug_reports.dev_dir is under the BASE_PATH of {path.name}")
     named = _database_names(env_dir / f".env.{env}.{profile}")
     if named != {dev_db}:  # also refuses a staging dev file that names no database (or does not exist)
         raise ConfigError(f"profile {profile}: DATABASE_URL/DATABASE_URL_READONLY of environments/.env.{env}.{profile} "
