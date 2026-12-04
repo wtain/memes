@@ -28,7 +28,7 @@ import logging
 from functools import lru_cache
 from typing import Awaitable, Callable
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
@@ -192,13 +192,21 @@ def effective_verdict(verdict: str, mode: str | None = None) -> str:
     return ANON if mode == "browse" and verdict == USER else verdict
 
 
-async def _anonymous(_request: Request) -> Caller:
-    return ANONYMOUS_CALLER
+async def _session_resolver(request: Request) -> Caller:
+    """The session-backed resolver (Backend/app/auth/caller.py), imported on first use.
+
+    Installed here, as the module's default, so no prod process can serve a gated route without it (nothing has to
+    remember to install it). The import is lazy because caller.py pulls the database layer and the auth repository,
+    while this module is imported by every router: importing them here would tie every router import to them.
+    """
+    from Backend.app.auth.caller import resolve_caller
+
+    return await resolve_caller(request)
 
 
-# Resolves the caller of a prod request; looked up on every request, so it can be replaced (Task 3 installs the
-# session-backed resolver; tests patch it). It may raise an HTTPException (e.g. 403 for a cross-site cookie write).
-caller_resolver: Callable[[Request], Awaitable[Caller]] = _anonymous
+# Resolves the caller of a prod request; looked up on every request, so tests can replace it. It may raise an
+# HTTPException (403 {"detail": "Bad origin"} for a cross-site cookie write); any other exception becomes a 503.
+caller_resolver: Callable[[Request], Awaitable[Caller]] = _session_resolver
 
 
 def current_caller(request: Request) -> Caller:
@@ -265,9 +273,24 @@ def clear_policy_cache() -> None:
     _path_min_role.cache_clear()
 
 
+def _service_unavailable() -> Response:
+    return JSONResponse({"detail": "Service unavailable"}, status_code=503)
+
+
 async def _gate(request: Request, min_role: Role, template: str) -> Response | None:
-    """Resolve the caller and store it on the request; the refusal for a caller below `min_role`, else None."""
-    caller = await caller_resolver(request)
+    """Resolve the caller and store it on the request; the refusal for a caller below `min_role`, else None.
+
+    A resolver failure other than an HTTPException (the database is down, ...) answers 503 with a fixed body, on every
+    route including ANON ones: the request carried a token whose session cannot be checked, so it is neither served as
+    that user nor downgraded to anonymous (a 401 would make a client drop a session that is still valid).
+    """
+    try:
+        caller = await caller_resolver(request)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.getLogger(__name__).warning("caller resolution failed route=%s type=%s", template, type(exc).__name__)
+        return _service_unavailable()
     request.state.caller = caller
     if caller.role >= min_role:
         return None
@@ -275,6 +298,21 @@ async def _gate(request: Request, min_role: Role, template: str) -> Response | N
         return _not_authenticated()
     _log_denied(template)
     return await _not_found(request)
+
+
+def _renew_session_cookie(request: Request, response: Response) -> None:
+    """Response hook of the sliding session: the resolver asked to re-set the cookie (same token, fresh Max-Age).
+
+    Never overrides a session cookie the handler set or cleared itself (sign-in, sign-out).
+    """
+    renewal = getattr(request.state, "renew_cookie", None)
+    if renewal is None:
+        return
+    from Backend.app.auth.sessions import has_session_cookie, set_session_cookie
+
+    if not has_session_cookie(response):
+        token, max_age_s = renewal
+        set_session_cookie(response, token, max_age_s)
 
 
 class StageRoute(APIRoute):
@@ -322,7 +360,9 @@ class StageRoute(APIRoute):
         async def gated(request: Request) -> Response:
             # Inside the route handler, so the router has already chosen this route (no middleware).
             refusal = await _gate(request, min_role, template)
-            return refusal if refusal is not None else await stock(request)
+            response = refusal if refusal is not None else await stock(request)
+            _renew_session_cookie(request, response)
+            return response
 
         return gated
 

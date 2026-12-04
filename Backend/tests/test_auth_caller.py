@@ -1,0 +1,309 @@
+"""Caller resolution on prod (auth A1, Task 3): session lookup, CSRF origin rule, throttled touch, sliding renewal.
+
+Runs a mini app with APP_STAGE=prod in process. The resolver's database session and repository are replaced by fakes
+that keep the session rows in memory, so no database is used. The real SQL is covered by
+tests/integration/test_auth_repository.py.
+
+Design: docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md.
+"""
+import hashlib
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi import Depends, FastAPI, Response
+from fastapi.testclient import TestClient
+
+import config.stage
+from Backend.app import stage_policy
+from Backend.app.auth import caller as caller_module
+from Backend.app.auth.roles import Caller
+from Backend.app.auth.sessions import SESSION_COOKIE, clear_session_cookie
+from Backend.app.stage_policy import ANON, ROUTE_POLICY, USER, clear_policy_cache, current_caller, make_router
+
+OWN_ORIGIN = "https://general.example.invalid"
+NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+DAYS_30 = timedelta(days=30)
+
+
+@dataclass
+class FakeUser:
+    role: str = "user"
+    status: str = "active"
+    display_name: str = "Someone"
+    id: uuid.UUID = field(default_factory=uuid.uuid4)
+
+
+@dataclass
+class FakeSession:
+    token_hash: str
+    user: FakeUser
+    expires_at: datetime
+    last_seen_at: datetime
+    revoked_at: datetime | None = None
+    id: uuid.UUID = field(default_factory=uuid.uuid4)
+
+
+class Store:
+    def __init__(self):
+        self.rows: list[FakeSession] = []
+        self.lookups: list[str] = []
+        self.touches: list[tuple] = []
+        self.commits = 0
+        self.fail_with: Exception | None = None
+
+    def add(self, token: str, **kwargs) -> FakeSession:
+        defaults = dict(user=FakeUser(), expires_at=NOW + DAYS_30, last_seen_at=NOW)
+        defaults.update(kwargs)
+        row = FakeSession(token_hash=hashlib.sha256(token.encode()).hexdigest(), **defaults)
+        self.rows.append(row)
+        return row
+
+
+class FakeRepository:
+    """Mirrors AuthRepository's contract (not revoked, not expired, user active)."""
+
+    def __init__(self, store: Store):
+        self.store = store
+
+    async def find_active_session(self, token_hash, now):
+        self.store.lookups.append(token_hash)
+        if self.store.fail_with is not None:
+            raise self.store.fail_with
+        for row in self.store.rows:
+            if (row.token_hash == token_hash and row.revoked_at is None and row.expires_at > now
+                    and row.user.status == "active"):
+                return row, row.user
+        return None
+
+    async def touch_session(self, session_id, now, new_expires_at=None):
+        self.store.touches.append((session_id, now, new_expires_at))
+        for row in self.store.rows:
+            if row.id == session_id:
+                row.last_seen_at = now
+                if new_expires_at is not None:
+                    row.expires_at = new_expires_at
+
+
+class FakeDb:
+    def __init__(self, store):
+        self.store = store
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def commit(self):
+        self.store.commits += 1
+
+
+@pytest.fixture
+def store(monkeypatch):
+    store = Store()
+    clock = {"now": NOW}
+    store.clock = clock
+    monkeypatch.setattr(caller_module, "AsyncSessionLocal", lambda: FakeDb(store))
+    monkeypatch.setattr(caller_module, "AuthRepository", lambda _db: FakeRepository(store))
+    monkeypatch.setattr(caller_module, "_now", lambda: clock["now"])
+    monkeypatch.setattr(caller_module, "_own_origins", lambda: {OWN_ORIGIN})
+    return store
+
+
+@pytest.fixture
+def client(monkeypatch, store):
+    monkeypatch.setattr(config.stage, "STAGE", "prod")
+    for method, path, verdict in (("GET", "/user", USER), ("POST", "/user", USER), ("GET", "/anon", ANON),
+                                  ("POST", "/logout", ANON)):
+        monkeypatch.setitem(ROUTE_POLICY, (method, "/api/auth-test" + path), verdict)
+    clear_policy_cache()
+    router = make_router(prefix="/auth-test")
+
+    def who(caller: Caller = Depends(current_caller)):
+        return {"role": caller.role.name, "via": caller.via, "session": str(caller.session_id)}
+
+    router.get("/user")(who)
+    router.post("/user")(who)
+    router.get("/anon")(who)
+
+    @router.post("/logout")
+    def logout(response: Response):
+        clear_session_cookie(response)
+        return {}
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    yield TestClient(app, base_url="https://testserver")
+    clear_policy_cache()
+
+
+def test_the_session_resolver_is_the_installed_default():
+    # installed in stage_policy itself, so a prod process cannot skip it; tests replace it with monkeypatch
+    assert stage_policy.caller_resolver is stage_policy._session_resolver
+
+
+def test_no_token_is_anonymous_without_a_lookup(client, store):
+    assert client.get("/api/auth-test/user").status_code == 401
+    assert client.get("/api/auth-test/anon").json()["role"] == "ANONYMOUS"
+    assert store.lookups == []
+
+
+def test_valid_cookie_and_bearer_resolve_the_user(client, store):
+    row = store.add("tok", user=FakeUser(role="contributor"))
+    client.cookies.set(SESSION_COOKIE, "tok")
+    assert client.get("/api/auth-test/user").json() == {"role": "CONTRIBUTOR", "via": "cookie", "session": str(row.id)}
+    client.cookies.clear()
+    response = client.get("/api/auth-test/user", headers={"Authorization": "Bearer tok"})
+    assert response.json() == {"role": "CONTRIBUTOR", "via": "bearer", "session": str(row.id)}
+    # the repository only ever sees the hash
+    assert store.lookups == [hashlib.sha256(b"tok").hexdigest()] * 2
+
+
+def test_bearer_wins_over_cookie(client, store):
+    store.add("cookie-tok", user=FakeUser(role="user"))
+    store.add("bearer-tok", user=FakeUser(role="admin"))
+    client.cookies.set(SESSION_COOKIE, "cookie-tok")
+    response = client.get("/api/auth-test/user", headers={"Authorization": "Bearer bearer-tok"})
+    assert response.json()["role"] == "ADMIN" and response.json()["via"] == "bearer"
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"expires_at": NOW - timedelta(seconds=1)},
+    {"revoked_at": NOW - timedelta(minutes=5)},
+], ids=["expired", "revoked"])
+def test_expired_or_revoked_session_is_anonymous(client, store, kwargs):
+    store.add("tok", **kwargs)
+    client.cookies.set(SESSION_COOKIE, "tok")
+    response = client.get("/api/auth-test/user")
+    assert response.status_code == 401 and response.json() == {"detail": "Not authenticated"}
+    assert client.get("/api/auth-test/anon").json()["role"] == "ANONYMOUS"
+
+
+def test_disabled_user_is_anonymous_immediately(client, store):
+    row = store.add("tok")
+    client.cookies.set(SESSION_COOKIE, "tok")
+    assert client.get("/api/auth-test/user").status_code == 200
+    row.user.status = "disabled"
+    response = client.get("/api/auth-test/user")
+    assert response.status_code == 401 and response.json() == {"detail": "Not authenticated"}   # not 404, not served
+
+
+@pytest.mark.parametrize("headers, status", [
+    ({}, 403),
+    ({"Origin": "null"}, 403),
+    ({"Origin": "https://evil.example"}, 403),
+    ({"Origin": OWN_ORIGIN + ".evil.example"}, 403),
+    ({"Origin": OWN_ORIGIN}, 200),
+], ids=["no-origin", "null", "foreign", "suffix", "own"])
+def test_cookie_write_needs_own_origin(client, store, headers, status):
+    store.add("tok")
+    client.cookies.set(SESSION_COOKIE, "tok")
+    response = client.post("/api/auth-test/user", headers=headers)
+    assert response.status_code == status, response.text
+    if status == 403:
+        assert response.json() == {"detail": "Bad origin"}
+        assert store.lookups == [], "refused before the session lookup and the handler"
+
+
+def test_cookie_write_check_also_applies_to_an_unknown_cookie(client, store):
+    client.cookies.set(SESSION_COOKIE, "not-a-session")
+    assert client.post("/api/auth-test/user").json() == {"detail": "Bad origin"}
+
+
+def test_bearer_write_without_origin_and_cookie_read_without_origin_pass(client, store):
+    store.add("tok")
+    assert client.post("/api/auth-test/user", headers={"Authorization": "Bearer tok"}).status_code == 200
+    client.cookies.set(SESSION_COOKIE, "tok")
+    assert client.get("/api/auth-test/user").status_code == 200
+    assert client.head("/api/auth-test/user").status_code in (200, 405)   # HEAD is a read: never 403
+    assert client.head("/api/auth-test/user").status_code != 403
+
+
+def test_last_seen_written_at_most_hourly(client, store):
+    store.add("tok", last_seen_at=NOW - timedelta(hours=2), expires_at=NOW + DAYS_30 - timedelta(hours=1))
+    client.cookies.set(SESSION_COOKIE, "tok")
+    assert client.get("/api/auth-test/user").status_code == 200
+    store.clock["now"] = NOW + timedelta(minutes=10)
+    assert client.get("/api/auth-test/user").status_code == 200
+    assert len(store.touches) == 1 and store.touches[0][1] == NOW and store.touches[0][2] is None
+    assert store.commits == 1
+    store.clock["now"] = NOW + timedelta(minutes=61)
+    client.get("/api/auth-test/user")
+    assert len(store.touches) == 2
+
+
+def test_sliding_renewal_after_24h(client, store):
+    # issued 25 hours ago: expires 30 days after issue
+    store.add("tok", expires_at=NOW + DAYS_30 - timedelta(hours=25), last_seen_at=NOW - timedelta(minutes=5))
+    client.cookies.set(SESSION_COOKIE, "tok")
+    response = client.get("/api/auth-test/user")
+    assert response.status_code == 200
+    assert store.touches == [(store.rows[0].id, NOW, NOW + DAYS_30)]
+    cookie = response.headers["set-cookie"]
+    assert cookie.startswith(f"{SESSION_COOKIE}=tok;") and "Max-Age=2592000" in cookie
+    # renewed: the next request within 24 hours neither writes nor re-sets the cookie
+    store.clock["now"] = NOW + timedelta(minutes=10)
+    response = client.get("/api/auth-test/user")
+    assert "set-cookie" not in response.headers and len(store.touches) == 1
+
+
+def test_recent_session_is_not_renewed(client, store):
+    store.add("tok", expires_at=NOW + DAYS_30 - timedelta(hours=23))
+    client.cookies.set(SESSION_COOKIE, "tok")
+    response = client.get("/api/auth-test/user")
+    assert "set-cookie" not in response.headers and store.touches == []
+
+
+def test_bearer_session_slides_without_a_cookie(client, store):
+    store.add("tok", expires_at=NOW + DAYS_30 - timedelta(hours=25))
+    response = client.get("/api/auth-test/user", headers={"Authorization": "Bearer tok"})
+    assert response.status_code == 200 and "set-cookie" not in response.headers
+    assert store.touches[0][2] == NOW + DAYS_30
+
+
+def test_renewal_never_overrides_a_cookie_the_handler_set(client, store):
+    store.add("tok", expires_at=NOW + DAYS_30 - timedelta(hours=25))
+    client.cookies.set(SESSION_COOKIE, "tok")
+    response = client.post("/api/auth-test/logout", headers={"Origin": OWN_ORIGIN})
+    cookies = response.headers.get_list("set-cookie")
+    assert len(cookies) == 1 and "Max-Age=0" in cookies[0]
+
+
+def test_resolver_failure_is_503_without_details(client, store, caplog):
+    store.add("tok")
+    store.fail_with = RuntimeError("connection to secret-host refused")
+    client.cookies.set(SESSION_COOKIE, "tok")
+    response = client.get("/api/auth-test/user")
+    assert response.status_code == 503 and response.json() == {"detail": "Service unavailable"}
+    assert "secret-host" not in caplog.text and "tok" not in response.text
+    # an ANON route is refused the same way: the caller cannot be established either way
+    assert client.get("/api/auth-test/anon").status_code == 503
+
+
+def test_resolver_logs_no_private_value(client, store, caplog):
+    row = store.add("tok", last_seen_at=NOW - timedelta(hours=2), expires_at=NOW + DAYS_30 - timedelta(hours=25))
+    client.cookies.set(SESSION_COOKIE, "tok")
+    caplog.set_level("DEBUG")
+    client.get("/api/auth-test/user")
+    client.post("/api/auth-test/user")
+    for private in ("tok", str(row.id), str(row.user.id), row.user.display_name, row.token_hash):
+        assert private not in caplog.text
+
+
+def test_dev_never_resolves(monkeypatch, store):
+    monkeypatch.setattr(config.stage, "STAGE", "dev")
+    router = make_router(prefix="/auth-dev")
+
+    @router.post("/x")
+    def x(caller: Caller = Depends(current_caller)):
+        return {"role": caller.role.name}
+
+    monkeypatch.setitem(ROUTE_POLICY, ("POST", "/api/auth-dev/x"), USER)
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    client = TestClient(app, base_url="https://testserver")
+    client.cookies.set(SESSION_COOKIE, "tok")
+    assert client.post("/api/auth-dev/x").json() == {"role": "ADMIN"}
+    assert store.lookups == []
