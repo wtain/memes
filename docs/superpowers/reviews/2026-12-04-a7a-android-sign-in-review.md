@@ -176,3 +176,18 @@ local changes in `AuthRepository`/`AuthInterceptor`/`SignInViewModel`.
   redirect of the exchange re-sending the ID token body (ruling P11), SessionStore.remove keeping the disk record when the write
   fails, session()'s clearIfToken throwing on a disk failure, the "needs https" message when no environment is selected.
 - Phone acceptance (Task 6) runs after this review, on the fixed build.
+
+## Rulings made during execution (from the SDD ledger)
+
+- Ruling P1: T2 adds `val capabilities: Flow<CapabilitiesResponse?>` to CapabilitiesRepository (the raw cached answer for the selected base URL, null until loaded/failed), and `AuthRepository.state` derives prod from it; T4's `auth` is derived from the same flow (`capabilities.map { it?.auth }`) — one fetch, one cache — cost if wrong: a flow rename.
+- Ruling P2: T3's interceptor reads a synchronous snapshot: SessionStore keeps an in-memory `StateFlow<Map<String, SessionRecord>>` of decrypted, unexpired records (loaded once, updated on save/clear) and the selected environment id comes from a `StateFlow` kept by EnvironmentRepository/an app-scope holder; no runBlocking on DataStore per request. `bearerFor` still enforces origin + https — cost if wrong: one extra holder class.
+- Ruling P3: T4 creates `SettingsViewModelTest` (none exists) — cost if wrong: none.
+- Ruling P4: the tests/sync CRLF failure is environmental (worktree core.autocrlf=true checks sync/backup.py out as CRLF; index is LF; file untouched by the task) — not a task defect — cost if wrong: none.
+- Ruling P5: capabilities `auth` becomes OPTIONAL in the schema (backend always sends it; generated Kotlin field nullable) so a newer app still decodes an older backend's capabilities instead of falling back to "show everything" — cost if wrong: one null check in the app (P1 derivation already null-safe).
+- Ruling P6: capabilities fail-open (prod env reads NotRequired after a failed capabilities load) is closed in Task 3: a 401 response from the selected environment triggers a capabilities reload for that base URL (CapabilitiesRepository gains `fun invalidate(url)`/refresh), so the gate can appear — cost if wrong: one extra capabilities call after a 401.
+- Ruling P7: PageviewReporter's stop after a 401 is reset by a successful sign-in (Task 4 wires it) — a person who signs in gets counted again in the same process — cost if wrong: a few extra beacons.
+- Ruling P8: OkHttp HEADERS logging only in debug builds (release: Level.NONE), done in Task 5 with the debug/release config — defence in depth beyond redaction — cost if wrong: less release logcat detail.
+- Ruling P9: cancelling the Google sheet shows no message (brief wins over the plan's Review Focus wording 'short message'): the person chose to cancel — cost if wrong: one string.
+- Ruling P10: the final whole-branch review runs BEFORE Task 6 (code tasks are done; Task 6 is a manual phone acceptance waiting on owner prerequisites), so its single fix wave — including the deferred exchange/switch race — is in the build the phone tests — cost if wrong: none (acceptance still precedes merge).
+- Ruling P11: the exchange redirect case is deferred to A7b — the redirect can only come from the server the person chose (already trusted with that ID token, whose audience is its own web client), and OkHttp drops Authorization on cross-host redirects — cost if wrong: a misconfigured/hostile chosen server could forward the ID token within its 10-minute nonce window.
+- Owner, 2026-12-05: merge before the phone acceptance (supersedes P10's "acceptance precedes merge"); the acceptance runs on the CI build against staging.
