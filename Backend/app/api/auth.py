@@ -5,7 +5,8 @@
   REFUSAL_REDIRECT, whatever the reason.
 - `POST /api/auth/token/google {idToken}` -> `{sessionToken, expiresAt, user}` for Android (`android` session); any refusal
   is 401 {"detail": "This account is not invited."}.
-- `POST /api/auth/logout` -> revokes the caller's session (cookie or bearer), clears the cookie, 204.
+- `POST /api/auth/logout` -> revokes the session of every token the request carries (bearer and cookie), clears the
+  cookie, 204. A successful sign-in also revokes the sessions the request carried (shared browser).
 - `GET /api/auth/me` -> `{user: {displayName, role} | null}`; never the email.
 
 The login, callback and token routes share the per-client `auth` limit (`abuse.auth_per_min`). Each sign-in attempt is
@@ -25,11 +26,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from Backend.app import observability
 from Backend.app.auth import google, web_flow
-from Backend.app.auth.caller import session_lifetime
+from Backend.app.auth.caller import MAX_TOKEN_CHARS, session_lifetime
 from Backend.app.auth.claim import NOT_INVITED_MESSAGE, SigninRefused, sign_in
 from Backend.app.auth.google import GoogleIdentity, TokenInvalid
 from Backend.app.auth.roles import Caller, Role
-from Backend.app.auth.sessions import clear_session_cookie, set_session_cookie
+from Backend.app.auth.sessions import carried_tokens, clear_session_cookie, set_session_cookie
+from Backend.app.auth.tokens import hash_token
 from Backend.app.repositories.auth_repository import AuthRepository
 from Backend.app.services.abuse import enforce
 from Backend.app.stage_policy import current_caller, make_router
@@ -70,8 +72,25 @@ async def _verify(id_token: str, nonce: str | None) -> GoogleIdentity:
     return await asyncio.to_thread(google.verify_id_token, id_token, client_id=web_flow.client_id(), nonce=nonce)
 
 
-async def _open_session(db: AsyncSession, ident: GoogleIdentity, client: str):
-    """Sign in (or claim the invite) and insert a session, committed together. Returns (user, token, expires_at).
+async def _revoke_carried(repo: AuthRepository, request: Request, now: datetime) -> int:
+    """Revoke the open sessions of every token the request carries (bearer and cookie); returns how many it found.
+
+    A successful sign-in replaces whoever was signed in on that browser or app (a shared browser keeps no second live
+    session behind the new cookie), and logout ends both when a request carries both."""
+    found = 0
+    for token in carried_tokens(request):
+        if len(token) > MAX_TOKEN_CHARS:
+            continue
+        session = await repo.find_active_session(hash_token(token), now)
+        if session is not None:
+            await repo.revoke_session(session[0].id, now)
+            found += 1
+    return found
+
+
+async def _open_session(db: AsyncSession, ident: GoogleIdentity, client: str, request: Request):
+    """Sign in (or claim the invite), revoke the sessions the request carried and insert a new one, committed together.
+    Returns (user, token, expires_at).
 
     An IntegrityError (two first sign-ins racing past the claim's lock, e.g. on uq_users_email) is a refusal, not a 500.
     """
@@ -80,6 +99,7 @@ async def _open_session(db: AsyncSession, ident: GoogleIdentity, client: str):
     expires_at = now + session_lifetime()
     try:
         user = await sign_in(repo, ident, now)
+        await _revoke_carried(repo, request, now)
         _row, token = await repo.create_session(user.id, client, expires_at)
         await db.commit()
     except IntegrityError:
@@ -153,7 +173,7 @@ async def callback_google(request: Request, code: str | None = None, state: str 
             raise web_flow.FlowNotConfigured("no origin")
         id_token = await web_flow.exchange_code(code, flow.verifier, web_flow.callback_uri(origin))
         ident = await _verify(id_token, flow.nonce)
-        _user, token, _expires_at = await _open_session(db, ident, "web")
+        _user, token, _expires_at = await _open_session(db, ident, "web", request)
     except (TokenInvalid, SigninRefused) as refusal:
         _record(refusal.outcome)
         return _refusal_redirect()
@@ -161,7 +181,8 @@ async def callback_google(request: Request, code: str | None = None, state: str 
         _record("other")
         raise
     _record("ok")
-    response = RedirectResponse(flow.next, status_code=302, headers=NO_STORE)
+    # flow.next was checked when the flow started; checked again here (defence in depth, the cookie is only signed)
+    response = RedirectResponse(web_flow.safe_next(flow.next), status_code=302, headers=NO_STORE)
     set_session_cookie(response, token, int(session_lifetime().total_seconds()))
     _clear_flow_cookie(response)
     return response
@@ -173,7 +194,7 @@ async def token_google(body: AuthTokenRequest, request: Request, response: Respo
     _limit(request)
     try:
         ident = await _verify(body.idToken, None)
-        user, token, expires_at = await _open_session(db, ident, "android")
+        user, token, expires_at = await _open_session(db, ident, "android", request)
     except (TokenInvalid, SigninRefused) as refusal:
         _record(refusal.outcome)
         return JSONResponse({"detail": NOT_INVITED_MESSAGE}, status_code=401, headers=NO_STORE)
@@ -186,11 +207,15 @@ async def token_google(body: AuthTokenRequest, request: Request, response: Respo
 
 
 @router.post("/logout", status_code=204, response_class=Response)
-async def logout(caller: Caller = Depends(current_caller), db: AsyncSession = Depends(get_async_db)):
-    if caller.session_id is not None:
+async def logout(request: Request, caller: Caller = Depends(current_caller), db: AsyncSession = Depends(get_async_db)):
+    if caller.via != "dev":   # dev has no sessions (every caller is DEV_CALLER)
         try:
-            await AuthRepository(db).revoke_session(caller.session_id, _now())
-            await db.commit()
+            repo, now = AuthRepository(db), _now()
+            if caller.session_id is not None:
+                await repo.revoke_session(caller.session_id, now)
+            # a request carrying both a bearer and a cookie ends both sessions, not only the bearer's (which wins)
+            if await _revoke_carried(repo, request, now) or caller.session_id is not None:
+                await db.commit()
         except SQLAlchemyError as error:
             await _database_unavailable(db, error)
     response = Response(status_code=204)

@@ -38,6 +38,19 @@ def token_from_request(request: HTTPConnection) -> tuple[str | None, TokenSource
     return None, "none"
 
 
+def carried_tokens(request: HTTPConnection) -> list[str]:
+    """Every session token the request carries (bearer and cookie, without repeats): sign-in and logout revoke them all."""
+    tokens: list[str] = []
+    authorization = request.headers.get("authorization", "")
+    scheme, _, value = authorization.partition(" ")
+    if scheme.lower() == "bearer" and value.strip():
+        tokens.append(value.strip())
+    cookie = request.cookies.get(SESSION_COOKIE)
+    if cookie and cookie not in tokens:
+        tokens.append(cookie)
+    return tokens
+
+
 SAFE_METHODS = frozenset({"GET", "HEAD"})
 
 

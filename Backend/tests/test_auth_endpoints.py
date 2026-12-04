@@ -618,3 +618,102 @@ def test_signin_logs_and_metrics_carry_no_identity(client, monkeypatch, idp, sto
                    android, id_token, STATE_SECRET, CLIENT_SECRET):
         assert secret not in logs, secret
         assert secret not in exposition, secret
+
+
+# --- hardening carried from the Task 5 review -----------------------------------------------------------------------------------
+
+class _TruncatedResponse:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, _limit=-1):
+        import http.client
+        raise http.client.IncompleteRead(b"partial")
+
+
+def test_http_client_errors_in_the_code_exchange_are_exchange_unavailable(monkeypatch, idp):
+    import asyncio
+    import http.client
+
+    monkeypatch.setattr(web_flow.urllib.request, "urlopen", lambda request, timeout: _TruncatedResponse())
+    with pytest.raises(web_flow.ExchangeUnavailable):
+        asyncio.run(web_flow.exchange_code("c", "v", "r"))
+
+    def bad_status(request, timeout):
+        raise http.client.BadStatusLine("garbage")
+
+    monkeypatch.setattr(web_flow.urllib.request, "urlopen", bad_status)
+    with pytest.raises(web_flow.ExchangeUnavailable):
+        asyncio.run(web_flow.exchange_code("c", "v", "r"))
+
+
+def test_incomplete_read_at_the_callback_is_a_refusal_counted_as_other(client, monkeypatch, idp, store, on):
+    _response, flow, _value = start_login(client)
+    monkeypatch.setattr(web_flow.urllib.request, "urlopen", lambda request, timeout: _TruncatedResponse())
+    other = signin_count("other")
+    response = client.get("/api/auth/callback/google", params={"code": "c", "state": flow.state})
+    assert response.status_code == 302 and response.headers["location"] == REFUSAL
+    assert signin_count("other") == other + 1
+
+
+def test_web_sign_in_revokes_the_session_cookie_the_browser_already_carried(client, monkeypatch, idp, store):
+    store.add_invite("first@gmail.com")
+    store.add_invite("second@gmail.com")
+    web_sign_in(client, monkeypatch, idp, email="first@gmail.com", sub="sub-first")
+    assert client.get("/api/auth/me").json()["user"] is not None
+    web_sign_in(client, monkeypatch, idp, email="second@gmail.com", sub="sub-second", name="Second Person")
+    assert [row.revoked_at is None for row in store.sessions] == [False, True]
+    assert client.get("/api/auth/me").json()["user"]["displayName"] == "Second Person"
+
+
+def test_token_route_revokes_the_bearer_session_the_request_carried(client, idp, store):
+    old = _bearer_session(client, idp, store, sub="sub-a", email="a@gmail.com")
+    store.add_invite("b@gmail.com")
+    response = client.post("/api/auth/token/google", json={"idToken": idp.mint(sub="sub-b", email="b@gmail.com")},
+                           headers={"Authorization": "Bearer " + old})
+    assert response.status_code == 200
+    assert [row.revoked_at is None for row in store.sessions] == [False, True]
+    assert client.get("/api/auth/me", headers={"Authorization": "Bearer " + old}).json() == {"user": None}
+
+
+def test_refused_sign_in_keeps_the_carried_session(client, monkeypatch, idp, store):
+    store.add_invite("first@gmail.com")
+    web_sign_in(client, monkeypatch, idp, email="first@gmail.com", sub="sub-first")
+    response, _flow, _seen = web_sign_in(client, monkeypatch, idp, email="stranger@gmail.com", sub="sub-stranger")
+    assert response.headers["location"] == REFUSAL
+    assert store.sessions[0].revoked_at is None
+
+
+def test_logout_with_bearer_and_cookie_revokes_both(client, monkeypatch, idp, store):
+    store.add_invite("web@gmail.com")
+    web_sign_in(client, monkeypatch, idp, email="web@gmail.com", sub="sub-web")
+    cookie = client.cookies.get(SESSION_COOKIE)
+    client.cookies.clear()
+    bearer = _bearer_session(client, idp, store, sub="sub-app", email="app@gmail.com")
+    assert [row.revoked_at is None for row in store.sessions] == [True, True]
+    response = client.post("/api/auth/logout", headers={"Authorization": "Bearer " + bearer, "Origin": OWN_ORIGIN,
+                                                        "Cookie": f"{SESSION_COOKIE}={cookie}"})
+    assert response.status_code == 204
+    assert [row.revoked_at is None for row in store.sessions] == [False, False]
+
+
+def test_logout_on_dev_touches_no_session(monkeypatch, store):
+    monkeypatch.setattr(config.stage, "STAGE", "dev")
+    app = FastAPI()
+    app.include_router(auth_api.router, prefix="/api")
+    app.dependency_overrides[get_async_db] = lambda: store.db
+    response = TestClient(app).post("/api/auth/logout", headers={"Authorization": "Bearer whatever"})
+    assert response.status_code == 204 and store.db.commits == 0
+
+
+def test_callback_reapplies_safe_next_to_the_flow_state(client, monkeypatch, idp, store):
+    store.add_invite("friend@gmail.com")
+    flow = web_flow.new_flow("/memes/abc")
+    cookie = web_flow.pack_state(flow.state, flow.nonce, flow.verifier, "//evil.example", now=flow.issued_at)
+    client.cookies.set(web_flow.FLOW_COOKIE, cookie)
+    patch_exchange(monkeypatch, idp, _nonce=flow.nonce)
+    response = client.get("/api/auth/callback/google", params={"code": "c", "state": flow.state})
+    assert response.status_code == 302 and response.headers["location"] == "/"

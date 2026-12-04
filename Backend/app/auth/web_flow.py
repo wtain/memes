@@ -14,6 +14,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import secrets
@@ -179,7 +180,8 @@ def _exchange_sync(code: str, verifier: str, redirect_uri: str) -> str:
         if error.code >= 500:
             raise ExchangeUnavailable(f"HTTP {error.code}") from None
         raise TokenInvalid(f"HTTP {error.code}") from None
-    except (urllib.error.URLError, TimeoutError, OSError) as error:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as error:
+        # http.client.HTTPException: a truncated body (IncompleteRead), a bad status line, a dropped connection
         raise ExchangeUnavailable(type(error).__name__) from None
     try:
         id_token = json.loads(body).get("id_token")
