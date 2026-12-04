@@ -10,13 +10,14 @@ worktree per phase.
 | Phase | What | Depends on | Plan | Status |
 |---|---|---|---|---|
 | A0 | Local staging stack: prod compose + Caddy + a VPS-like host container on the workstation, a dev-side clone database, `--profile staging` for the sync tools | — | `docs/superpowers/plans/2026-12-03-a0-staging-stack.md` | done (accepted and merged 2026-12-04, 4175eaec) |
-| A1 | Identity core: users/identities/invites/sessions, prod-only sync class Q, roles in the route policy, Google web login and Android token exchange (backend), bootstrap admin, `anonymous_access`, image-only share page | A0 (acceptance only) | `docs/superpowers/plans/2026-12-03-a1-identity-core.md` | accepted on staging 2026-12-04 (`docs/superpowers/reviews/2026-12-03-a1-identity-core-acceptance.md`); final review next |
+| A1 | Identity core: users/identities/invites/sessions, prod-only sync class Q, roles in the route policy, Google web login and Android token exchange (backend), bootstrap admin, `anonymous_access`, image-only share page | A0 (acceptance only) | `docs/superpowers/plans/2026-12-03-a1-identity-core.md` | done (accepted and merged 2026-12-04, ba7fcf6e) |
 | A2 | People management on prod: `/api/people/*`, `auth_audit`, `/admin/people` page | A1 | to write | — |
 | A3 | Web sign-in UX: sign-in page, account menu, capabilities with role, visibility | A1 | to write | — |
 | A4 | Contributions on prod: notes and flag suggestions, My suggestions | A1, A3 | to write | — |
 | A5 | Review on dev and sync: `contribution_decisions` (D), pull of contributions/users, `/admin/contributions` | A4 | to write | — |
 | A6 | Uploads on prod: `/api/contributions/uploads`, prod inbox, gate pull of inbox files, decision 9 superseded | A4, A5 | to write | — |
-| A7 | Android: Credential Manager sign-in, token storage, interceptor, contributor actions, debug-only user CA trust for staging | A1 (A4 for actions) | to write | — |
+| A7a | Android sign-in: Credential Manager, per-environment encrypted token, host-scoped interceptor, sign-in gate, debug-only user CA trust for staging; backend nonce + `azp` (A1 review M-3) and capabilities `auth` | A1 | `docs/superpowers/plans/2026-12-04-a7a-android-sign-in.md` | planned |
+| A7b | Android contributor actions (note, flag suggestions, My suggestions, uploads to prod) | A7a, A4 (A6 for uploads) | to write | — |
 | A8 | Rollout: Google clients per environment, runbook, docs, board item 135 closed | all | to write | — |
 
 ## Decisions made while planning (2026-12-03)
