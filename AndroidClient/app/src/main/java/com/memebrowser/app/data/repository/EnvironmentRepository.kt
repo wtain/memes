@@ -34,6 +34,7 @@ open class EnvironmentRepository @Inject constructor(
 
     suspend fun selectEnvironment(env: BackendEnvironment) {
         store.setSelectedEnvironmentId(env.id)
+        urlProvider.setEnvironmentId(env.id)
         urlProvider.setBaseUrl(env.baseUrl)
     }
 
@@ -46,6 +47,7 @@ open class EnvironmentRepository @Inject constructor(
         val envs = store.environments.first()
         val selectedId = store.selectedEnvironmentId.first()
         val env = envs.find { it.id == selectedId } ?: envs.firstOrNull() ?: return
+        urlProvider.setEnvironmentId(env.id)
         urlProvider.setBaseUrl(env.baseUrl)
     }
 

@@ -34,6 +34,18 @@ class EnvironmentRepositoryTest {
         repository.restoreSelectedBaseUrl()
 
         coVerify(exactly = 1) { urlProvider.setBaseUrl(selected.baseUrl) }
+        coVerify(exactly = 1) { urlProvider.setEnvironmentId(selected.id) }
+    }
+
+    @Test
+    fun `selectEnvironment publishes the environment id and its base url`() = runTest {
+        val env = BackendEnvironment("env-x", "X", "https://x.example", false)
+
+        repository.selectEnvironment(env)
+
+        coVerify(exactly = 1) { store.setSelectedEnvironmentId("env-x") }
+        coVerify(exactly = 1) { urlProvider.setEnvironmentId("env-x") }
+        coVerify(exactly = 1) { urlProvider.setBaseUrl("https://x.example") }
     }
 
     @Test

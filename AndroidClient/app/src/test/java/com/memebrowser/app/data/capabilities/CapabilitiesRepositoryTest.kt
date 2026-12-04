@@ -62,6 +62,35 @@ class CapabilitiesRepositoryTest {
     }
 
     @Test
+    fun `capabilities emits null then the raw answer and shares the cache with visibility`() = runTest {
+        coEvery { api.getCapabilities() } returns prod
+        repo.capabilities.test {
+            assertNull(awaitItem())
+            assertEquals("prod", awaitItem()?.stage)
+            cancelAndIgnoreRemainingEvents()
+        }
+        repo.visibility.test {
+            assertFalse(awaitItem().showTrends)
+            cancelAndIgnoreRemainingEvents()
+        }
+        repo.capabilities.test {
+            assertEquals("prod", awaitItem()?.stage)
+            cancelAndIgnoreRemainingEvents()
+        }
+        coVerify(exactly = 1) { api.getCapabilities() }
+    }
+
+    @Test
+    fun `capabilities stays null on failure`() = runTest {
+        coEvery { api.getCapabilities() } throws IOException("offline")
+        repo.capabilities.test {
+            assertNull(awaitItem())
+            expectNoEvents()
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `404 from an old backend keeps everything visible and is remembered`() = runTest {
         coEvery { api.getCapabilities() } throws notFound()
         repo.visibility.test { assertTrue(awaitItem().showFlagged); cancelAndIgnoreRemainingEvents() }
