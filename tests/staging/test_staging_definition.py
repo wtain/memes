@@ -258,7 +258,8 @@ def git_bash():
 def test_provision_render_honours_the_project_subnet_hook(tmp_path):
     script = PROD / "postgres" / "provision.sh"
     out = tmp_path / "conf"
-    env = {"PATH": __import__("os").environ["PATH"], "MEMES_PROJECT_SUBNET": "172.31.13.0/24", "MSYS_NO_PATHCONV": "1"}
+    env = {"PATH": __import__("os").environ["PATH"], "MEMES_PROJECT_SUBNET": "172.31.13.0/24", "MEMES_DB_CONTAINER": "memes-staging-it-db-1",
+           "MSYS_NO_PATHCONV": "1"}
     done = subprocess.run([git_bash(), str(script), "render", "it", out.as_posix()], capture_output=True, text=True, env=env)
     assert done.returncode == 0, done.stderr
     hba = (out / "pg_hba.conf").read_text(encoding="utf-8")
@@ -274,6 +275,13 @@ def test_provision_render_honours_the_project_subnet_hook(tmp_path):
                            env={k: v for k, v in env.items() if k != "MEMES_PROJECT_SUBNET"})
     assert plain.returncode == 0, plain.stderr
     assert "172.31.3.0/24" in (tmp_path / "plain" / "pg_hba.conf").read_text(encoding="utf-8")
+    # the subnet hook alone (no MEMES_DB_CONTAINER: not the staging stack) is ignored, with a warning
+    alone = subprocess.run([git_bash(), str(script), "render", "it", (tmp_path / "alone").as_posix()], capture_output=True, text=True,
+                           env={k: v for k, v in env.items() if k != "MEMES_DB_CONTAINER"})
+    assert alone.returncode == 0, alone.stderr
+    hba = (tmp_path / "alone" / "pg_hba.conf").read_text(encoding="utf-8")
+    assert "172.31.3.0/24" in hba and "172.31.13.0/24" not in hba
+    assert "MEMES_PROJECT_SUBNET is ignored" in alone.stderr
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="needs the docker cli (config only, nothing is started)")

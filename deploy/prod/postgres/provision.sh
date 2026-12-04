@@ -21,7 +21,7 @@
 #
 # Test hooks: MEMES_DB_CONTAINER names the container to use instead of the compose project's `db` service; MEMES_PROJECT_SUBNET
 # replaces the environment's fixed project subnet in the rendered pg_hba.conf (the local staging stack, deploy/staging, runs `it` on
-# 172.31.13.0/24 so that it never overlaps a prod subnet). Neither is set on the VPS.
+# 172.31.13.0/24 so that it never overlaps a prod subnet), honoured only together with MEMES_DB_CONTAINER. Neither is set on the VPS.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -44,7 +44,10 @@ fixed_subnet_of() {
 subnet_of() {
     local fixed
     fixed="$(fixed_subnet_of "$1")" || exit 2
-    if [ -n "${MEMES_PROJECT_SUBNET:-}" ]; then
+    if [ -n "${MEMES_PROJECT_SUBNET:-}" ] && [ -z "${MEMES_DB_CONTAINER:-}" ]; then
+        # The staging stack always sets both hooks; the subnet alone (a stray variable on the VPS) must not change pg_hba.conf.
+        echo "MEMES_PROJECT_SUBNET is ignored without MEMES_DB_CONTAINER (both are staging test hooks)" >&2
+    elif [ -n "${MEMES_PROJECT_SUBNET:-}" ]; then
         if ! [[ "$MEMES_PROJECT_SUBNET" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]]; then
             echo "MEMES_PROJECT_SUBNET must be an IPv4 CIDR such as 172.31.13.0/24" >&2
             exit 2

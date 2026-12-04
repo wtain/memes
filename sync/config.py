@@ -162,8 +162,15 @@ def load_settings(env: str, root: Path | None = None, profile: str | None = None
 # ---------------------------------------------------------------------------------------------------- profiles
 
 def absolute_dir(text: str) -> str:
-    """`--live-env-dir` made absolute once, at parse time: the printed apply and resume commands then stay right from any cwd."""
-    return Path(os.path.abspath(text)).as_posix()
+    """`--live-env-dir` made absolute once, at parse time: the printed apply and resume commands then stay right from any cwd. A path the
+    printed commands could not carry (sync.report.command_tokens: letters, digits, space and `_,.:/\\-` only) is refused here, by
+    argparse (exit 2), rather than by the report printer after the dry run."""
+    from sync.report import _PATH_VALUE  # sync.report imports this module: a late import
+
+    value = Path(os.path.abspath(text)).as_posix()
+    if not _PATH_VALUE.match(value):
+        raise argparse.ArgumentTypeError("must be a plain path (letters, digits, space and _ , . : / \\ - only)")
+    return value
 
 
 def add_profile_argument(parser: argparse.ArgumentParser) -> None:
@@ -194,19 +201,32 @@ _ALIAS_KEYS = ("prod.ssh_alias", "prod.gate_alias", "prod.upload_alias")
 LIVE_TUNNEL_PORTS = (16432, 16434, 16436)  # sync.prod.local_port of metal, general and it (environments/settings.<env>.yaml)
 
 
-def resolve_ssh_hostname(alias: str, ssh_bin: str | None = None) -> str:
-    """The host an ssh alias really connects to: the `hostname` line of `ssh -G <alias>` (reads the ssh config, connects to nothing)."""
+def ssh_effective_config(alias: str, ssh_bin: str | None = None) -> str:
+    """The whole output of `ssh -G <alias>`: the configuration ssh would use (reads the ssh config, connects to nothing)."""
     try:
         result = subprocess.run([ssh_bin or "ssh", "-G", alias], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
         raise ConfigError(f"cannot resolve ssh alias {alias!r} ({type(exc).__name__})") from None
     if result.returncode != 0:
         raise ConfigError(f"cannot resolve ssh alias {alias!r} (ssh -G exit {result.returncode})")
-    for line in result.stdout.splitlines():
-        key, _, value = line.strip().partition(" ")
-        if key.lower() == "hostname":
-            return value.strip()
-    raise ConfigError(f"ssh -G {alias} printed no hostname")
+    return result.stdout
+
+
+def _ssh_values(output: str, key: str) -> list[str]:
+    values = []
+    for line in output.splitlines():
+        name, _, value = line.strip().partition(" ")
+        if name.lower() == key:
+            values.append(value.strip())
+    return values
+
+
+def resolve_ssh_hostname(alias: str, ssh_bin: str | None = None) -> str:
+    """The host an ssh alias really connects to: the `hostname` line of `ssh -G <alias>`."""
+    hosts = _ssh_values(ssh_effective_config(alias, ssh_bin), "hostname")
+    if not hosts:
+        raise ConfigError(f"ssh -G {alias} printed no hostname")
+    return hosts[0]
 
 
 def _is_loopback(host: str | None) -> bool:
@@ -255,10 +275,11 @@ def _under(path: Path, base: Path) -> bool:
     return True
 
 
-def check_profile_targets(settings: SyncSettings, ssh_resolver: Callable[[str], str] = resolve_ssh_hostname,
+def check_profile_targets(settings: SyncSettings, ssh_resolver: Callable[[str], str] = ssh_effective_config,
                           live_env_dir: Path | str | None = None) -> None:
     """Guards of a profiled run, before anything is opened (ConfigError, exit 2): the overlay sets every target key itself; the three
-    ssh aliases are aliases of the profile that resolve to the loopback; prod.api_url is a loopback URL; the state directory is not
+    ssh aliases are aliases of the profile that resolve to the loopback with no ProxyJump/ProxyCommand (`ssh_resolver` returns the
+    whole `ssh -G` output); prod.api_url is a loopback URL; the state directory is not
     the live one; the dev database is none of the live dev databases (environments/.env.<env> of every environment) and is the one
     the profile's dev file (environments/.env.<env>.<profile>) names. `live_env_dir` (--live-env-dir) is where the live
     .env.<env> files are read from instead of <root>/environments (a worktree has none of its own); it must exist."""
@@ -274,17 +295,23 @@ def check_profile_targets(settings: SyncSettings, ssh_resolver: Callable[[str], 
         if value is None or value == "" or value == 0:
             raise ConfigError(f"profile {profile}: sync.{key} is not set in {shown}")
 
-    if ssh_resolver is resolve_ssh_hostname:  # the real resolver asks the configured ssh binary
+    if ssh_resolver is ssh_effective_config:  # the real resolver asks the configured ssh binary
         ssh_bin = settings.get("ssh_bin")
-        ssh_resolver = lambda alias: resolve_ssh_hostname(alias, ssh_bin)  # noqa: E731
+        ssh_resolver = lambda alias: ssh_effective_config(alias, ssh_bin)  # noqa: E731
     prefix = f"memes-{profile}-"
     for key in _ALIAS_KEYS:
         alias = str(settings.get(key))
         if not alias.startswith(prefix):
             raise ConfigError(f"profile {profile}: sync.{key} {alias!r} is not a {profile} alias (expected {prefix}*)")
-        host = ssh_resolver(alias)
+        output = ssh_resolver(alias)
+        hosts = _ssh_values(output, "hostname")
+        host = hosts[0] if hosts else None
         if not _is_loopback(host):
             raise ConfigError(f"profile {profile}: ssh alias {alias!r} resolves to {host!r}, not to the loopback")
+        # A loopback hostname reached through a jump host or a proxy command is the loopback of another machine.
+        for key in ("proxyjump", "proxycommand"):
+            if any(value.lower() != "none" for value in _ssh_values(output, key)):
+                raise ConfigError(f"profile {profile}: ssh alias {alias!r} goes through a {key} (ssh -G); the staging aliases connect directly")
     if not _is_loopback(urlsplit(str(settings.get("prod.api_url"))).hostname):
         raise ConfigError(f"profile {profile}: sync.prod.api_url is not a loopback URL")
     local_port = int(settings.get("prod.local_port"))

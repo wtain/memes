@@ -246,6 +246,13 @@ def test_gunicorn_config_is_shipped_in_the_image():
     assert "!deploy/prod/gunicorn.conf.py" in (ROOT / ".dockerignore").read_text(encoding="utf-8")
 
 
+def test_sync_state_never_reaches_the_build_context():
+    """Storage/sync-state holds sync reports and fetched prod backups (class P data, search text); Dockerfile.backend copies Storage/."""
+    lines = [line.strip() for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()]
+    assert "Storage/sync-state" in lines
+    assert not any(line.startswith("!Storage/sync-state") for line in lines)
+
+
 @pytest.mark.skipif(shutil.which("docker") is None, reason="needs docker")
 @pytest.mark.parametrize("env", ENVS)
 def test_docker_compose_config_validates(env, tmp_path):

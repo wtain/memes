@@ -56,8 +56,14 @@ def tmp_root(tmp_path, monkeypatch):
     return tmp_path
 
 
+def ssh_g(host: str, **extra: str) -> str:
+    """What `ssh -G <alias>` prints (the fake resolver returns the whole output, as the real one does)."""
+    lines = ["user me", f"hostname {host}", "port 12222", "proxycommand none"] + [f"{k} {v}" for k, v in extra.items()]
+    return "\n".join(lines) + "\n"
+
+
 def local(alias: str) -> str:
-    return "127.0.0.1"
+    return ssh_g("127.0.0.1")
 
 
 # ------------------------------------------------------------------------------------------------ settings and secrets
@@ -140,11 +146,26 @@ def test_targets_must_be_local_staging_aliases(tmp_root, alias, host, ok):
     _write(tmp_root / "deploy" / "staging" / "sync.it.yaml", OVERLAY.replace("ssh_alias: memes-staging-it", f"ssh_alias: {alias}"))
     s = load_settings("it", root=tmp_root, profile="staging")
     if ok:
-        check_profile_targets(s, ssh_resolver=lambda a: host)
+        check_profile_targets(s, ssh_resolver=lambda a: ssh_g(host))
     else:
         with pytest.raises(ConfigError) as info:
-            check_profile_targets(s, ssh_resolver=lambda a: host)
+            check_profile_targets(s, ssh_resolver=lambda a: ssh_g(host))
         assert info.value.exit_code == 2
+
+
+@pytest.mark.parametrize("extra", [{"proxyjump": "bastion"}, {"proxycommand": "ssh -W %h:%p jump.example"},
+                                   {"ProxyJump": "me@203.0.113.5:22"}])
+def test_targets_must_not_go_through_a_proxy(tmp_root, extra):
+    """`hostname 127.0.0.1` with a ProxyJump/ProxyCommand would still connect elsewhere: refused."""
+    s = load_settings("it", root=tmp_root, profile="staging")
+    with pytest.raises(ConfigError, match="proxy") as info:
+        check_profile_targets(s, ssh_resolver=lambda a: ssh_g("127.0.0.1", **extra))
+    assert info.value.exit_code == 2
+
+
+def test_proxy_none_passes(tmp_root):
+    s = load_settings("it", root=tmp_root, profile="staging")
+    check_profile_targets(s, ssh_resolver=lambda a: ssh_g("127.0.0.1", proxyjump="none"))
 
 
 def test_api_url_must_be_local(tmp_root):
@@ -500,6 +521,18 @@ def test_apply_commands_of_every_tool_print_the_live_env_dir(path):
         assert command.endswith(f"--apply --plan-hash {HASH}"), tool
     doc = report.combined_document("it", "20261203T000000Z-abcdef01", [], flags=builders[-1][1])
     assert doc.apply_command is None or f"--live-env-dir {_printed(path)}" in doc.apply_command
+
+
+@pytest.mark.parametrize("path", ["H:/x;rm -rf /", "$HOME/env", 'a"b', "x&y"])
+def test_a_live_env_dir_a_command_cannot_print_is_refused_at_parse_time(path, capsys):
+    """The same rule as the printed commands (report.command_tokens): refused by argparse (exit 2) before anything runs, not by the
+    report printer after a dry run."""
+    from sync.run import cli as run_cli
+
+    with pytest.raises(SystemExit) as info:
+        run_cli.build_parser().parse_args(["--env", "it", "--profile", "staging", "--live-env-dir", path])
+    assert info.value.code == 2
+    assert "--live-env-dir" in capsys.readouterr().err
 
 
 def test_a_path_with_a_space_is_quoted_and_a_windows_path_is_not():
