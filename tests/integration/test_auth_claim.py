@@ -58,6 +58,28 @@ async def test_repository_invite_and_admin_queries(db_session):
     assert await repo.has_admin() is True
 
 
+async def test_invite_for_an_existing_admin_email_is_refused(db_session):
+    """Ruling R11 on real SQL: no identity row, invite still open, the admin's links unchanged."""
+    repo = AuthRepository(db_session)
+    now = datetime.now(timezone.utc)
+    email = _email()
+    admin = await repo.create_user(email, "Admin", "admin")
+    await repo.link_identity("google", "admin-sub-" + email, admin.id)
+    invite = await repo.create_invite(email, "user", now + timedelta(days=1))
+
+    with pytest.raises(SigninRefused) as refused:
+        await sign_in(repo, GoogleIdentity(subject="other-sub-" + email, email=email, email_verified=True, name="X"),
+                      now)
+    assert refused.value.outcome == "not_invited"
+    links = (await db_session.execute(
+        select(UserIdentity.subject).where(UserIdentity.user_id == admin.id))).scalars().all()
+    assert links == ["admin-sub-" + email]
+    assert (await db_session.execute(
+        select(UserIdentity).where(UserIdentity.subject == "other-sub-" + email))).scalar_one_or_none() is None
+    assert (await repo.find_open_invite(email)).id == invite.id
+    assert admin.last_login_at is None
+
+
 async def test_bootstrap_on_a_real_database(db_session):
     repo = AuthRepository(db_session)
     now = datetime.now(timezone.utc)

@@ -128,3 +128,40 @@ def test_token_invalid_message_carries_no_claims(idp):
         _verify(idp, idp.mint(aud="x", email="distinctive.person@gmail.com", sub="9988776655"))
     text = str(raised.value) + repr(raised.value)
     assert "distinctive" not in text and "9988776655" not in text
+
+
+def test_jwks_client_has_a_short_timeout_and_a_long_lifespan(monkeypatch):
+    """A slow key endpoint must not stall sign-ins; Google rotates keys rarely, so an hour of key-set cache is safe."""
+    seen = {}
+
+    class Recorder:
+        def __init__(self, uri, **kwargs):
+            seen.update(uri=uri, **kwargs)
+
+    monkeypatch.setattr(google, "PyJWKClient", Recorder)
+    google._make_jwks_client()
+    assert seen == {"uri": google.GOOGLE_JWKS_URL, "cache_keys": True, "timeout": 5, "lifespan": 3600}
+    assert (google.JWKS_TIMEOUT_SECONDS, google.JWKS_LIFESPAN_SECONDS) == (5, 3600)
+
+
+def test_module_client_uses_those_settings():
+    assert google._JWKS_CLIENT.timeout == 5
+    assert google._JWKS_CLIENT.jwk_set_cache is not None and google._JWKS_CLIENT.jwk_set_cache.lifespan == 3600
+
+
+def test_invalid_token_outcome(idp):
+    with pytest.raises(TokenInvalid) as raised:
+        _verify(idp, idp.mint(aud="x"))
+    assert raised.value.outcome == "invalid_token"
+
+
+def test_keys_unavailable_is_labelled_other(idp):
+    import jwt
+
+    class Down:
+        def get_signing_key_from_jwt(self, _token):
+            raise jwt.PyJWKClientConnectionError("Fail to fetch data from the url, err: timed out")
+
+    with pytest.raises(google.KeysUnavailable) as raised:
+        verify_id_token(idp.mint(), client_id=idp.client_id, nonce=None, jwks=Down())
+    assert isinstance(raised.value, TokenInvalid) and raised.value.outcome == "other"

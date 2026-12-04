@@ -2,7 +2,8 @@
 
 Runs in the caller's transaction and never commits (the caller commits once the session row is written too). The
 invite is read with SELECT ... FOR UPDATE, so two first sign-ins on the same invite are serialised: the second waits,
-then finds the invite claimed and the identity linked, and signs in as the same user.
+then finds the invite claimed and the identity linked, and signs in as the same user. An invite only ever creates a
+new user: an email that already has a users row is refused (ruling R11).
 
 Every refusal carries one generic message; only `outcome` (a bounded metric value) says which case it was.
 Privacy: nothing here logs.
@@ -56,14 +57,12 @@ async def sign_in(repo: AuthRepository, ident: GoogleIdentity, now: datetime) ->
             return await _signed_in(repo, linked, now)
         raise SigninRefused("not_invited")
 
-    user = await repo.find_user_by_email(email)
-    if user is None:
-        display_name = (ident.name or "").strip() or email.split("@", 1)[0]
-        user = await repo.create_user(email, display_name, invite.role)
-    elif user.status != "active":
-        raise SigninRefused("disabled")
-    # An existing user re-invited (a new Google account for the same email) keeps their role: an invite links an
-    # account, it does not change a role (admin role changes are A2).
+    # Ruling R11: an invite never links to an existing user (whatever its status): a second Google account must not
+    # take over an account by way of an invite. The invite stays open and nothing is written.
+    if await repo.find_user_by_email(email) is not None:
+        raise SigninRefused("not_invited")
+    display_name = (ident.name or "").strip() or email.split("@", 1)[0]
+    user = await repo.create_user(email, display_name, invite.role)
     await repo.link_identity(PROVIDER_GOOGLE, ident.subject, user.id)
     await repo.claim_invite(invite, user.id, now)
     return await _signed_in(repo, user, now)

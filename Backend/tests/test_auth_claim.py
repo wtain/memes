@@ -180,25 +180,32 @@ async def test_email_change_at_provider_keeps_link():
     assert result is user and user.email == "friend@gmail.com" and len(repo.users) == 1
 
 
-async def test_invite_for_an_existing_user_links_the_new_account_without_changing_role():
-    """An admin re-invites an existing user's email (new Google account): the account is linked to that user."""
+@pytest.mark.parametrize("status", ["active", "disabled"])
+async def test_invite_never_links_to_an_existing_user(status):
+    """Ruling R11: an invite for an email that already has a users row is refused (generic), whatever its status."""
     repo = FakeAuthRepository()
-    user = repo.add_user("friend@gmail.com", role="user")
+    user = repo.add_user("friend@gmail.com", role="user", status=status)
     repo.identities[("google", "old-sub")] = user.id
     invite = repo.add_invite("friend@gmail.com", role="admin")
-    result = await sign_in(repo, _ident(sub="new-sub"), NOW)
-    assert result is user and user.role == "user" and len(repo.users) == 1
-    assert repo.identities[("google", "new-sub")] == user.id and invite.claimed_by == user.id
-
-
-async def test_invite_for_an_existing_disabled_user_is_refused():
-    repo = FakeAuthRepository()
-    user = repo.add_user("friend@gmail.com", status="disabled")
-    invite = repo.add_invite("friend@gmail.com")
     with pytest.raises(SigninRefused) as refused:
         await sign_in(repo, _ident(sub="new-sub"), NOW)
-    assert refused.value.outcome == "disabled" and invite.claimed_at is None
+    assert refused.value.outcome == "not_invited" and str(refused.value) == NOT_INVITED_MESSAGE
+    assert invite.claimed_at is None and invite.claimed_by is None
     assert ("google", "new-sub") not in repo.identities and user.last_login_at is None
+    assert user.role == "user" and len(repo.users) == 1
+
+
+async def test_user_invite_for_an_existing_admin_email_is_refused():
+    repo = FakeAuthRepository()
+    admin = repo.add_user("owner@gmail.com", role="admin")
+    repo.identities[("google", "admin-sub")] = admin.id
+    invite = repo.add_invite("owner@gmail.com", role="user")
+    with pytest.raises(SigninRefused) as refused:
+        await sign_in(repo, _ident(sub="attacker-sub", email="Owner@Gmail.com"), NOW)
+    assert refused.value.outcome == "not_invited"
+    assert repo.identities == {("google", "admin-sub"): admin.id}
+    assert invite.claimed_at is None and invite.revoked_at is None
+    assert admin.role == "admin" and admin.last_login_at is None and len(repo.users) == 1
 
 
 # bootstrap admin
@@ -220,6 +227,16 @@ async def test_bootstrap_replaces_an_expired_open_invite():
     assert await ensure_bootstrap_invite(repo, "owner@gmail.com", NOW) is True
     assert old.revoked_at == NOW
     assert [i for i in repo.invites if i.revoked_at is None][0].expires_at == NOW + timedelta(days=14)
+
+
+async def test_bootstrap_replaces_an_open_non_admin_invite():
+    """Ruling R12: an unexpired open invite of another role for the bootstrap email is revoked and replaced."""
+    repo = FakeAuthRepository()
+    old = repo.add_invite("owner@gmail.com", role="user")
+    assert await ensure_bootstrap_invite(repo, "owner@gmail.com", NOW) is True
+    assert old.revoked_at == NOW
+    open_invites = [i for i in repo.invites if i.revoked_at is None and i.claimed_at is None]
+    assert [(i.role, i.created_by) for i in open_invites] == [("admin", None)]
 
 
 async def test_bootstrap_noop_when_an_admin_exists():

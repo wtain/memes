@@ -38,7 +38,8 @@ def invite_lifetime() -> timedelta:
 
 
 async def ensure_bootstrap_invite(repo: AuthRepository, email: str | None, now: datetime) -> bool:
-    """Create an admin invite for `email` when no admin exists and no unexpired open invite exists for it.
+    """Create an admin invite for `email` when no admin exists and no unexpired open admin invite exists for it (an
+    expired one, or an open invite of another role, is revoked and replaced).
     Returns whether an invite was created. Never commits."""
     email = normalise_email(email or "")
     if not email:
@@ -47,9 +48,10 @@ async def ensure_bootstrap_invite(repo: AuthRepository, email: str | None, now: 
         return False
     existing = await repo.find_open_invite(email)
     if existing is not None:
-        if existing.expires_at > now:
+        if existing.expires_at > now and existing.role == "admin":
             return False
-        await repo.revoke_invite(existing, now)   # expired but still "open" for the unique index: make room
+        # Expired (still "open" for the unique index) or of another role (ruling R12): replace it.
+        await repo.revoke_invite(existing, now)
     await repo.create_invite(email, "admin", now + invite_lifetime(), created_by=None)
     return True
 

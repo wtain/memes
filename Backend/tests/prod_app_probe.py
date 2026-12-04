@@ -238,7 +238,9 @@ async def lifespan_probe(marker, environ_patch=None):
             patch.object(main, "get_pipeline", lambda: None), \
             patch.object(main, "start_scheduler", fake_start), \
             patch.object(main, "stop_scheduler", fake_stop), \
-            patch.object(main, "AsyncSessionLocal", lambda: FakeSession(marker=marker)),             patch.object(main, "bootstrap_at_startup", fake_bootstrap),             patch.dict(os.environ, {k: v for k, v in (environ_patch or {}).items() if v is not None}):
+            patch.object(main, "AsyncSessionLocal", lambda: FakeSession(marker=marker)), \
+            patch.object(main, "bootstrap_at_startup", fake_bootstrap), \
+            patch.dict(os.environ, {k: v for k, v in (environ_patch or {}).items() if v is not None}):
         for name, value in (environ_patch or {}).items():
             if value is None:
                 os.environ.pop(name, None)     # patch.dict restores it on exit

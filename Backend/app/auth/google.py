@@ -4,7 +4,8 @@ Checks the signature against Google's published keys, `iss`, `aud` (our OAuth cl
 the web flow set one. `email_verified` is reported, not enforced here: the claim step refuses an unverified email
 (outcome `unverified_email`). Synchronous (the key fetch is blocking network I/O): call it through `asyncio.to_thread`.
 
-Privacy: a TokenInvalid carries only the PyJWT exception type, never a claim.
+Privacy: a TokenInvalid carries only the PyJWT exception type, never a claim. `outcome` is its sign-in metric label:
+`invalid_token`, or `other` for KeysUnavailable (Google's key endpoint could not be reached).
 """
 import hmac
 from dataclasses import dataclass
@@ -16,9 +17,16 @@ GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
 ALGORITHMS = ["RS256"]
 LEEWAY_SECONDS = 30   # clock skew between Google and this host
+JWKS_TIMEOUT_SECONDS = 5        # a slow key endpoint must not stall a sign-in (PyJWT's default is 30 s)
+JWKS_LIFESPAN_SECONDS = 3600    # key-set cache; an unknown kid still refetches (PyJWT's default is 300 s)
+
+
+def _make_jwks_client() -> PyJWKClient:
+    return PyJWKClient(GOOGLE_JWKS_URL, cache_keys=True, timeout=JWKS_TIMEOUT_SECONDS, lifespan=JWKS_LIFESPAN_SECONDS)
+
 
 # One per process; keys are cached after the first fetch (constructing it fetches nothing).
-_JWKS_CLIENT = PyJWKClient(GOOGLE_JWKS_URL, cache_keys=True)
+_JWKS_CLIENT = _make_jwks_client()
 
 
 @dataclass(frozen=True)
@@ -31,6 +39,12 @@ class GoogleIdentity:
 
 class TokenInvalid(Exception):
     """The ID token failed verification. The message is a fixed reason, never token content."""
+    outcome = "invalid_token"
+
+
+class KeysUnavailable(TokenInvalid):
+    """Google's signing keys could not be fetched (network): not the token's fault, labelled `other`."""
+    outcome = "other"
 
 
 def verify_id_token(id_token: str, *, client_id: str, nonce: str | None,
@@ -49,6 +63,8 @@ def verify_id_token(id_token: str, *, client_id: str, nonce: str | None,
             leeway=LEEWAY_SECONDS,
             options={"require": ["iss", "aud", "exp", "iat", "sub"]},
         )
+    except jwt.PyJWKClientConnectionError:
+        raise KeysUnavailable("PyJWKClientConnectionError") from None
     except jwt.PyJWTError as error:
         raise TokenInvalid(type(error).__name__) from None
     except (ValueError, TypeError) as error:          # malformed input that slips past PyJWT's own checks
