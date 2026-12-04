@@ -132,6 +132,13 @@ for name, (method, path) in {
     "anonymous_on_user_route": ("GET", "/api/images/trending"),
 }.items():
     extra[name] = call(method, path)
+# a wrong method on a USER path: a signed-in user gets the router's 405 + Allow, an anonymous caller the gate's 401
+with as_caller(signed_in(Role.USER)):
+    for name, (method, path) in {"head_reader": ("HEAD", "/api/images/trending"),
+                                 "options_plain": ("OPTIONS", "/api/images/trending"),
+                                 "wrong_method_reader": ("DELETE", "/api/images/trending")}.items():
+        extra[name] = call(method, path)
+extra["anonymous_wrong_method_user_path"] = call("DELETE", "/api/images/trending")
 out["extra_calls"] = extra
 
 out["cors"] = {

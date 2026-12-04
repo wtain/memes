@@ -10,7 +10,9 @@ route needs (ANON, USER, CONTRIBUTOR, ADMIN; roles in Backend/app/auth/roles.py)
 - otherwise the gate resolves the caller (`caller_resolver`), stores it on `request.state.caller`, and answers
   401 {"detail": "Not authenticated"} to an anonymous caller and 404 {"detail": "Not Found"} to a signed-in caller
   whose role is below the verdict; a caller with enough role gets the stock handler.
-`auth.anonymous_access: browse` lowers every USER verdict to ANON when the routes are built (`effective_verdict`).
+`auth.anonymous_access: browse` lowers every USER verdict to ANON (`effective_verdict`); the setting is read once, the
+first time a route's verdict is looked up (at import on prod), and memoised with the verdict.
+A wrong method on a served path answers like the gate for a caller below the path's lowest role, else 405 + Allow.
 The gate is the route itself (`StageRoute.get_route_handler`), not a middleware: the router decides which route
 matched, so a literal path declared before a parameter path (`/images/flagged` vs `/images/{image_id}`) cannot
 fall through to the parameter route, and a CORS preflight is answered by CORSMiddleware before routing.
@@ -203,6 +205,8 @@ def current_caller(request: Request) -> Caller:
     """Dependency for handlers: the caller the gate resolved on prod, DEV_CALLER (an admin) on dev."""
     if not is_prod():
         return DEV_CALLER
+    # Fail closed: on prod every gated route sets request.state.caller before its handler runs, so a missing caller
+    # can only mean a handler reached without the gate; it is treated as anonymous, never as a signed-in caller.
     return getattr(request.state, "caller", ANONYMOUS_CALLER)
 
 
@@ -221,9 +225,56 @@ def _not_authenticated() -> Response:
 
 
 # Full paths on which at least one method is served on prod (any verdict but DEV_ONLY). A wrong method on such a path
-# keeps the router's own answer (405 + Allow); on any other path of ROUTE_POLICY (dev-only everywhere) every method
-# answers like a missing path.
+# answers like the gate for a caller below the path's lowest role, else the router's own 405 + Allow; on any other path
+# of ROUTE_POLICY (dev-only everywhere) every method answers like a missing path.
 SERVED_PATHS = frozenset(path for (_method, path), verdict in ROUTE_POLICY.items() if verdict != DEV_ONLY)
+
+
+# FastAPI rebuilds an included route's handler on every request (APIRoute.handle calls get_route_handler), so the
+# verdict lookups are memoised: computed once per route template, reading ROUTE_POLICY and auth.anonymous_access the
+# first time. A missing verdict raises and is not cached (default deny).
+@lru_cache(maxsize=None)
+def _route_min_role(template: str, methods: tuple[str, ...]) -> Role | None:
+    """Minimum role of the route (template, methods) on prod; None for DEV_ONLY."""
+    verdicts = set()
+    for method in methods:
+        verdict = verdict_for(method, template)
+        if verdict is None:
+            raise RuntimeError(
+                f"route {method} {template} has no verdict in Backend/app/stage_policy.py "
+                "(default deny: add a line to ROUTE_POLICY)"
+            )
+        verdicts.add(verdict)
+    if len(verdicts) > 1:
+        raise RuntimeError(f"route {template} has different verdicts for its methods")
+    verdict = effective_verdict(verdicts.pop())
+    return None if verdict == DEV_ONLY else MIN_ROLE[verdict]
+
+
+@lru_cache(maxsize=None)
+def _path_min_role(template: str) -> Role | None:
+    """Lowest role any method of the path needs on prod; None when no method of it is served (DEV_ONLY or unknown)."""
+    roles = [MIN_ROLE[effective_verdict(verdict)] for (_method, path), verdict in ROUTE_POLICY.items()
+             if path == template and effective_verdict(verdict) != DEV_ONLY]
+    return min(roles) if roles else None
+
+
+def clear_policy_cache() -> None:
+    """For tests that add ROUTE_POLICY lines or change auth.anonymous_access after routes were built."""
+    _route_min_role.cache_clear()
+    _path_min_role.cache_clear()
+
+
+async def _gate(request: Request, min_role: Role, template: str) -> Response | None:
+    """Resolve the caller and store it on the request; the refusal for a caller below `min_role`, else None."""
+    caller = await caller_resolver(request)
+    request.state.caller = caller
+    if caller.role >= min_role:
+        return None
+    if caller.role == Role.ANONYMOUS:
+        return _not_authenticated()
+    _log_denied(template)
+    return await _not_found(request)
 
 
 class StageRoute(APIRoute):
@@ -237,51 +288,41 @@ class StageRoute(APIRoute):
 
     async def handle(self, scope, receive, send) -> None:
         # The router calls handle() of the first route that matches the path but not the method (a "partial" match) and
-        # Route.handle answers 405 + Allow, which would reveal that a dev-only path exists. On prod such a path answers
-        # 404 for every method, exactly like a missing one.
-        if is_prod() and (self.mount_prefix + self.path) not in SERVED_PATHS \
-                and scope["method"] not in (self.methods or ()):
-            _log_denied(self.mount_prefix + self.path)
-            response = await _not_found(None)
-            await response(scope, receive, send)
-            return
+        # Route.handle answers 405 + Allow, which would reveal that the path exists. On prod a path with no served method
+        # answers 404 for every method, exactly like a missing one; on a served path a caller below the path's lowest
+        # role gets the gate's answer (401 anonymous, 404 signed in), so a wrong method reveals no more than a right one.
+        if is_prod() and scope["method"] not in (self.methods or ()):
+            template = self.mount_prefix + self.path
+            path_role = _path_min_role(template)
+            if path_role is None:
+                _log_denied(template)
+                response = await _not_found(None)
+                await response(scope, receive, send)
+                return
+            if path_role > Role.ANONYMOUS:
+                refusal = await _gate(Request(scope, receive), path_role, template)
+                if refusal is not None:
+                    await refusal(scope, receive, send)
+                    return
         await super().handle(scope, receive, send)
 
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         if not is_prod():
             return super().get_route_handler()
-        verdicts = set()
-        for method in sorted(self.methods or ()):
-            verdict = verdict_for(method, self.mount_prefix + self.path)
-            if verdict is None:
-                raise RuntimeError(
-                    f"route {method} {self.mount_prefix + self.path} has no verdict in Backend/app/stage_policy.py "
-                    "(default deny: add a line to ROUTE_POLICY)"
-                )
-            verdicts.add(verdict)
-        if len(verdicts) > 1:
-            raise RuntimeError(f"route {self.mount_prefix + self.path} has different verdicts for its methods")
         template = self.mount_prefix + self.path
-        verdict = effective_verdict(verdicts.pop())
-        if verdict == DEV_ONLY:
+        min_role = _route_min_role(template, tuple(sorted(self.methods or ())))
+        if min_role is None:
             async def denied(request: Request) -> Response:
                 _log_denied(template)
                 return await _not_found(request)
 
             return denied
-        min_role = MIN_ROLE[verdict]
         stock = super().get_route_handler()
 
         async def gated(request: Request) -> Response:
             # Inside the route handler, so the router has already chosen this route (no middleware).
-            caller = await caller_resolver(request)
-            request.state.caller = caller
-            if caller.role < min_role:
-                if caller.role == Role.ANONYMOUS:
-                    return _not_authenticated()
-                _log_denied(template)
-                return await _not_found(request)
-            return await stock(request)
+            refusal = await _gate(request, min_role, template)
+            return refusal if refusal is not None else await stock(request)
 
         return gated
 

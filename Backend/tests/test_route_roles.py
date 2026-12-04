@@ -8,8 +8,10 @@ never in the gate's 401 or 404. No database, no network.
 Design: docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md.
 """
 import uuid
+from pathlib import Path
 
 import pytest
+import yaml
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
@@ -17,7 +19,8 @@ import config.stage
 from Backend.app import stage_policy
 from Backend.app.auth.roles import ANONYMOUS_CALLER, DEV_CALLER, Caller, Role
 from Backend.app.stage_policy import (
-    ADMIN, ANON, CONTRIBUTOR, DEV_ONLY, MIN_ROLE, ROUTE_POLICY, USER, current_caller, effective_verdict, make_router,
+    ADMIN, ANON, ANONYMOUS_ACCESS_MODES, CONTRIBUTOR, DEV_ONLY, MIN_ROLE, ROUTE_POLICY, USER, clear_policy_cache,
+    current_caller, effective_verdict, make_router,
 )
 
 from .test_prod_stage import _probe
@@ -103,11 +106,36 @@ def test_roles_and_callers():
     assert DEV_CALLER == Caller(user_id=None, role=Role.ADMIN, display_name="dev", via="dev")
 
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_policy_cache():
+    clear_policy_cache()
+    yield
+    clear_policy_cache()
+
+
+def _caller(role: str) -> Caller:
+    if role == "anonymous":
+        return ANONYMOUS_CALLER
+    return Caller(user_id=uuid.uuid4(), role=ROLE_OF[role], display_name="someone", session_id=uuid.uuid4(),
+                  via="cookie")
+
+
+def _as(monkeypatch, caller: Caller):
+    async def resolver(_request):
+        return caller
+
+    monkeypatch.setattr(stage_policy, "caller_resolver", resolver)
+
+
 def _mini_app(monkeypatch, stage: str):
     monkeypatch.setattr(config.stage, "STAGE", stage)
     for path, verdict in (("/anon", ANON), ("/user", USER), ("/contributor", CONTRIBUTOR), ("/admin", ADMIN),
                           ("/dev", DEV_ONLY)):
         monkeypatch.setitem(ROUTE_POLICY, ("GET", "/api/roles-test" + path), verdict)
+    clear_policy_cache()
     router = make_router(prefix="/roles-test")
 
     def who(caller: Caller = Depends(current_caller)):
@@ -135,13 +163,8 @@ def test_dev_serves_everything_as_admin(monkeypatch):
 @pytest.mark.parametrize("role", ROLES)
 def test_prod_gate_per_role_in_process(monkeypatch, role):
     """CONTRIBUTOR and ADMIN have no production route yet, so their rows of the matrix are checked on a mini app."""
-    caller = ANONYMOUS_CALLER if role == "anonymous" else Caller(
-        user_id=uuid.uuid4(), role=ROLE_OF[role], display_name="someone", session_id=uuid.uuid4(), via="cookie")
-
-    async def resolver(_request):
-        return caller
-
-    monkeypatch.setattr(stage_policy, "caller_resolver", resolver)
+    caller = _caller(role)
+    _as(monkeypatch, caller)
     client = TestClient(_mini_app(monkeypatch, "prod"))
     for path, verdict in (("/anon", ANON), ("/user", USER), ("/contributor", CONTRIBUTOR), ("/admin", ADMIN),
                           ("/dev", DEV_ONLY)):
@@ -156,3 +179,57 @@ def test_prod_gate_per_role_in_process(monkeypatch, role):
             assert response.status_code == 401 and response.json() == NOT_AUTHENTICATED, path
         else:
             assert response.status_code == 404 and response.json() == NOT_FOUND, path
+
+
+@pytest.mark.parametrize("role, path, status, allow", [
+    ("user", "/admin", 404, None),                 # a wrong method does not reveal an ADMIN path to a lower role
+    ("contributor", "/admin", 404, None),
+    ("user", "/contributor", 404, None),
+    ("admin", "/admin", 405, "GET"),               # enough role: the router's own 405 + Allow
+    ("anonymous", "/user", 401, None),             # anonymous below the path's role: the gate's 401
+    ("anonymous", "/admin", 401, None),
+    ("user", "/user", 405, "GET"),
+    ("anonymous", "/anon", 405, "GET"),            # ANON paths keep the router's answer
+    ("admin", "/dev", 404, None),                  # DEV_ONLY paths: 404 for every method
+])
+def test_wrong_method_answers_like_the_gate_below_the_paths_role(monkeypatch, role, path, status, allow):
+    _as(monkeypatch, _caller(role))
+    client = TestClient(_mini_app(monkeypatch, "prod"))
+    response = client.post("/api/roles-test" + path)
+    assert response.status_code == status, response.text
+    assert response.headers.get("allow") == allow
+    if status == 404:
+        assert response.json() == NOT_FOUND
+    elif status == 401:
+        assert response.json() == NOT_AUTHENTICATED
+
+
+def test_verdicts_are_computed_once_not_per_request(monkeypatch):
+    _as(monkeypatch, _caller("admin"))
+    client = TestClient(_mini_app(monkeypatch, "prod"))
+    assert client.get("/api/roles-test/user").status_code == 200       # warms the memo
+    assert client.post("/api/roles-test/user").status_code == 405
+    calls = []
+    real = stage_policy.effective_verdict
+    monkeypatch.setattr(stage_policy, "effective_verdict", lambda *a, **k: calls.append(a) or real(*a, **k))
+    for _ in range(3):
+        assert client.get("/api/roles-test/user").status_code == 200
+        assert client.post("/api/roles-test/user").status_code == 405
+    assert calls == []
+
+
+def test_anonymous_access_is_a_known_mode_in_every_overlay(monkeypatch):
+    """A typo in any overlay shows on dev: the merged value per environment, and every file that sets the key."""
+    from config.settings import _build
+
+    monkeypatch.chdir(REPO_ROOT)
+    monkeypatch.delenv("AUTH__ANONYMOUS_ACCESS", raising=False)
+    for env in ("metal", "general", "it"):
+        assert _build(env).get("auth.anonymous_access") in ANONYMOUS_ACCESS_MODES, env
+    files = sorted((REPO_ROOT / "environments").glob("settings*.yaml"))
+    assert len(files) >= 4
+    for file in files:
+        data = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
+        auth = data.get("auth") or {}
+        if "anonymous_access" in auth:
+            assert auth["anonymous_access"] in ANONYMOUS_ACCESS_MODES, file.name

@@ -144,8 +144,10 @@ def test_slashes_case_encoding_and_method_cases(probe):
 def test_anonymous_caller_on_a_user_route_is_not_authenticated(probe):
     """Closed mode (the default): the resolver hook answers anonymous, a USER route answers 401 (auth A1)."""
     _, out = probe
-    result = out["extra_calls"]["anonymous_on_user_route"]
-    assert result["status"] == 401 and result["body"] == {"detail": "Not authenticated"}
+    for name in ("anonymous_on_user_route", "anonymous_wrong_method_user_path"):
+        result = out["extra_calls"][name]
+        assert result["status"] == 401 and result["body"] == {"detail": "Not authenticated"}, name
+        assert result["allow"] is None, name
 
 
 def test_cors_allows_only_the_configured_origin_without_credentials(probe):
