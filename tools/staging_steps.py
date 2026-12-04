@@ -247,6 +247,9 @@ def up_steps(cfg: StagingConfig) -> list[Step]:
     root = cfg.root
     stack, edge = compose_stack(cfg), compose_edge(cfg)
     passwords = {key: cfg.values[key] for key in PASSWORD_KEYS}
+    # A clone made before (`clone-dev` wrote its env file) comes back as it was after a `down`: its volume kept the database.
+    devclone = ([Step("devclone-up", stack + ["--profile", DEVCLONE_PROFILE, "up", "-d", "--wait", "devclone"], {})]
+                if clone_env_file(root).exists() else [])
     return [
         Step("build-backend", ["docker", "build", "-f", _p(root / "Dockerfile.backend"), "-t", BACKEND_IMAGE, _p(root)], {}),
         Step("build-migrate", ["docker", "build", "-f", _p(root / "Dockerfile.migrate"), "-t", MIGRATE_IMAGE, _p(root)], {}),
@@ -263,6 +266,7 @@ def up_steps(cfg: StagingConfig) -> list[Step]:
         Step("edge-up", edge + ["up", "-d", "--wait"], {}),
         # The VPS-like ssh host (deploy/staging/host); --build so a changed entrypoint is picked up.
         Step("host-up", stack + ["up", "-d", "--build", "--wait", "host"], {}),
+        *devclone,
     ]
 
 

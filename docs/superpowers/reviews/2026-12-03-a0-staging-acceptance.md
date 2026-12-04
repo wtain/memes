@@ -37,7 +37,7 @@ Plan: `docs/superpowers/plans/2026-12-03-a0-staging-stack.md` (Task 5, Step 2). 
 | `sync.verify` | first run: D3 failed — a pre-existing verify bug, floor-skipped images counted on the dev side (E5). After E5: D1-D6, F1-F4, S0-S5, S7 ok (D3 16 tables, 88515 rows); P1 warns `first_pull` (expected); S8 fails and A3 is skipped because the host container cannot produce the container facts (no docker, no systemd timer for `memes-facts.py`) — `docker inspect` of the staging backend shows read-only root, `no-new-privileges`, `cap_drop: ALL`, loopback-only ports, i.e. the real settings are right |
 | browse, search, image bytes, share page | 200 |
 | `sync.pull` dry run | ok; guards refuse the dev-only discard (correct) |
-| `down` then `up` | data kept (1408 images); but `up` does not restart the dev clone (compose profile), so sync commands fail to connect until `clone-dev` is run again (finding, fixed in the final fix wave) |
+| `down` then `up` | data kept (1408 images); `up` did not restart the dev clone (compose profile), so sync commands failed to connect until `clone-dev` ran again; fixed in the final fix wave: `up` now starts `devclone` (step `devclone-up`) whenever a clone exists |
 | `git status` | no secret file tracked |
 
 ## Findings fixed on the branch
@@ -48,6 +48,9 @@ Plan: `docs/superpowers/plans/2026-12-03-a0-staging-stack.md` (Task 5, Step 2). 
   on Windows.
 - E4: staging gate free-space floor (`STAGING_GATE_FREE_FLOOR_PCT`, default 2; prod keeps 10).
 - E5: `sync.verify` D3 ignores images the promote skipped by the completeness floor.
+- Final fix wave: `up` brings the dev clone back after `down`; `sync.verify --profile staging` reports S8 and A3 as skipped
+  (`staging_no_container_facts`) instead of failing; pulled bug reports land in `deploy/staging/state/dev-bug-reports/`, never in
+  the live `it` library folder.
 
 ## Findings for the owner (not code)
 

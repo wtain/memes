@@ -26,7 +26,7 @@ OK, WARN, ERROR, SKIPPED = "ok", "warn", "error", "skipped"
 STATUSES = (OK, WARN, ERROR, SKIPPED)
 SEVERITIES = ("error", "warn", "info")
 
-_FIX = re.compile(r"^[A-Za-z0-9_.:=,/<>();+ -]{0,200}$")
+_FIX = re.compile(r'^[A-Za-z0-9_.:=,/<>();+ "-]{0,200}$')  # `"`: a printed path with a space (sync.report.command_tokens)
 _REASON = re.compile(r"^[a-z0-9_.:=,-]{1,60}$")
 
 # every check id of the design, in report order (S4b is the account probe of S4)
@@ -91,6 +91,24 @@ def downgrade(check: Check, detail_suffix: str) -> Check:
         return check
     detail = (check.detail + "," + detail_suffix).strip(",")
     return Check(check.id, WARN, check.severity, detail, check.fix)
+
+
+_ENV_ARG = " --env <env>"
+
+
+def with_profile(check: Check, flags: Iterable[str]) -> Check:
+    """The check with its fix command targeting the same stack: the profile tokens of the run (sync.config.profile_flags) go right
+    after `--env <env>` of a `python -m sync.*` fix, as `sync.promote.verify.summary` does. An owner hint is left alone. When the
+    command would be too long or a path holds a character a fix may not carry, only `--profile <name>` is kept."""
+    flags = list(flags)
+    if not flags or not check.fix.startswith("python -m sync.") or _ENV_ARG not in check.fix:
+        return check
+    head, _, tail = check.fix.partition(_ENV_ARG)
+    for tokens in (report.command_tokens(flags), flags[:2]):
+        fix = " ".join([head + _ENV_ARG, *tokens]) + tail
+        if _FIX.match(fix):
+            return Check(check.id, check.status, check.severity, check.detail, fix, check.skipped_reason)
+    return check
 
 
 def summarize(checks: Iterable[Check]) -> dict:

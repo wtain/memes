@@ -562,3 +562,66 @@ def test_default_http_trusts_the_ca_file_and_refuses_a_missing_one(tmp_path, mon
     with pytest.raises(net.NetUnavailable) as info:
         net.default_http("GET", "https://localhost:18443/x", ca_file=str(tmp_path / "absent.crt"))
     assert info.value.code == "ca_file_missing"
+
+
+# --- staging profile (A0 final review I3 and minor 2) ----------------------------------------------------------------------------------
+
+class _FactsGate:
+    """A gate whose `disk` and `containment` verbs answer facts that would fail A3 and S8."""
+
+    def __init__(self):
+        self.asked = []
+
+    def _reply(self, verb, doc):
+        from sync.files.transport import GateReply
+
+        self.asked.append(verb)
+        return GateReply(0, (json.dumps(doc) + "\n").encode())
+
+    def disk(self):
+        return self._reply("disk", {"/": {"free_pct": 1}})
+
+    def containment(self):
+        return self._reply("containment", {"read_only_root": False})
+
+    def fetch_backup_meta(self):
+        from sync.files.transport import GateReply
+
+        return GateReply(1, b"", "gate: no_backup: none")
+
+
+def _gate_fact_checks(profile):
+    from sync.config import SyncSettings
+
+    settings = SyncSettings("it", {}, profile=profile)
+    cx = cli.Collector(set())
+    gate = _FactsGate()
+    classp = {"history": [], "rows": None, "growth": {"facts": {}}}
+    cli._gate_facts(cx, gate, settings, NOW, set(), classp)
+    return cx.items, gate.asked
+
+
+def test_staging_profile_skips_the_container_facts():
+    items, asked = _gate_fact_checks("staging")
+    for cid in ("A3", "S8"):
+        assert (items[cid].status, items[cid].skipped_reason) == (SKIPPED, "staging_no_container_facts"), cid
+    assert "disk" not in asked and "containment" not in asked
+
+
+def test_live_run_still_judges_the_container_facts():
+    items, asked = _gate_fact_checks(None)
+    assert items["A3"].status == ERROR and items["S8"].status == ERROR
+    assert {"disk", "containment"} <= set(asked)
+
+
+def test_fix_hints_carry_the_profile_tokens():
+    from sync.verify import data as vdata
+
+    flags = ["--profile", "staging", "--live-env-dir", "H:/x/environments"]
+    for fix in (vdata.FIX_PROMOTE, vfiles.FIX_FILES, vfiles.FIX_DEEP, vfiles.FIX_DRAIN, rt.FIX_PULL):
+        check = model.fail("P1", "warn", "x", fix)
+        got = model.with_profile(check, flags).fix
+        assert got.startswith(fix.split(" --env <env>")[0] + " --env <env> --profile staging --live-env-dir H:/x/environments"), fix
+        assert model.with_profile(check, []).fix == fix
+    owner = model.fail("S8", "error", "x", rt.FIX_CONTAIN)
+    assert model.with_profile(owner, flags).fix == rt.FIX_CONTAIN, "an owner hint is not a command"

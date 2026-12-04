@@ -33,7 +33,7 @@ _MIB = 1024 * 1024
 BACKEND_LOG_BOUND_BYTES = 2 * 10 * _MIB * (4 + 1) + 5 * _MIB * (2 + 1)
 # postgres: deploy/prod/postgres/prune_logs.py MAX_BYTES (a test keeps the two equal).
 POSTGRES_LOG_BOUND_BYTES = 200 * _MIB
-# caddy: roll_size 10MiB x (roll_keep 5 + the current file) = 60 MiB (deploy/prod/edge/Caddyfile).
+# caddy: roll_size 10MiB x (roll_keep 5 + the current file) = 60 MiB (deploy/prod/edge/snippets.caddy).
 CADDY_LOG_BOUND_BYTES = 10 * _MIB * (5 + 1)
 LOG_BOUNDS = {"backend_bytes": BACKEND_LOG_BOUND_BYTES, "postgres_bytes": POSTGRES_LOG_BOUND_BYTES, "caddy_bytes": CADDY_LOG_BOUND_BYTES}
 LOG_WARN_FRACTION = 0.8

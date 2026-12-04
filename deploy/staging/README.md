@@ -42,10 +42,10 @@ removes whatever was started (the host is a service of the stack project, so the
 - `.venv311`, from the repo root, with `PYTHONIOENCODING=utf-8` in the shell.
 - For `clone-dev`: the live `environments/.env.it` (from a worktree, see [Running from a worktree](#running-from-a-worktree)) with
   `DATABASE_URL_READONLY`, and that read-only role able to read the sequences
-  as well as the tables (pg_dump reads both). If `clone-dev` fails with `permission denied for sequence`, the database owner runs once,
-  on the live `it` database: `GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO ocr_readonly;` and
-  `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON SEQUENCES TO ocr_readonly;`. Nothing else ever needs a write to a live
-  database.
+  as well as the tables (pg_dump reads both). `python -m tools.dev_roles --env it --check` (read only) says whether it can; if not
+  (`clone-dev` then fails with `permission denied for sequence`), the database owner runs `python -m tools.dev_roles --env it` once
+  (applies `Storage/dev_roles.sql`; from a worktree add `--live-env-dir <main checkout>/environments`). Nothing else ever needs a
+  write to a live database.
 - The staging ports free (table under [What differs from prod](#what-differs-from-prod)); `init` checks them.
 - On Windows, `init` restricts each private key in `state/keys/` (new or kept) to your account
   (`icacls <key> /inheritance:r /grant:r <USERNAME>:F`, steps `key-acl-<name>`): Windows OpenSSH refuses a key that other accounts can
@@ -135,6 +135,12 @@ docker compose -p memes-staging-it exec -u postgres db psql -X -d memes_it -c "A
 `sync.verify`, `sync.fetch_backup`. Every apply or resume command a staging report prints already carries `--profile staging`; copy it
 as printed.
 
+`sync.verify --profile staging` reports A3 (disk) and S8 (containment) as `skipped` with reason `staging_no_container_facts`: on the VPS
+both are judged from the facts files `memes-facts.py` writes (from `docker inspect` and `df`, on a systemd timer), and the staging host
+container has neither docker nor that timer. Every other check runs as on the VPS, so a clean staging verify exits 0. Check the
+containment by hand instead: `docker inspect memes-staging-it-backend-1` shows the read-only root, `no-new-privileges`, `cap_drop: ALL`
+and loopback-only ports. The FIX commands it prints carry `--profile staging` (and `--live-env-dir`) like the apply commands.
+
 ### 5. Open it
 
 - Browser on the workstation: `https://localhost:18443`. Caddy signs with its own local CA, whose root certificate `up` exports to
@@ -155,7 +161,7 @@ as printed.
 
 ```sh
 python -m tools.staging down     # containers go; Postgres data, the clone, the CA and state/ stay
-python -m tools.staging up       # back as it was (set memes.revision again only if the commit changed)
+python -m tools.staging up       # back as it was, the dev clone too once one exists (set memes.revision again only if the commit changed)
 python -m tools.staging reset    # type "reset staging": down -v, deletes state/ and staging.env
 ```
 
@@ -173,6 +179,10 @@ only) and the generators (`sync.render`, `sync.roles`, `sync.backup`) and `sync.
 - dev is `environments/.env.it.staging` (never the shell or the live `.env.it`), the sync passwords come from
   `environments/.env.it.staging.sync`;
 - state, lock and reports are under `Storage/sync-state/staging-it/`;
+- pulled bug reports land in `deploy/staging/state/dev-bug-reports/` (`sync.pull.bug_reports.dev_dir` of the overlay; never the shell's
+  `BUG_REPORTS_PATH` and never `<BASE_PATH>/bug_reports`: the `BASE_PATH` of `.env.it.staging` is the live `it` library folder, which
+  the clone serves and the sync tools only read). `BUG_REPORTS_PATH` and `PATH_INGESTION_SOURCE` are removed from the process
+  environment, like `DATABASE_URL` and `BASE_PATH`;
 - the tunnel's local end is 127.0.0.1:17436 (`sync.prod.local_port`; `STAGING_TUNNEL_PORT` of `staging.env` only documents it, change
   both together).
 
@@ -181,7 +191,7 @@ left out would fall back to the live value); the three ssh aliases start with `m
 loopback; `sync.prod.api_url` is a loopback URL; the local port is not a live tunnel port (16432, 16434, 16436); the state directory is
 not the live one; `sync.dev.database` (`ocrdb_it_staging`) is named by no live `environments/.env.<env>` (read from `--live-env-dir DIR`
 when given, e.g. `<main checkout>/environments` from a worktree), and both URLs of `environments/.env.it.staging` name it and nothing
-else.
+else; `sync.pull.bug_reports.dev_dir` is under no `BASE_PATH` of those files.
 
 ## The ssh host (service `host`)
 
@@ -210,8 +220,9 @@ every start of the host; `up` recreates it after a change); prod keeps 10 %.
 The sync tools' `--profile staging` reads its dev side from `environments/.env.it.staging`, which must name the database
 `ocrdb_it_staging` (`sync.dev.database` of `sync.it.yaml`) and nothing else. That database lives in the service `devclone`: the same
 pinned `pgvector/pgvector:pg18-trixie` image as `db`, published on 127.0.0.1:15446 (`STAGING_DEVCLONE_PORT`), data in the named
-volume `staging_devclone`, its own network (not the edge). It has the compose profile `devclone`, so `up` never starts it; `down` and
-`reset` name the profile, so they remove it (and `reset`'s `down -v` its volume).
+volume `staging_devclone`, its own network (not the edge). It has the compose profile `devclone`: `up` starts it (step `devclone-up`,
+after `host-up`) only once a clone exists, i.e. `environments/.env.it.staging` was written by `clone-dev`, so `down` then `up` brings
+the clone back from its volume; `down` and `reset` name the profile, so they remove it (and `reset`'s `down -v` its volume).
 
 `python -m tools.staging clone-dev` (after `init`) runs:
 

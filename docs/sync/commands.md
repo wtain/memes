@@ -52,13 +52,20 @@ and reports under `Storage/sync-state/staging-it/`. Printed apply and resume com
 opened (exit 2, one line naming the problem):
 
 - the overlay sets every target key itself (`state_dir`, `dev.database`, `prod.{database, writer_role, reader_role, ssh_alias, gate_alias, upload_alias,
-  local_port, pg_host, pg_port, api_url}`), so nothing falls back to a live value;
-- the three ssh aliases start with `memes-staging-` and resolve to the loopback (`ssh -G`); `sync.prod.api_url` is a loopback URL (its https
+  local_port, pg_host, pg_port, api_url}`, `pull.bug_reports.dev_dir`), so nothing falls back to a live value;
+- the three ssh aliases start with `memes-staging-` and resolve to the loopback (`ssh -G`), with no `ProxyJump` or `ProxyCommand`; `sync.prod.api_url` is a loopback URL (its https
   checks, H5 and verify's S3/S7/A4, trust `sync.prod.ca_file` = `deploy/staging/state/caddy-root.crt`, the staging Caddy's local CA that
   `tools.staging up` exports; the live environments leave it empty and use the system store);
 - `sync.prod.local_port` is not a live tunnel port (16432, 16434, 16436); the state directory is not the live one;
 - `sync.dev.database` (`ocrdb_it_staging`) is not named by any live `environments/.env.<env>`, and `DATABASE_URL`/`DATABASE_URL_READONLY` of
-  `environments/.env.it.staging` name it and nothing else (a missing file is refused too).
+  `environments/.env.it.staging` name it and nothing else (a missing file is refused too);
+- `sync.pull.bug_reports.dev_dir` (`deploy/staging/state/dev-bug-reports`) is under no `BASE_PATH` of `environments/.env.it.staging` or a live env
+  file. With a profile the bug-report pull takes that key only, never the shell's `BUG_REPORTS_PATH` or `<BASE_PATH>/bug_reports` (the staging dev
+  file's `BASE_PATH` is the live `it` library, which the sync tools only read); `BUG_REPORTS_PATH` and `PATH_INGESTION_SOURCE` are removed from the
+  process environment with `DATABASE_URL`, `DATABASE_URL_READONLY`, `BASE_PATH` and `APP_ENV`.
+
+`sync.verify --profile staging` reports A3 and S8 as `skipped` (`staging_no_container_facts`): the staging host container has no docker and no
+systemd timer for `memes-facts.py`, so it never has the facts those two judge. Live runs are unchanged. Its FIX commands carry the profile tokens.
 
 `--live-env-dir DIR` (only with `--profile`; refused without one, exit 2) reads the live `.env.{metal,general,it}` of that guard from `DIR` instead of
 `environments/`. The live files exist only in the main checkout, so from a worktree run e.g.

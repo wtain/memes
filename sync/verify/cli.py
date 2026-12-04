@@ -29,7 +29,7 @@ from typing import Any, Callable
 
 from sync import connect, report
 from sync.config import (ENVIRONMENTS, EXIT_OK, PreconditionError, SyncError, SyncSettings, atomic_write, exclusive_lock,
-                         add_profile_argument, load_cli_settings, mark_dry, new_run_id, run_dir, state_dir)
+                         add_profile_argument, load_cli_settings, mark_dry, profile_flags, new_run_id, run_dir, state_dir)
 from sync.files import diff as diff_mod
 from sync.pull import state as pull_state
 from sync.verify import data as data_mod
@@ -318,7 +318,8 @@ def _full(args, settings, run_id, folder, hs, dev, prod, reader, gate, capabilit
     cx.run("S4b", "error", lambda: rt.check_s4b(accounts_probe() if accounts_probe else None))
     _net_checks(cx, settings, http, args, skip)
 
-    checks = cx.ordered
+    flags = profile_flags(args)  # a fix command printed from a staging run targets the staging stack too
+    checks = [model.with_profile(c, flags) for c in cx.ordered]
     code = model.exit_code(checks, args.fail_on == "warn")
     doc_json = _verify_json(env, run_id, now, checks, classp["growth"], entries, ff, code, hs)
     _write_outputs(args, settings, run_id, folder, hs, entries, checks, doc_json, out)
@@ -407,6 +408,10 @@ def _growth(cx: Collector, settings, run_id, sdir, dev, prod, reader, bug, now, 
     return {"growth": trend, "prod_counts": prod_counts, "dev_counts": dev_counts, "rows": rows, "history": history}
 
 
+CONTAINER_FACT_CHECKS = ("A3", "S8")  # judged from the facts memes-facts.py writes on the VPS host (docker inspect, df)
+STAGING_NO_CONTAINER_FACTS = "staging_no_container_facts"
+
+
 def _gate_facts(cx: Collector, gate, settings, now, skip, classp) -> None:
     def facts_json(verb):
         reply = getattr(gate, verb)()
@@ -420,6 +425,9 @@ def _gate_facts(cx: Collector, gate, settings, now, skip, classp) -> None:
     def run(cid, severity, verb, judge):
         if cid in skip:
             cx.add(model.skipped(cid, severity, "skipped_by_flag"))
+        elif getattr(settings, "profile", None) and cid in CONTAINER_FACT_CHECKS:
+            # The staging host container has no docker and no systemd timer for memes-facts.py, so its facts files are never written.
+            cx.add(model.skipped(cid, severity, STAGING_NO_CONTAINER_FACTS))
         elif gate is None:
             cx.add(model.skipped(cid, severity, "no_gate_transport"))
         else:
