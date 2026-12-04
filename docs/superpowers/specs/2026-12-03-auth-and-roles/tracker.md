@@ -16,7 +16,7 @@ worktree per phase.
 | A4 | Contributions on prod: notes and flag suggestions, My suggestions | A1, A3 | to write | — |
 | A5 | Review on dev and sync: `contribution_decisions` (D), pull of contributions/users, `/admin/contributions` | A4 | to write | — |
 | A6 | Uploads on prod: `/api/contributions/uploads`, prod inbox, gate pull of inbox files, decision 9 superseded | A4, A5 | to write | — |
-| A7a | Android sign-in: Credential Manager, per-environment encrypted token, host-scoped interceptor, sign-in gate, debug-only user CA trust for staging; backend nonce + `azp` (A1 review M-3) and capabilities `auth` | A1 | `docs/superpowers/plans/2026-12-04-a7a-android-sign-in.md` | implementation |
+| A7a | Android sign-in: Credential Manager, per-environment encrypted token, host-scoped interceptor, sign-in gate, debug-only user CA trust for staging; backend nonce + `azp` (A1 review M-3) and capabilities `auth` | A1 | `docs/superpowers/plans/2026-12-04-a7a-android-sign-in.md` | merged 2026-12-05 (review `docs/superpowers/reviews/2026-12-04-a7a-android-sign-in-review.md`); phone acceptance on staging after the CI build |
 | A7b | Android contributor actions (note, flag suggestions, My suggestions, uploads to prod) | A7a, A4 (A6 for uploads) | to write | — |
 | A8 | Rollout: Google clients per environment, runbook, docs, board item 135 closed | all | to write | — |
 
