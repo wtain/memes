@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException
@@ -27,6 +28,7 @@ from Backend.app.observability import logfiles
 from Backend.app.observability.middleware import RequestIdMiddleware, SlowRequestMiddleware
 from Backend.app.middleware import (BodyLimitMiddleware, ClientContextMiddleware, TELEMETRY_BODY_LIMIT_BYTES,
                                     TELEMETRY_PATH)
+from Backend.app.auth.bootstrap import bootstrap_at_startup, require_auth_secrets
 from Backend.app.prod_startup import verify_environment_marker
 from Backend.app.scheduler import start_scheduler, stop_scheduler
 from Backend.app.services.meme_from_text_pipeline import get_pipeline
@@ -151,8 +153,12 @@ async def lifespan(_app: FastAPI):
     validate_outcome_settings()  # and popularity.search_outcomes.*
     if is_prod():
         log_pool_bounds()   # per process; the container runs several workers, so the database sees workers x this
+        require_auth_secrets()   # sign-in cannot work without them; deliberately uncaught
         # A wrong DATABASE_URL (another environment's database) must stop the container; deliberately uncaught.
         await verify_environment_marker(AsyncSessionLocal)
+        # While no admin exists, keep an admin invite open for AUTH_BOOTSTRAP_ADMIN_EMAIL (optional).
+        await bootstrap_at_startup(AsyncSessionLocal, os.environ.get("AUTH_BOOTSTRAP_ADMIN_EMAIL"),
+                                   datetime.now(timezone.utc))
     try:
         get_query_parser()    # builds and registers the parser (no Ollama call); a failure must not stop the app
     except Exception as error:

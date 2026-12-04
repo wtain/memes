@@ -219,8 +219,12 @@ with patch("Backend.app.api.images.ImageRepository", FakeImageRepository):
 
 
 # lifespan: no scheduler, and the environment marker decides whether the app starts
-async def lifespan_probe(marker):
-    calls = {"scheduler": 0}
+async def lifespan_probe(marker, environ_patch=None):
+    calls = {"scheduler": 0, "bootstrap": []}
+
+    async def fake_bootstrap(_factory, email, _now):
+        calls["bootstrap"].append(email)
+        return False
 
     async def fake_start():
         calls["scheduler"] += 1
@@ -234,18 +238,25 @@ async def lifespan_probe(marker):
             patch.object(main, "get_pipeline", lambda: None), \
             patch.object(main, "start_scheduler", fake_start), \
             patch.object(main, "stop_scheduler", fake_stop), \
-            patch.object(main, "AsyncSessionLocal", lambda: FakeSession(marker=marker)):
+            patch.object(main, "AsyncSessionLocal", lambda: FakeSession(marker=marker)),             patch.object(main, "bootstrap_at_startup", fake_bootstrap),             patch.dict(os.environ, {k: v for k, v in (environ_patch or {}).items() if v is not None}):
+        for name, value in (environ_patch or {}).items():
+            if value is None:
+                os.environ.pop(name, None)     # patch.dict restores it on exit
         try:
             async with main.lifespan(app):
-                return {"started": True, "scheduler_calls": calls["scheduler"]}
+                return {"started": True, "scheduler_calls": calls["scheduler"], "bootstrap": calls["bootstrap"]}
         except RuntimeError as error:
-            return {"started": False, "error": str(error), "scheduler_calls": calls["scheduler"]}
+            return {"started": False, "error": str(error), "scheduler_calls": calls["scheduler"],
+                    "bootstrap": calls["bootstrap"]}
 
 
 app_env = os.environ["APP_ENV"]
 out["lifespan_match"] = asyncio.run(lifespan_probe(app_env))
 out["lifespan_wrong_marker"] = asyncio.run(lifespan_probe("metal" if app_env != "metal" else "it"))
 out["lifespan_no_marker"] = asyncio.run(lifespan_probe(None))
+out["lifespan_bootstrap_email"] = asyncio.run(lifespan_probe(app_env, {"AUTH_BOOTSTRAP_ADMIN_EMAIL": "owner@example.invalid"}))
+out["lifespan_no_client_id"] = asyncio.run(lifespan_probe(app_env, {"GOOGLE_OAUTH_CLIENT_ID": None}))
+out["lifespan_short_state_secret"] = asyncio.run(lifespan_probe(app_env, {"AUTH_STATE_SECRET": "short"}))
 
 from Backend.app.services.query_parser import get_query_parser  # noqa: E402
 from config.settings import settings  # noqa: E402

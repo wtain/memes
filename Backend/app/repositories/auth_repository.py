@@ -1,15 +1,15 @@
-"""Login sessions (auth A1). Only the sha256 of a session token reaches the database; never commits (CLAUDE.md).
+"""Accounts (auth A1): login sessions, users, provider identities and invites. Never commits (CLAUDE.md).
 
-Task 4 extends this repository with users, identities and invites.
+Only the sha256 of a session token reaches the database. Emails are passed in already normalised (strip().lower()).
 """
 import uuid
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import exists, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from Backend.app.auth.tokens import hash_token, new_token
-from Storage.models import AuthSession, User
+from Storage.models import AuthSession, Invite, User, UserIdentity
 
 
 class AuthRepository:
@@ -67,3 +67,71 @@ class AuthRepository:
             .values(revoked_at=now)
         )
         return result.rowcount or 0
+
+    # users and identities
+
+    async def find_user_by_identity(self, provider: str, subject: str) -> User | None:
+        stmt = (
+            select(User)
+            .join(UserIdentity, UserIdentity.user_id == User.id)
+            .where(UserIdentity.provider == provider, UserIdentity.subject == subject)
+        )
+        return (await self.session.execute(stmt)).scalar_one_or_none()
+
+    async def find_user_by_email(self, email: str) -> User | None:
+        return (await self.session.execute(select(User).where(User.email == email))).scalar_one_or_none()
+
+    async def create_user(self, email: str, display_name: str, role: str) -> User:
+        user = User(email=email, display_name=display_name, role=role, status="active")
+        self.session.add(user)
+        await self.session.flush()
+        return user
+
+    async def link_identity(self, provider: str, subject: str, user_id: uuid.UUID) -> None:
+        self.session.add(UserIdentity(provider=provider, subject=subject, user_id=user_id))
+        await self.session.flush()
+
+    async def record_login(self, user: User, now: datetime) -> None:
+        user.last_login_at = now
+        await self.session.flush()
+
+    async def has_admin(self) -> bool:
+        return bool((await self.session.execute(select(exists().where(User.role == "admin")))).scalar())
+
+    # invites
+
+    @staticmethod
+    def _open():
+        return (Invite.claimed_at.is_(None), Invite.revoked_at.is_(None))
+
+    async def lock_open_invite(self, email: str, now: datetime) -> Invite | None:
+        """The open, unexpired invite for `email`, row-locked (SELECT ... FOR UPDATE) until the transaction ends. A
+        concurrent claimer waits here, then sees the invite claimed and gets None."""
+        stmt = (
+            select(Invite)
+            .where(Invite.email == email, *self._open(), Invite.expires_at > now)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return (await self.session.execute(stmt)).scalar_one_or_none()
+
+    async def find_open_invite(self, email: str) -> Invite | None:
+        """The unclaimed, unrevoked invite for `email`, expired or not (the one the partial unique index allows)."""
+        stmt = select(Invite).where(Invite.email == email, *self._open())
+        return (await self.session.execute(stmt)).scalar_one_or_none()
+
+    async def create_invite(self, email: str, role: str, expires_at: datetime,
+                            created_by: uuid.UUID | None = None) -> Invite:
+        invite = Invite(email=email, role=role, expires_at=expires_at, created_by=created_by)
+        self.session.add(invite)
+        await self.session.flush()
+        return invite
+
+    async def claim_invite(self, invite: Invite, user_id: uuid.UUID, now: datetime) -> None:
+        invite.claimed_at = now
+        invite.claimed_by = user_id
+        await self.session.flush()
+
+    async def revoke_invite(self, invite: Invite, now: datetime) -> None:
+        invite.revoked_at = now
+        await self.session.flush()
