@@ -2,6 +2,7 @@ package com.memebrowser.app.di
 
 import android.content.Context
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
+import com.memebrowser.app.BuildConfig
 import com.memebrowser.app.data.api.MemeApiService
 import com.memebrowser.app.data.api.UrlProvider
 import com.memebrowser.app.data.auth.AuthInterceptor
@@ -51,11 +52,15 @@ object NetworkModule {
         chain.proceed(original.newBuilder().url(newUrl).build())
     }
 
-    /** Header-level request log; the credential headers are redacted, so no token or cookie ever reaches it. */
+    /**
+     * Header-level request log in debug builds, off in release; the credential headers are redacted, so no token or
+     * cookie ever reaches it.
+     */
     internal fun loggingInterceptor(
-        logger: HttpLoggingInterceptor.Logger = HttpLoggingInterceptor.Logger.DEFAULT
+        debug: Boolean = BuildConfig.DEBUG,
+        logger: HttpLoggingInterceptor.Logger = HttpLoggingInterceptor.Logger.DEFAULT,
     ): HttpLoggingInterceptor = HttpLoggingInterceptor(logger).apply {
-        level = HttpLoggingInterceptor.Level.HEADERS
+        level = if (debug) HttpLoggingInterceptor.Level.HEADERS else HttpLoggingInterceptor.Level.NONE
         redactHeader("Authorization")
         redactHeader("Cookie")
         redactHeader("Set-Cookie")

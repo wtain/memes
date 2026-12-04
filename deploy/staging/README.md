@@ -120,6 +120,11 @@ To sign in on staging (see `deploy/prod/README.md`, "Google sign-in", for the co
    your Google email into `AUTH_BOOTSTRAP_ADMIN_EMAIL` (you become the first admin at your first sign-in).
 3. `python -m tools.staging up` again (recreates the backend with the new values), then open
    `https://localhost:18443/api/auth/login/google`.
+4. For the Android app (optional): the Android OAuth client of the same Google project (package `com.memebrowser.app`, SHA-1 of
+   `AndroidClient/app/debug.keystore`, see `deploy/prod/README.md`) needs no staging-specific setup; the app asks for a token for
+   the staging web client id it reads from the capabilities. To also check `azp`, put the Android client id into
+   `GOOGLE_OAUTH_ANDROID_CLIENT_IDS` (empty: not checked). An env file from before auth A7a lacks that key: run `init` once
+   before the next `up`.
 
 ### 2. Up
 
@@ -194,6 +199,10 @@ and loopback-only ports. The FIX commands it prints carry `--profile staging` (a
   18443 on that address in the Windows firewall, install the same `caddy-root.crt` on the test phone (Android: Settings, Security,
   Encryption and credentials, Install a certificate, CA certificate) and open `https://<LAN address>:18443`. Use a test phone only: a
   trusted CA can sign for any site.
+- The Android app on that phone: Android apps ignore user-installed CAs unless they opt in, and only **debug** builds of the app
+  do (`AndroidClient/app/src/debug/res/xml/network_security_config.xml`; release builds trust the system CAs only). With the
+  CA installed as above, install a debug build, add an environment in the app with the URL `https://<LAN address>:18443` (the
+  address given to `init --lan-ip`) and sign in with Google from it (the token exchange, item 4 of "Google sign-in").
 - Quick checks: `curl -k https://localhost:18443/api/diagnostics/capabilities` answers `"stage": "prod"` and `"environment": "it"`; a
   dev-only route such as `/api/admin/batches/runs` answers 404.
 
