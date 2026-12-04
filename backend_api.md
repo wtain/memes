@@ -956,7 +956,7 @@ Retrieve the actual image file.
 A chat app's preview crawler does not run JavaScript, so a pasted `/memes/{id}` link shows nothing. This route answers with a small HTML page that carries Open Graph and Twitter tags and sends a person on to the real page. Read only; the clients put `<backend base>/api/share/<id>` on the clipboard for "Copy link".
 
 - **Eligibility** (in this order, each failure is `404 {"detail": "Not Found"}` with no echo of the input): `id` is a valid UUID; the image exists and its status is `active`; it is not flagged; its file exists on disk.
-- **Response**: `200 text/html; charset=utf-8`, `Cache-Control: public, max-age=300` (on prod also `Vary: Cookie, Authorization`: the page depends on the caller). Every value written into the HTML is escaped; the file name is never written.
+- **Response**: `200 text/html; charset=utf-8`, `Cache-Control: public, max-age=300` on dev; on prod `Cache-Control: private, max-age=300` and `Vary: Cookie, Authorization` (the page depends on the caller, so no shared cache keeps it). Every value written into the HTML is escaped; the file name is never written.
 - **Tags**:
 
 | Tag | Value |

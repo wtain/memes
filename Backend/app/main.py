@@ -215,7 +215,8 @@ if metrics_enabled():
     app.add_middleware(MetricsMiddleware)
 
 if is_prod():
-    # Production hostnames only (settings cors.origins, which an env var such as CORS__ORIGINS can also set), no
+    # Production hostnames only (settings cors.origins; the env var CORS with dynaconf_merge=false replaces the whole block,
+    # as staging does, while CORS__ORIGINS would be appended to the tracked list under merge_enabled), no
     # localhost, no credentials. _extra_origins is not used here: GENERAL.FRONTEND_ORIGIN is a localhost URL in the
     # tracked developer overlays.
     app.add_middleware(

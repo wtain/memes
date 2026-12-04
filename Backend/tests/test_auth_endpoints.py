@@ -709,6 +709,52 @@ def test_logout_on_dev_touches_no_session(monkeypatch, store):
     assert response.status_code == 204 and store.db.commits == 0
 
 
+@pytest.mark.parametrize("key", ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"])
+def test_staging_placeholder_login_is_the_clean_refusal_not_a_google_error(client, monkeypatch, store, on, key):
+    """`not-configured` (staging init) counts as unset: no redirect to Google with client_id=not-configured."""
+    monkeypatch.setenv(key, web_flow.GOOGLE_PLACEHOLDER)
+    other = signin_count("other")
+    response = client.get("/api/auth/login/google")
+    assert response.status_code == 302 and response.headers["location"] == REFUSAL   # never to accounts.google.com
+    assert "max-age=0" in set_cookies(response)[web_flow.FLOW_COOKIE].lower()   # only cleared, never set
+    assert signin_count("other") == other + 1
+
+
+def test_staging_placeholder_secret_also_refuses_at_the_code_exchange(monkeypatch, idp):
+    import asyncio
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", web_flow.GOOGLE_PLACEHOLDER)
+    monkeypatch.setattr(web_flow.urllib.request, "urlopen", lambda *a, **k: pytest.fail("Google must not be called"))
+    with pytest.raises(web_flow.FlowNotConfigured):
+        asyncio.run(web_flow.exchange_code("c", "v", "r"))
+
+
+def test_staging_placeholder_client_id_token_route_is_401(client, monkeypatch, idp, store, on):
+    store.add_invite("friend@gmail.com")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", web_flow.GOOGLE_PLACEHOLDER)
+    other = signin_count("other")
+    response = client.post("/api/auth/token/google", json={"idToken": idp.mint(aud=web_flow.GOOGLE_PLACEHOLDER)})
+    assert response.status_code == 401 and response.json() == NOT_INVITED
+    assert store.sessions == [] and signin_count("other") == other + 1
+
+
+def test_placeholder_matches_what_staging_init_writes():
+    from tools import staging_steps
+    assert web_flow.GOOGLE_PLACEHOLDER == staging_steps.GOOGLE_PLACEHOLDER
+
+
+def test_placeholder_is_unset_for_client_id():
+    import os
+    old = os.environ.get("GOOGLE_OAUTH_CLIENT_ID")
+    try:
+        os.environ["GOOGLE_OAUTH_CLIENT_ID"] = " not-configured "
+        assert web_flow.client_id() == ""
+    finally:
+        if old is None:
+            os.environ.pop("GOOGLE_OAUTH_CLIENT_ID", None)
+        else:
+            os.environ["GOOGLE_OAUTH_CLIENT_ID"] = old
+
+
 def test_callback_reapplies_safe_next_to_the_flow_state(client, monkeypatch, idp, store):
     store.add_invite("friend@gmail.com")
     flow = web_flow.new_flow("/memes/abc")

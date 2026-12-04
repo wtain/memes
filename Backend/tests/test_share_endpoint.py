@@ -262,13 +262,13 @@ def test_anonymous_image_only_page_escapes_the_alt_text(prod, as_caller, repo):
     assert "&quot;&gt;&lt;script&gt;" in body
 
 
-def test_prod_share_pages_vary_on_the_credentials(prod, as_caller):
+def test_prod_share_pages_are_private_and_vary_on_the_credentials(prod, as_caller):
     as_caller(ANONYMOUS_CALLER)
     anonymous = prod.get(f"/api/share/{FIXED_ID}")
     as_caller(SIGNED_IN)
     signed_in = prod.get(f"/api/share/{FIXED_ID}")
     for r in (anonymous, signed_in):
-        assert r.headers["cache-control"] == "public, max-age=300"
+        assert r.headers["cache-control"] == "private, max-age=300"
         assert r.headers["vary"] == "Cookie, Authorization"
 
 

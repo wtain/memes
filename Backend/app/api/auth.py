@@ -69,7 +69,10 @@ def _limit(request: Request) -> None:
 
 
 async def _verify(id_token: str, nonce: str | None) -> GoogleIdentity:
-    return await asyncio.to_thread(google.verify_id_token, id_token, client_id=web_flow.client_id(), nonce=nonce)
+    client = web_flow.client_id()
+    if not client:   # unset or the staging placeholder: not the user's fault (outcome other)
+        raise web_flow.FlowNotConfigured("no client id")
+    return await asyncio.to_thread(google.verify_id_token, id_token, client_id=client, nonce=nonce)
 
 
 async def _revoke_carried(repo: AuthRepository, request: Request, now: datetime) -> int:
@@ -143,12 +146,12 @@ async def login_google(request: Request, next: str | None = None):
     _limit(request)
     origin, client = web_flow.own_origin(), web_flow.client_id()
     try:
-        if not origin or not client:
+        if not origin or not client or not web_flow.client_secret():
             raise web_flow.FlowNotConfigured("not configured")
         flow = web_flow.new_flow(next)
         cookie = web_flow.pack_state(flow.state, flow.nonce, flow.verifier, flow.next, now=flow.issued_at)
     except web_flow.FlowNotConfigured:
-        logger.warning("google sign-in is not configured (client id, state secret or cors.origins missing)")
+        logger.warning("google sign-in is not configured (client id or secret, state secret or cors.origins missing)")
         _record("other")
         return _refusal_redirect()
     response = RedirectResponse(web_flow.authorize_url(flow, client, web_flow.callback_uri(origin)), status_code=302,

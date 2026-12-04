@@ -37,7 +37,10 @@ MAX_NEXT_CHARS = 512
 MAX_COOKIE_CHARS = 3000          # a packed state is about 1.1 KB at most (next is capped at 512 characters)
 EXCHANGE_TIMEOUT_S = 10
 MAX_TOKEN_RESPONSE_BYTES = 64 * 1024
-FUTURE_SKEW_S = 60               # a state issued slightly "in the future" (clock step) is still accepted
+FUTURE_SKEW_S = 60
+# What `python -m tools.staging init` writes for the two Google values until the owner fills real ones: counts as unset, so
+# the login refuses cleanly instead of sending the browser to Google with client_id=not-configured.
+GOOGLE_PLACEHOLDER = "not-configured"               # a state issued slightly "in the future" (clock step) is still accepted
 
 _time = time.time                # replaced by tests
 
@@ -141,8 +144,19 @@ def callback_uri(origin: str) -> str:
     return origin + CALLBACK_PATH
 
 
+def _google_value(name: str) -> str:
+    value = (os.environ.get(name) or "").strip()
+    return "" if value == GOOGLE_PLACEHOLDER else value
+
+
 def client_id() -> str:
-    return (os.environ.get("GOOGLE_OAUTH_CLIENT_ID") or "").strip()
+    """The Google web client id; "" when unset or the staging placeholder."""
+    return _google_value("GOOGLE_OAUTH_CLIENT_ID")
+
+
+def client_secret() -> str:
+    """The Google web client secret; "" when unset or the staging placeholder."""
+    return _google_value("GOOGLE_OAUTH_CLIENT_SECRET")
 
 
 def authorize_url(flow: FlowState, client: str, redirect: str) -> str:
@@ -161,7 +175,7 @@ def authorize_url(flow: FlowState, client: str, redirect: str) -> str:
 
 
 def _exchange_sync(code: str, verifier: str, redirect_uri: str) -> str:
-    secret = (os.environ.get("GOOGLE_OAUTH_CLIENT_SECRET") or "").strip()
+    secret = client_secret()
     client = client_id()
     if not secret or not client:
         raise FlowNotConfigured("no client configured")

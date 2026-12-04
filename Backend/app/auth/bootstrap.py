@@ -13,11 +13,13 @@ from datetime import datetime, timedelta
 from sqlalchemy.exc import IntegrityError
 
 from Backend.app.auth.claim import normalise_email
+from Backend.app.auth.web_flow import GOOGLE_PLACEHOLDER
 from Backend.app.repositories.auth_repository import AuthRepository
 from config.settings import settings
 
 log = logging.getLogger(__name__)
 
+GOOGLE_CLIENT_KEYS = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET")
 REQUIRED_SECRETS = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AUTH_STATE_SECRET")
 STATE_SECRET_MIN_CHARS = 32
 DEFAULT_INVITE_DAYS = 14
@@ -31,6 +33,9 @@ def require_auth_secrets(environ: Mapping[str, str] | None = None) -> None:
         raise RuntimeError(f"APP_STAGE=prod requires {', '.join(missing)}; refusing to start")
     if len(environ["AUTH_STATE_SECRET"]) < STATE_SECRET_MIN_CHARS:
         raise RuntimeError(f"AUTH_STATE_SECRET must be at least {STATE_SECRET_MIN_CHARS} characters; refusing to start")
+    # The staging placeholder (tools.staging init) lets the stack start; sign-in refuses until real values are filled in.
+    if any((environ.get(name) or "").strip() == GOOGLE_PLACEHOLDER for name in GOOGLE_CLIENT_KEYS):
+        log.warning("google sign-in is not-configured (placeholder client values); every sign-in will be refused")
 
 
 def invite_lifetime() -> timedelta:

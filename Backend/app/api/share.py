@@ -6,7 +6,8 @@ answers with the tags and sends a person on to the real page. Read only.
 Auth A1 (owner decision): on prod an anonymous visitor (with `auth.anonymous_access: closed`, the default) gets an
 image-only page instead: the same tags, the picture (`/api/images/{id}`, ANON) and a "Sign in to see more" link to
 `/signin?next=/memes/{id}`, with no redirect script and no meta refresh. A signed-in caller, `browse` mode and dev get
-the redirect page exactly as before. Prod answers carry `Vary: Cookie, Authorization` (the page depends on the caller).
+the redirect page exactly as before. Prod answers are `Cache-Control: private, max-age=300` with
+`Vary: Cookie, Authorization` (the page depends on the caller); dev keeps `public, max-age=300`.
 
 Every dynamic value is HTML-escaped, the path parameter is validated as a UUID and never echoed, and the file name is
 never written.
@@ -37,6 +38,7 @@ DESCRIPTION_LIMIT = 200
 DEFAULT_DESCRIPTION = "Open this meme"
 TITLE = "A meme"
 CACHE_CONTROL = "public, max-age=300"
+PROD_CACHE_CONTROL = "private, max-age=300"   # the page depends on the caller: no shared cache may keep one for another
 VARY = "Cookie, Authorization"
 SIGN_IN_TEXT = "Sign in to see more"
 
@@ -164,7 +166,7 @@ async def get_share_page(
     ]
     headers = {"Cache-Control": CACHE_CONTROL}
     if is_prod():
-        headers["Vary"] = VARY
+        headers = {"Cache-Control": PROD_CACHE_CONTROL, "Vary": VARY}
     if _image_only(caller):
         page = _image_only_page(tags, canonical_id, description)
     else:

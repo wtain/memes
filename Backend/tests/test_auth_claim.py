@@ -269,6 +269,22 @@ def test_secrets_present():
     require_auth_secrets(GOOD)
 
 
+def test_secrets_present_log_nothing(caplog):
+    caplog.set_level("DEBUG")
+    require_auth_secrets(GOOD)
+    assert "not-configured" not in caplog.text
+
+
+@pytest.mark.parametrize("key", ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"])
+def test_staging_placeholder_starts_with_one_fixed_warning(caplog, key):
+    """The staging placeholder passes the startup check (the stack must come up) but is logged once, with a fixed line."""
+    caplog.set_level("DEBUG")
+    require_auth_secrets({**GOOD, key: "not-configured"})
+    records = [r for r in caplog.records if "not-configured" in r.getMessage()]
+    assert len(records) == 1 and records[0].levelname == "WARNING"
+    assert "s" * 32 not in caplog.text
+
+
 @pytest.mark.parametrize("missing", sorted(GOOD))
 def test_secret_missing_or_blank_stops_startup(missing):
     for value in (None, "", "  "):

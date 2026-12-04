@@ -64,7 +64,7 @@ The tracked overlays `environments/settings.<env>.prod.yaml` use `https://<env>.
 docker network create --subnet 172.30.0.0/24 memes-edge
 
 # per environment <env>, on the VPS, from deploy/prod
-cp env/<env>.prod.env.example env/<env>.prod.env        # fill in, chmod 600
+cp env/<env>.prod.env.example env/<env>.prod.env        # fill in, chmod 600; the Google client and AUTH_STATE_SECRET first: see "Google sign-in (auth A1)" below
 postgres/provision.sh render <env> "$PGCONF_DIR"        # writes pg_hba.conf, pg_ident.conf and postgresql.conf
 docker compose -p memes-<env> --env-file env/<env>.prod.env up -d db
 MEMES_PW_OWNER=... MEMES_PW_APP=... MEMES_PW_SYNC_W=... MEMES_PW_SYNC_R=... MEMES_PW_RO=... postgres/provision.sh apply <env>
