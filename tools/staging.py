@@ -3,8 +3,9 @@ a local CA) in Docker on the workstation. Operator guide: deploy/staging/README.
 
     python -m tools.staging init [--lan-ip IP]   write deploy/staging/env/staging.env (ports, random passwords) and the ssh host's three
                                                  keypairs in deploy/staging/state/keys/; run again keeps values and keys
-    python -m tools.staging up                   build the images and the prod web build, provision Postgres, migrate, start everything,
-                                                 then export Caddy's local root CA to deploy/staging/state/caddy-root.crt
+    python -m tools.staging up                   build the images and the prod web build, provision Postgres (first run only; an existing
+                                                 database takes the VPS release path), migrate, start everything, then export Caddy's
+                                                 local root CA to deploy/staging/state/caddy-root.crt
     python -m tools.staging export-ca            only that last step (a stack that is already up)
     python -m tools.staging down                 stop and remove the containers (data in deploy/staging/state/ and volumes stay)
     python -m tools.staging reset                down -v, then delete deploy/staging/state/ and the env file (asks for `reset staging`)
@@ -198,10 +199,33 @@ def export_ca(cfg: steps.StagingConfig, runner: Runner, *, sleep: Callable[[floa
         sleep(steps.EXPORT_CA_INTERVAL_S)
 
 
+def _up_after_probe(cfg: steps.StagingConfig, runner: Runner) -> int:
+    """Probe the running db, then run the first-provisioning or the release path (see staging_steps.up_tail_steps)."""
+    probe = steps.provision_probe_step()
+    print(f"staging: {probe.name} (does memes_it have a schema?)", flush=True)
+    try:
+        code = runner.run(probe)
+    except KeyboardInterrupt:
+        _err(f"interrupted during step {probe.name}; `python -m tools.staging down` removes what was started")
+        return 130
+    if code == steps.PROBE_FIRST_PROVISIONING:
+        print("staging: no schema yet: first provisioning (provision-apply, migrate, provision-grants)", flush=True)
+        first = True
+    elif code == 0:
+        print("staging: existing database: the release path (migrate, provision-grants; no provision-apply)", flush=True)
+        first = False
+    else:
+        _step_failed(probe, code)
+        return 1
+    return run_steps(runner, steps.up_tail_steps(cfg, first_provisioning=first), stop_on_failure=True)
+
+
 def cmd_up(cfg: steps.StagingConfig, runner: Runner) -> int:
     for sub in steps.STATE_SUBDIRS:
         (cfg.state / sub).mkdir(parents=True, exist_ok=True)
-    code = run_steps(runner, steps.up_steps(cfg), stop_on_failure=True)
+    code = run_steps(runner, steps.up_head_steps(cfg), stop_on_failure=True)
+    if code == 0:
+        code = _up_after_probe(cfg, runner)
     if code == 0:
         code = export_ca(cfg, runner)
     if code == 0:

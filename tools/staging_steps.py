@@ -260,19 +260,54 @@ def _provision_env(cfg: StagingConfig) -> dict[str, str]:
     return {"MEMES_DB_CONTAINER": DB_CONTAINER, "MEMES_PROJECT_SUBNET": PROJECT_SUBNET, "MSYS_NO_PATHCONV": "1"}
 
 
-def up_steps(cfg: StagingConfig) -> list[Step]:
+# Exit code of the provision probe for "first provisioning": no database memes_it, or one without alembic_version (no migration has
+# run yet). 0 means a migrated database. Any other code (docker exec 125-127, psql 1-3, a db container that is down) is a failed
+# step: `up` never guesses a path.
+PROBE_FIRST_PROVISIONING = 10
+_PROBE_DB = "memes_it"
+_PROBE_SCRIPT = (
+    f"exists=$(psql -X -q -At -d postgres -c \"SELECT 1 FROM pg_database WHERE datname = '{_PROBE_DB}'\") || exit 1; "
+    f"[ \"$exists\" = 1 ] || exit {PROBE_FIRST_PROVISIONING}; "
+    f"schema=$(psql -X -q -At -d {_PROBE_DB} -c \"SELECT to_regclass('public.alembic_version') IS NOT NULL\") || exit 1; "
+    f"[ \"$schema\" = t ] && exit 0; exit {PROBE_FIRST_PROVISIONING}"
+)
+
+
+def provision_probe_step() -> Step:
+    """Asks the running db container, as the bootstrap superuser over its socket (provision.sh's own path), whether `memes_it` has a
+    schema. It reads the real state, not a marker file: a marker could survive a `docker volume rm` or miss a half-done first run.
+    The condition is the one roles.<env>.sql uses to skip its table grants, so the first-provisioning path can never meet the
+    "relation does not exist" failure either."""
+    return Step("provision-probe", ["docker", "exec", "-u", "postgres", DB_CONTAINER, "sh", "-c", _PROBE_SCRIPT], {})
+
+
+def up_head_steps(cfg: StagingConfig) -> list[Step]:
+    """The steps of `up` before the provision probe: images, the rendered Postgres config, a running db."""
     root = cfg.root
-    stack, edge = compose_stack(cfg), compose_edge(cfg)
-    passwords = {key: cfg.values[key] for key in PASSWORD_KEYS}
-    # A clone made before (`clone-dev` wrote its env file) comes back as it was after a `down`: its volume kept the database.
-    devclone = ([Step("devclone-up", stack + ["--profile", DEVCLONE_PROFILE, "up", "-d", "--wait", "devclone"], {})]
-                if clone_env_file(root).exists() else [])
     return [
         Step("build-backend", ["docker", "build", "-f", _p(root / "Dockerfile.backend"), "-t", BACKEND_IMAGE, _p(root)], {}),
         Step("build-migrate", ["docker", "build", "-f", _p(root / "Dockerfile.migrate"), "-t", MIGRATE_IMAGE, _p(root)], {}),
         Step("render-pgconf", _provision(cfg, "render", "it", cfg.values["PGCONF_DIR"]), _provision_env(cfg)),
-        Step("db-up", stack + ["up", "-d", "--wait", "db"], {}),
-        Step("provision-apply", _provision(cfg, "apply", "it"), {**_provision_env(cfg), **passwords}),
+        Step("db-up", compose_stack(cfg) + ["up", "-d", "--wait", "db"], {}),
+    ]
+
+
+def up_tail_steps(cfg: StagingConfig, *, first_provisioning: bool) -> list[Step]:
+    """The steps of `up` after the probe, following the VPS (deploy/prod/README.md). First provisioning: `provision.sh apply`
+    (database, extensions, roles, monitor role, passwords, markers), the `migrate` service, `provision.sh grants`. An existing database
+    takes the release path: the `migrate` service (`sync.release all`: migrate, grants as the owner, verify-grants), then
+    `provision.sh grants` (the roles file as the superuser and the monitor role, as the VPS does after a release that needs it).
+    `apply` is not run there: its roles file would grant on the tables of a migration that has not run yet."""
+    root = cfg.root
+    stack, edge = compose_stack(cfg), compose_edge(cfg)
+    passwords = {key: cfg.values[key] for key in PASSWORD_KEYS}
+    apply = ([Step("provision-apply", _provision(cfg, "apply", "it"), {**_provision_env(cfg), **passwords})]
+             if first_provisioning else [])
+    # A clone made before (`clone-dev` wrote its env file) comes back as it was after a `down`: its volume kept the database.
+    devclone = ([Step("devclone-up", stack + ["--profile", DEVCLONE_PROFILE, "up", "-d", "--wait", "devclone"], {})]
+                if clone_env_file(root).exists() else [])
+    return [
+        *apply,
         Step("migrate", stack + ["--profile", "ops", "run", "--rm", "migrate"], {}),
         Step("provision-grants", _provision(cfg, "grants", "it"), _provision_env(cfg)),
         # The prod SPA of `it`: VITE_STAGE=prod hides the dev-only features; the API is same-origin behind Caddy (empty base URL).
@@ -285,6 +320,11 @@ def up_steps(cfg: StagingConfig) -> list[Step]:
         Step("host-up", stack + ["up", "-d", "--build", "--wait", "host"], {}),
         *devclone,
     ]
+
+
+def up_steps(cfg: StagingConfig, *, first_provisioning: bool) -> list[Step]:
+    """The whole plan of `up` for one answer of the probe (the probe itself, between db-up and the rest, is run by tools/staging.py)."""
+    return up_head_steps(cfg) + up_tail_steps(cfg, first_provisioning=first_provisioning)
 
 
 def keygen_steps(root: Path) -> list[Step]:

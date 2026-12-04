@@ -372,15 +372,15 @@ def test_up_after_down_brings_an_existing_clone_back(tmp_path, ready):
     clone = steps.clone_env_file(tmp_path)
     clone.parent.mkdir(parents=True, exist_ok=True)
     clone.write_text("APP_ENV=it\n", encoding="utf-8")
-    names = [s.name for s in steps.up_steps(ready)]
+    names = [s.name for s in steps.up_steps(ready, first_provisioning=False)]
     assert names[-2:] == ["host-up", "devclone-up"]
-    devclone_up = {s.name: s for s in steps.up_steps(ready)}["devclone-up"].argv
+    devclone_up = {s.name: s for s in steps.up_steps(ready, first_provisioning=False)}["devclone-up"].argv
     assert devclone_up[:4] == ["docker", "compose", "-p", "memes-staging-it"]
     assert devclone_up[-6:] == ["--profile", "devclone", "up", "-d", "--wait", "devclone"]
 
 
 def test_up_does_not_start_devclone_and_down_reset_remove_it(tmp_path, ready):
-    assert all("devclone" not in s.argv for s in steps.up_steps(ready))
+    assert all("devclone" not in s.argv for s in steps.up_steps(ready, first_provisioning=False))
     for volumes in (False, True):
         stack_down = [s for s in steps.down_steps(ready, volumes=volumes) if s.name == "stack-down"][0].argv
         assert stack_down[stack_down.index("--profile", stack_down.index("ops")) + 1] == "devclone"

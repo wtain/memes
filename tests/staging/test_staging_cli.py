@@ -322,7 +322,7 @@ def initialised(tmp_path, *extra):
 
 def test_up_step_order(tmp_path):
     cfg = initialised(tmp_path)
-    plan = steps.up_steps(cfg)
+    plan = steps.up_steps(cfg, first_provisioning=True)
     assert [s.name for s in plan] == ["build-backend", "build-migrate", "render-pgconf", "db-up", "provision-apply", "migrate",
                                       "provision-grants", "build-web", "stack-up", "edge-up", "host-up"]
     by = {s.name: s for s in plan}
@@ -357,8 +357,62 @@ def test_up_step_order(tmp_path):
 
 def test_up_with_lan_ip_adds_the_lan_overlay(tmp_path):
     cfg = initialised(tmp_path, "--lan-ip", "192.168.1.50")
-    edge_up = {s.name: s for s in steps.up_steps(cfg)}["edge-up"].argv
+    edge_up = {s.name: s for s in steps.up_steps(cfg, first_provisioning=True)}["edge-up"].argv
     assert any(arg.endswith("deploy/staging/edge/compose.lan.yaml") for arg in edge_up)
+
+
+def test_up_on_an_existing_database_takes_the_release_path(tmp_path):
+    """Like the VPS release (sync.release all, then provision.sh grants): no provision-apply, whose roles file would grant on tables a
+    pending migration has not created yet."""
+    cfg = initialised(tmp_path)
+    plan = steps.up_steps(cfg, first_provisioning=False)
+    assert [s.name for s in plan] == ["build-backend", "build-migrate", "render-pgconf", "db-up", "migrate", "provision-grants",
+                                      "build-web", "stack-up", "edge-up", "host-up"]
+    for key in PASSWORD_KEYS:
+        assert all(key not in s.env for s in plan), "no step of the release path takes a password"
+
+
+def test_provision_probe_step_asks_the_db_container_as_the_bootstrap_superuser(tmp_path):
+    cfg = initialised(tmp_path)
+    probe = steps.provision_probe_step()
+    assert probe.name == "provision-probe" and probe.env == {}
+    assert probe.argv[:6] == ["docker", "exec", "-u", "postgres", "memes-staging-it-db-1", "sh"]
+    assert probe.argv[6] == "-c" and len(probe.argv) == 8
+    assert "memes_it" in probe.argv[7] and "alembic_version" in probe.argv[7]
+    assert all(cfg.values[key] not in arg for key in PASSWORD_KEYS for arg in probe.argv)
+    assert steps.PROBE_FIRST_PROVISIONING not in (0, 1, 2, 125, 126, 127)
+
+
+def up_names(tmp_path, probe_code):
+    initialised(tmp_path)
+    runner = FakeRunner(fail={"provision-probe": probe_code})
+    code = run(tmp_path, "up", runner=runner)
+    return code, [s.name for s in runner.steps]
+
+
+def test_up_on_a_new_database_provisions_first(tmp_path):
+    code, names = up_names(tmp_path, steps.PROBE_FIRST_PROVISIONING)
+    assert code == 0
+    assert names == ["build-backend", "build-migrate", "render-pgconf", "db-up", "provision-probe", "provision-apply", "migrate",
+                     "provision-grants", "build-web", "stack-up", "edge-up", "host-up", "export-ca"]
+
+
+def test_up_on_an_existing_database_skips_provision_apply(tmp_path, capsys):
+    code, names = up_names(tmp_path, 0)
+    assert code == 0
+    assert names == ["build-backend", "build-migrate", "render-pgconf", "db-up", "provision-probe", "migrate", "provision-grants",
+                     "build-web", "stack-up", "edge-up", "host-up", "export-ca"]
+    assert "existing database" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("probe_code", [1, 2, 125, 127])
+def test_up_stops_when_the_probe_cannot_tell(tmp_path, capsys, probe_code):
+    """A probe that fails (container down, psql error) is neither answer: up stops instead of guessing a path."""
+    code, names = up_names(tmp_path, probe_code)
+    assert code == 1
+    assert names[-1] == "provision-probe" and "provision-apply" not in names and "migrate" not in names
+    err = [line for line in capsys.readouterr().err.splitlines() if line.strip()]
+    assert len(err) == 1 and "step provision-probe failed" in err[0]
 
 
 def test_up_runs_every_step_and_creates_the_state_tree(tmp_path):

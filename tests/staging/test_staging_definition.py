@@ -292,6 +292,38 @@ def test_provision_render_honours_the_project_subnet_hook(tmp_path):
     assert "MEMES_PROJECT_SUBNET is ignored" in alone.stderr
 
 
+FAKE_PSQL = """#!/bin/sh
+# psql stand-in: -d postgres answers whether memes_it exists, -d memes_it whether alembic_version exists
+case "$*" in
+    *"-d postgres"*) [ -n "$FAKE_PG_FAIL" ] && exit 2; printf '%s\n' "$FAKE_DB_EXISTS" ;;
+    *"-d memes_it"*) [ -n "$FAKE_IT_FAIL" ] && exit 2; printf '%s\n' "$FAKE_SCHEMA" ;;
+    *) exit 9 ;;
+esac
+"""
+
+
+@pytest.mark.skipif(git_bash() is None, reason="needs Git Bash or a POSIX bash")
+@pytest.mark.parametrize("fake, expected", [
+    ({"FAKE_DB_EXISTS": "", "FAKE_SCHEMA": ""}, "first"),           # no database memes_it
+    ({"FAKE_DB_EXISTS": "1", "FAKE_SCHEMA": "f"}, "first"),         # database, no alembic_version (apply ran, migrate did not)
+    ({"FAKE_DB_EXISTS": "1", "FAKE_SCHEMA": "t"}, 0),               # migrated database: the release path
+    ({"FAKE_PG_FAIL": "1", "FAKE_DB_EXISTS": "", "FAKE_SCHEMA": ""}, 1),   # the server does not answer: neither
+    ({"FAKE_IT_FAIL": "1", "FAKE_DB_EXISTS": "1", "FAKE_SCHEMA": ""}, 1),
+])
+def test_provision_probe_script_tells_first_provisioning_from_an_existing_schema(tmp_path, fake, expected):
+    from tools import staging_steps as steps
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "psql").write_bytes(FAKE_PSQL.encode("ascii"))
+    script = steps.provision_probe_step().argv[-1]
+    # the stub goes first on PATH inside bash; $PWD is bash's own spelling of bin_dir (a drive letter's colon would split PATH)
+    done = subprocess.run([git_bash(), "-c", f'export PATH="$PWD:$PATH"; chmod +x psql; {script}'], cwd=bin_dir,
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+                          env={**__import__("os").environ, **fake})
+    want = steps.PROBE_FIRST_PROVISIONING if expected == "first" else expected
+    assert done.returncode == want, (done.stdout, done.stderr)
+
+
 @pytest.mark.skipif(shutil.which("docker") is None, reason="needs the docker cli (config only, nothing is started)")
 def test_docker_compose_config_validates_the_merged_staging_files(tmp_path):
     envfile = tmp_path / "staging.env"

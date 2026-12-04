@@ -24,12 +24,30 @@ python -m tools.staging clone-dev                     # dev clone database + env
 ```
 
 `up` runs, in order: `build-backend`, `build-migrate` (images `memes-backend:staging`, `memes-migrate:staging` from the current
-checkout), `render-pgconf` (`provision.sh render it`), `db-up`, `provision-apply`, `migrate` (the prod `migrate` service),
-`provision-grants`, `build-web` (`pnpm build` with `VITE_STAGE=prod`, same-origin API, into `state/web`), `stack-up`, `edge-up`,
+checkout), `render-pgconf` (`provision.sh render it`), `db-up`, `provision-probe`, `provision-apply` (first provisioning only, see
+below), `migrate` (the prod `migrate` service), `provision-grants`, `build-web` (`pnpm build` with `VITE_STAGE=prod`, same-origin API, into `state/web`), `stack-up`, `edge-up`,
 `host-up` (the ssh host below, built from `host/`), `export-ca` (copies Caddy's local root CA,
 `/data/caddy/pki/authorities/local/root.crt` of the edge project's `caddy` service, to `state/caddy-root.crt`, retrying for up to 30 s
 because Caddy creates the CA on its first TLS start). A failed step stops `up` with one line `staging: step <name> failed`; `down`
 removes whatever was started (the host is a service of the stack project, so the stack's `down` covers it).
+
+`up` follows the VPS: first provisioning once, the release path after that. `provision-probe` asks the db container (as the bootstrap
+superuser over its socket, like `provision.sh`) whether database `memes_it` exists and has `alembic_version`. It reads the real
+database, not a marker file, so a removed volume or a first run that stopped before `migrate` is seen as it is.
+
+- No database, or no `alembic_version` yet: first provisioning, as `deploy/prod/README.md` "First provisioning": `provision-apply`
+  (`provision.sh apply it`: database, extensions, roles of `roles.it.sql`, monitor role, passwords, markers), `migrate`,
+  `provision-grants`.
+- A migrated database: the release path, as the VPS "Release runbook" step 2: `migrate` (`sync.release all`: migrate, grants as the
+  owner, verify-grants), then `provision-grants` (the roles file as the superuser and the monitor role). `provision-apply` is skipped:
+  its roles file would grant on the tables of a migration that has not run yet and stop with `relation "..." does not exist`.
+- Anything else (the container is not running, psql fails): `up` stops at `provision-probe` and guesses no path.
+
+The release path does not set passwords or create roles. Passwords only change with `reset` (which removes the database too). A
+release that adds a role to the registry stops at `migrate` with `missing role`, as on the VPS ("When verify-grants fails"): the
+migration is committed by then, so run `bash deploy/prod/postgres/provision.sh apply it` with `MEMES_DB_CONTAINER=memes-staging-it-db-1`,
+`MEMES_PROJECT_SUBNET=172.31.13.0/24`, `MSYS_NO_PATHCONV=1` and the five `MEMES_PW_*` of `staging.env` in its environment (or `reset` and `up` again), then
+`up` again.
 
 ## Runbook
 
