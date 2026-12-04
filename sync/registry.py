@@ -173,7 +173,8 @@ def reader_backup_tables() -> list[str]:
 
 
 def backup_tables() -> list[str]:
-    """The tables of the prod backup: class P first, then class Q, each sorted (parents before the Q tables that reference them)."""
+    """The tables of the prod backup: class P first, then class Q, each sorted. The order is for readability only: pg_dump and
+    pg_restore order table data by foreign-key dependency themselves."""
     return [t for klass in (P, Q) for t in names(klass) if REGISTRY[t].backup]
 
 

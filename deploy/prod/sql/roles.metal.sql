@@ -107,7 +107,7 @@ BEGIN
             "auth_sessions", "invites", "meme_impressions", "meme_saves", "meme_text_ratings",
             "search_history", "search_history_tags", "search_not_found", "user_identities", "users"
             TO "memes_metal_app";
-    -- memes_metal_sync_w: writes class D, reads alembic_version, three ratings columns (no text), no TEMP, nothing on class P or X.
+    -- memes_metal_sync_w: writes class D, reads alembic_version, three ratings columns (no text), no TEMP, nothing on class P, X or Q.
     GRANT SELECT, INSERT, UPDATE ON TABLE
             "concept_image_sets", "concept_images", "concept_text_sets", "concept_texts", "concepts",
             "description_lemmas", "description_note_embeddings", "description_note_lemmas",

@@ -338,7 +338,7 @@ def render(names: Names) -> str:
     w(f"    -- {n.app}: reads class D, reads and writes exactly the class P and Q tables, nothing on class X or alembic_version.")
     w("    " + _table_grant("SELECT", pl.d_tables, n.app).replace("\n", "\n    "))
     w("    " + _table_grant(rw, pl.app_write, n.app).replace("\n", "\n    "))
-    w(f"    -- {n.sync_w}: writes class D, reads alembic_version, three ratings columns (no text), no TEMP, nothing on class P or X.")
+    w(f"    -- {n.sync_w}: writes class D, reads alembic_version, three ratings columns (no text), no TEMP, nothing on class P, X or Q.")
     w("    " + _table_grant("SELECT, INSERT, UPDATE", pl.writer_write, n.sync_w).replace("\n", "\n    "))
     w("    -- DELETE only where the promote replaces rows per image (never images, an upsert table or a global set).")
     w("    " + _table_grant("DELETE", pl.writer_delete, n.sync_w).replace("\n", "\n    "))

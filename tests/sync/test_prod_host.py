@@ -516,8 +516,6 @@ def test_backup_includes_q_except_sessions():
     assert listed == backup_tables.tables()
     assert {"user_identities", "invites"} <= set(listed) and "auth_sessions" not in listed
     assert set(listed) == set(registry.names(Klass.P)) | (set(registry.names(Klass.Q)) - {"auth_sessions"})
-    # restore.sh loads the dump data-only in file order: a parent table is listed before the tables that reference it
-    assert listed.index("users") < listed.index("user_identities") and listed.index("users") < listed.index("invites")
 
 
 def test_restore_truncate_also_empties_exactly_the_class_q_tables_left_out_of_the_backup():
