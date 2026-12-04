@@ -7,7 +7,8 @@
   "properties": {
     "stage": { "type": "string", "enum": ["dev", "prod"] },
     "environment": { "type": "string", "description": "APP_ENV of the backend: metal, general or it" },
-    "features": { "$ref": "./capabilitiesfeatures.schema.json" }
+    "features": { "$ref": "./capabilitiesfeatures.schema.json" },
+    "auth": { "$ref": "./capabilitiesauth.schema.json" }
   },
-  "required": ["stage", "environment", "features"]
+  "required": ["stage", "environment", "features", "auth"]
 }

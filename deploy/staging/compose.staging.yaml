@@ -37,8 +37,9 @@ services:
       - 172.30.10.0/24
     # Sign-in (auth A1): the backend's own origins, https://localhost:<STAGING_HTTPS_PORT> first (the redirect URI is built from the first
     # one) plus the LAN origin after `init --lan-ip`; also the allow-list of the cookie Origin check. The whole `cors` block (not
-    # CORS__ORIGINS, which Dynaconf would append to the it overlay's list), written by init. The four auth variables (Google client id and
-    # secret, AUTH_STATE_SECRET, AUTH_BOOTSTRAP_ADMIN_EMAIL) come from prod's own environment lines, filled from staging.env.
+    # CORS__ORIGINS, which Dynaconf would append to the it overlay's list), written by init. The five auth variables (Google client id and
+    # secret, AUTH_STATE_SECRET, AUTH_BOOTSTRAP_ADMIN_EMAIL, GOOGLE_OAUTH_ANDROID_CLIENT_IDS) come from prod's own environment lines, filled
+    # from staging.env.
     environment:
       CORS: ${STAGING_BACKEND_CORS:?run python -m tools.staging init again}
 

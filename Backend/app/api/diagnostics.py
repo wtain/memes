@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 from typing import AsyncGenerator
 
 from fastapi import Depends, Query
-from Backend.app.stage_policy import DEV_ONLY, make_router, verdict_for
+from Backend.app.auth import web_flow
+from Backend.app.stage_policy import DEV_ONLY, anonymous_access, make_router, verdict_for
+from Backend.app.types.generated.capabilitiesauth import Schema as CapabilitiesAuth
 from Backend.app.types.generated.capabilitiesfeatures import Schema as CapabilitiesFeatures
 from Backend.app.types.generated.capabilitiesresponse import Schema as CapabilitiesResponse
 from config.settings import settings
@@ -129,6 +131,14 @@ def _meme_from_text_available() -> bool:
         return False
 
 
+def _auth_capabilities() -> CapabilitiesAuth:
+    """How a client signs in. Dev enforces nothing: no Google client to offer, everything browsable. On prod the web client id
+    (the audience the Android app asks Google for; null when unset or the staging placeholder) and auth.anonymous_access."""
+    if not is_prod():
+        return CapabilitiesAuth(googleWebClientId=None, anonymousAccess="browse")
+    return CapabilitiesAuth(googleWebClientId=web_flow.client_id() or None, anonymousAccess=anonymous_access())
+
+
 @router.get("/capabilities", response_model=CapabilitiesResponse)
 async def capabilities():
     """What this backend serves. Public; deliberately no revision, schema head or git SHA (see backend_api.md)."""
@@ -138,6 +148,7 @@ async def capabilities():
         stage="prod" if is_prod() else "dev",
         environment=os.environ.get("APP_ENV", "general"),
         features=CapabilitiesFeatures(**features),
+        auth=_auth_capabilities(),
     )
 
 

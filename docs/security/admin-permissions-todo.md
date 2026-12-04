@@ -12,7 +12,7 @@ verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`): the minimum role it n
 `USER`, `CONTRIBUTOR`, `ADMIN`) or `DEV_ONLY`. A route without a verdict fails the prod import and
 `Backend/tests/test_stage_policy.py` on dev (default deny).
 
-- **Prod** (`APP_STAGE=prod`) enforces the verdicts: 29 of 102 routes are served (10 `ANON`, 19 `USER`;
+- **Prod** (`APP_STAGE=prod`) enforces the verdicts: 30 of 103 routes are served (11 `ANON`, 19 `USER`;
   none needs `CONTRIBUTOR` or `ADMIN` yet, those arrive with phases A4 to A6). An anonymous caller below a
   verdict gets `401`, a signed-in caller below it `404`, and every `DEV_ONLY` route is `404` for everyone
   (its router is often not even imported). Cookie writes need an own `Origin` (`403`). `auth.anonymous_access:

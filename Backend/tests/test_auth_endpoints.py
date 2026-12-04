@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import logging
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,6 +29,7 @@ from Backend.app.error_handlers import validation_error_handler
 from Backend.app.auth import caller as caller_module
 from Backend.app.auth import google, web_flow
 from Backend.app.auth import sessions as sessions_module
+from Backend.app.auth.android_nonce import issue_nonce
 from Backend.app.auth.google import TokenInvalid
 from Backend.app.auth.sessions import SESSION_COOKIE
 from Backend.app.auth.tokens import hash_token, new_token
@@ -47,7 +49,7 @@ NOT_INVITED = {"detail": "This account is not invited."}
 SCHEMAS = Path(__file__).resolve().parents[2] / "shared" / "schemas"
 AUTH_ROUTES = {
     ("GET", "/api/auth/login/google"), ("GET", "/api/auth/callback/google"), ("POST", "/api/auth/token/google"),
-    ("POST", "/api/auth/logout"), ("GET", "/api/auth/me"),
+    ("POST", "/api/auth/logout"), ("GET", "/api/auth/me"), ("GET", "/api/auth/nonce"),
 }
 
 
@@ -424,10 +426,16 @@ def _check_against_schema(value, schema_file):
         assert ok, (key, item, schema_file)
 
 
+def android_token(idp, **claims) -> str:
+    """An ID token as the app gets it: minted with a fresh server nonce (GET /api/auth/nonce) unless `nonce` is given."""
+    claims.setdefault("nonce", issue_nonce(STATE_SECRET, time.time()))
+    return idp.mint(**claims)
+
+
 def test_token_route_returns_a_bearer_session(client, idp, store, on):
     store.add_invite("friend@gmail.com", role="user")
     ok = signin_count("ok")
-    response = client.post("/api/auth/token/google", json={"idToken": idp.mint()})
+    response = client.post("/api/auth/token/google", json={"idToken": android_token(idp)})
     assert response.status_code == 200, response.text
     body = response.json()
     _check_against_schema(body, "auth-token.schema.json")
@@ -460,7 +468,7 @@ def test_token_route_refusal_is_401_with_the_generic_text(client, idp, store, on
         user = store.add_user("friend@gmail.com", status="disabled")
         store.identities[("google", "1000000000000000001")] = user.id
     before = signin_count(outcome)
-    response = client.post("/api/auth/token/google", json={"idToken": token or idp.mint(**claims)})
+    response = client.post("/api/auth/token/google", json={"idToken": token or android_token(idp, **claims)})
     assert response.status_code == 401 and response.json() == NOT_INVITED
     assert store.sessions == []
     assert signin_count(outcome) == before + 1
@@ -470,7 +478,7 @@ def test_integrity_error_during_sign_in_is_a_refusal_not_a_500(client, idp, stor
     store.add_invite("friend@gmail.com")
     store.fail_create_user = IntegrityError("INSERT", {}, Exception("uq_users_email"))
     before = signin_count("other")
-    response = client.post("/api/auth/token/google", json={"idToken": idp.mint()})
+    response = client.post("/api/auth/token/google", json={"idToken": android_token(idp)})
     assert response.status_code == 401 and response.json() == NOT_INVITED
     assert store.db.rollbacks >= 1 and store.sessions == []
     assert signin_count("other") == before + 1
@@ -481,7 +489,7 @@ def test_database_failure_is_503_and_its_parameters_are_not_logged(client, idp, 
     store.add_invite("zq-db-mail@example.com")
     store.fail_create_user = OperationalError("INSERT INTO users", {"email": "zq-db-mail@example.com"}, Exception("down"))
     before = signin_count("other")
-    response = client.post("/api/auth/token/google", json={"idToken": idp.mint(email="zq-db-mail@example.com")})
+    response = client.post("/api/auth/token/google", json={"idToken": android_token(idp, email="zq-db-mail@example.com")})
     assert response.status_code == 503 and response.json() == {"detail": "Service unavailable"}
     assert signin_count("other") == before + 1
     assert store.db.rollbacks >= 1
@@ -494,11 +502,110 @@ def test_token_route_rejects_a_missing_or_oversized_token_without_echoing_it(cli
     assert response.status_code == 422 and "zq-echo-" not in response.text
 
 
+# --- Android server nonce and azp (auth A7a) ------------------------------------------------------------------------------------
+
+def test_nonce_route_returns_no_store_nonce(client):
+    from Backend.app.auth.android_nonce import nonce_valid
+    response = client.get("/api/auth/nonce")
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    body = response.json()
+    _check_against_schema(body, "auth-nonce.schema.json")
+    assert nonce_valid(body["nonce"], STATE_SECRET, time.time())
+    assert client.get("/api/auth/nonce").json()["nonce"] != body["nonce"]
+
+
+def test_nonce_route_without_a_state_secret_is_503(client, monkeypatch):
+    monkeypatch.delenv("AUTH_STATE_SECRET")
+    response = client.get("/api/auth/nonce")
+    assert response.status_code == 503 and response.headers["cache-control"] == "no-store"
+
+
+def test_token_route_refuses_missing_nonce(client, idp, store, on):
+    store.add_invite("friend@gmail.com")
+    before = signin_count("invalid_token")
+    response = client.post("/api/auth/token/google", json={"idToken": idp.mint()})
+    assert response.status_code == 401 and response.json() == NOT_INVITED
+    assert store.sessions == [] and signin_count("invalid_token") == before + 1
+
+
+@pytest.mark.parametrize("nonce", ["not-a-nonce", "forged"])
+def test_token_route_refuses_a_nonce_it_did_not_issue(client, idp, store, on, nonce):
+    store.add_invite("friend@gmail.com")
+    if nonce == "forged":
+        nonce = issue_nonce("another-secret-" + "z" * 32, time.time())
+    before = signin_count("invalid_token")
+    response = client.post("/api/auth/token/google", json={"idToken": android_token(idp, nonce=nonce)})
+    assert response.status_code == 401 and response.json() == NOT_INVITED
+    assert store.sessions == [] and signin_count("invalid_token") == before + 1
+
+
+def test_token_route_refuses_expired_nonce(client, idp, store, on):
+    store.add_invite("friend@gmail.com")
+    before = signin_count("invalid_token")
+    stale = issue_nonce(STATE_SECRET, time.time() - 601)
+    response = client.post("/api/auth/token/google", json={"idToken": android_token(idp, nonce=stale)})
+    assert response.status_code == 401 and response.json() == NOT_INVITED
+    assert store.sessions == [] and signin_count("invalid_token") == before + 1
+
+
+def test_token_route_accepts_valid_nonce(client, idp, store, on):
+    store.add_invite("friend@gmail.com")
+    ok = signin_count("ok")
+    nonce = client.get("/api/auth/nonce").json()["nonce"]
+    response = client.post("/api/auth/token/google", json={"idToken": idp.mint(nonce=nonce)})
+    assert response.status_code == 200, response.text
+    assert [row.client for row in store.sessions] == ["android"] and signin_count("ok") == ok + 1
+
+
+def test_token_route_refuses_unknown_azp_when_list_set(client, monkeypatch, idp, store, on):
+    store.add_invite("friend@gmail.com")
+    monkeypatch.setenv("GOOGLE_OAUTH_ANDROID_CLIENT_IDS", " debug-android.apps.example , release-android.apps.example ")
+    before = signin_count("invalid_token")
+    for azp in ("someone-else.apps.example", None):
+        response = client.post("/api/auth/token/google", json={"idToken": android_token(idp, azp=azp)})
+        assert response.status_code == 401 and response.json() == NOT_INVITED
+    assert store.sessions == [] and signin_count("invalid_token") == before + 2
+    response = client.post("/api/auth/token/google",
+                           json={"idToken": android_token(idp, azp="release-android.apps.example")})
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("value", [None, "", " , "])
+def test_token_route_ignores_azp_when_list_empty(client, monkeypatch, idp, store, value):
+    store.add_invite("friend@gmail.com")
+    if value is None:
+        monkeypatch.delenv("GOOGLE_OAUTH_ANDROID_CLIENT_IDS", raising=False)
+    else:
+        monkeypatch.setenv("GOOGLE_OAUTH_ANDROID_CLIENT_IDS", value)
+    response = client.post("/api/auth/token/google", json={"idToken": android_token(idp, azp="anything.apps.example")})
+    assert response.status_code == 200, response.text
+
+
+def test_nonce_route_is_rate_limited(client, on):
+    scoped, limited = rate_limited_count("auth"), signin_count("rate_limited")
+    for _ in range(10):
+        assert client.get("/api/auth/nonce").status_code == 200
+    response = client.get("/api/auth/nonce")
+    assert response.status_code == 429 and response.headers["retry-after"] == "60"
+    assert rate_limited_count("auth") == scoped + 1
+    assert signin_count("rate_limited") == limited      # a nonce is not a sign-in attempt
+    # the sign-in routes share the bucket
+    assert client.post("/api/auth/token/google", json={"idToken": "not-a-jwt"}).status_code == 429
+
+
+def test_nonce_is_not_logged(client, caplog):
+    caplog.set_level(logging.DEBUG)
+    nonce = client.get("/api/auth/nonce").json()["nonce"]
+    logs = "\n".join(record.getMessage() + " " + repr(record.args) for record in caplog.records
+                     if not record.name.startswith(("httpx", "httpcore")))
+    assert nonce not in logs
+
+
 # --- logout and me --------------------------------------------------------------------------------------------------------------
 
 def _bearer_session(client, idp, store, role="user", sub="sub-x", email="friend@gmail.com", name="Friend Person"):
     store.add_invite(email, role=role)
-    response = client.post("/api/auth/token/google", json={"idToken": idp.mint(sub=sub, email=email, name=name)})
+    response = client.post("/api/auth/token/google", json={"idToken": android_token(idp, sub=sub, email=email, name=name)})
     assert response.status_code == 200, response.text
     return response.json()["sessionToken"]
 
@@ -605,7 +712,7 @@ def test_signin_logs_and_metrics_carry_no_identity(client, monkeypatch, idp, sto
     # a refusal and an Android exchange with the same identity
     client.cookies.clear()
     web_sign_in(client, monkeypatch, idp, code=code, email="zq-other@example.com", name=name, sub="zq-other-sub")
-    id_token = idp.mint(email=email, name=name, sub=sub)
+    id_token = android_token(idp, email=email, name=name, sub=sub)
     android = client.post("/api/auth/token/google", json={"idToken": id_token}).json()["sessionToken"]
     client.post("/api/auth/logout", headers={"Authorization": "Bearer " + android})
 
@@ -672,7 +779,7 @@ def test_web_sign_in_revokes_the_session_cookie_the_browser_already_carried(clie
 def test_token_route_revokes_the_bearer_session_the_request_carried(client, idp, store):
     old = _bearer_session(client, idp, store, sub="sub-a", email="a@gmail.com")
     store.add_invite("b@gmail.com")
-    response = client.post("/api/auth/token/google", json={"idToken": idp.mint(sub="sub-b", email="b@gmail.com")},
+    response = client.post("/api/auth/token/google", json={"idToken": android_token(idp, sub="sub-b", email="b@gmail.com")},
                            headers={"Authorization": "Bearer " + old})
     assert response.status_code == 200
     assert [row.revoked_at is None for row in store.sessions] == [False, True]

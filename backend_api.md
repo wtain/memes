@@ -29,8 +29,8 @@ All HTTP methods and headers are allowed with credentials support enabled.
 
 The production backend is the same code started with `APP_STAGE=prod` (the `Dockerfile.backend` image bakes it in). With `APP_STAGE` unset or `dev` nothing in this document changes. On prod:
 
-- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path): the **minimum role** it needs (`anon`, `user`, `contributor`, `admin`) or `dev_only`. 29 of 102 routes are served (10 `anon`, 19 `user`); every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises. See [Authentication and roles](#authentication-and-roles) for who the caller is and what a refusal looks like.
-- `anon` (served to everyone): `/api/auth/*` (the five sign-in routes), `GET /api/images/{id}` (file), `GET /api/share/{id}`, `/api/diagnostics/health` and `/capabilities`, and `/health`.
+- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path): the **minimum role** it needs (`anon`, `user`, `contributor`, `admin`) or `dev_only`. 30 of 103 routes are served (11 `anon`, 19 `user`); every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises. See [Authentication and roles](#authentication-and-roles) for who the caller is and what a refusal looks like.
+- `anon` (served to everyone): `/api/auth/*` (the six sign-in routes), `GET /api/images/{id}` (file), `GET /api/share/{id}`, `/api/diagnostics/health` and `/capabilities`, and `/health`.
 - `user` (a signed-in user or higher; lowered to `anon` when `auth.anonymous_access` is `browse`): `GET /api/images`, `/similar`, `/descriptions`, `/api/images/meme/{id}` (+ `/popularity` GET, `/saves` GET and POST, `/impressions`), `/api/images/trending`, `/api/concepts*`, `/api/recommendations`, `POST /api/bug-reports`, `POST /api/telemetry/pageview`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`. No route needs `contributor` or `admin` yet (phases A4 to A6).
 - Everything else (flags, description feedback, popularity PUT, duplicates, history list, ratings, comics, trends, uploads, statistics, admin) is `dev_only`, for every HTTP method: a wrong method on a path that is not served on prod (e.g. `POST /api/history`) answers the same `404 {"detail": "Not Found"}` as a missing path, not `405` with an `Allow` header. A wrong method on a served path answers like the gate for a caller below the path's lowest role, else `405`.
 - `/docs`, `/redoc` and `/openapi.json` are off, and a trailing slash is not redirected (`/api/images/trending/` is 404).
@@ -53,9 +53,9 @@ On prod:
 - **`403 {"detail": "Bad origin"}`**: a request authenticated by the session cookie (no bearer) with a method other than `GET`/`HEAD` whose `Origin` is not one of `cors.origins` (CSRF rule; checked on every route, `anon` ones included, before anything else).
 - **`503 {"detail": "Service unavailable"}`**: the request carried a token whose session could not be checked (database down); it is never downgraded to anonymous.
 - `auth.anonymous_access: browse` lowers every `user` verdict to `anon` (anonymous browsing); `closed` (default) keeps them.
-- Privacy: no route answers with an email. The sign-in routes never log an email, name, token, code or state; `auth_signin_total{outcome}` counts each attempt (see `docs/observability.md`).
+- Privacy: no route answers with an email. The sign-in routes never log an email, name, token, nonce, code or state; `auth_signin_total{outcome}` counts each attempt (see `docs/observability.md`).
 
-The login, callback and token routes share one per-client limit, `abuse.auth_per_min` (10 per minute): over it they answer `429` (counted as outcome `rate_limited`). `me` and `logout` are not limited.
+The login, callback, token and nonce routes share one per-client limit, `abuse.auth_per_min` (10 per minute): over it they answer `429` (counted as outcome `rate_limited`, except a refused nonce call, which is not a sign-in attempt). `me` and `logout` are not limited.
 
 ### Start Google sign-in (web)
 
@@ -73,11 +73,20 @@ The login, callback and token routes share one per-client limit, `abuse.auth_per
 - **Success**: `302` to the flow's `next` path (checked again), `Cache-Control: no-store`, the session cookie `__Host-memes_session` set and the flow cookie cleared.
 - **Any refusal** (not invited, disabled, unverified email, bad or expired state, cancelled consent, a code Google refuses, Google unreachable, sign-in not configured): `302` to `/signin?error=not_invited`, the flow cookie cleared. The reason shows only in the metric outcome.
 
+### Android sign-in nonce
+
+`GET /api/auth/nonce` (`anon`; auth A7a)
+
+- **Response** `200` (`AuthNonce`, `shared/schemas/auth-nonce.schema.json`), `Cache-Control: no-store`: `{"nonce": "<opaque>"}`. The app passes it to Google (Credential Manager) when it asks for the ID token, so the token's `nonce` claim carries it.
+- Valid for 10 minutes (and up to 60 seconds "in the future", for a clock step). Stateless: `<unix seconds>.<16 random bytes>.<HMAC-SHA256 with AUTH_STATE_SECRET>`, no table. It can therefore be reused within its 10 minutes, but only inside an ID token Google signed for this environment's audience, whose own lifetime (about an hour) and audience check bound such a replay anyway.
+- **Errors**: `429` (the `auth` limit), `503 {"detail": "Service unavailable"}` when `AUTH_STATE_SECRET` is not set (prod refuses to start without it).
+
 ### Exchange a Google ID token (Android)
 
 `POST /api/auth/token/google` (`anon`)
 
 - **Body** (`AuthTokenRequest`, `shared/schemas/auth-token-request.schema.json`): `{"idToken": "<Google ID token whose audience is this environment's web client id>"}`. A missing or oversized token is `422` without echoing it.
+- The token must carry, as its `nonce` claim, a nonce from `GET /api/auth/nonce` at most 10 minutes old; a missing, foreign or expired nonce is refused (outcome `invalid_token`). When `GOOGLE_OAUTH_ANDROID_CLIENT_IDS` (comma-separated Android OAuth client ids) is set, the token's `azp` must be one of them (outcome `invalid_token` otherwise); unset or empty, `azp` is not checked.
 - **Success** `200` (`AuthToken`, `shared/schemas/auth-token.schema.json`), `Cache-Control: no-store`:
 
 ```json
@@ -1434,12 +1443,14 @@ Tells a client which feature groups this backend serves and which environment an
   - `stage`: `dev` or `prod` (`APP_STAGE`; unset means `dev`)
   - `environment`: `APP_ENV` of the backend (`metal`, `general` or `it`)
   - `features`: booleans `memeFromText` (true only when a query parser is configured, `parse.model`), `concepts`, `trends`, `comics`, `ratings`, `statistics`, `uploads`, `history`, `admin`. On `dev` every group that has routes is true; on `prod` only `concepts` can be true (and `memeFromText` where a parser is configured; the prod overlay switches it off)
+  - `auth` (`CapabilitiesAuth`, `shared/schemas/capabilitiesauth.schema.json`, auth A7a): `googleWebClientId` is the Google web client id the Android app asks an ID token for (`GOOGLE_OAUTH_CLIENT_ID`; `null` when unset or the staging placeholder `not-configured`), `anonymousAccess` is `auth.anonymous_access` (`closed` or `browse`). On `dev` always `{"googleWebClientId": null, "anonymousAccess": "browse"}` (dev enforces nothing)
 - **Example**: `GET /api/diagnostics/capabilities` on a prod backend
 
 ```json
 { "stage": "prod", "environment": "general",
   "features": { "memeFromText": false, "concepts": true, "trends": false, "comics": false,
-                "ratings": false, "statistics": false, "uploads": false, "history": false, "admin": false } }
+                "ratings": false, "statistics": false, "uploads": false, "history": false, "admin": false },
+  "auth": { "googleWebClientId": "123-abc.apps.googleusercontent.com", "anonymousAccess": "closed" } }
 ```
 
 #### Statistics

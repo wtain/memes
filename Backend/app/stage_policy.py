@@ -58,6 +58,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/auth/login/google"): ANON,
     ("GET", "/api/auth/callback/google"): ANON,
     ("POST", "/api/auth/token/google"): ANON,
+    ("GET", "/api/auth/nonce"): ANON,
     ("POST", "/api/auth/logout"): ANON,
     ("GET", "/api/auth/me"): ANON,
     # admin.py
@@ -192,11 +193,19 @@ def verdict_for(method: str, full_path: str) -> str | None:
     return ROUTE_POLICY.get((method.upper(), full_path))
 
 
+def anonymous_access() -> str:
+    """The configured `auth.anonymous_access` mode (default closed); RuntimeError for an unknown value."""
+    mode = str(settings.get("auth.anonymous_access", "closed"))
+    if mode not in ANONYMOUS_ACCESS_MODES:
+        raise RuntimeError(f"auth.anonymous_access must be one of {', '.join(ANONYMOUS_ACCESS_MODES)} (got {mode!r})")
+    return mode
+
+
 def effective_verdict(verdict: str, mode: str | None = None) -> str:
     """The verdict enforced on prod: `auth.anonymous_access` `browse` lowers USER to ANON; `closed` keeps it."""
     if mode is None:
-        mode = str(settings.get("auth.anonymous_access", "closed"))
-    if mode not in ANONYMOUS_ACCESS_MODES:
+        mode = anonymous_access()
+    elif mode not in ANONYMOUS_ACCESS_MODES:
         raise RuntimeError(f"auth.anonymous_access must be one of {', '.join(ANONYMOUS_ACCESS_MODES)} (got {mode!r})")
     return ANON if mode == "browse" and verdict == USER else verdict
 

@@ -100,7 +100,8 @@ def test_overlay_only_adds_staging_values():
     # cookie Origin check); the four auth variables come from prod's own lines, filled from staging.env
     assert backend["environment"] == {**prod["services"]["backend"]["environment"],
                                       "CORS": "${STAGING_BACKEND_CORS:?run python -m tools.staging init again}"}
-    for key in ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AUTH_STATE_SECRET", "AUTH_BOOTSTRAP_ADMIN_EMAIL"):
+    for key in ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AUTH_STATE_SECRET", "AUTH_BOOTSTRAP_ADMIN_EMAIL",
+                "GOOGLE_OAUTH_ANDROID_CLIENT_IDS"):
         assert key in backend["environment"], key
     example = env_example()
     assert example["MEMES_ENV"] == "it" and example["EDGE_ALIAS"] == "api-it" and example["BACKEND_TAG"] == "staging"

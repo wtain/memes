@@ -154,6 +154,13 @@ def client_id() -> str:
     return _google_value("GOOGLE_OAUTH_CLIENT_ID")
 
 
+def android_client_ids() -> frozenset[str]:
+    """GOOGLE_OAUTH_ANDROID_CLIENT_IDS (comma-separated): the Android OAuth clients whose ID tokens the token route accepts
+    (their `azp`). Empty when unset: `azp` is then not checked (the audience check still is)."""
+    raw = os.environ.get("GOOGLE_OAUTH_ANDROID_CLIENT_IDS") or ""
+    return frozenset(part.strip() for part in raw.split(",") if part.strip() and part.strip() != GOOGLE_PLACEHOLDER)
+
+
 def client_secret() -> str:
     """The Google web client secret; "" when unset or the staging placeholder."""
     return _google_value("GOOGLE_OAUTH_CLIENT_SECRET")

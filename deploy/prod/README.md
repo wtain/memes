@@ -98,15 +98,18 @@ shorter than 32 characters).
    AndroidClient/app/debug.keystore -alias androiddebugkey -storepass android`) and the release key (the keystore of
    `ANDROID_KEYSTORE_BASE64`). One Android client per key (package + SHA-1 pair). The app asks Google for an ID token whose
    audience is the environment's **web** client id, which is what `POST /api/auth/token/google` checks; the Android client itself
-   has no secret.
+   has no secret. Put the Android client ids, comma-separated, into `GOOGLE_OAUTH_ANDROID_CLIENT_IDS` (optional, auth A7a): the
+   token route then also requires the token's `azp` (the client that asked for it) to be one of them. Empty, `azp` is not checked
+   (the audience and the server nonce still are). The app reads the web client id from `GET /api/diagnostics/capabilities`.
 4. **`AUTH_STATE_SECRET`**: random, at least 32 characters, different per environment (`openssl rand -base64 48`). It signs the
    10-minute flow cookie; changing it only fails sign-ins that are in progress.
 5. **Bootstrap admin**: put the owner's Google email in `AUTH_BOOTSTRAP_ADMIN_EMAIL` for the first start. While no admin exists,
    the backend keeps an admin invite open for that email at every start; the owner signs in once (web or app) and is the admin.
    Then empty the value (it is ignored once an admin exists, and an email need not stay in the env file).
 
-The four values go into `env/<env>.prod.env` (keys in `env/<env>.prod.env.example`); `GOOGLE_OAUTH_CLIENT_ID`,
-`GOOGLE_OAUTH_CLIENT_SECRET` and `AUTH_STATE_SECRET` are required by `compose.yaml`, `AUTH_BOOTSTRAP_ADMIN_EMAIL` is optional.
+The five values go into `env/<env>.prod.env` (keys in `env/<env>.prod.env.example`); `GOOGLE_OAUTH_CLIENT_ID`,
+`GOOGLE_OAUTH_CLIENT_SECRET` and `AUTH_STATE_SECRET` are required by `compose.yaml`, `AUTH_BOOTSTRAP_ADMIN_EMAIL` and
+`GOOGLE_OAUTH_ANDROID_CLIENT_IDS` are optional.
 On an existing host add them to the env file before the release. Check after the release: `https://<host>/api/auth/me` answers
 `{"user": null}`, and `https://<host>/api/auth/login/google` redirects to `accounts.google.com` with `redirect_uri` on `<host>`.
 A refusal of any kind lands on `/signin?error=not_invited`; the reason is only in `auth_signin_total{outcome}`

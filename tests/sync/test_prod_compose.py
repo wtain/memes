@@ -184,10 +184,11 @@ def test_backend_environment_is_prod_and_holds_no_literal_secret(stack):
     for key in ("DATABASE_URL", "APP_ENV"):
         assert env[key].startswith("${")  # always taken from the env file
     assert set(env) == {"APP_ENV", "APP_STAGE", "DATABASE_URL", "BASE_PATH", "BUG_REPORTS_PATH", "PROMETHEUS_MULTIPROC_DIR",
-                        *AUTH_REQUIRED, "AUTH_BOOTSTRAP_ADMIN_EMAIL"}
+                        *AUTH_REQUIRED, *AUTH_OPTIONAL}
 
 
 AUTH_REQUIRED = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AUTH_STATE_SECRET")
+AUTH_OPTIONAL = ("AUTH_BOOTSTRAP_ADMIN_EMAIL", "GOOGLE_OAUTH_ANDROID_CLIENT_IDS")   # the second: auth A7a
 
 
 def test_backend_takes_the_auth_secrets_from_the_env_file(stack):
@@ -196,10 +197,11 @@ def test_backend_takes_the_auth_secrets_from_the_env_file(stack):
     env = stack["services"]["backend"]["environment"]
     for key in AUTH_REQUIRED:
         assert env[key].startswith("${" + key + ":?"), key
-    assert env["AUTH_BOOTSTRAP_ADMIN_EMAIL"] == "${AUTH_BOOTSTRAP_ADMIN_EMAIL:-}"
+    for key in AUTH_OPTIONAL:
+        assert env[key] == "${" + key + ":-}", key
     # never handed to the metrics sidecar or the migrate job
     for name in ("metrics", "migrate"):
-        assert not set(stack["services"][name].get("environment", {})) & {*AUTH_REQUIRED, "AUTH_BOOTSTRAP_ADMIN_EMAIL"}
+        assert not set(stack["services"][name].get("environment", {})) & {*AUTH_REQUIRED, *AUTH_OPTIONAL}
 
 
 def test_postgres_mounts_the_pg18_path_and_config_read_only(stack):

@@ -280,3 +280,47 @@ class TestStatistics:
 
         assert response.status_code == 500
         mock_snapshots_repo.upsert.assert_not_awaited()
+
+
+# --- capabilities: the auth block (auth A7a) ------------------------------------------------------------------------------------
+
+def _capabilities_auth(monkeypatch, stage, client_id=None, anonymous_access="closed"):
+    import asyncio
+
+    import config.stage
+    from Backend.app import stage_policy
+
+    monkeypatch.setattr(config.stage, "STAGE", stage)
+    if client_id is None:
+        monkeypatch.delenv("GOOGLE_OAUTH_CLIENT_ID", raising=False)
+    else:
+        monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", client_id)
+    real_get = stage_policy.settings.get
+    monkeypatch.setattr(stage_policy, "settings", SimpleNamespace(
+        get=lambda key, default=None: anonymous_access if key == "auth.anonymous_access" else real_get(key, default)))
+    body = asyncio.run(diagnostics_module.capabilities()).model_dump(mode="json")
+    return body["auth"]
+
+
+def test_capabilities_auth_on_prod(monkeypatch):
+    assert _capabilities_auth(monkeypatch, "prod", "web-client.apps.example") == {
+        "googleWebClientId": "web-client.apps.example", "anonymousAccess": "closed"}
+    assert _capabilities_auth(monkeypatch, "prod", "web-client.apps.example", "browse") == {
+        "googleWebClientId": "web-client.apps.example", "anonymousAccess": "browse"}
+
+
+@pytest.mark.parametrize("value", ["not-configured", "", None])
+def test_capabilities_auth_placeholder_is_null(monkeypatch, value):
+    assert _capabilities_auth(monkeypatch, "prod", value) == {"googleWebClientId": None, "anonymousAccess": "closed"}
+
+
+def test_capabilities_auth_on_dev(monkeypatch):
+    """Dev enforces nothing: no Google sign-in to offer, and everything is browsable."""
+    assert _capabilities_auth(monkeypatch, "dev", "web-client.apps.example") == {
+        "googleWebClientId": None, "anonymousAccess": "browse"}
+
+
+def test_capabilities_route_carries_the_auth_block(client):
+    body = client.get("/api/diagnostics/capabilities").json()
+    assert set(body) == {"stage", "environment", "features", "auth"}
+    assert set(body["auth"]) == {"googleWebClientId", "anonymousAccess"}

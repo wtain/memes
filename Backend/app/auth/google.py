@@ -1,8 +1,9 @@
 """Google ID token verification (auth A1).
 
 Checks the signature against Google's published keys, `iss`, `aud` (our OAuth client id), `exp`, and the `nonce` when
-the web flow set one. `email_verified` is reported, not enforced here: the claim step refuses an unverified email
-(outcome `unverified_email`). Synchronous (the key fetch is blocking network I/O): call it through `asyncio.to_thread`.
+the web flow set one. The token's `nonce` and `azp` (authorized party) are reported for the Android route, which checks
+them itself (auth A7a: its server nonce, the Android client id list). `email_verified` is reported, not enforced here: the
+claim step refuses an unverified email (outcome `unverified_email`). Synchronous (the key fetch is blocking network I/O): call it through `asyncio.to_thread`.
 
 Privacy: a TokenInvalid carries only the PyJWT exception type, never a claim. `outcome` is its sign-in metric label:
 `invalid_token`, or `other` for KeysUnavailable (Google's key endpoint could not be reached).
@@ -35,6 +36,8 @@ class GoogleIdentity:
     email: str
     email_verified: bool
     name: str | None
+    nonce: str | None = None   # the token's nonce claim
+    azp: str | None = None     # the authorized party: the OAuth client that asked for the token (Android: its client id)
 
 
 class TokenInvalid(Exception):
@@ -75,6 +78,7 @@ def verify_id_token(id_token: str, *, client_id: str, nonce: str | None,
         if not isinstance(token_nonce, str) or not hmac.compare_digest(token_nonce.encode(), nonce.encode()):
             raise TokenInvalid("nonce mismatch")
     subject, email, name = claims.get("sub"), claims.get("email"), claims.get("name")
+    claimed_nonce, azp = claims.get("nonce"), claims.get("azp")
     if not isinstance(subject, str) or not subject:
         raise TokenInvalid("no subject")
     if not isinstance(email, str) or not email.strip():
@@ -84,4 +88,6 @@ def verify_id_token(id_token: str, *, client_id: str, nonce: str | None,
         email=email,
         email_verified=claims.get("email_verified") is True,
         name=name if isinstance(name, str) else None,
+        nonce=claimed_nonce if isinstance(claimed_nonce, str) else None,
+        azp=azp if isinstance(azp, str) else None,
     )

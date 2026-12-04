@@ -4,6 +4,7 @@ import app.cash.turbine.test
 import com.memebrowser.app.data.api.MemeApiService
 import com.memebrowser.app.data.api.UrlProvider
 import com.memebrowser.app.data.model.CapabilitiesFeatures
+import com.memebrowser.app.data.model.CapabilitiesAuth
 import com.memebrowser.app.data.model.CapabilitiesResponse
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -24,7 +25,8 @@ class CapabilitiesRepositoryTest {
 
     private val prod = CapabilitiesResponse(
         "prod", "general",
-        CapabilitiesFeatures(false, true, false, false, false, false, false, false, false)
+        CapabilitiesFeatures(false, true, false, false, false, false, false, false, false),
+        CapabilitiesAuth("web-client.apps.example", "closed")
     )
     private val api = mockk<MemeApiService>()
     private val urls = UrlProvider().apply { setBaseUrl("https://prod.example/") }
@@ -101,7 +103,8 @@ class CapabilitiesRepositoryTest {
         // (or an unknown top-level key) is ignored and the known flags are still honoured.
         val body = """{"stage":"prod","environment":"general","newTopLevel":1,"features":{
             "memeFromText":false,"concepts":true,"trends":false,"comics":false,"ratings":false,
-            "statistics":false,"uploads":false,"history":false,"admin":false,"someFutureFlag":true}}"""
+            "statistics":false,"uploads":false,"history":false,"admin":false,"someFutureFlag":true},
+            "auth":{"googleWebClientId":null,"anonymousAccess":"closed"}}"""
         val decoded = NetworkModule.json.decodeFromString<CapabilitiesResponse>(body)
         assertTrue(decoded.features.concepts)
         assertFalse(decoded.features.trends)

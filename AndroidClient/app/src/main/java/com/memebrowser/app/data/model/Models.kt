@@ -10,6 +10,11 @@ import kotlinx.serialization.json.JsonObject
 
 
 @Serializable
+data class AuthNonce(
+    @SerialName("nonce") val nonce: String
+)
+
+@Serializable
 data class AuthTokenRequest(
     @SerialName("idToken") val idToken: String
 )
@@ -59,6 +64,12 @@ data class BatchProgress(
     @SerialName("rate_per_min") val rate_per_min: Float?,
     @SerialName("step") val step: JsonObject?,
     @SerialName("updated_at") val updated_at: String
+)
+
+@Serializable
+data class CapabilitiesAuth(
+    @SerialName("googleWebClientId") val googleWebClientId: String?,
+    @SerialName("anonymousAccess") val anonymousAccess: String
 )
 
 @Serializable
@@ -613,13 +624,6 @@ data class AuthToken(
 )
 
 @Serializable
-data class CapabilitiesResponse(
-    @SerialName("stage") val stage: String,
-    @SerialName("environment") val environment: String,
-    @SerialName("features") val features: CapabilitiesFeatures
-)
-
-@Serializable
 data class ClusterSimilarityPair(
     @SerialName("image_id1") val image_id1: String,
     @SerialName("image_id2") val image_id2: String,
@@ -843,6 +847,14 @@ data class BatchMetricsResponse(
     @SerialName("process") val process: String,
     @SerialName("items") val items: List<BatchMetricsItem>,
     @SerialName("unattributed") val unattributed: BatchMetricsBucket
+)
+
+@Serializable
+data class CapabilitiesResponse(
+    @SerialName("stage") val stage: String,
+    @SerialName("environment") val environment: String,
+    @SerialName("features") val features: CapabilitiesFeatures,
+    @SerialName("auth") val auth: CapabilitiesAuth
 )
 
 @Serializable

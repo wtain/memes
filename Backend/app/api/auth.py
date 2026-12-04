@@ -3,20 +3,25 @@
 - `GET /api/auth/login/google?next=` -> 302 to Google with PKCE; the flow cookie `__Host-memes_oauth` (web_flow.py).
 - `GET /api/auth/callback/google?code=&state=` -> sign-in, a `web` session cookie, 302 to `next`; any refusal is a 302 to
   REFUSAL_REDIRECT, whatever the reason.
-- `POST /api/auth/token/google {idToken}` -> `{sessionToken, expiresAt, user}` for Android (`android` session); any refusal
-  is 401 {"detail": "This account is not invited."}.
+- `GET /api/auth/nonce` -> `{nonce}`: the server nonce of an Android sign-in (android_nonce.py, 10 minutes).
+- `POST /api/auth/token/google {idToken}` -> `{sessionToken, expiresAt, user}` for Android (`android` session); the token
+  must carry a nonce from `GET /api/auth/nonce` and, when GOOGLE_OAUTH_ANDROID_CLIENT_IDS is set, an `azp` in that list; any
+  refusal is 401 {"detail": "This account is not invited."}.
 - `POST /api/auth/logout` -> revokes the session of every token the request carries (bearer and cookie), clears the
   cookie, 204. A successful sign-in also revokes the sessions the request carried (shared browser).
 - `GET /api/auth/me` -> `{user: {displayName, role} | null}`; never the email.
 
-The login, callback and token routes share the per-client `auth` limit (`abuse.auth_per_min`). Each sign-in attempt is
-counted in `auth_signin_total{outcome}`; the outcome is the only place the reason of a refusal shows.
-Privacy (docs/observability.md): no email, name, subject, token, code or state in a log line or a metric.
+The login, callback, token and nonce routes share the per-client `auth` limit (`abuse.auth_per_min`). Each sign-in attempt
+is counted in `auth_signin_total{outcome}` (a nonce call is not one); the outcome is the only place the reason of a refusal
+shows.
+Privacy (docs/observability.md): no email, name, subject, token, nonce, code or state in a log line or a metric.
 Design: docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md (6.2-6.5).
 """
 import asyncio
 import hmac
 import logging
+import os
+import time
 from datetime import datetime, timezone
 
 from fastapi import Depends, HTTPException, Request, Response
@@ -26,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from Backend.app import observability
 from Backend.app.auth import google, web_flow
+from Backend.app.auth.android_nonce import issue_nonce, nonce_valid
 from Backend.app.auth.caller import MAX_TOKEN_CHARS, session_lifetime
 from Backend.app.auth.claim import NOT_INVITED_MESSAGE, SigninRefused, sign_in
 from Backend.app.auth.google import GoogleIdentity, TokenInvalid
@@ -36,6 +42,7 @@ from Backend.app.repositories.auth_repository import AuthRepository
 from Backend.app.services.abuse import enforce
 from Backend.app.stage_policy import current_caller, make_router
 from Backend.app.types.generated.auth_me import Schema as AuthMe
+from Backend.app.types.generated.auth_nonce import Schema as AuthNonce
 from Backend.app.types.generated.auth_token import Schema as AuthToken
 from Backend.app.types.generated.auth_token_request import Schema as AuthTokenRequest
 from Storage.db import get_async_db
@@ -73,6 +80,25 @@ async def _verify(id_token: str, nonce: str | None) -> GoogleIdentity:
     if not client:   # unset or the staging placeholder: not the user's fault (outcome other)
         raise web_flow.FlowNotConfigured("no client id")
     return await asyncio.to_thread(google.verify_id_token, id_token, client_id=client, nonce=nonce)
+
+
+def _state_secret() -> str:
+    """AUTH_STATE_SECRET, the key of the web flow cookie and of the Android nonce; "" when unset or blank."""
+    secret = os.environ.get("AUTH_STATE_SECRET") or ""
+    return secret if secret.strip() else ""
+
+
+def _check_android_claims(ident: GoogleIdentity) -> None:
+    """The Android-only checks: the token's nonce was issued here (GET /api/auth/nonce) within 10 minutes, and its `azp` is a
+    configured Android client when GOOGLE_OAUTH_ANDROID_CLIENT_IDS is set. TokenInvalid (outcome invalid_token) otherwise."""
+    secret = _state_secret()
+    if not secret:   # not the user's fault (outcome other); prod refuses to start without it
+        raise web_flow.FlowNotConfigured("no state secret")
+    if not nonce_valid(ident.nonce, secret, time.time()):
+        raise TokenInvalid("nonce not issued here")
+    allowed = web_flow.android_client_ids()
+    if allowed and ident.azp not in allowed:
+        raise TokenInvalid("unknown azp")
 
 
 async def _revoke_carried(repo: AuthRepository, request: Request, now: datetime) -> int:
@@ -197,6 +223,7 @@ async def token_google(body: AuthTokenRequest, request: Request, response: Respo
     _limit(request)
     try:
         ident = await _verify(body.idToken, None)
+        _check_android_claims(ident)
         user, token, expires_at = await _open_session(db, ident, "android", request)
     except (TokenInvalid, SigninRefused) as refusal:
         _record(refusal.outcome)
@@ -207,6 +234,17 @@ async def token_google(body: AuthTokenRequest, request: Request, response: Respo
     _record("ok")
     response.headers.update(NO_STORE)
     return {"sessionToken": token, "expiresAt": expires_at, "user": _user_body(user.display_name, user.role)}
+
+
+@router.get("/nonce", response_model=AuthNonce, responses={503: {"description": "AUTH_STATE_SECRET is not set"}})
+async def nonce(request: Request, response: Response):
+    enforce("auth", request)   # the sign-in routes' bucket; not a sign-in attempt, so no auth_signin_total count
+    secret = _state_secret()
+    if not secret:
+        logger.warning("android sign-in nonce requested but AUTH_STATE_SECRET is not set")
+        return JSONResponse({"detail": "Service unavailable"}, status_code=503, headers=NO_STORE)
+    response.headers.update(NO_STORE)
+    return {"nonce": issue_nonce(secret, time.time())}
 
 
 @router.post("/logout", status_code=204, response_class=Response)

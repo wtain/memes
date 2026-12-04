@@ -181,6 +181,7 @@ def test_capabilities_payload_on_prod(probe):
         "stage": "prod", "environment": env_name,
         "features": {"memeFromText": False, "concepts": True, "trends": False, "comics": False, "ratings": False,
                      "statistics": False, "uploads": False, "history": False, "admin": False},
+        "auth": {"googleWebClientId": "probe-client-id", "anonymousAccess": "closed"},
     }
 
 

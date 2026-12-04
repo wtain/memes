@@ -35,7 +35,7 @@ CLOSED_MODE_ANON = {
     ("GET", "/health"), ("GET", "/api/diagnostics/health"), ("GET", "/api/diagnostics/capabilities"),
     ("GET", "/api/share/{image_id}"), ("GET", "/api/images/{image_id}"),
     ("GET", "/api/auth/login/google"), ("GET", "/api/auth/callback/google"), ("POST", "/api/auth/token/google"),
-    ("POST", "/api/auth/logout"), ("GET", "/api/auth/me"),
+    ("POST", "/api/auth/logout"), ("GET", "/api/auth/me"), ("GET", "/api/auth/nonce"),   # the nonce: auth A7a
 }
 
 
