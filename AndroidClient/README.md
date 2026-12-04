@@ -32,7 +32,8 @@ Native Android client for the Meme Browser backend API. Supports searching, brow
 
 > Debug builds also trust user-installed CAs (`app/src/debug/res/xml/network_security_config.xml`), so a phone with the
 > local staging stack's root CA installed can reach it over HTTPS (see `deploy/staging/README.md`, "Open it"). Release builds
-> trust the system CAs only and log no HTTP traffic (the OkHttp header log is debug-only, credential headers redacted).
+> trust the system CAs only and log no HTTP traffic (the OkHttp logs of the API and upload clients are debug-only, credential
+> headers redacted).
 
 ## Tech stack
 

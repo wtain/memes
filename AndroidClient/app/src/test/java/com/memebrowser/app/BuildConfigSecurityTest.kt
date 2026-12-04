@@ -1,6 +1,7 @@
 package com.memebrowser.app
 
 import com.memebrowser.app.di.NetworkModule
+import com.memebrowser.app.di.SyncModule
 import okhttp3.logging.HttpLoggingInterceptor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -18,7 +19,10 @@ class BuildConfigSecurityTest {
 
     @Test
     fun `debug builds trust user-installed CAs`() {
-        assertTrue("missing $debugConfig", debugConfig.isFile)
+        assertTrue(
+            "missing ${debugConfig.absolutePath} (run from the app module directory, as Gradle's testDebugUnitTest does)",
+            debugConfig.isFile,
+        )
         val xml = debugConfig.readText()
         assertTrue(xml.contains("<certificates src=\"user\""))
         assertTrue(xml.contains("<certificates src=\"system\""))
@@ -38,6 +42,12 @@ class BuildConfigSecurityTest {
         assertFalse(File("src/main/AndroidManifest.xml").readText().contains("networkSecurityConfig"))
         val release = File("src/release/AndroidManifest.xml")
         assertFalse(release.isFile && release.readText().contains("networkSecurityConfig"))
+        // Whatever its name, no main or release resource may opt into user CAs.
+        listOf("src/main/res/xml", "src/release/res/xml").map(::File).filter { it.isDirectory }.forEach { dir ->
+            dir.listFiles().orEmpty().forEach { file ->
+                assertFalse("$file trusts user CAs", file.readText().contains("src=\"user\""))
+            }
+        }
     }
 
     @Test
@@ -55,5 +65,11 @@ class BuildConfigSecurityTest {
     fun `http log is headers in debug and off in release`() {
         assertEquals(HttpLoggingInterceptor.Level.HEADERS, NetworkModule.loggingInterceptor(debug = true).level)
         assertEquals(HttpLoggingInterceptor.Level.NONE, NetworkModule.loggingInterceptor(debug = false).level)
+    }
+
+    @Test
+    fun `upload client log is basic in debug and off in release`() {
+        assertEquals(HttpLoggingInterceptor.Level.BASIC, SyncModule.uploadLoggingInterceptor(debug = true).level)
+        assertEquals(HttpLoggingInterceptor.Level.NONE, SyncModule.uploadLoggingInterceptor(debug = false).level)
     }
 }

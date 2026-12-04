@@ -2,6 +2,7 @@ package com.memebrowser.app.di
 
 import android.content.Context
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
+import com.memebrowser.app.BuildConfig
 import com.memebrowser.app.data.api.MemeApiService
 import com.memebrowser.app.data.repository.AlbumFileSource
 import com.memebrowser.app.data.repository.BatchUploader
@@ -72,6 +73,18 @@ object SyncModule {
         )
 
     /**
+     * Upload log: request line and status in debug builds, nothing in release. BASIC prints no headers; the credential
+     * headers are redacted anyway in case the level is ever raised.
+     */
+    internal fun uploadLoggingInterceptor(debug: Boolean = BuildConfig.DEBUG): HttpLoggingInterceptor =
+        HttpLoggingInterceptor().apply {
+            level = if (debug) HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE
+            redactHeader("Authorization")
+            redactHeader("Cookie")
+            redactHeader("Set-Cookie")
+        }
+
+    /**
      * Uploads use their own client and one Retrofit per environment base URL, not the app-wide client: that one
      * rewrites every request to the CURRENTLY selected environment (wrong for a sync of another environment) and has
      * a 30 s read timeout, too short while the server checks up to 50 files of 20 MB. Here: 10 s connect, 2 min per
@@ -86,7 +99,7 @@ object SyncModule {
             .writeTimeout(2, TimeUnit.MINUTES)
             .readTimeout(5, TimeUnit.MINUTES)
             .callTimeout(0, TimeUnit.MILLISECONDS)
-            .addInterceptor(HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC })
+            .addInterceptor(uploadLoggingInterceptor())
             .build()
         val apis = ConcurrentHashMap<String, MemeApiService>()
         return RetrofitBatchUploader(source) { environmentId ->
