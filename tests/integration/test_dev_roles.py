@@ -123,6 +123,52 @@ def test_an_existing_role_keeps_its_password(setup, capsys):
     ro.close()
 
 
+def _owner_privileges(cur, table):
+    cur.execute("SELECT has_table_privilege(current_user, %s, 'INSERT'), has_table_privilege(current_user, %s, 'DELETE'), "
+                "has_schema_privilege(current_user, 'public', 'CREATE'), "
+                "(SELECT array_agg(defaclacl::text ORDER BY oid) FROM pg_default_acl)", (table, table))
+    return cur.fetchone()
+
+
+def test_the_sql_refuses_the_connecting_role(setup):
+    """A by-hand `psql -v role=ocr` must not revoke the owner's own write privileges: the DO block aborts, nothing changes."""
+    owner, table = setup["owner"], setup["table"]
+    with owner.cursor() as cur:
+        before = _owner_privileges(cur, table)
+        cur.execute("SELECT current_user")
+        me = cur.fetchone()[0]
+    conn = psycopg2.connect(host=URL.host, port=URL.port or 5432, user=URL.username, password=URL.password, dbname=URL.database)
+    try:
+        with pytest.raises(psycopg2.errors.RaiseException, match="connecting role"):
+            dr.apply(conn, me, None)
+    finally:
+        conn.close()
+    with owner.cursor() as cur:
+        assert _owner_privileges(cur, table) == before
+
+
+def test_the_sql_refuses_a_superuser_role(setup):
+    owner, table = setup["owner"], setup["table"]
+    with owner.cursor() as cur:
+        cur.execute("SELECT rolsuper FROM pg_roles WHERE rolname = current_user")
+        if not cur.fetchone()[0]:
+            pytest.skip("the test user cannot create a superuser")
+        su = setup["role"] + "_su"
+        cur.execute(f'CREATE ROLE "{su}" SUPERUSER NOLOGIN')
+        before = _owner_privileges(cur, table)
+    conn = psycopg2.connect(host=URL.host, port=URL.port or 5432, user=URL.username, password=URL.password, dbname=URL.database)
+    try:
+        with pytest.raises(psycopg2.errors.RaiseException, match="superuser"):
+            dr.apply(conn, su, None)
+    finally:
+        conn.close()
+        with owner.cursor() as cur:
+            cur.execute(f'DROP OWNED BY "{su}"')
+            cur.execute(f'DROP ROLE "{su}"')
+    with owner.cursor() as cur:
+        assert _owner_privileges(cur, table) == before
+
+
 def test_check_without_the_role_is_a_connection_error(setup, capsys):
     code, _ = run(setup, "--check", capsys=capsys)
     assert code == 2

@@ -9,6 +9,7 @@
 --     psql -X -1 -v ON_ERROR_STOP=1 -v role=ocr_readonly -v ro_password= -f Storage/dev_roles.sql -h localhost -p <port> -U ocr -d <db>
 -- Creating the role needs its password: use tools.dev_roles, which passes it as a query parameter, not in an argument list.
 --
+-- Refuses (aborts, nothing changed) a role that is the connecting role or a superuser.
 -- Idempotent: a re-run restores exactly read-only. It
 --   (a) creates the role LOGIN if it is missing; the password comes only from the parameter ro_password and is used only
 --       when the role is created (an existing role keeps its password); it never appears in this file or in any output;
@@ -34,6 +35,13 @@ DECLARE
 BEGIN
     IF coalesce(r, '') = '' THEN
         RAISE EXCEPTION 'dev_roles.sql: the role name is empty';
+    END IF;
+    -- Never the owner itself (a by-hand `-v role=ocr` would revoke its own write privileges) nor any superuser.
+    IF r = current_user OR r = session_user THEN
+        RAISE EXCEPTION 'dev_roles.sql: role % is the connecting role; give the read-only role (ocr_readonly)', r;
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r AND rolsuper) THEN
+        RAISE EXCEPTION 'dev_roles.sql: role % is a superuser; give the read-only role (ocr_readonly)', r;
     END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
         IF coalesce(pw, '') = '' THEN
