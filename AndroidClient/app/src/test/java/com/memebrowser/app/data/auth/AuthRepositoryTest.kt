@@ -126,6 +126,18 @@ class AuthRepositoryTest {
     }
 
     @Test
+    fun signOutSkipsServerWhenBaseUrlNoLongerMatchesOrigin() = runTest {
+        sessions.save(
+            SessionRecord("env-prod", "https://prod.example:8443", "session-token-xyz",
+                clock.now.plus(Duration.ofDays(30)), "Friend Person", "user")
+        )
+        urls.setBaseUrl("http://192.168.1.5:8082/")
+        repo.signOut()
+        assertEquals(0, server.requestCount)
+        assertNull(sessions.current("env-prod"))
+    }
+
+    @Test
     fun devEnvironmentStateIsNotRequired() = runTest {
         coEvery { capsApi.getCapabilities() } returns caps("dev")
         sessions.save(

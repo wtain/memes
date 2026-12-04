@@ -162,6 +162,62 @@ class AuthInterceptorTest {
         assertNull(server.takeRequest().getHeader("Authorization"))
     }
 
+    /** Like the explicit logout call: the request already carries `Authorization: Bearer <token>`. */
+    private fun callWithPreset(token: String = TOKEN, path: String = "/api/auth/logout") =
+        client.newCall(
+            Request.Builder().url("http://localhost$path").header("Authorization", "Bearer $token").build()
+        ).execute().use { it.code }
+
+    @Test
+    fun presetTokenKeptForItsOwnOrigin() {
+        signIn()
+        server.enqueue(MockResponse())
+        callWithPreset()
+        assertEquals("Bearer $TOKEN", server.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test
+    fun logoutTokenNotSentWhenBaseUrlHostChanged() {
+        signIn()
+        // signOut built the header for env-a, then env-a's base URL changed before the call went out.
+        urls.setBaseUrl("https://$otherHost:${server.port}/")
+        server.enqueue(MockResponse())
+        callWithPreset()
+        assertNull(server.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test
+    fun presetTokenOverHttpIsStripped() {
+        val plain = MockWebServer()
+        plain.start()
+        try {
+            val httpBase = plain.url("/").toString()
+            // Even a session whose stored origin is this very http backend never sends its token in clear text.
+            runBlocking {
+                sessions.save(
+                    SessionRecord("env-a", AuthRepository.originOf(httpBase)!!, TOKEN, now.plus(Duration.ofDays(30)), "F", "user")
+                )
+            }
+            urls.setBaseUrl(httpBase)
+            plain.enqueue(MockResponse())
+            plain.enqueue(MockResponse())
+            callWithPreset()
+            assertNull(plain.takeRequest().getHeader("Authorization"))
+            call() // and the interceptor attaches nothing either
+            assertNull(plain.takeRequest().getHeader("Authorization"))
+        } finally {
+            plain.shutdown()
+        }
+    }
+
+    @Test
+    fun presetUnknownTokenIsStripped() {
+        signIn()
+        server.enqueue(MockResponse())
+        callWithPreset(token = "not-a-stored-token")
+        assertNull(server.takeRequest().getHeader("Authorization"))
+    }
+
     @Test
     fun unauthorizedClearsTheTokenItSent() {
         signIn()
@@ -227,6 +283,15 @@ class AuthInterceptorTest {
         call("/api/diagnostics/capabilities") // would loop otherwise
         assertTrue(unauthorizedCalls.isEmpty())
         server.enqueue(MockResponse().setResponseCode(401))
+        call()
+        assertEquals(listOf(baseUrl), unauthorizedCalls.toList())
+        // A late 401 from the previous backend (the user switched while it was in flight) reloads nothing.
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                urls.setBaseUrl("https://$otherHost:${server.port}/")
+                return MockResponse().setResponseCode(401)
+            }
+        }
         call()
         assertEquals(listOf(baseUrl), unauthorizedCalls.toList())
     }

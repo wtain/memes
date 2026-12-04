@@ -57,9 +57,14 @@ class CapabilitiesRepository @Inject constructor(
     fun invalidate(url: String) {
         if (responses[url]?.stage == PROD) return
         val now = nanoTime()
-        val last = lastReload[url]
-        if (last != null && now - last < RELOAD_MIN_INTERVAL_NANOS) return
-        lastReload[url] = now
+        var reload = false
+        // Atomic per URL, so concurrent 401s on OkHttp threads let exactly one reload through.
+        lastReload.compute(url) { _, last ->
+            if (last != null && now - last < RELOAD_MIN_INTERVAL_NANOS) last else now.also { reload = true }
+        }
+        if (!reload) return
+        // Collectors briefly see null / show-all again until the reload answers: accepted, the backend is not known
+        // to be prod here, so that is what they showed a moment ago anyway (or a dev answer that may now be stale).
         cache.remove(url)
         responses.remove(url)
         if (urlProvider.current() == url) reloads.update { it + 1 }

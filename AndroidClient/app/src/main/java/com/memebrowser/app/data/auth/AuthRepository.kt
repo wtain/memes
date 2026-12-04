@@ -102,7 +102,9 @@ class AuthRepository @Inject constructor(
         val environmentId = urlProvider.environmentId.value ?: return
         val record = sessions.current(environmentId) ?: return
         try {
-            api.logout("Bearer ${record.token}")
+            // Only tell the server when the selected backend is still the session's origin (the interceptor enforces
+            // this too, on the final URL); otherwise just forget the session locally.
+            if (originOf(urlProvider.current()) == record.origin) api.logout("Bearer ${record.token}")
         } catch (e: CancellationException) {
             sessions.clearIfToken(environmentId, record.token)
             throw e
