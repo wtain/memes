@@ -130,7 +130,7 @@ Writes `files-promoted.json` into its apply run folder; `sync.promote` reads it.
 
 ## `python -m sync.pull --env E [options]`
 
-Pulls the six class P tables (and bug-report files) from prod into dev's mirror. Details: [pull.md](pull.md).
+Pulls the seven class P tables (and bug-report files) from prod into dev's mirror. Details: [pull.md](pull.md).
 
 | Flag | Meaning |
 |---|---|
@@ -205,7 +205,7 @@ differs from what the registry generates, no `DATABASE_URL`), 3 a grant differs 
 
 ## `python -m sync.backup [--write | --check]`
 
-Prints, writes (`--write`) or checks (`--check`, exit 1 when stale) `deploy/prod/backup.tables`, the class P table list read by
+Prints, writes (`--write`) or checks (`--check`, exit 1 when stale) `deploy/prod/backup.tables`, the table list (class P, then class Q except `auth_sessions`) read by
 `deploy/prod/backup.sh` and `restore.sh`. An unknown flag exits 2.
 
 ## `python -m sync.render [--write | --check]`

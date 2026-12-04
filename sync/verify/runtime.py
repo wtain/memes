@@ -185,8 +185,8 @@ def gather_app_facts(conn: Any, app_role: str) -> dict:
 
 
 def evaluate_app(facts: dict) -> list:
-    """Problem codes for `backend_app`: SELECT on every class D table and no write there, SELECT/INSERT/UPDATE/DELETE on exactly the six
-    class P tables, nothing on class X and `alembic_version`, no role attribute, no CREATE on the schema."""
+    """Problem codes for `backend_app`: SELECT on every class D table and no write there, SELECT/INSERT/UPDATE/DELETE on exactly the
+    class P and class Q (prod-only) tables (reported under the class P codes), nothing on class X and `alembic_version`, no role attribute, no CREATE on the schema."""
     problems = [f"role_attr_{a}" for a, v in facts["attrs"].items() if v]
     if facts["schema_create"]:
         problems.append("schema_create")
@@ -197,7 +197,7 @@ def evaluate_app(facts: dict) -> list:
     def n(tables, privs, want):
         return sum(1 for t in tables if t in live for p in privs if bool(tp[t][p]) is want)
 
-    d, p, x = registry.names(Klass.D), registry.names(Klass.P), registry.names(Klass.X)
+    d, p, x = registry.names(Klass.D), registry.names(Klass.P) + registry.names(Klass.Q), registry.names(Klass.X)
     for label, count in (("missing_select_on_class_d", n(d, ("SELECT",), False)), ("write_on_class_d", n(d, writes, True)),
                          ("missing_write_on_class_p", n(p, ("SELECT", "INSERT", "UPDATE", "DELETE"), False)),
                          ("truncate_on_class_p", n(p, ("TRUNCATE",), True)),

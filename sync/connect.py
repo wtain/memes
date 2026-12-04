@@ -368,7 +368,14 @@ def evaluate_role(facts: dict, role: str, expected_user: str) -> list[str]:
         problems.append("member_of_table_owner")
     problems += [f"member_of_{n.rsplit('_', 1)[1]}_role" for n in facts["member_of"]]
     tp, cp = facts["table_priv"], facts["col_priv"]
-    d_tables, p_tables, x_tables = (registry.names(k) for k in (Klass.D, Klass.P, Klass.X))
+    d_tables, p_tables = registry.names(Klass.D), registry.names(Klass.P)
+    # Class Q (prod-only) is checked with class X (same problem codes): the writer holds nothing there, the reader only SELECT on the
+    # backed-up Q tables (backup.sh dumps as the reader), which counts with its required class P reads.
+    reader_q = registry.reader_backup_tables()
+    x_tables = registry.names(Klass.X) + registry.names(Klass.Q)
+    if role != "writer":
+        p_tables = p_tables + reader_q
+        x_tables = [t for t in x_tables if t not in reader_q]
     missing = [t for t, v in tp.items() if not v["exists"]]
     if missing:
         problems.append(f"missing_tables={len(missing)}")

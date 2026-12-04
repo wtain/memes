@@ -22,7 +22,7 @@ from sync.model import (
     via,
 )
 
-D, P, X = Klass.D, Klass.P, Klass.X
+D, P, X, Q = Klass.D, Klass.P, Klass.X, Klass.Q
 UPSERT, REPLACE, MIRROR, SKIP = Mode.UPSERT_BY_KEY, Mode.REPLACE_PER_IMAGE, Mode.MIRROR_REPLACE, Mode.SKIP
 
 
@@ -35,8 +35,14 @@ def _d(name, mode, scope, key, level, digest=None, nullify=(), setval=False, pru
 
 def _p(name, key, level, setval=False, pull_first=False, notes=""):
     return TableSync(
-        name, P, MIRROR, PROD_ALL, tuple(key), level, None, "backend_app", (), setval, False, pull_first, notes
+        name, P, MIRROR, PROD_ALL, tuple(key), level, None, "backend_app", (), setval, False, pull_first, notes, backup=True
     )
+
+
+def _q(name, key, notes, backup=True):
+    """Prod-only, never synced: the prod backend writes it, no sync tool reads or writes it. `backup=False` for rows worthless
+    after a restore (sessions)."""
+    return TableSync(name, Q, SKIP, NEVER, tuple(key), None, None, "backend_app", (), False, False, False, notes, backup=backup)
 
 
 def _x(name, notes):
@@ -101,6 +107,11 @@ _ENTRIES = (
     _p("search_not_found", ("id",), 0),
     _p("meme_text_ratings", ("id",), 0, pull_first=True,
        notes="FK to images with CASCADE: pull before any promote retires an image; skip ratings of images missing on dev"),
+    _p("users", ("id",), 0, notes="prod-origin accounts; pulled so dev can show who contributed"),
+    # ---- class Q: prod-only, never synced (auth epic A1) -------------------------------------------------------------
+    _q("user_identities", ("provider", "subject"), "Google account links of prod users"),
+    _q("invites", ("id",), "registration invites"),
+    _q("auth_sessions", ("id",), "login sessions (token hashes); worthless after a restore", backup=False),
     # ---- class X: dev-only, never synced ----------------------------------------------------------------------------
     _x("batch_runs", "run tracking"),
     _x("ingestion_bulks", "ingestion bulk lifecycle (dev only)"),
@@ -149,6 +160,21 @@ def pulled_tables() -> list[str]:
 
 def skipped_tables() -> list[str]:
     return names(X)
+
+
+def prod_only_tables() -> list[str]:
+    return names(Q)
+
+
+def reader_backup_tables() -> list[str]:
+    """The class Q tables in the prod backup: the sync reader (the role backup.sh dumps as) gets SELECT on exactly these, nothing else
+    of class Q (ruling R4 of the auth epic A1)."""
+    return [t for t in names(Q) if REGISTRY[t].backup]
+
+
+def backup_tables() -> list[str]:
+    """The tables of the prod backup: class P first, then class Q, each sorted (parents before the Q tables that reference them)."""
+    return [t for klass in (P, Q) for t in names(klass) if REGISTRY[t].backup]
 
 
 def load_order(klass: Klass) -> list[list[str]]:

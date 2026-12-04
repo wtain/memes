@@ -136,6 +136,16 @@ insert into search_history (id, searched_at, client, result_count, kind) select 
 insert into search_history_tags (id, search_id, category, value)
   select gen_random_uuid(), s.id, 'emotion', 'tag ' || g from generate_series(1, 6) g, (select id from search_history order by result_count limit 1) s;
 insert into search_not_found (id, search_history_id, created_at) select gen_random_uuid(), s.id, now() from (select id from search_history order by result_count limit 2) s;
+insert into users (id, email, display_name, role) select gen_random_uuid(), 'u' || g || '@example.com', 'U' || g, 'user' from generate_series(1, 2) g;
+insert into user_identities (provider, subject, user_id) select 'google', 'sub-' || u.email, u.id from users u;
+insert into invites (id, email, role, created_by, expires_at)
+  select gen_random_uuid(), 'i' || g || '@example.com', 'user', (select id from users order by email limit 1), now() + interval '14 days'
+  from generate_series(1, 3) g;
+"""
+# Not backed up (class Q, backup=False): restore --truncate must empty it with the restored tables.
+SESSIONS = """
+insert into auth_sessions (id, token_hash, user_id, client, expires_at)
+  select gen_random_uuid(), md5(u.email) || md5(u.id::text), u.id, 'web', now() + interval '30 days' from users u;
 """
 def _tables():
     return [line for line in (DEPLOY / "backup.tables").read_text().splitlines() if line and not line.startswith("#")]
@@ -180,7 +190,8 @@ def sh(bash, script, args, env, stdin=""):
 
 def test_backup_restore_roundtrip(pg, env, bash):
     before = counts_and_digests(pg)
-    assert [before[t][0] for t in _tables()] == [5, 3, 2, 4, 6, 2]  # meme_impressions, meme_saves, ratings, history, tags, not_found
+    # meme_impressions, meme_saves, ratings, history, tags, not_found, users, invites, user_identities
+    assert [before[t][0] for t in _tables()] == [5, 3, 2, 4, 6, 2, 2, 3, 2]
 
     # --- backup as the SELECT-only role, password only through --env-file
     b = sh(bash, "backup.sh", [ENV], env["env"])
@@ -220,7 +231,7 @@ def test_backup_restore_roundtrip(pg, env, bash):
     r = sh(bash, "restore.sh", [ENV, dumps[0].name], env["env"], stdin="restore memes_it\n")
     assert r.returncode != 0 and "not empty" in r.stderr
     with cursor(pg["connect"], DB) as cur:
-        cur.execute("TRUNCATE " + ", ".join(_tables()) + " RESTART IDENTITY")
+        cur.execute("TRUNCATE " + ", ".join(_tables()) + ", auth_sessions RESTART IDENTITY")
     r = sh(bash, "restore.sh", [ENV, dumps[0].name], env["env"], stdin="yes\n")
     assert r.returncode != 0 and "confirmation did not match" in r.stderr
     assert counts_and_digests(pg)["meme_saves"][0] == 0
@@ -255,13 +266,19 @@ def test_backup_restore_roundtrip(pg, env, bash):
         assert cur.fetchone()[0] > 5
         cur.execute("delete from meme_impressions where rank = 9")
 
-    # --- --truncate replaces the content in one transaction; a corrupted dump changes nothing
+    # --- --truncate replaces the content in one transaction, signing everyone out (auth_sessions); a corrupted dump changes nothing
     with cursor(pg["connect"], DB) as cur:
+        cur.execute(SESSIONS)
+        cur.execute("select count(*) from auth_sessions")
+        assert cur.fetchone()[0] == 2
         cur.execute("delete from meme_saves")
         cur.execute("insert into meme_saves (id, image_id, created_at) select gen_random_uuid(), id, now() from images limit 1")
     r = sh(bash, "restore.sh", [ENV, dumps[0].name, "--truncate"], env["env"], stdin="restore memes_it\n")
     assert r.returncode == 0, r.stdout + r.stderr
     assert counts_and_digests(pg) == before
+    with cursor(pg["connect"], DB) as cur:
+        cur.execute("select count(*) from auth_sessions")
+        assert cur.fetchone()[0] == 0
     bad = env["backups"] / "memes-it-classp-20200101T000000Z.dump"
     bad.write_bytes(dumps[0].read_bytes()[:-40] + b"corrupted-tail-bytes-xxxxxxxxxxxxxxxxxx")
     r = sh(bash, "restore.sh", [ENV, bad.name, "--truncate"], env["env"], stdin="restore memes_it\n")

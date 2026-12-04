@@ -13,14 +13,15 @@ Generated from the registry by `python -m sync.roles --env <env>` into `deploy/p
 | Role | Suffix | Can |
 |---|---|---|
 | owner | `owner` | owns the database and objects; migrations, index DDL, markers; connects over the unix socket only, never used by a service |
-| backend | `app` | `SELECT` on class D tables; `SELECT, INSERT, UPDATE, DELETE` on exactly the six class P tables; nothing on class X or `alembic_version` |
+| backend | `app` | `SELECT` on class D tables; `SELECT, INSERT, UPDATE, DELETE` on exactly the class P and class Q (prod-only) tables; nothing on class X or `alembic_version` |
 | sync writer | `sync_w` | `SELECT, INSERT, UPDATE, DELETE` on the class D tables (and sequences of integer-id D tables), `MAINTAIN`; `SELECT` on `alembic_version`; the single exception on class P is column `SELECT (image_id, query_hash, updated_at)` on `meme_text_ratings` (unused until removals exist); no `TEMP`, no DDL |
-| sync reader | `sync_r` | `SELECT` on the six class P tables and `alembic_version`, `SELECT (id)` on `images`; no write anywhere |
-| read-only | `ro` | `SELECT` on everything except the search-history and ratings tables; never given to agents |
+| sync reader | `sync_r` | `SELECT` on the class P tables, on the backed-up class Q tables `user_identities` and `invites` (`backup.sh` dumps as this role; the pull never reads class Q) and on `alembic_version`, `SELECT (id)` on `images`; no write anywhere |
+| read-only | `ro` | `SELECT` on everything except the search-history and ratings tables, `users` and the class Q tables; never given to agents |
 
 `CONNECT` on the database is revoked from PUBLIC and granted per role; connection limits cap each role. The handshake step H3 re-checks all
 of this on every run: the sync tools refuse a role that is superuser, the owner, the backend, has create-role/db, replication or bypass-RLS,
-or has any write privilege on a class P or X table.
+or has any write privilege on a class P, X or Q table. The writer may not read class Q at all; the reader may read only the backed-up
+class Q tables (never `auth_sessions`).
 
 ## Keys and accounts
 

@@ -14,7 +14,8 @@ wins). Status of the work: `tracker.md` in the same folder.
 
 Every table of `Storage/models.py` has exactly one class in `sync/registry.py`. The full list, with load mode and scope per table,
 is the generated page [docs/sync-registry.md](../sync-registry.md) (never edit it by hand; `python -m sync.render --write`
-regenerates it). Today: 46 tables, 22 class D, 6 class P, 18 class X.
+regenerates it). Today: 51 tables, 22 class D, 7 class P, 19 class X, 3 class Q (prod-only, never synced: the auth tables
+`user_identities`, `invites`, `auth_sessions`, written by the prod backend; no sync tool reads or writes them).
 
 | Class | Meaning | Origin | Direction | Tool |
 |---|---|---|---|---|
@@ -75,7 +76,7 @@ These are numbered as in the decisions log of the epic README.
 4. **Atomic units**: image rows move per batch in one prod transaction; files are published by `rename(2)` after a sha256 check, so a
    file appears whole or not at all; a killed run is repaired by running the same command again.
 5. **Least privilege on prod**: the sync writer role can write only class D tables, the sync reader only reads class P, the backend
-   only writes class P; DDL is an owner step done on the VPS. See [security.md](security.md).
+   only writes class P and class Q; DDL is an owner step done on the VPS. See [security.md](security.md).
 6. **One lock per environment**: only one sync command at a time per environment (state directory lock); a second exits 2.
 7. **Redaction**: reports, logs and exceptions carry ids, table names, counts and reason codes, never message text, rating text, row
    values, credentials or connection data.

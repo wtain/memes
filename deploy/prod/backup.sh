@@ -2,7 +2,7 @@
 # backup.sh <metal|general|it> -- backup of the only data that exists on prod and nowhere else (epic environment-data-sync, P5d-T7).
 #
 # What it writes into /srv/memes/<env>/backups (names below; the gate verb fetch-backup serves the newest *.dump and its sidecar):
-#   memes-<env>-classp-<UTC stamp>.dump        pg_dump -Fc --data-only of exactly the tables listed in backup.tables (class P, generated
+#   memes-<env>-classp-<UTC stamp>.dump        pg_dump -Fc --data-only of exactly the tables listed in backup.tables (class P and backed-up class Q, generated
 #                                              from sync/registry.py by `python -m sync.backup`), taken through `docker exec` over the
 #                                              Unix socket of the database container as the role memes_<env>_sync_r (SELECT only)
 #   memes-<env>-bugreports-<UTC stamp>.tar.gz  the bug-reports directory

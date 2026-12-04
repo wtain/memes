@@ -11,7 +11,7 @@ from contextlib import nullcontext
 
 import pytest
 
-from sync import connect, doctor
+from sync import connect, doctor, registry
 from sync.config import SyncSettings
 from sync.connect import DEV_RO, DEV_RW, PROD_WRITER, DevUrls, SyncConnection
 
@@ -68,8 +68,8 @@ def test_identity_and_catalog_queries_run_on_a_real_server(pair):
         identity = connect._identity(conn)
         assert len(identity) == 5 and identity[2] and identity[3]
         facts = connect.gather_role_facts(conn, ENV)
-        assert all(v["exists"] for v in facts["table_priv"].values())  # 46 registry tables + alembic_version
-        assert len(facts["table_priv"]) == 48
+        assert all(v["exists"] for v in facts["table_priv"].values())  # every registry table + alembic_version
+        assert len(facts["table_priv"]) == len(registry.names()) + 1 == 52
         assert set(facts["col_priv"]["meme_text_ratings"]) >= {"image_id", "query_hash", "updated_at", "query_text"}
         assert connect._alembic(conn) == (pair.alembic_head,)
         conn.close()

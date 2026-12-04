@@ -389,8 +389,9 @@ def role_facts(**over):
 
     for t in registry.names():
         k = registry.get(t).klass
-        base["table_priv"][t] = {"exists": True, "SELECT": k is not Klass.X, "INSERT": k is Klass.P, "UPDATE": k is Klass.P,
-                                 "DELETE": k is Klass.P, "TRUNCATE": False}
+        app_writes = k in (Klass.P, Klass.Q)  # the reader-activity and the prod-only tables
+        base["table_priv"][t] = {"exists": True, "SELECT": k is not Klass.X, "INSERT": app_writes, "UPDATE": app_writes,
+                                 "DELETE": app_writes, "TRUNCATE": False}
     base["table_priv"]["alembic_version"] = {"exists": True, "SELECT": False, "INSERT": False, "UPDATE": False, "DELETE": False, "TRUNCATE": False}
     base.update(over)
     return base
@@ -406,6 +407,9 @@ def test_s1_backend_app_grants_and_the_check_roll_up():
     f["attrs"]["super"] = True
     p = rt.evaluate_app(dict(f, schema_create=True))
     assert {"role_attr_super", "schema_create", "write_on_class_d=1", "missing_write_on_class_p=1", "privilege_on_class_x=1", "alembic_version_access"} <= set(p)
+    q = role_facts()
+    q["table_priv"]["invites"]["UPDATE"] = False  # a prod-only (class Q) table the backend cannot write
+    assert rt.evaluate_app(q) == ["missing_write_on_class_p=1"]
     assert rt.check_s1([], [], []).status == OK and rt.check_s1([], None, []).detail == "roles=writer.app"
     bad = rt.check_s1(["write_on_class_p_or_x=2"], [], [])
     assert bad.status == ERROR and bad.detail.startswith("roles_bad=writer,first=write_on_class_p_or_x") and "2" in bad.detail

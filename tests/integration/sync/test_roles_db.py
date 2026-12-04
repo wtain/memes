@@ -24,7 +24,7 @@ from psycopg2 import errors
 from sync import connect, registry
 from sync.connect import SyncConnection
 from sync.model import Klass
-from sync.roles import CONNECTION_LIMITS, make_names, render
+from sync.roles import CONNECTION_LIMITS, RO_EXCLUDED, make_names, render
 
 from .conftest import sync_dsn_parts
 
@@ -230,7 +230,7 @@ def test_the_writer_cannot_write_class_p_or_read_rating_text_but_can_read_the_th
         _denied(w, "select query_text from meme_text_ratings")
         _denied(w, "select * from meme_text_ratings")
         assert _all(w, "select image_id, query_hash, updated_at from meme_text_ratings") == []
-        for table in registry.names(Klass.X):
+        for table in registry.names(Klass.X) + registry.names(Klass.Q):
             _denied(w, f'select 1 from "{table}" limit 1')
         _denied(w, "create temp table scratch (a int)")
         _denied(w, "create table scratch (a int)")
@@ -288,6 +288,20 @@ def test_the_app_reads_class_d_writes_exactly_class_p_and_touches_nothing_else(r
         assert _one(app, "select count(*) from meme_saves") == 1
         _all(app, "delete from meme_saves")
         _all(app, "delete from meme_impressions")
+        # the prod-only class Q tables (auth epic A1): read, written and deleted by the backend
+        user, session = str(uuid.uuid4()), str(uuid.uuid4())
+        _all(app, "insert into users (id, email, display_name, role) values (%s, 'a@example.com', 'A', 'admin')", (user,))
+        _all(app, "insert into user_identities (provider, subject, user_id) values ('google', 's1', %s)", (user,))
+        _all(app, "insert into invites (id, email, role, created_by, expires_at) values (%s, 'b@example.com', 'user', %s, now())",
+             (str(uuid.uuid4()), user))
+        _all(app, "insert into auth_sessions (id, token_hash, user_id, client, expires_at) values (%s, %s, %s, 'web', now())",
+             (session, "a" * 64, user))
+        _all(app, "update auth_sessions set revoked_at = now() where id = %s", (session,))
+        for table in registry.names(Klass.Q):
+            _all(app, f'select 1 from "{table}" limit 1')
+        _all(app, "delete from invites")
+        _all(app, "delete from users")  # cascades to the identity and the session
+        assert _one(app, "select count(*) from auth_sessions") == 0
         for table in registry.names(Klass.X):
             _denied(app, f'select 1 from "{table}" limit 1')
             _denied(app, f'insert into "{table}" default values')
@@ -311,14 +325,20 @@ def test_the_reader_reads_class_p_and_image_ids_only(role_db):
         _denied(r, "insert into images (id, filename) values (%s, 'x')", (str(uuid.uuid4()),))
         _denied(r, "select 1 from concepts limit 1")
         _denied(r, "select 1 from batch_runs limit 1")
+        for table in registry.names(Klass.Q):  # prod-only: the reader sees only what backup.sh (which runs as it) dumps
+            if table in registry.reader_backup_tables():
+                _all(r, f'select 1 from "{table}" limit 1')
+                _denied(r, f'delete from "{table}"')
+            else:
+                _denied(r, f'select 1 from "{table}" limit 1')
         _denied(r, "create temp table scratch (a int)")
         assert _all(r, "select version_num from alembic_version") == [("synctest",)]
 
 
-def test_the_read_only_role_reads_everything_except_the_three_text_tables(role_db):
+def test_the_read_only_role_reads_everything_except_the_text_and_identity_tables_and_class_q(role_db):
     with role_db.login(role_db.names.ro) as ro:
         for table in registry.names():
-            if table in ("search_history", "search_history_tags", "meme_text_ratings"):
+            if table in RO_EXCLUDED or registry.get(table).klass is Klass.Q:
                 _denied(ro, f'select 1 from "{table}" limit 1')
             else:
                 _all(ro, f'select 1 from "{table}" limit 1')

@@ -18,7 +18,8 @@ from sync.model import Klass, Mode
 ENVS = roles.ENVS
 RW = {"SELECT", "INSERT", "UPDATE", "DELETE"}
 ROOT = Path(__file__).resolve().parents[2]
-RO_EXCLUDED = {"search_history", "search_history_tags", "meme_text_ratings"}
+RO_EXCLUDED = {"search_history", "search_history_tags", "meme_text_ratings", "users", "user_identities", "invites", "auth_sessions"}
+READER_Q = {"user_identities", "invites"}  # the backed-up class Q tables: backup.sh dumps them as the sync reader (A1 ruling R4)
 
 
 def committed(env):
@@ -68,10 +69,11 @@ def test_every_table_of_the_models_is_granted_exactly_as_its_class_allows(env):
 
     for table in sorted(models):
         klass = registry.get(table).klass
-        want_app = {Klass.D: {"SELECT"}, Klass.P: RW, Klass.X: set()}[klass]
-        want_w = {Klass.D: (RW if registry.get(table).delete_ok else RW - {"DELETE"}) | {"MAINTAIN"}, Klass.P: set(), Klass.X: set()}[klass]
-        want_r = {"SELECT"} if klass is Klass.P else set()
-        want_ro = set() if table in RO_EXCLUDED else {"SELECT"}
+        want_app = {Klass.D: {"SELECT"}, Klass.P: RW, Klass.Q: RW, Klass.X: set()}[klass]
+        want_w = {Klass.D: (RW if registry.get(table).delete_ok else RW - {"DELETE"}) | {"MAINTAIN"}, Klass.P: set(), Klass.Q: set(),
+                  Klass.X: set()}[klass]
+        want_r = {"SELECT"} if klass is Klass.P or table in READER_Q else set()
+        want_ro = set() if table in RO_EXCLUDED or klass is Klass.Q else {"SELECT"}
         assert privs(n.app, table) == want_app, (table, klass, "app")
         assert privs(n.sync_w, table) == want_w, (table, klass, "sync_w")
         assert privs(n.sync_r, table) == want_r, (table, klass, "sync_r")
@@ -87,12 +89,13 @@ def test_every_table_of_the_models_is_granted_exactly_as_its_class_allows(env):
     assert granted <= models | {"alembic_version"}, sorted(granted - models - {"alembic_version"})
 
 
-def test_the_app_write_set_is_exactly_the_six_class_p_tables_and_the_writer_write_set_the_22_class_d_tables(env):
+def test_the_app_write_set_is_exactly_the_class_p_and_q_tables_and_the_writer_write_set_the_22_class_d_tables(env):
     n = names_of(env)
     table_privs, _, _ = parse(roles.render(n))
     app_rw = {t for t, p in table_privs[n.app].items() if p & {"INSERT", "UPDATE", "DELETE"}}
     w_rw = {t for t, p in table_privs[n.sync_w].items() if p & {"INSERT", "UPDATE", "DELETE"}}
-    assert app_rw == set(registry.prod_write_set("backend_app")) == set(registry.names(Klass.P)) and len(app_rw) == 6
+    assert app_rw == set(registry.prod_write_set("backend_app")) == set(registry.names(Klass.P)) | set(registry.prod_only_tables())
+    assert len(registry.names(Klass.P)) == 7 and len(app_rw) == 10
     assert w_rw == set(registry.prod_write_set("sync_writer")) == set(registry.names(Klass.D)) and len(w_rw) == 22
     # DELETE only where the promote replaces rows per image: never images, an upsert table or a global set (review finding H1)
     w_del = {t for t, p in table_privs[n.sync_w].items() if "DELETE" in p}
@@ -113,7 +116,7 @@ def test_the_writer_has_exactly_the_three_ratings_columns_and_nothing_else_on_cl
     assert column_privs[n.sync_w] == {"meme_text_ratings": {"image_id", "query_hash", "updated_at"}}
     assert column_privs[n.sync_r] == {"images": {"id"}}
     assert set(column_privs) == {n.sync_w, n.sync_r}
-    for table in registry.names(Klass.P) + registry.names(Klass.X):
+    for table in registry.names(Klass.P) + registry.names(Klass.Q) + registry.names(Klass.X):
         assert table_privs[n.sync_w].get(table, set()) == set(), table  # the column grant is not a table grant
     assert "query_text" not in roles.render(n)  # no grant (and no mention) of the message text column
 
@@ -248,7 +251,7 @@ def test_mutation_moving_a_table_across_classes_changes_the_sql_and_trips_the_gu
     n = names_of("general")
     table_privs, _, _ = parse(after)
     assert "tags" not in table_privs[n.app] and "tags" not in table_privs[n.sync_w]  # the table follows the registry
-    assert table_privs[n.ro]["tags"] == {"SELECT"}  # still readable by ro (everything except the three text tables)
+    assert table_privs[n.ro]["tags"] == {"SELECT"}  # still readable by ro (everything except the excluded tables)
     # the exactness test against the registry as it was would fail on this output: the unmutated expectation is violated
     assert table_privs[n.sync_w].get("tags", set()) != RW | {"MAINTAIN"}
 
@@ -260,7 +263,7 @@ def test_mutation_a_p_table_leaving_the_app_write_set_is_noticed(monkeypatch):
     assert after != before and after != committed("it")
     table_privs, _, _ = parse(after)
     assert table_privs[names_of("it").app].get("search_not_found", set()) == {"SELECT"} or "search_not_found" not in table_privs[names_of("it").app]
-    assert registry.prod_write_set("backend_app") != sorted(registry.names(Klass.P))
+    assert registry.prod_write_set("backend_app") != sorted(registry.names(Klass.P) + registry.names(Klass.Q))
 
 
 def test_mutation_a_new_sequence_table_changes_the_sequence_grants(monkeypatch):
@@ -279,3 +282,30 @@ def test_only_the_owner_gets_set_on_the_three_database_markers_and_the_grant_is_
     assert grants == [("memes.environment, memes.state, memes.revision", n.owner)]
     revokes = re.findall(r"EXECUTE 'REVOKE ALL ON PARAMETER ([a-z., ]+) FROM ([^']+)';", sql)
     assert len(revokes) == 1 and set(re.findall(r'"([^"]+)"', revokes[0][1])) == {n.app, n.sync_w, n.sync_r, n.ro}
+
+
+def test_q_written_by_backend_app_only(env):
+    """The prod-only tables: the app reads and writes them; the sync reader only reads the backed-up ones (backup.sh dumps as it), the
+    writer and ro get nothing."""
+    n = names_of(env)
+    sql = committed(env)
+    assert sql == roles.render(n)
+    table_privs, column_privs, sequences = parse(sql)
+    q = set(registry.prod_only_tables())
+    assert q == {"user_identities", "invites", "auth_sessions"}
+    for table in q:
+        holders = {role for role, per in table_privs.items() if per.get(table)}
+        assert holders == ({n.app, n.sync_r} if table in READER_Q else {n.app}), (table, holders)
+        assert table_privs[n.app][table] == RW
+        if table in READER_Q:
+            assert table_privs[n.sync_r][table] == {"SELECT"}
+        assert all(table not in cols for cols in column_privs.values())
+        assert all(table not in tables for tables, _ in sequences.values())
+    assert set(registry.reader_backup_tables()) == READER_Q and "auth_sessions" not in registry.backup_tables()
+
+
+def test_ro_reads_none_of_the_identity_tables(env):
+    n = names_of(env)
+    table_privs, _, _ = parse(roles.render(n))
+    for table in ("users", "user_identities", "invites", "auth_sessions", "search_history", "search_history_tags", "meme_text_ratings"):
+        assert table not in table_privs[n.ro], table

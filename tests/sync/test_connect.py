@@ -68,16 +68,16 @@ def good_pair(**prod_state):
 
 
 def good_facts(role):
-    d, p, x = (registry.names(k) for k in (Klass.D, Klass.P, Klass.X))
+    d, p, x, q = (registry.names(k) for k in (Klass.D, Klass.P, Klass.X, Klass.Q))
     flags = dict.fromkeys(("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"), False)
-    tp = {t: {"exists": True, **flags} for t in d + p + x + ["alembic_version"]}
+    tp = {t: {"exists": True, **flags} for t in d + p + x + q + ["alembic_version"]}
     tp["alembic_version"]["SELECT"] = True
     if role == "writer":
         for t in d:
             tp[t].update(SELECT=True, INSERT=True, UPDATE=True, DELETE=registry.get(t).delete_ok)
         cols = {"meme_text_ratings": {"image_id": True, "query_hash": True, "updated_at": True, "query_text": False}, "images": {"id": False}}
     else:
-        for t in p:
+        for t in p + registry.reader_backup_tables():
             tp[t]["SELECT"] = True
         cols = {"meme_text_ratings": {"query_text": False}, "images": {"id": True, "filename": False}}
     return {"user": f"memes_general_sync_{'w' if role == 'writer' else 'r'}",
@@ -392,6 +392,18 @@ def test_reader_problems_are_found():
     got = connect.evaluate_role(f, "reader", "memes_general_sync_r")
     assert {"select_on_class_d_or_x=1", "write_privilege=1", "missing_select_on_class_p=1", "images_column_select_wrong",
             "alembic_version_unreadable"} == set(got)
+
+
+def test_a_sync_role_with_any_privilege_on_a_prod_only_table_fails():
+    """Class Q (auth epic A1) is checked like class X: neither sync role may read or write it."""
+    w = good_facts("writer")
+    w["table_priv"]["auth_sessions"]["SELECT"] = True
+    w["table_priv"]["invites"]["INSERT"] = True
+    assert {"select_on_class_p_or_x=1", "write_on_class_p_or_x=1"} == set(connect.evaluate_role(w, "writer", "memes_general_sync_w"))
+    r = good_facts("reader")
+    r["table_priv"]["auth_sessions"]["SELECT"] = True  # not backed up: the reader must not see it
+    r["table_priv"]["invites"]["SELECT"] = False  # backed up: backup.sh, which runs as the reader, needs it
+    assert {"select_on_class_d_or_x=1", "missing_select_on_class_p=1"} == set(connect.evaluate_role(r, "reader", "memes_general_sync_r"))
 
 
 # ------------------------------------------------------------------------------------------------------- handshake

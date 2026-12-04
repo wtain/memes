@@ -8,8 +8,8 @@ The commands are PowerShell from the repo root unless a step says `Storage/`. `$
 
 ## The migrations
 
-A behind environment receives these sixteen in one `alembic upgrade head`, in this order. The popularity, saves and impressions migrations sit
-between the recut ones. All sixteen add tables, columns, constraints and indexes; the last one also backfills new rows and swaps one foreign key, and none rewrites an existing row.
+A behind environment receives these seventeen in one `alembic upgrade head`, in this order. The popularity, saves and impressions migrations sit
+between the recut ones. All seventeen add tables, columns, constraints and indexes; the ingestion bulks one also backfills new rows and swaps one foreign key, and none rewrites an existing row.
 
 1. `b8d4f1a6c935` R1: `image_cuts`, `stale` columns
 2. `c5e2a9d7b140` M1: `process_events`
@@ -27,6 +27,7 @@ between the recut ones. All sixteen add tables, columns, constraints and indexes
 14. `c4f8a1d7e925` batch progress reporting: `batch_runs.progress` (nullable JSONB column, metadata-only add)
 15. `e8b3c6a1d742` ingestion Tier B text filter: `tmp_duplicates.tier_b_auto_kept_run` (nullable UUID column, metadata-only add, plus a partial index that is empty until the first apply)
 16. `b7d2e9a4c316` ingestion bulks: `ingestion_bulks` table, `batch_runs.bulk_id`, one bulk backfilled per ingestion run and per run id an image references (new rows only), and the `images.ingestion_batch_id` foreign key moved to `ingestion_bulks` (a brief lock on `images` while the constraint is validated)
+17. `c5e8a1f3d920` auth identity: `users`, `user_identities`, `invites` and `auth_sessions` (new, empty tables; written only by the prod backend, so they stay empty on dev until a pull mirrors `users`)
 
 `tools/rollout_preflight.py` reads the same chain from `Storage/alembic`; a test fails when this list and the chain differ.
 Migrations 10 to 12 are the comics migrations; the comics-specific steps (what the build triggers, the smoke build, the
@@ -49,7 +50,7 @@ Replace `general` and port `5434` (metal 5432, it 5436) as needed.
    `$env:DATABASE_URL_READONLY = (Select-String -Path environments\.env.general -Pattern '^DATABASE_URL_READONLY=').Line.Split('=',2)[1]`
 1. **Preflight before.**
    `& $py -m tools.rollout_preflight --env general --backup-dir Storage\backups`
-   Expect `NOT READY` only because of the sixteen pending revisions (and `WARN` lines for the missing objects they create).
+   Expect `NOT READY` only because of the seventeen pending revisions (and `WARN` lines for the missing objects they create).
    Anything else that fails (a running batch job, no free space, an unwritable `BASE_PATH`) must be fixed first. A `started`
    `batch_runs` row names its kind and age; an old one whose process is gone is orphaned (check `/admin/batches` and the running
    Python processes) and must be closed by the owner before the upgrade. An open ingestion review run only warns; stay off `/ingestion`.
@@ -63,9 +64,9 @@ Replace `general` and port `5434` (metal 5432, it 5436) as needed.
    The backend's own scheduler also writes (for example `build_statistics` hourly): do the upgrade away from a tick, or stop that
    backend until step 6, because the DDL needs exclusive locks on `images` and other tables.
 4. **Upgrade.** From `Storage/`, with that environment's variables loaded as in CLAUDE.md ("Database migrations"): `alembic upgrade head`.
-   *If this fails midway:* `Storage/alembic/env.py` runs the whole upgrade in one transaction, so a failure rolls all sixteen
+   *If this fails midway:* `Storage/alembic/env.py` runs the whole upgrade in one transaction, so a failure rolls all seventeen
    back and the database stays at the starting revision; read the error and rerun the preflight to confirm. Never edit `alembic_version` by hand.
-5. **Preflight after.** Same command as step 1. Expect `READY` and `at head b7d2e9a4c316`.
+5. **Preflight after.** Same command as step 1. Expect `READY` and `at head c5e8a1f3d920`.
 6. **Restart the backend** of that environment on matching code. Where an image is used, rebuild it first: it now needs Pillow,
    `batch/utils/{__init__,recut_cut,file_hash}.py` and write access to `BASE_PATH`. Smoke test:
    `/api/diagnostics/health`, `/api/images?limit=1`, `GET /api/admin/batches/metrics?process=recut`, and `/admin/batches` showing

@@ -2,9 +2,10 @@
 
 Generated from `sync/registry.py` by `python -m sync.render --write`; do not edit by hand (`tests/sync/` fails when this page is
 stale). It lists every table of `Storage/models.py` with its dev/prod sync class: **D** dev-origin, promoted dev to prod; **P**
-prod-origin reader activity, pulled prod to dev; **X** dev-only, never synced. A new table needs an entry in the registry. The
-rationale of each class is in `docs/superpowers/specs/2026-11-12-environment-data-sync/` (S1 classification, decisions log in the
-README).
+prod-origin reader activity, pulled prod to dev; **X** dev-only, never synced; **Q** prod-only, never synced (written by the prod
+backend, never pulled, promoted or counted as dev scratch). A new table needs an entry in the registry. The rationale of each class
+is in `docs/superpowers/specs/2026-11-12-environment-data-sync/` (S1 classification, decisions log in the README); class Q comes
+from the auth epic (`docs/superpowers/specs/2026-12-03-auth-and-roles/`).
 
 Scope: `images` is the promotable set (status `active`, not flagged); `image_fk(c)` rows whose `c` is in that set; `via(parent.c)`
 rows reached through a scoped parent; `global_set` no image relation. Level is the load order (parents first).
@@ -37,7 +38,7 @@ rows reached through a scoped parent; `global_set` no image relation. Level is t
 | `meme_profile_situation_embeddings` | replace_per_image | via(meme_profiles.image_id) | 2 | profile | sync_writer | 1024-d, bound to a model name and digest |
 | `meme_profile_values` | replace_per_image | via(meme_profiles.image_id) | 2 | profile | sync_writer |  |
 
-## Class P: prod-origin, pulled to dev (6 tables)
+## Class P: prod-origin, pulled to dev (7 tables)
 
 | Table | Mode | Scope | Level | Digest group | Prod writer | Notes |
 |---|---|---|---|---|---|---|
@@ -46,6 +47,7 @@ rows reached through a scoped parent; `global_set` no image relation. Level is t
 | `meme_text_ratings` | mirror_replace | prod_all | 0 |  | backend_app | FK to images with CASCADE: pull before any promote retires an image; skip ratings of images missing on dev (pull before any promote) |
 | `search_history` | mirror_replace | prod_all | 0 |  | backend_app |  |
 | `search_not_found` | mirror_replace | prod_all | 0 |  | backend_app |  |
+| `users` | mirror_replace | prod_all | 0 |  | backend_app | prod-origin accounts; pulled so dev can show who contributed |
 | `search_history_tags` | mirror_replace | prod_all | 1 |  | backend_app | FK to search_history |
 
 ## Class X: dev-only, never synced (19 tables)
@@ -71,6 +73,14 @@ rows reached through a scoped parent; `global_set` no image relation. Level is t
 | `tmp_duplicates` | skip | never |  |  | none | rebuildable candidate pairs |
 | `trend_sources` | skip | never |  |  | none | trends_batch stays on dev; hidden on prod |
 | `trends_run_results` | skip | never |  |  | none | trends_batch stays on dev; hidden on prod |
+
+## Class Q: prod-only, never synced (3 tables)
+
+| Table | Mode | Scope | Level | Digest group | Prod writer | Notes |
+|---|---|---|---|---|---|---|
+| `auth_sessions` | skip | never |  |  | backend_app | login sessions (token hashes); worthless after a restore (not in the prod backup) |
+| `invites` | skip | never |  |  | backend_app | registration invites |
+| `user_identities` | skip | never |  |  | backend_app | Google account links of prod users |
 
 ## Digest groups
 
@@ -106,8 +116,12 @@ Columns left out of the per-image digest (a change of only these is not a change
 
 ## Prod write sets
 
-- `backend_app` (6): `meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`
+- `backend_app` (10): `auth_sessions`, `invites`, `meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `user_identities`, `users`
 - `sync_writer` (22): `concept_image_sets`, `concept_images`, `concept_text_sets`, `concept_texts`, `concepts`, `description_lemmas`, `description_note_embeddings`, `description_note_lemmas`, `description_notes`, `embeddings`, `image_description_embeddings`, `image_description_feedback`, `image_descriptions`, `image_extras`, `images`, `meme_profile_situation_embeddings`, `meme_profile_values`, `meme_profiles`, `ocr_lemmas`, `ocr_texts`, `popularity_absorptions`, `tags`
+
+## Prod backup (`deploy/prod/backup.tables`)
+
+`meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `users`, `invites`, `user_identities`
 
 ## Integer-keyed tables (sequence moved past max(id) after a load)
 

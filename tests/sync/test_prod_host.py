@@ -507,8 +507,27 @@ def test_sweep_unit_runs_a_verb_the_gate_has():
 def test_backup_tables_file_is_current_and_is_class_p():
     assert backup_tables.main(["sync.backup", "--check"]) == 0
     listed = [ln for ln in (DEPLOY / "backup.tables").read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
-    assert listed == registry.names(Klass.P) == registry.prod_write_set("backend_app")
-    assert len(listed) == 6
+    assert set(registry.names(Klass.P)) <= set(listed) <= set(registry.prod_write_set("backend_app"))
+    assert len(listed) == 9
+
+
+def test_backup_includes_q_except_sessions():
+    listed = [ln for ln in (DEPLOY / "backup.tables").read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
+    assert listed == backup_tables.tables()
+    assert {"user_identities", "invites"} <= set(listed) and "auth_sessions" not in listed
+    assert set(listed) == set(registry.names(Klass.P)) | (set(registry.names(Klass.Q)) - {"auth_sessions"})
+    # restore.sh loads the dump data-only in file order: a parent table is listed before the tables that reference it
+    assert listed.index("users") < listed.index("user_identities") and listed.index("users") < listed.index("invites")
+
+
+def test_restore_truncate_also_empties_exactly_the_class_q_tables_left_out_of_the_backup():
+    """--truncate must empty auth_sessions with the restored tables (it references users), by name, never through CASCADE."""
+    code = "\n".join(ln for ln in script_text("restore.sh").splitlines() if not ln.lstrip().startswith("#"))
+    also = re.search(r"^TRUNCATE_ALSO=\(([^)]*)\)$", code, re.M)
+    assert also, "restore.sh lost its TRUNCATE_ALSO list"
+    assert also.group(1).split() == [t for t in registry.names(Klass.Q) if not registry.get(t).backup] == ["auth_sessions"]
+    assert 'echo "TRUNCATE TABLE $truncate_list RESTART IDENTITY;"' in code
+    assert "CASCADE" not in code.upper().replace("ON DELETE CASCADE", "")
 
 
 def test_backup_tables_check_detects_drift(tmp_path, monkeypatch):

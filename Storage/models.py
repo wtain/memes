@@ -1220,3 +1220,88 @@ class MemeTextRating(Base):
             "parse.max_input_chars); query_text is stored only because a rating exists and can be cleared per message"
         )},
     )
+
+
+# ---- identity (auth epic A1, docs/superpowers/specs/2026-12-03-auth-and-roles/) --------------------------------------
+# Written by the prod backend only. Sync: `users` is class P (pulled to dev); the other three are class Q, prod-only.
+
+USER_ROLES = ("user", "contributor", "admin")
+USER_STATUSES = ("active", "disabled")
+SESSION_CLIENTS = ("web", "android")
+
+
+class User(Base):
+    """One person in one environment. `email` is stored lower-cased (the application normalises it)."""
+    __tablename__ = "users"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email = Column(Text, nullable=False)
+    display_name = Column(Text, nullable=False)
+    role = Column(String(16), nullable=False)
+    status = Column(String(16), nullable=False, server_default="active", default="active")
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_login_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("email", name="uq_users_email"),
+        CheckConstraint("role IN ('user', 'contributor', 'admin')", name="ck_users_role"),
+        CheckConstraint("status IN ('active', 'disabled')", name="ck_users_status"),
+    )
+
+
+class UserIdentity(Base):
+    """The link between a provider account (Google `sub`, stable while the email can change) and a user."""
+    __tablename__ = "user_identities"
+
+    provider = Column(String(16), primary_key=True)
+    subject = Column(Text, primary_key=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    linked_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (Index("ix_user_identities_user_id", "user_id"),)
+
+
+class Invite(Base):
+    """A registration invite. At most one open (unclaimed, unrevoked) invite per email. `created_by` is NULL for the
+    bootstrap admin's own invite."""
+    __tablename__ = "invites"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email = Column(Text, nullable=False)
+    role = Column(String(16), nullable=False)
+    created_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    claimed_at = Column(DateTime(timezone=True), nullable=True)
+    claimed_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("role IN ('user', 'contributor', 'admin')", name="ck_invites_role"),
+        Index(
+            "ix_invites_one_open_per_email",
+            "email",
+            unique=True,
+            postgresql_where=text("claimed_at IS NULL AND revoked_at IS NULL"),
+        ),
+    )
+
+
+class AuthSession(Base):
+    """A login session. Only the sha256 of the token is stored (hex, 64 characters), never the token."""
+    __tablename__ = "auth_sessions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    token_hash = Column(String(64), nullable=False)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    client = Column(String(8), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_seen_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_auth_sessions_token_hash"),
+        Index("ix_auth_sessions_user_id", "user_id"),
+        CheckConstraint("client IN ('web', 'android')", name="ck_auth_sessions_client"),
+    )

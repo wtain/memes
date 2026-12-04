@@ -40,8 +40,9 @@ SQL_DIR = Path(__file__).resolve().parents[1] / "deploy" / "prod" / "sql"
 CONNECTION_LIMITS = {"owner": 3, "app": 24, "sync_w": 3, "sync_r": 3, "ro": 2}
 # P5 design, "Pools": role settings of the backend role.
 APP_SETTINGS = (("statement_timeout", "10s"), ("idle_in_transaction_session_timeout", "30s"), ("lock_timeout", "3s"))
-# Tables `ro` must not read (interfaces.md h).
-RO_EXCLUDED = ("search_history", "search_history_tags", "meme_text_ratings")
+# Tables `ro` must not read (interfaces.md h), plus the identity tables of the auth epic (A1 ruling R6: emails, account links,
+# invites, session hashes). The class Q tables are excluded from `ro` anyway; listing them keeps the exclusion explicit.
+RO_EXCLUDED = ("search_history", "search_history_tags", "meme_text_ratings", "users", "user_identities", "invites", "auth_sessions")
 # The single exception to "sync_w has no privilege on any class P table" (interfaces.md h).
 WRITER_RATINGS_COLUMNS = ("image_id", "query_hash", "updated_at")
 READER_IMAGES_COLUMNS = ("id",)
@@ -100,7 +101,9 @@ class Plan:
     d_tables: tuple[str, ...]
     p_tables: tuple[str, ...]
     x_tables: tuple[str, ...]
-    app_write: tuple[str, ...]  # prod_write_set("backend_app")
+    q_tables: tuple[str, ...]  # prod-only: the app reads and writes them (they are in app_write)
+    reader_q_tables: tuple[str, ...]  # the backed-up class Q tables: SELECT for the sync reader, which backup.sh dumps as
+    app_write: tuple[str, ...]  # prod_write_set("backend_app"): class P and class Q
     writer_write: tuple[str, ...]  # prod_write_set("sync_writer"): SELECT, INSERT, UPDATE
     writer_delete: tuple[str, ...]  # prod_delete_set("sync_writer"): additionally DELETE (only the per-image replaced tables)
     writer_sequence_tables: tuple[str, ...]  # integer-id D tables (registry setval)
@@ -109,18 +112,20 @@ class Plan:
 
 
 def plan() -> Plan:
-    d, p, x = (tuple(registry.names(k)) for k in (Klass.D, Klass.P, Klass.X))
+    d, p, x, q = (tuple(registry.names(k)) for k in (Klass.D, Klass.P, Klass.X, Klass.Q))
     setval = registry.setval_tables()
     return Plan(
         d_tables=d,
         p_tables=p,
         x_tables=x,
+        q_tables=q,
+        reader_q_tables=tuple(registry.reader_backup_tables()),
         app_write=tuple(registry.prod_write_set("backend_app")),
         writer_write=tuple(registry.prod_write_set("sync_writer")),
         writer_delete=tuple(registry.prod_delete_set("sync_writer")),
         writer_sequence_tables=tuple(t for t in setval if t in d),
         app_sequence_tables=tuple(t for t in setval if t in p),
-        ro_tables=tuple(t for t in sorted(registry.names()) if t not in RO_EXCLUDED),
+        ro_tables=tuple(t for t in sorted(registry.names()) if t not in RO_EXCLUDED and t not in q),
     )
 
 
@@ -211,6 +216,7 @@ def expected(names: Names) -> Expected:
     table += _expected_items(n.sync_w, pl.writer_delete, ["DELETE"])
     table += _expected_items(n.sync_w, ["alembic_version"], ["SELECT"])
     table += _expected_items(n.sync_r, pl.p_tables, ["SELECT"])
+    table += _expected_items(n.sync_r, pl.reader_q_tables, ["SELECT"])
     table += _expected_items(n.sync_r, ["alembic_version"], ["SELECT"])
     table += _expected_items(n.ro, [*pl.ro_tables, "alembic_version"], ["SELECT"])
     maintain = _expected_items(n.sync_w, pl.writer_write, ["MAINTAIN"])
@@ -329,7 +335,7 @@ def render(names: Names) -> str:
     w("        RAISE NOTICE 'no schema yet (no alembic_version): table grants skipped, apply this file again after the first migration';")
     w("        RETURN;")
     w("    END IF;")
-    w(f"    -- {n.app}: reads class D, reads and writes exactly the class P tables, nothing on class X or alembic_version.")
+    w(f"    -- {n.app}: reads class D, reads and writes exactly the class P and Q tables, nothing on class X or alembic_version.")
     w("    " + _table_grant("SELECT", pl.d_tables, n.app).replace("\n", "\n    "))
     w("    " + _table_grant(rw, pl.app_write, n.app).replace("\n", "\n    "))
     w(f"    -- {n.sync_w}: writes class D, reads alembic_version, three ratings columns (no text), no TEMP, nothing on class P or X.")
@@ -343,11 +349,13 @@ def render(names: Names) -> str:
     w("            (SELECT string_agg(quote_ident(x), ', ') FROM unnest(" + _wrapped_array(pl.writer_write, "                ") + ") x),")
     w(f"            {_lit(n.sync_w)});")
     w("    END IF;")
-    w(f"    -- {n.sync_r}: reads the class P tables, alembic_version and images.id only.")
+    w(f"    -- {n.sync_r}: reads the class P tables, the backed-up class Q tables (backup.sh dumps as this role), alembic_version and")
+    w("    -- images.id only. The pull never reads class Q.")
     w("    " + _table_grant("SELECT", pl.p_tables, n.sync_r).replace("\n", "\n    "))
+    w("    " + _table_grant("SELECT", pl.reader_q_tables, n.sync_r).replace("\n", "\n    "))
     w(f"    GRANT SELECT ON TABLE alembic_version TO {_q(n.sync_r)};")
     w(f"    GRANT SELECT ({', '.join(READER_IMAGES_COLUMNS)}) ON TABLE images TO {_q(n.sync_r)};")
-    w(f"    -- {n.ro}: reads everything except the reader-activity text tables.")
+    w(f"    -- {n.ro}: reads everything except the reader-activity text tables, the identity tables and the prod-only (class Q) tables.")
     w("    " + _table_grant("SELECT", [*pl.ro_tables, "alembic_version"], n.ro).replace("\n", "\n    "))
     w(f"    -- Sequences. {n.sync_w}: the integer-id class D tables (setval after a load). {n.app}: the serial id of a class P table.")
     w(f"    FOREACH t IN ARRAY {_wrapped_array(pl.writer_sequence_tables, '        ')} LOOP")

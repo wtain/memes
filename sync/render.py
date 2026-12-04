@@ -15,9 +15,10 @@ _HEADER = """# Sync registry
 
 Generated from `sync/registry.py` by `python -m sync.render --write`; do not edit by hand (`tests/sync/` fails when this page is
 stale). It lists every table of `Storage/models.py` with its dev/prod sync class: **D** dev-origin, promoted dev to prod; **P**
-prod-origin reader activity, pulled prod to dev; **X** dev-only, never synced. A new table needs an entry in the registry. The
-rationale of each class is in `docs/superpowers/specs/2026-11-12-environment-data-sync/` (S1 classification, decisions log in the
-README).
+prod-origin reader activity, pulled prod to dev; **X** dev-only, never synced; **Q** prod-only, never synced (written by the prod
+backend, never pulled, promoted or counted as dev scratch). A new table needs an entry in the registry. The rationale of each class
+is in `docs/superpowers/specs/2026-11-12-environment-data-sync/` (S1 classification, decisions log in the README); class Q comes
+from the auth epic (`docs/superpowers/specs/2026-12-03-auth-and-roles/`).
 
 Scope: `images` is the promotable set (status `active`, not flagged); `image_fk(c)` rows whose `c` is in that set; `via(parent.c)`
 rows reached through a scoped parent; `global_set` no image relation. Level is the load order (parents first).
@@ -39,6 +40,7 @@ def _row(entry) -> str:
     notes = entry.notes + (f" (blank on missing target: {nullify})" if nullify else "")
     notes += " (prunes rows deleted on dev)" if entry.prune else ""
     notes += " (pull before any promote)" if entry.pull_before_promote else ""
+    notes += " (not in the prod backup)" if entry.klass is Klass.Q and not entry.backup else ""
     return (
         f"| `{entry.name}` | {entry.mode.value} | {_scope(entry)} | {level} | {entry.digest_group or ''} "
         f"| {entry.prod_writer} | {notes} |"
@@ -51,8 +53,9 @@ def render() -> str:
         Klass.D: "Class D: dev-origin, shipped to prod",
         Klass.P: "Class P: prod-origin, pulled to dev",
         Klass.X: "Class X: dev-only, never synced",
+        Klass.Q: "Class Q: prod-only, never synced",
     }
-    for klass in (Klass.D, Klass.P, Klass.X):
+    for klass in (Klass.D, Klass.P, Klass.X, Klass.Q):
         entries = sorted(
             (e for e in registry.REGISTRY.values() if e.klass == klass),
             key=lambda e: (-1 if e.level is None else e.level, e.name),
@@ -72,6 +75,8 @@ def render() -> str:
     for role in ("backend_app", "sync_writer"):
         tables = registry.prod_write_set(role)
         out.append(f"- `{role}` ({len(tables)}): " + ", ".join(f"`{t}`" for t in tables))
+    out.append("\n## Prod backup (`deploy/prod/backup.tables`)\n")
+    out.append(", ".join(f"`{t}`" for t in registry.backup_tables()))
     out.append("\n## Integer-keyed tables (sequence moved past max(id) after a load)\n")
     out.append(", ".join(f"`{t}`" for t in registry.setval_tables()))
     return "\n".join(out) + "\n"

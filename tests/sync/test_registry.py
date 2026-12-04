@@ -12,14 +12,17 @@ REG = registry.REGISTRY
 # The class boundaries are pinned here on purpose, so moving a table across them is a visible, reviewed change.
 PULLED = {
     "meme_saves", "meme_impressions", "search_history", "search_history_tags", "search_not_found", "meme_text_ratings",
+    "users",
 }
+# Class Q: prod-only, never synced (auth epic A1): written by the prod backend, never pulled, shipped or counted as class X.
+PROD_ONLY = {"user_identities", "invites", "auth_sessions"}
 EXPECTED_X = {
     "batch_runs", "process_events", "image_metrics", "image_processing_status", "processing_errors", "ocr_text_embeddings",
     "image_classifications", "tmp_duplicates", "tmp_clusters", "duplicate_decisions", "comics_candidates",
     "comics_candidate_images", "image_cuts", "trend_sources", "trends_run_results",
     "comics", "comics_panels", "statistics_snapshots", "ingestion_bulks",
 }
-EXPECTED_D = set(TABLES) - PULLED - EXPECTED_X
+EXPECTED_D = set(TABLES) - PULLED - EXPECTED_X - PROD_ONLY
 # D tables outside the image scope that are append-only or a single row: upsert is enough, nothing to prune.
 NO_PRUNE = {"popularity_absorptions"}
 # D tables of an image scope that are not replaced whole per image: the core rows themselves.
@@ -68,6 +71,10 @@ def test_class_mode_and_writer_agree():
         elif entry.klass is Klass.P:
             assert entry.mode is Mode.MIRROR_REPLACE, entry.name
             assert entry.prod_writer == "backend_app", entry.name
+        elif entry.klass is Klass.Q:
+            assert entry.mode is Mode.SKIP and entry.scope.kind is ScopeKind.NEVER, entry.name
+            assert entry.prod_writer == "backend_app" and entry.level is None, entry.name
+            assert not entry.setval and not entry.prune and not entry.pull_before_promote and not entry.nullify, entry.name
         else:
             assert entry.mode is Mode.SKIP and entry.scope.kind is ScopeKind.NEVER, entry.name
             assert entry.prod_writer == "none" and entry.level is None, entry.name
@@ -128,7 +135,7 @@ def test_class_p_foreign_keys_point_only_to_images_or_class_p():
 
 
 def test_level_is_a_topological_order_within_a_class():
-    for entry in (e for e in REG.values() if e.klass is not Klass.X):
+    for entry in (e for e in REG.values() if e.klass in (Klass.D, Klass.P)):
         for column, target in _fks(entry.name):
             parent = REG[target]
             if target == entry.name or parent.klass is not entry.klass:
@@ -137,7 +144,7 @@ def test_level_is_a_topological_order_within_a_class():
 
 
 def test_scope_is_reachable_from_the_promotable_images():
-    for entry in (e for e in REG.values() if e.klass is not Klass.X):
+    for entry in (e for e in REG.values() if e.klass in (Klass.D, Klass.P)):
         scope = entry.scope
         fks = dict(_fks(entry.name))
         if scope.kind is ScopeKind.IMAGES:
@@ -186,10 +193,11 @@ def test_class_boundaries_are_pinned():
     assert {e.name for e in REG.values() if e.klass is Klass.X} == EXPECTED_X
     assert {e.name for e in REG.values() if e.klass is Klass.P} == PULLED
     assert {e.name for e in REG.values() if e.klass is Klass.D} == EXPECTED_D
+    assert {e.name for e in REG.values() if e.klass is Klass.Q} == PROD_ONLY
 
 
 def test_prod_write_sets():
-    assert set(registry.prod_write_set("backend_app")) == PULLED, "the prod backend may write exactly the reader-activity tables"
+    assert set(registry.prod_write_set("backend_app")) == PULLED | PROD_ONLY,         "the prod backend may write exactly the reader-activity (P) and prod-only (Q) tables"
     assert set(registry.prod_write_set("sync_writer")) == set(registry.shipped_tables())
     assert not set(registry.prod_write_set("backend_app")) & set(registry.prod_write_set("sync_writer"))
     assert set(registry.prod_write_set("none")) == set(registry.skipped_tables())
@@ -197,7 +205,7 @@ def test_prod_write_sets():
 
 
 def test_setval_is_set_exactly_for_integer_primary_keys():
-    for entry in (e for e in REG.values() if e.klass is not Klass.X):
+    for entry in (e for e in REG.values() if e.klass in (Klass.D, Klass.P)):
         integer_pk = any(isinstance(c.type, Integer) for c in TABLES[entry.name].primary_key.columns)
         assert entry.setval is integer_pk, f"{entry.name}: setval must be {integer_pk}"
 
@@ -329,3 +337,48 @@ def test_the_rendered_page_lists_the_digest_exclusions():
 def test_the_rendered_page_is_current():
     current = DOC.read_text(encoding="utf-8") if DOC.exists() else ""
     assert current == render(), "docs/sync-registry.md is stale: run `python -m sync.render --write`"
+
+
+def test_q_tables_are_neither_pulled_nor_shipped():
+    q = set(registry.prod_only_tables())
+    assert q == PROD_ONLY
+    assert not q & set(registry.pulled_tables())
+    assert not q & set(registry.shipped_tables())
+    assert not q & set(registry.skipped_tables()), "class Q is not class X: prod has rows there (verify D6 must not count them)"
+    for klass in (Klass.D, Klass.P):
+        assert not q & {t for level in registry.load_order(klass) for t in level}
+    assert not any(REG[t].digest_group for t in q)
+    assert not q & set(registry.prod_write_set("sync_writer"))
+
+
+def test_q_foreign_keys_point_only_to_class_p_or_q():
+    """A prod-only row may reference only rows that exist on prod independently of a promote (the accounts)."""
+    for entry in (e for e in REG.values() if e.klass is Klass.Q):
+        for column, target in _fks(entry.name):
+            assert REG[target].klass in (Klass.P, Klass.Q), f"{entry.name}.{column} -> {target}"
+
+
+def test_users_is_pulled_mirror():
+    users = registry.get("users")
+    assert users.klass is Klass.P and users.mode is Mode.MIRROR_REPLACE and users.scope.kind is ScopeKind.PROD_ALL
+    assert users.key == ("id",) and users.level == 0 and users.prod_writer == "backend_app"
+    assert not users.setval and not users.pull_before_promote
+    assert "users" in registry.pulled_tables()
+
+
+def test_backup_flag_is_set_on_p_and_q_only_and_sessions_are_left_out():
+    for entry in REG.values():
+        if entry.klass is Klass.P:
+            assert entry.backup, entry.name
+        elif entry.klass is Klass.Q:
+            assert entry.backup is (entry.name != "auth_sessions"), entry.name
+        else:
+            assert not entry.backup, entry.name
+    assert registry.reader_backup_tables() == ["invites", "user_identities"]
+
+
+def test_the_rendered_page_has_a_class_q_section():
+    page = render()
+    assert "## Class Q: prod-only, never synced (3 tables)" in page
+    for table in PROD_ONLY:
+        assert f"| `{table}` |" in page

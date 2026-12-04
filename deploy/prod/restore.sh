@@ -6,10 +6,12 @@
 #
 # Order of a disaster recovery (the schema and the images rows must exist first, the ratings table has a foreign key to images):
 #   1. provision.sh / migrate: the schema is there (alembic head), 2. promote files and data from dev (the images rows), 3. this script.
-# Class D tables are rebuildable by a full promote and are NOT in the dump; the dump holds the class P tables of backup.tables only.
+# Class D tables are rebuildable by a full promote and are NOT in the dump; the dump holds the tables of backup.tables only (class P and the
+# backed-up prod-only class Q tables). --truncate also empties `auth_sessions` (TRUNCATE_ALSO below): not backed up, it references `users`,
+# so a restore signs everyone out.
 #
 # What it does: checks the database marker (database memes_<env> and memes.environment = <env>, as the owner role over the socket), that the
-# dump belongs to <env> (file name, manifest, sha256), that the six tables exist and are empty (--truncate empties them in the same
+# dump belongs to <env> (file name, manifest, sha256), that the listed tables exist and are empty (--truncate empties them in the same
 # transaction), prints the plan, and only after you TYPE `restore memes_<env>` runs ONE transaction: [TRUNCATE], the dump's data, the
 # sequences set past the highest id, a row count check against the dump (any difference rolls everything back). With --with-bug-reports it
 # then unpacks the matching bug-reports archive (refused when the directory already holds files).
@@ -106,6 +108,9 @@ while IFS= read -r line; do
   TABLES+=("$line")
 done < "$TABLES_FILE"
 [ "${#TABLES[@]}" -gt 0 ] || die "no tables in $TABLES_FILE"
+# Tables NOT in the dump that hold a foreign key to a restored table: --truncate empties them in the same TRUNCATE (an explicit list, never
+# CASCADE). tests/sync/test_prod_host.py keeps it equal to the class Q tables of sync/registry.py with backup=False.
+TRUNCATE_ALSO=(auth_sessions)
 
 C=${DB_CONTAINER:-}
 if [ -z "$C" ]; then
@@ -147,7 +152,7 @@ echo "restore plan"
 echo "  environment : $ENV_NAME (database $DB, memes.state '$state', container ${C:0:12})"
 echo "  dump        : $DNAME"
 echo "  tables      :$plan_rows"
-echo "  mode        : $([ "$TRUNCATE" = 1 ] && echo 'TRUNCATE the tables above first, same transaction' || echo 'insert into empty tables only')"
+echo "  mode        : $([ "$TRUNCATE" = 1 ] && echo "TRUNCATE the tables above and ${TRUNCATE_ALSO[*]} (not backed up: everyone is signed out) first, same transaction" || echo 'insert into empty tables only')"
 echo "  bug reports : $([ "$WITH_BUGS" = 1 ] && echo "unpack the matching archive into $BUGS" || echo 'not touched')"
 if [ "$nonempty" = 1 ] && [ "$TRUNCATE" = 0 ]; then die "tables are not empty; use --truncate to replace their content (this deletes rows)"; fi
 
@@ -170,7 +175,7 @@ IFS= read -r answer || die "no confirmation given"
 answer=${answer%$'\r'}   # a Windows terminal sends CRLF
 [ "$answer" = "$phrase" ] || die "confirmation did not match; nothing changed"
 
-tbl_list=$(printf 'public.%s, ' "${TABLES[@]}"); tbl_list=${tbl_list%, }
+truncate_list=$(printf 'public.%s, ' "${TABLES[@]}" "${TRUNCATE_ALSO[@]}"); truncate_list=${truncate_list%, }
 arr=$(printf "'%s'," "${TABLES[@]}"); arr=${arr%,}
 checks=""
 for t in "${TABLES[@]}"; do
@@ -178,7 +183,10 @@ for t in "${TABLES[@]}"; do
 done
 post="DO \$restore\$ DECLARE t text; s text; BEGIN
   FOREACH t IN ARRAY ARRAY[$arr] LOOP
-    s := pg_get_serial_sequence('public.' || t, 'id');
+    s := NULL;  -- a table without an id column (user_identities: provider, subject) has no sequence to move
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = t AND column_name = 'id') THEN
+      s := pg_get_serial_sequence('public.' || t, 'id');
+    END IF;
     IF s IS NOT NULL THEN
       EXECUTE format('SELECT setval(%L, GREATEST(COALESCE((SELECT max(id) FROM public.%I), 0), 1), (SELECT max(id) IS NOT NULL FROM public.%I))', s, t, t);
     END IF;
@@ -188,7 +196,7 @@ $checks END \$restore\$;"
 say "restoring (one transaction)"
 {
   echo "BEGIN;"
-  [ "$TRUNCATE" = 0 ] || echo "TRUNCATE TABLE $tbl_list RESTART IDENTITY;"
+  [ "$TRUNCATE" = 0 ] || echo "TRUNCATE TABLE $truncate_list RESTART IDENTITY;"
   dexec pg_restore -a -f - < "$DUMP"
   echo "$post"
   echo "COMMIT;"
