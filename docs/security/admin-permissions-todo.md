@@ -116,8 +116,9 @@ writes a `search` row; the personal data is created by routes that look like pla
 Closing the HTTP routes above does not close these:
 
 - **`DATABASE_URL_READONLY`** (role `ocr_readonly`, in each `environments/.env.<environment>`): a
-  `SELECT` grant on all tables, so it reads `search_history` (pasted messages) and
-  `meme_text_ratings` directly. Hand it out accordingly (see the section below).
+  `SELECT` grant on all tables and sequences, so it reads `search_history` (pasted messages) and
+  `meme_text_ratings` directly. Hand it out accordingly (see the section below). Its grants are
+  tracked in `Storage/dev_roles.sql`; `python -m tools.dev_roles --env <env> --check` verifies them.
 - **Database dumps in `Storage/backups/`**: full copies of every table, including both of the above.
   Untracked, but on the developer's disk and potentially copied elsewhere.
 - **`evaluation/work/ratings-export/`** (git-ignored): `export_ratings` rewrites `current/` daily on
