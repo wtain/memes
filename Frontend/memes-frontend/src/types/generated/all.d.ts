@@ -1876,3 +1876,48 @@ export interface PageViewBeacon {
    */
   page: string;
 }
+/**
+ * The signed-in user as the auth routes show it to that user: display name and role, never the email
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthUser".
+ */
+export interface AuthUser {
+  displayName: string;
+  role: "user" | "contributor" | "admin";
+}
+/**
+ * GET /api/auth/me: the caller, or null when nobody is signed in. On dev every caller is the synthetic admin dev
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthMe".
+ */
+export interface AuthMe {
+  user: AuthUser | null;
+}
+/**
+ * POST /api/auth/token/google: a session for the Android app, sent back as Authorization: Bearer <sessionToken>
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthToken".
+ */
+export interface AuthToken {
+  /**
+   * Opaque session token; private, never logged
+   */
+  sessionToken: string;
+  /**
+   * When the session expires unless renewed (UTC)
+   */
+  expiresAt: string;
+  user: AuthUser;
+}
+/**
+ * Body of POST /api/auth/token/google: a Google ID token issued for this environment's web client id
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthTokenRequest".
+ */
+export interface AuthTokenRequest {
+  idToken: string;
+}

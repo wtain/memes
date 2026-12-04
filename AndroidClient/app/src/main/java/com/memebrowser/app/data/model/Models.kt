@@ -10,6 +10,17 @@ import kotlinx.serialization.json.JsonObject
 
 
 @Serializable
+data class AuthTokenRequest(
+    @SerialName("idToken") val idToken: String
+)
+
+@Serializable
+data class AuthUser(
+    @SerialName("displayName") val displayName: String,
+    @SerialName("role") val role: String
+)
+
+@Serializable
 data class AxisExplanation(
     @SerialName("axis") val axis: String,
     @SerialName("score") val score: Float,
@@ -587,6 +598,18 @@ data class UploadedFile(
     @SerialName("content_type") val content_type: String,
     @SerialName("status") val status: String,
     @SerialName("index") val index: Int? = null
+)
+
+@Serializable
+data class AuthMe(
+    @SerialName("user") val user: AuthUser?
+)
+
+@Serializable
+data class AuthToken(
+    @SerialName("sessionToken") val sessionToken: String,
+    @SerialName("expiresAt") val expiresAt: String,
+    @SerialName("user") val user: AuthUser
 )
 
 @Serializable

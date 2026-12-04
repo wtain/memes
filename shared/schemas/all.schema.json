@@ -113,6 +113,10 @@
     "ClusterSimilarityResponse":      { "$ref": "clustersimilarityresponse.schema.json" },
     "CapabilitiesFeatures":           { "$ref": "capabilitiesfeatures.schema.json" },
     "CapabilitiesResponse":           { "$ref": "capabilitiesresponse.schema.json" },
-    "PageViewBeacon":                 { "$ref": "pageviewbeacon.schema.json" }
+    "PageViewBeacon":                 { "$ref": "pageviewbeacon.schema.json" },
+    "AuthUser":                       { "$ref": "auth-user.schema.json" },
+    "AuthMe":                         { "$ref": "auth-me.schema.json" },
+    "AuthToken":                      { "$ref": "auth-token.schema.json" },
+    "AuthTokenRequest":               { "$ref": "auth-token-request.schema.json" }
   }
 }

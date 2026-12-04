@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "auth-user.schema.json",
+  "title": "AuthUser",
+  "description": "The signed-in user as the auth routes show it to that user: display name and role, never the email",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["displayName", "role"],
+  "properties": {
+    "displayName": { "type": "string" },
+    "role": { "type": "string", "enum": ["user", "contributor", "admin"] }
+  }
+}

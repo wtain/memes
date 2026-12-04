@@ -183,7 +183,9 @@ if os.environ.get("PROBE_ROLES"):
     _matrix = {}
     for _name, _caller in _callers.items():
         with as_caller(_caller):
-            _matrix[_name] = {f"{m} {p}": call(m, re.sub(r"\{[^}]+\}", _ID, p)) for (m, p) in sorted(ROUTE_POLICY)}
+            # redirects are not followed: the sign-in routes answer 302 to Google or to the SPA, which this app does not serve
+            _matrix[_name] = {f"{m} {p}": call(m, re.sub(r"\{[^}]+\}", _ID, p), follow_redirects=False)
+                              for (m, p) in sorted(ROUTE_POLICY)}
     app.dependency_overrides.clear()
     out["roles"] = {
         "matrix": _matrix,

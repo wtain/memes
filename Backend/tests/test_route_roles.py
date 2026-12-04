@@ -30,10 +30,12 @@ NOT_AUTHENTICATED = {"detail": "Not authenticated"}
 ROLES = ("anonymous", "user", "contributor", "admin")
 ROLE_OF = {"anonymous": Role.ANONYMOUS, "user": Role.USER, "contributor": Role.CONTRIBUTOR, "admin": Role.ADMIN}
 
-# Global Constraints: the ANON routes in closed mode that exist before Task 5 (ruling R3; Task 5 adds the auth routes)
+# Global Constraints: the ANON routes in closed mode (ruling R3: Task 5 added the five auth routes)
 CLOSED_MODE_ANON = {
     ("GET", "/health"), ("GET", "/api/diagnostics/health"), ("GET", "/api/diagnostics/capabilities"),
     ("GET", "/api/share/{image_id}"), ("GET", "/api/images/{image_id}"),
+    ("GET", "/api/auth/login/google"), ("GET", "/api/auth/callback/google"), ("POST", "/api/auth/token/google"),
+    ("POST", "/api/auth/logout"), ("GET", "/api/auth/me"),
 }
 
 

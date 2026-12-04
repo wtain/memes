@@ -18,15 +18,17 @@ from Backend.app.stage_policy import (
 )
 
 ROUTER_MODULES = [
-    "admin", "admin_discovery", "admin_profiles", "bug_reports", "comics", "concepts", "diagnostics", "history",
+    "admin", "admin_discovery", "admin_profiles", "auth", "bug_reports", "comics", "concepts", "diagnostics", "history",
     "images", "ingestion", "meme_from_text", "meme_profiles", "meme_text_ratings", "recommendations", "recut", "share", "telemetry",
     "trends", "uploads",
 ]
 SNAPSHOT = Path(__file__).parent / "data" / "dev_route_snapshot.json"
-ADDED_BY_P5A = {   # the second one by observability O4a, the third by the shareable meme page, the rest by ingestion bulks
+ADDED_BY_P5A = {   # the second one by observability O4a, the third by the shareable meme page, then ingestion bulks, then auth A1
     ("GET", "/api/diagnostics/capabilities"), ("POST", "/api/telemetry/pageview"), ("GET", "/api/share/{image_id}"),
     ("GET", "/api/ingestion/bulks"), ("POST", "/api/ingestion/bulks"),
     ("GET", "/api/ingestion/bulks/{bulk_id}"), ("POST", "/api/ingestion/bulks/{bulk_id}/merge"),
+    ("GET", "/api/auth/login/google"), ("GET", "/api/auth/callback/google"), ("POST", "/api/auth/token/google"),
+    ("POST", "/api/auth/logout"), ("GET", "/api/auth/me"),
 }
 
 
@@ -66,11 +68,11 @@ def test_every_route_has_a_verdict_and_every_verdict_a_route():
     assert all(len(owners) == 1 for owners in declared.values()), "a (method, path) is declared twice"
 
 
-def test_verdict_counts_are_5_anon_19_user_and_73_dev_only_of_97():
-    # the 24 former READER routes: 5 ANON (closed mode), 19 USER
+def test_verdict_counts_are_10_anon_19_user_and_73_dev_only_of_102():
+    # the 24 former READER routes: 5 ANON (closed mode), 19 USER; plus the 5 ANON sign-in routes of auth A1
     counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (ANON, USER, DEV_ONLY)}
-    assert counts == {ANON: 5, USER: 19, DEV_ONLY: 73}
-    assert len(ROUTE_POLICY) == 97
+    assert counts == {ANON: 10, USER: 19, DEV_ONLY: 73}
+    assert len(ROUTE_POLICY) == 102
 
 
 def test_every_router_is_made_by_make_router_and_every_route_is_a_stage_route():

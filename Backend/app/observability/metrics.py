@@ -14,11 +14,15 @@ KNOWN_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPT
 UNMATCHED = "unmatched"
 DURATION_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
 _NAMES = ("HTTP_REQUESTS", "HTTP_DURATION", "HTTP_IN_FLIGHT", "BUILD_INFO", "IMAGE_SERVED", "IMAGE_BYTES", "IMAGE_READ_SECONDS",
-          "SEARCH_SECONDS", "SEARCH_DEGRADED", "POOL_CHECKED_OUT", "POOL_OVERFLOW", "POOL_WAIT_SECONDS", "RATE_LIMITED", "PAGEVIEWS")
+          "SEARCH_SECONDS", "SEARCH_DEGRADED", "POOL_CHECKED_OUT", "POOL_OVERFLOW", "POOL_WAIT_SECONDS", "RATE_LIMITED", "PAGEVIEWS",
+          "AUTH_SIGNIN")
 SEARCH_KINDS = frozenset({"smart", "clip", "meme_from_text"})
 SEARCH_STAGES = frozenset({"total", "parse", "embed", "retrieve"})
 DEGRADED_REASONS = frozenset({"unavailable", "timeout", "invalid_output", "breaker_open", "embed_unavailable", "empty_input"})
-RATE_LIMITED_SCOPES = frozenset({"saves", "not_found", "bug_reports", "recording", "telemetry", "meme_search", "body_limit"})
+RATE_LIMITED_SCOPES = frozenset({"saves", "not_found", "bug_reports", "recording", "telemetry", "meme_search", "body_limit",
+                                 "auth"})
+# Outcome of a sign-in attempt (web callback or Android token exchange; auth A1). Never an email, name, token, code or state.
+SIGNIN_OUTCOMES = frozenset({"ok", "not_invited", "disabled", "invalid_token", "unverified_email", "rate_limited", "other"})
 PAGEVIEW_CLIENTS = frozenset({"web", "android"})
 # Web route templates of Frontend/memes-frontend/src/app/router.tsx (every non-admin one) and the Android destination names of
 # AndroidClient/.../ui/NavGraph.kt (route without its arguments). Anything else is counted as "other".
@@ -100,6 +104,8 @@ def _create_all() -> None:
     g["RATE_LIMITED"] = Counter("rate_limited_total", "Requests refused by an abuse limit, by scope", ["scope"])
     g["PAGEVIEWS"] = Counter("pageviews_total", "Page visits reported by the clients, by client and page template",
                              ["client", "page"])
+    g["AUTH_SIGNIN"] = Counter("auth_signin_total", "Sign-in attempts (web callback, Android token exchange) by outcome",
+                               ["outcome"])
     globals().update(g)   # all or nothing: a half-built set is never visible
 
 
@@ -144,6 +150,15 @@ def record_rate_limited(scope: str) -> None:
     try:
         if scope in RATE_LIMITED_SCOPES and _on():
             RATE_LIMITED.labels(scope).inc()  # noqa: F821 (created lazily by _create_all)
+    except Exception:
+        pass
+
+
+def record_signin(outcome) -> None:
+    """Counts one sign-in attempt; an outcome outside SIGNIN_OUTCOMES is counted as "other"."""
+    try:
+        if _on():
+            AUTH_SIGNIN.labels(outcome if isinstance(outcome, str) and outcome in SIGNIN_OUTCOMES else "other").inc()  # noqa: F821
     except Exception:
         pass
 

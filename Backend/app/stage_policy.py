@@ -54,6 +54,12 @@ API_PREFIX = "/api"      # the prefix main.py includes every router under (a gua
 
 # (method, full path including "/api" and the router prefix) -> verdict. One line per route, grouped by file.
 ROUTE_POLICY: dict[tuple[str, str], str] = {
+    # auth.py (sign-in; the caller is resolved lazily, only by logout and me)
+    ("GET", "/api/auth/login/google"): ANON,
+    ("GET", "/api/auth/callback/google"): ANON,
+    ("POST", "/api/auth/token/google"): ANON,
+    ("POST", "/api/auth/logout"): ANON,
+    ("GET", "/api/auth/me"): ANON,
     # admin.py
     ("GET", "/api/admin/batches/metrics"): DEV_ONLY,
     ("GET", "/api/admin/batches/names"): DEV_ONLY,
