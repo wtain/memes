@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import retrofit2.HttpException
+import java.io.IOException
 import java.time.Instant
 import java.time.OffsetDateTime
 import javax.inject.Inject
@@ -32,9 +32,17 @@ sealed interface SignInResult {
     object NotInvited : SignInResult
     /** HTTP 429. */
     object RateLimited : SignInResult
-    /** Any other failure (network, other status, unreadable answer). */
+    /**
+     * Any other failure (network, other status, unreadable answer, a storage failure while saving, or the request went
+     * to another origin or the user switched environments meanwhile: nothing saved).
+     */
     object Unavailable : SignInResult
+    /** The selected base URL is not https: refused before any request. */
+    object InsecureServer : SignInResult
 }
+
+/** Thrown by [AuthRepository.nonce] when the selected base URL is not https; nothing was sent. */
+class InsecureServerException : IOException("sign-in needs an https server address")
 
 /**
  * Sign-in state and actions for the SELECTED environment ([UrlProvider.environmentId] / [UrlProvider.baseUrl]).
@@ -47,71 +55,139 @@ class AuthRepository @Inject constructor(
     private val urlProvider: UrlProvider,
     capabilities: CapabilitiesRepository,
 ) {
+    private data class Selection(val environmentId: String?, val origin: String?, val prod: Boolean)
+
+    /**
+     * A stored record counts only while its origin is the selected base URL's origin: after a base-URL edit the old
+     * session reads as [AuthState.SignedOut] (a fresh sign-in overwrites it).
+     */
     @OptIn(ExperimentalCoroutinesApi::class)
     val state: Flow<AuthState> =
-        combine(urlProvider.environmentId, capabilities.capabilities.map { it?.stage == PROD }) { id, prod -> id to prod }
+        combine(
+            urlProvider.environmentId,
+            urlProvider.baseUrl,
+            capabilities.capabilities.map { it?.stage == PROD },
+        ) { id, baseUrl, prod -> Selection(id, originOf(baseUrl), prod) }
             .distinctUntilChanged()
-            .flatMapLatest { (id, prod) ->
+            .flatMapLatest { (id, origin, prod) ->
                 when {
                     !prod -> flowOf(AuthState.NotRequired)
                     id == null -> flowOf(AuthState.SignedOut)
                     else -> sessions.session(id).map { record ->
-                        if (record == null) AuthState.SignedOut else AuthState.SignedIn(record.displayName, record.role)
+                        if (record == null || record.origin != origin) AuthState.SignedOut
+                        else AuthState.SignedIn(record.displayName, record.role)
                     }
                 }
             }
             .distinctUntilChanged()
 
-    /** A fresh sign-in nonce from the selected backend; throws on failure (the caller shows "unavailable"). */
-    suspend fun nonce(): String = api.nonce().nonce
+    /**
+     * A fresh sign-in nonce from the selected backend. Throws [InsecureServerException] for a non-https base URL (nothing
+     * sent), any other exception on failure (the caller shows "unavailable").
+     */
+    suspend fun nonce(): String {
+        val expected = expectedOrigin() ?: throw InsecureServerException()
+        return api.nonce(expected).nonce
+    }
 
-    /** Exchanges a Google ID token for a session of the selected environment and stores it. */
+    /**
+     * Exchanges a Google ID token for a session of the selected environment and stores it. Only over https; the session
+     * is saved only when the request finally went to the origin captured at the start and the same environment is still
+     * selected. A storage failure is [SignInResult.Unavailable], never a crash.
+     */
     suspend fun exchange(idToken: String): SignInResult {
-        // Captured before the call: the session belongs to the environment the request was meant for.
-        val environmentId = urlProvider.environmentId.value ?: return SignInResult.Unavailable
-        val origin = originOf(urlProvider.current()) ?: return SignInResult.Unavailable
-        val answer = try {
-            api.exchange(AuthTokenRequest(idToken))
+        // Captured before the call: the session belongs to the environment and origin the request was meant for.
+        if (urlProvider.environmentId.value == null) return SignInResult.Unavailable
+        val expected = expectedOrigin() ?: return SignInResult.InsecureServer
+        val response = try {
+            api.exchange(AuthTokenRequest(idToken), expected)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: HttpException) {
-            return when (e.code()) {
+        } catch (_: Exception) {
+            // Network failure, or the interceptor refused a changed destination (OriginChangedException).
+            return SignInResult.Unavailable
+        }
+        if (!response.isSuccessful) {
+            return when (response.code()) {
                 401 -> SignInResult.NotInvited
                 429 -> SignInResult.RateLimited
                 else -> SignInResult.Unavailable
             }
-        } catch (_: Exception) {
+        }
+        // Where the request finally went (after any redirect), and whether another environment was selected meanwhile.
+        if (originOf(response.raw().request.url) != expected.origin ||
+            urlProvider.environmentId.value != expected.environmentId
+        ) {
             return SignInResult.Unavailable
         }
+        val answer = response.body() ?: return SignInResult.Unavailable
         val expiresAt = parseInstant(answer.expiresAt) ?: return SignInResult.Unavailable
-        sessions.save(
-            SessionRecord(
-                environmentId = environmentId,
-                origin = origin,
-                token = answer.sessionToken,
-                expiresAt = expiresAt,
-                displayName = answer.user.displayName,
-                role = answer.user.role,
+        try {
+            sessions.save(
+                SessionRecord(
+                    environmentId = expected.environmentId,
+                    origin = expected.origin,
+                    token = answer.sessionToken,
+                    expiresAt = expiresAt,
+                    displayName = answer.user.displayName,
+                    role = answer.user.role,
+                )
             )
-        )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Keystore or disk failure: not signed in; the server session expires on its own. Nothing is logged.
+            return SignInResult.Unavailable
+        }
         return SignInResult.Ok
     }
 
-    /** Best-effort `POST /api/auth/logout`, then the local session is cleared whatever the call did. */
+    /**
+     * Best-effort `POST /api/auth/logout`, then the local session is cleared whatever the call did. Never throws except
+     * cancellation: a storage failure is swallowed (the session is still forgotten in memory, [SessionStore]).
+     */
     suspend fun signOut() {
         val environmentId = urlProvider.environmentId.value ?: return
-        val record = sessions.current(environmentId) ?: return
+        val record = try {
+            sessions.current(environmentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return
         try {
             // Only tell the server when the selected backend is still the session's origin (the interceptor enforces
             // this too, on the final URL); otherwise just forget the session locally.
             if (originOf(urlProvider.current()) == record.origin) api.logout("Bearer ${record.token}")
         } catch (e: CancellationException) {
-            sessions.clearIfToken(environmentId, record.token)
+            clearQuietly(environmentId, record.token)
             throw e
         } catch (_: Exception) {
             // Ignored on purpose: the local session goes away anyway; the server one expires.
         }
-        sessions.clearIfToken(environmentId, record.token)
+        clearQuietly(environmentId, record.token)
+    }
+
+    private suspend fun clearQuietly(environmentId: String, token: String) {
+        try {
+            sessions.clearIfToken(environmentId, token)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Disk or DataStore failure: the record is already gone from memory.
+        }
+    }
+
+    /** The selected environment and its https origin, or null when none is selected or the base URL is not https. */
+    private fun expectedOrigin(): ExpectedOrigin? {
+        val environmentId = urlProvider.environmentId.value ?: return null
+        val url = try {
+            urlProvider.current().toHttpUrl()
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (url.scheme != "https") return null
+        return ExpectedOrigin(environmentId, originOf(url))
     }
 
     companion object {

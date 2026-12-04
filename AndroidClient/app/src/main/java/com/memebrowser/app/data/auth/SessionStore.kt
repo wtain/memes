@@ -119,9 +119,13 @@ class SessionStore(
         }
     }
 
+    /** Forgets the record in memory even when the disk write fails (the failure still propagates). */
     private suspend fun remove(environmentId: String) {
-        dataStore.edit { it.remove(key(environmentId)) }
-        _snapshot.value = _snapshot.value - environmentId
+        try {
+            dataStore.edit { it.remove(key(environmentId)) }
+        } finally {
+            _snapshot.value = _snapshot.value - environmentId
+        }
     }
 
     private fun isExpired(record: SessionRecord) = !clock.instant().isBefore(record.expiresAt)

@@ -26,6 +26,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -294,6 +295,53 @@ class AuthInterceptorTest {
         }
         call()
         assertEquals(listOf(baseUrl), unauthorizedCalls.toList())
+    }
+
+    // ---- tagged sign-in requests (nonce, exchange): only to the expected https origin and environment ----
+
+    private fun tagged(expected: ExpectedOrigin) = Request.Builder()
+        .url("http://localhost/api/auth/token/google")
+        .tag(ExpectedOrigin::class.java, expected)
+        .build()
+
+    @Test
+    fun taggedRequestSentToItsExpectedOrigin() {
+        server.enqueue(MockResponse())
+        client.newCall(tagged(ExpectedOrigin("env-a", AuthRepository.originOf(baseUrl)!!))).execute().close()
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun taggedRequestRefusedWhenRewrittenToOtherOrigin() {
+        val expected = ExpectedOrigin("env-a", AuthRepository.originOf(baseUrl)!!)
+        urls.setBaseUrl("https://$otherHost:${server.port}/")
+        val e = assertThrows(IOException::class.java) { client.newCall(tagged(expected)).execute() }
+        assertFalse(e.message.orEmpty().contains(server.hostName))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun taggedRequestRefusedAfterEnvironmentSwitch() {
+        val expected = ExpectedOrigin("env-a", AuthRepository.originOf(baseUrl)!!)
+        urls.setEnvironmentId("env-b")
+        assertThrows(IOException::class.java) { client.newCall(tagged(expected)).execute() }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun taggedRequestRefusedOverHttp() {
+        val plain = MockWebServer()
+        plain.start()
+        try {
+            val httpBase = plain.url("/").toString()
+            urls.setBaseUrl(httpBase)
+            // Even when the expected origin is that very http backend.
+            val expected = ExpectedOrigin("env-a", AuthRepository.originOf(httpBase)!!)
+            assertThrows(IOException::class.java) { client.newCall(tagged(expected)).execute() }
+            assertEquals(0, plain.requestCount)
+        } finally {
+            plain.shutdown()
+        }
     }
 
     private companion object {

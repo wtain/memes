@@ -1,6 +1,9 @@
 package com.memebrowser.app.data.repository
 
 import com.memebrowser.app.data.api.UrlProvider
+import com.memebrowser.app.data.auth.AuthRepository
+import com.memebrowser.app.data.auth.SessionStore
+import kotlinx.coroutines.CancellationException
 import com.memebrowser.app.data.model.BackendEnvironment
 import com.memebrowser.app.data.model.DEFAULT_ENVIRONMENTS
 import com.memebrowser.app.data.store.EnvironmentStore
@@ -19,7 +22,8 @@ data class EnvironmentWithSelection(
 @Singleton
 open class EnvironmentRepository @Inject constructor(
     private val store: EnvironmentStore,
-    private val urlProvider: UrlProvider
+    private val urlProvider: UrlProvider,
+    private val sessions: SessionStore,
 ) {
     val environmentsWithSelection: Flow<List<EnvironmentWithSelection>> =
         combine(store.environments, store.selectedEnvironmentId) { envs, selectedId ->
@@ -62,11 +66,25 @@ open class EnvironmentRepository @Inject constructor(
         store.saveEnvironments(current + new)
     }
 
+    /**
+     * When the edit changes the environment's origin (`scheme://host:port`), its stored session is dropped: it was signed
+     * in on the old origin and is never sent to the new one ([AuthRepository.state] already reads it as signed out).
+     */
     suspend fun updateEnvironment(id: String, name: String, baseUrl: String) {
         val current = store.environments.first()
+        val oldOrigin = current.find { it.id == id }?.let { AuthRepository.originOf(it.baseUrl) }
         store.saveEnvironments(current.map { env ->
             if (env.id == id) env.copy(name = name, baseUrl = baseUrl) else env
         })
+        if (oldOrigin != null && oldOrigin != AuthRepository.originOf(baseUrl)) {
+            try {
+                sessions.clear(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Storage failure: the record stays on disk but reads as signed out (origin mismatch) and expires.
+            }
+        }
     }
 
     suspend fun deleteEnvironment(id: String) {

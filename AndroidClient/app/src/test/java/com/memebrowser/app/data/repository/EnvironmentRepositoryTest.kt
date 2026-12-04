@@ -1,6 +1,7 @@
 package com.memebrowser.app.data.repository
 
 import com.memebrowser.app.data.api.UrlProvider
+import com.memebrowser.app.data.auth.SessionStore
 import com.memebrowser.app.data.model.BackendEnvironment
 import com.memebrowser.app.data.model.DEFAULT_ENVIRONMENTS
 import com.memebrowser.app.data.store.EnvironmentStore
@@ -16,13 +17,15 @@ class EnvironmentRepositoryTest {
 
     private lateinit var store: EnvironmentStore
     private lateinit var urlProvider: UrlProvider
+    private lateinit var sessions: SessionStore
     private lateinit var repository: EnvironmentRepository
 
     @Before
     fun setup() {
         store = mockk(relaxed = true)
         urlProvider = mockk(relaxed = true)
-        repository = EnvironmentRepository(store, urlProvider)
+        sessions = mockk(relaxed = true)
+        repository = EnvironmentRepository(store, urlProvider, sessions)
     }
 
     @Test
@@ -66,5 +69,36 @@ class EnvironmentRepositoryTest {
         repository.restoreSelectedBaseUrl()
 
         coVerify(exactly = 0) { urlProvider.setBaseUrl(any()) }
+    }
+
+    @Test
+    fun `updateEnvironment clears the session when the origin changes`() = runTest {
+        val env = BackendEnvironment("env-x", "X", "https://x.example", false)
+        every { store.environments } returns flowOf(listOf(env))
+
+        repository.updateEnvironment("env-x", "X", "https://y.example")
+
+        coVerify(exactly = 1) { sessions.clear("env-x") }
+    }
+
+    @Test
+    fun `updateEnvironment keeps the session when the origin is unchanged`() = runTest {
+        val env = BackendEnvironment("env-x", "X", "https://x.example", false)
+        every { store.environments } returns flowOf(listOf(env))
+
+        repository.updateEnvironment("env-x", "Renamed", "https://x.example:443/")
+
+        coVerify(exactly = 0) { sessions.clear(any()) }
+    }
+
+    @Test
+    fun `updateEnvironment survives a session store failure`() = runTest {
+        val env = BackendEnvironment("env-x", "X", "https://x.example", false)
+        every { store.environments } returns flowOf(listOf(env))
+        io.mockk.coEvery { sessions.clear(any()) } throws java.io.IOException("disk full")
+
+        repository.updateEnvironment("env-x", "X", "https://y.example")
+
+        coVerify(exactly = 1) { store.saveEnvironments(any()) }
     }
 }

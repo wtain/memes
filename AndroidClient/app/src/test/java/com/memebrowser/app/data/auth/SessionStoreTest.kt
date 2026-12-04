@@ -3,12 +3,15 @@ package com.memebrowser.app.data.auth
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.memebrowser.app.di.AuthModule
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -100,6 +103,38 @@ class SessionStoreTest {
         val fresh = store()
         assertNull(fresh.current("builtin-general"))
         assertTrue(dataStore.data.first().asMap().isEmpty())
+    }
+
+    @Test
+    fun unparsableStoredValuesReadAsSignedOutAndAreDeleted() = runTest {
+        // A valid record of another environment stored under this key (key mismatch).
+        store().save(record(env = "builtin-other"))
+        val valid = dataStore.data.first()[stringPreferencesKey("session_builtin-other")]!!
+        dataStore.edit {
+            it[stringPreferencesKey("session_not-base64")] = "%%% not base64 %%%"
+            it[stringPreferencesKey("session_not-json")] =
+                java.util.Base64.getEncoder().encodeToString(cipher.encrypt("not json".toByteArray()))
+            it[stringPreferencesKey("session_mismatch")] = valid
+            it.remove(stringPreferencesKey("session_builtin-other"))
+        }
+        val fresh = store()
+        assertNull(fresh.current("not-base64"))
+        assertNull(fresh.current("not-json"))
+        assertNull(fresh.current("mismatch"))
+        assertNull(fresh.current("builtin-other"))
+        assertTrue(dataStore.data.first().asMap().isEmpty())
+    }
+
+    @Test
+    fun clearForgetsInMemoryEvenWhenDiskWriteFails() = runTest {
+        val failing = FailingDataStore(dataStore)
+        val s = SessionStore(failing, cipher, clock)
+        s.save(record())
+        failing.failWrites = true
+        assertThrows(java.io.IOException::class.java) {
+            kotlinx.coroutines.runBlocking { s.clearIfToken("builtin-general", record().token) }
+        }
+        assertNull(s.peek("builtin-general"))
     }
 
     @Test

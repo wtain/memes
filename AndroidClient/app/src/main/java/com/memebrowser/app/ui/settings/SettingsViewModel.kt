@@ -7,6 +7,7 @@ import com.memebrowser.app.data.auth.AuthState
 import com.memebrowser.app.data.settings.AppSettingsStore
 import com.memebrowser.app.data.tracker.TrackerSettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -73,7 +74,16 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { app.setGridMinSizeDp(size) }
     }
 
+    /** Never crashes: a storage or other unexpected failure is swallowed (the repository already forgot the session). */
     fun signOut() {
-        viewModelScope.launch { auth.signOut() }
+        viewModelScope.launch {
+            try {
+                auth.signOut()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Nothing to show: the account row follows the session state.
+            }
+        }
     }
 }

@@ -6,6 +6,7 @@ import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.Request
 import okhttp3.Response
+import java.io.IOException
 import java.time.Clock
 import java.time.Instant
 
@@ -22,6 +23,15 @@ fun bearerFor(requestUrl: HttpUrl, record: SessionRecord?, now: Instant): String
 }
 
 /**
+ * Request tag of the sign-in calls (nonce, exchange): the environment and `scheme://host:port` they were meant for,
+ * captured together when the call was built. [AuthInterceptor] refuses the call when the final URL differs.
+ */
+data class ExpectedOrigin(val environmentId: String, val origin: String)
+
+/** The sign-in call would have gone to another origin or environment, or over http; nothing was sent. */
+class OriginChangedException : IOException("sign-in request destination changed; not sent")
+
+/**
  * Adds `Authorization: Bearer <token>` of the selected environment's session to requests that go to that session's own
  * https origin ([bearerFor]). Runs after the base-URL rewrite (so it sees the real destination) and before the logging
  * interceptor (which redacts the header). A request that already has an Authorization header (logout) keeps it only
@@ -31,6 +41,9 @@ fun bearerFor(requestUrl: HttpUrl, record: SessionRecord?, now: Instant): String
  * when the 401 came from the selected base URL, [onUnauthorized] is called with that base URL (the capabilities reload,
  * so a prod backend whose capabilities failed to load can still offer sign-in). A 401 from the capabilities call itself
  * is excluded, so it cannot loop. Never logs anything.
+ *
+ * A request tagged with [ExpectedOrigin] (the sign-in calls) is refused with [OriginChangedException] before it is sent
+ * when its final URL is not https, its origin is not the expected one, or another environment is now selected.
  */
 class AuthInterceptor(
     private val sessions: SessionStore,
@@ -42,6 +55,14 @@ class AuthInterceptor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val environmentId = urlProvider.environmentId.value
+        request.tag(ExpectedOrigin::class.java)?.let { expected ->
+            if (request.url.scheme != "https" ||
+                AuthRepository.originOf(request.url) != expected.origin ||
+                environmentId != expected.environmentId
+            ) {
+                throw OriginChangedException()
+            }
+        }
         val preset = request.header(AUTHORIZATION)
         if (preset != null) return chain.proceed(checkPreset(request, preset))
         val token = environmentId?.let { bearerFor(request.url, sessions.peek(it), clock.instant()) }

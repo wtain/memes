@@ -8,6 +8,7 @@ import com.memebrowser.app.data.auth.AuthRepository
 import com.memebrowser.app.data.auth.AuthState
 import com.memebrowser.app.data.auth.GoogleIdTokenProvider
 import com.memebrowser.app.data.auth.IdTokenResult
+import com.memebrowser.app.data.auth.InsecureServerException
 import com.memebrowser.app.data.auth.SignInResult
 import com.memebrowser.app.data.capabilities.CapabilitiesRepository
 import com.memebrowser.app.data.model.CapabilitiesAuth
@@ -32,6 +33,7 @@ object SignInMessages {
     const val UNAVAILABLE = "Could not reach the server."
     const val NO_ACCOUNT = "Add a Google account to this phone to sign in."
     const val FAILED = "Google sign-in did not work, try again."
+    const val INSECURE_SERVER = "Sign-in needs a secure (https) server address."
 }
 
 data class SignInUiState(
@@ -40,6 +42,8 @@ data class SignInUiState(
     val gateVisible: Boolean = false,
     /** False when the server publishes no Google web client id (no sign-in button). */
     val signInAvailable: Boolean = false,
+    /** The selected base URL is not https: sign-in is refused ([SignInMessages.INSECURE_SERVER], no button). */
+    val insecureServer: Boolean = false,
     val inProgress: Boolean = false,
     val message: String? = null,
 )
@@ -59,7 +63,7 @@ class SignInViewModel @Inject constructor(
     capabilities: CapabilitiesRepository,
     private val provider: GoogleIdTokenProvider,
     private val pageviews: PageviewReporter,
-    urlProvider: UrlProvider,
+    private val urlProvider: UrlProvider,
 ) : ViewModel() {
 
     private data class Local(val inProgress: Boolean = false, val message: String? = null)
@@ -78,11 +82,12 @@ class SignInViewModel @Inject constructor(
     }
 
     val state: StateFlow<SignInUiState> =
-        combine(auth.state, capsAuth, local) { authState, caps, local ->
+        combine(auth.state, capsAuth, local, urlProvider.baseUrl) { authState, caps, local, baseUrl ->
             SignInUiState(
                 authState = authState,
                 gateVisible = gateVisible(authState, caps),
                 signInAvailable = clientIdOf(caps) != null,
+                insecureServer = !isHttps(baseUrl),
                 inProgress = local.inProgress,
                 message = local.message,
             )
@@ -91,17 +96,27 @@ class SignInViewModel @Inject constructor(
     /** Runs the Google account picker on [activity] (used for this call only, never stored), then the exchange. */
     fun signIn(activity: Activity) {
         val clientId = clientIdOf(capsAuth.value) ?: return
+        if (!isHttps(urlProvider.current())) return
         if (local.value.inProgress) return
         local.value = Local(inProgress = true)
+        // The message belongs to the environment the attempt started on; after a switch it is dropped.
+        val startedOn = urlProvider.environmentId.value
         viewModelScope.launch {
             var message: String? = null
             try {
                 message = attempt(activity, clientId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                message = SignInMessages.UNAVAILABLE
             } finally {
-                local.update { Local(inProgress = false, message = message) }
+                val sameEnvironment = urlProvider.environmentId.value == startedOn
+                local.update { Local(inProgress = false, message = message.takeIf { sameEnvironment }) }
             }
         }
     }
+
+    private fun isHttps(baseUrl: String): Boolean = baseUrl.startsWith("https://", ignoreCase = true)
 
     fun dismissMessage() {
         local.update { it.copy(message = null) }
@@ -112,6 +127,8 @@ class SignInViewModel @Inject constructor(
             auth.nonce()
         } catch (e: CancellationException) {
             throw e
+        } catch (_: InsecureServerException) {
+            return SignInMessages.INSECURE_SERVER
         } catch (_: Exception) {
             return SignInMessages.UNAVAILABLE
         }
@@ -124,6 +141,7 @@ class SignInViewModel @Inject constructor(
                 SignInResult.NotInvited -> SignInMessages.NOT_INVITED
                 SignInResult.RateLimited -> SignInMessages.RATE_LIMITED
                 SignInResult.Unavailable -> SignInMessages.UNAVAILABLE
+                SignInResult.InsecureServer -> SignInMessages.INSECURE_SERVER
             }
             IdTokenResult.Cancelled -> null
             IdTokenResult.NoAccount -> SignInMessages.NO_ACCOUNT

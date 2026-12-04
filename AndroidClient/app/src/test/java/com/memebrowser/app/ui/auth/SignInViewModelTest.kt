@@ -42,7 +42,10 @@ class SignInViewModelTest {
     private val provider = FakeIdTokenProvider()
     private val pageviews = mockk<PageviewReporter>(relaxed = true)
     private val activity = mockk<Activity>()
-    private val urlProvider = UrlProvider().also { it.setEnvironmentId("prod-a") }
+    private val urlProvider = UrlProvider().also {
+        it.setEnvironmentId("prod-a")
+        it.setBaseUrl("https://prod-a.example/")
+    }
 
     private fun viewModel() = SignInViewModel(repository, capabilities, provider, pageviews, urlProvider)
 
@@ -162,6 +165,65 @@ class SignInViewModelTest {
         assertEquals(SignInMessages.NO_ACCOUNT, vm.state.value.message)
         vm.dismissMessage()
         assertNull(vm.state.value.message)
+    }
+
+    @Test
+    fun insecureServerShowsMessageAndNoSignIn() = runTest {
+        urlProvider.setBaseUrl("http://prod-a.example/")
+        provider.result = IdTokenResult.Token("id-token")
+        val vm = viewModel()
+
+        assertTrue(vm.state.value.insecureServer)
+        assertTrue(vm.state.value.gateVisible)
+        vm.signIn(activity)
+        assertTrue(provider.calls.isEmpty())
+        coVerify(exactly = 0) { repository.nonce() }
+        assertEquals("Sign-in needs a secure (https) server address.", SignInMessages.INSECURE_SERVER)
+
+        urlProvider.setBaseUrl("https://prod-a.example/")
+        assertFalse(vm.state.value.insecureServer)
+    }
+
+    @Test
+    fun insecureAnswersFromRepositoryShowTheHttpsMessage() = runTest {
+        provider.result = IdTokenResult.Token("id-token")
+        val vm = viewModel()
+
+        coEvery { repository.exchange(any()) } returns SignInResult.InsecureServer
+        vm.signIn(activity)
+        assertEquals(SignInMessages.INSECURE_SERVER, vm.state.value.message)
+
+        coEvery { repository.nonce() } throws com.memebrowser.app.data.auth.InsecureServerException()
+        vm.signIn(activity)
+        assertEquals(SignInMessages.INSECURE_SERVER, vm.state.value.message)
+    }
+
+    @Test
+    fun noMessageAfterSwitchDuringSignIn() = runTest {
+        provider.result = IdTokenResult.Token("id-token")
+        coEvery { repository.exchange(any()) } coAnswers {
+            urlProvider.setEnvironmentId("prod-b") // the user chose another server while the exchange ran
+            kotlinx.coroutines.yield() // like a real network call: the switch's own clearing runs before the answer
+            SignInResult.NotInvited
+        }
+        val vm = viewModel()
+
+        vm.signIn(activity)
+
+        assertNull(vm.state.value.message)
+        assertFalse(vm.state.value.inProgress)
+    }
+
+    @Test
+    fun unexpectedFailureShowsUnavailableInsteadOfCrashing() = runTest {
+        provider.result = IdTokenResult.Token("id-token")
+        coEvery { repository.exchange(any()) } throws IllegalStateException("boom")
+        val vm = viewModel()
+
+        vm.signIn(activity)
+
+        assertEquals(SignInMessages.UNAVAILABLE, vm.state.value.message)
+        assertFalse(vm.state.value.inProgress)
     }
 
     @Test

@@ -75,6 +75,14 @@ fun SignInScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.testTag("sign_in_not_set_up"),
                 )
+            } else if (state.insecureServer) {
+                Text(
+                    SignInMessages.INSECURE_SERVER,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("sign_in_insecure_server"),
+                )
             } else if (state.inProgress) {
                 CircularProgressIndicator()
             } else {
@@ -84,7 +92,7 @@ fun SignInScreen(
                     modifier = Modifier.testTag("sign_in_button"),
                 ) { Text("Sign in with Google") }
             }
-            state.message?.let {
+            state.message?.takeUnless { state.insecureServer && it == SignInMessages.INSECURE_SERVER }?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.bodyMedium,

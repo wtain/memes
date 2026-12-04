@@ -5,6 +5,7 @@ import com.memebrowser.app.data.auth.AuthState
 import com.memebrowser.app.data.settings.AppSettingsStore
 import com.memebrowser.app.data.tracker.TrackerSettingsStore
 import com.memebrowser.app.util.MainDispatcherRule
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -50,6 +51,16 @@ class SettingsViewModelTest {
         assertEquals("Signed in as Ann Lee (contributor)", row.label)
 
         vm.signOut()
+        coVerify(exactly = 1) { auth.signOut() }
+    }
+
+    @Test
+    fun signOutFailureDoesNotCrash() = runTest {
+        coEvery { auth.signOut() } throws java.io.IOException("disk full")
+        val vm = SettingsViewModel(app, tracker, auth)
+
+        vm.signOut()
+
         coVerify(exactly = 1) { auth.signOut() }
     }
 }
