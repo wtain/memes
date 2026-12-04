@@ -53,6 +53,15 @@ class PageviewReporterTest {
     }
 
     @Test
+    fun stopsBeaconingAfter401() {
+        coEvery { api.pageview(any()) } returns
+            Response.error(401, "".toResponseBody("text/plain".toMediaType()))
+        reporter.report("search")
+        reporter.report("about")
+        coVerify(exactly = 1) { api.pageview(any()) }
+    }
+
+    @Test
     fun `exceptions are swallowed and sending continues`() {
         coEvery { api.pageview(any()) } throws IOException("down")
         reporter.report("search")

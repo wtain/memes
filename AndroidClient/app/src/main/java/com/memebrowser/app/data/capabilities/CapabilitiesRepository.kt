@@ -6,8 +6,11 @@ import com.memebrowser.app.data.model.CapabilitiesResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
@@ -33,9 +36,38 @@ class CapabilitiesRepository @Inject constructor(
     /** One request at a time, so [visibility] and [capabilities] collected together share a single load. */
     private val loadLock = Mutex()
 
+    /** Bumped by [invalidate] to re-run the load for the current base URL. */
+    private val reloads = MutableStateFlow(0)
+
+    /** Monotonic time of the last [invalidate] that reloaded, per base URL (throttles a burst of 401s). */
+    private val lastReload = ConcurrentHashMap<String, Long>()
+
+    /** Monotonic clock in nanoseconds; replaced by tests. */
+    internal var nanoTime: () -> Long = System::nanoTime
+
+    /** The selected base URL, re-emitted (same value) after each [invalidate] that reloads it. */
+    private val selectedUrl: Flow<String> = combine(urlProvider.baseUrl, reloads) { url, _ -> url }
+
+    /**
+     * A 401 from [url] (the auth interceptor calls this): drops the cached answer and loads it again if [url] is still
+     * selected, so a prod backend whose earlier load failed (read as "no capabilities", hence no sign-in) can show
+     * sign-in. Nothing to do when the cached answer already says prod. At most one reload per URL every
+     * [RELOAD_MIN_INTERVAL_NANOS], so a screen of failing image requests does not hammer the endpoint.
+     */
+    fun invalidate(url: String) {
+        if (responses[url]?.stage == PROD) return
+        val now = nanoTime()
+        val last = lastReload[url]
+        if (last != null && now - last < RELOAD_MIN_INTERVAL_NANOS) return
+        lastReload[url] = now
+        cache.remove(url)
+        responses.remove(url)
+        if (urlProvider.current() == url) reloads.update { it + 1 }
+    }
+
     /** Emits [FeatureVisibility.ALL] (or the cached answer) at once, then the loaded one, per backend switch. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val visibility: Flow<FeatureVisibility> = urlProvider.baseUrl.transformLatest { url ->
+    val visibility: Flow<FeatureVisibility> = selectedUrl.transformLatest { url ->
         val cached = cache[url]
         if (cached != null) {
             emit(cached)
@@ -51,7 +83,7 @@ class CapabilitiesRepository @Inject constructor(
      * the endpoint (404). Shares the cache and the load with [visibility].
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val capabilities: Flow<CapabilitiesResponse?> = urlProvider.baseUrl.transformLatest { url ->
+    val capabilities: Flow<CapabilitiesResponse?> = selectedUrl.transformLatest { url ->
         if (cache[url] != null) {
             emit(responses[url])
         } else {
@@ -82,5 +114,10 @@ class CapabilitiesRepository @Inject constructor(
             cache[url] = result
         }
         return result
+    }
+
+    private companion object {
+        const val PROD = "prod"
+        const val RELOAD_MIN_INTERVAL_NANOS = 10_000_000_000L
     }
 }

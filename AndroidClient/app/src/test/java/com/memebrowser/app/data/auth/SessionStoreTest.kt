@@ -3,6 +3,7 @@ package com.memebrowser.app.data.auth
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import com.memebrowser.app.di.AuthModule
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -38,6 +39,22 @@ class SessionStoreTest {
             displayName = "Friend Person",
             role = "user",
         )
+
+    @Test
+    fun corruptStoreReadsAsSignedOut() = runTest {
+        val file = File(tmp.root, "corrupt_sessions.preferences_pb")
+        file.writeBytes(ByteArray(64) { 0xFF.toByte() })
+        val corrupt = PreferenceDataStoreFactory.create(
+            corruptionHandler = AuthModule.sessionsCorruptionHandler(),
+            produceFile = { file },
+        )
+        val s = SessionStore(corrupt, cipher, clock)
+        assertNull(s.current("builtin-general"))
+        // The file was replaced by an empty one, so signing in works again.
+        val r = record()
+        s.save(r)
+        assertEquals(r, SessionStore(corrupt, cipher, clock).current("builtin-general"))
+    }
 
     @Test
     fun saveThenCurrentReturnsRecord() = runTest {

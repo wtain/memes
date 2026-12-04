@@ -2,7 +2,9 @@ package com.memebrowser.app.di
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStore
 import com.memebrowser.app.data.auth.AuthApi
 import com.memebrowser.app.data.auth.KeystoreTokenCipher
@@ -18,11 +20,18 @@ import java.time.Clock
 import javax.inject.Singleton
 
 /** Own DataStore file for the encrypted session records, separate from the `settings` one. */
-private val Context.authSessionsDataStore: DataStore<Preferences> by preferencesDataStore(name = "auth_sessions")
+private val Context.authSessionsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "auth_sessions",
+    corruptionHandler = AuthModule.sessionsCorruptionHandler(),
+)
 
 @Module
 @InstallIn(SingletonComponent::class)
 object AuthModule {
+
+    /** A corrupt sessions file is replaced by an empty one: every environment reads as signed out, nothing breaks. */
+    internal fun sessionsCorruptionHandler(): ReplaceFileCorruptionHandler<Preferences> =
+        ReplaceFileCorruptionHandler { emptyPreferences() }
 
     /** Uses the app-wide Retrofit, whose interceptor sends every call to the selected environment. */
     @Provides

@@ -91,6 +91,34 @@ class CapabilitiesRepositoryTest {
     }
 
     @Test
+    fun `invalidate reloads a failed load, throttled, and leaves a prod answer alone`() = runTest {
+        var clock = 0L
+        repo.nanoTime = { clock }
+        coEvery { api.getCapabilities() } throws IOException("offline")
+        repo.capabilities.test {
+            assertNull(awaitItem())
+            repo.invalidate("https://prod.example/")
+            testScheduler.advanceUntilIdle()
+            coVerify(exactly = 2) { api.getCapabilities() }
+            repo.invalidate("https://prod.example/") // within 10 s of the last reload: ignored
+            testScheduler.advanceUntilIdle()
+            coVerify(exactly = 2) { api.getCapabilities() }
+            clock += 11_000_000_000L
+            coEvery { api.getCapabilities() } returns prod
+            repo.invalidate("https://prod.example/")
+            assertEquals("prod", awaitItem()?.stage)
+            clock += 11_000_000_000L
+            repo.invalidate("https://prod.example/") // already prod: nothing to learn
+            testScheduler.advanceUntilIdle()
+            coVerify(exactly = 3) { api.getCapabilities() }
+            repo.invalidate("http://other.example/") // not selected: no request
+            testScheduler.advanceUntilIdle()
+            coVerify(exactly = 3) { api.getCapabilities() }
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun `404 from an old backend keeps everything visible and is remembered`() = runTest {
         coEvery { api.getCapabilities() } throws notFound()
         repo.visibility.test { assertTrue(awaitItem().showFlagged); cancelAndIgnoreRemainingEvents() }

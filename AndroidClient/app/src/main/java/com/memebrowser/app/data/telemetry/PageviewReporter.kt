@@ -34,7 +34,7 @@ object PageviewDestinations {
     fun strip(route: String): String = route.substringBefore('?').substringBefore('/')
 }
 
-/** Best-effort page-visit beacon: never blocks, never throws, stops for the session after a 404. */
+/** Best-effort page-visit beacon: never blocks, never throws, stops for the session after a 404 or 401. */
 class PageviewReporter(private val api: TelemetryApi, private val scope: CoroutineScope) {
     private val disabled = AtomicBoolean(false)
 
@@ -46,7 +46,8 @@ class PageviewReporter(private val api: TelemetryApi, private val scope: Corouti
             try {
                 if (disabled.get()) return@launch
                 val response = api.pageview(PageViewBeacon(client = "android", page = page))
-                if (response.code() == 404) disabled.set(true)
+                // 404: backend without telemetry; 401: a prod backend that wants a signed-in user. Either way, stop.
+                if (response.code() == 404 || response.code() == 401) disabled.set(true)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

@@ -4,6 +4,9 @@ import android.content.Context
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import com.memebrowser.app.data.api.MemeApiService
 import com.memebrowser.app.data.api.UrlProvider
+import com.memebrowser.app.data.auth.AuthInterceptor
+import com.memebrowser.app.data.auth.SessionStore
+import com.memebrowser.app.data.capabilities.CapabilitiesRepository
 import com.memebrowser.app.data.telemetry.PageviewReporter
 import com.memebrowser.app.data.telemetry.TelemetryApi
 import dagger.Module
@@ -17,11 +20,13 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.json.Json
 import okhttp3.Cache
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import java.io.File
+import java.time.Clock
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
@@ -34,31 +39,48 @@ object NetworkModule {
         coerceInputValues = true
     }
 
+    /** Rewrites every request to the selected base URL, so environment switches take effect immediately. */
+    internal fun baseUrlInterceptor(urlProvider: UrlProvider): Interceptor = Interceptor { chain ->
+        val original = chain.request()
+        val newBase = urlProvider.current().toHttpUrl()
+        val newUrl = original.url.newBuilder()
+            .scheme(newBase.scheme)
+            .host(newBase.host)
+            .port(newBase.port)
+            .build()
+        chain.proceed(original.newBuilder().url(newUrl).build())
+    }
+
+    /** Header-level request log; the credential headers are redacted, so no token or cookie ever reaches it. */
+    internal fun loggingInterceptor(
+        logger: HttpLoggingInterceptor.Logger = HttpLoggingInterceptor.Logger.DEFAULT
+    ): HttpLoggingInterceptor = HttpLoggingInterceptor(logger).apply {
+        level = HttpLoggingInterceptor.Level.HEADERS
+        redactHeader("Authorization")
+        redactHeader("Cookie")
+        redactHeader("Set-Cookie")
+    }
+
     @Provides
     @Singleton
     fun provideOkHttpClient(
         @ApplicationContext context: Context,
-        urlProvider: UrlProvider
+        urlProvider: UrlProvider,
+        sessionStore: SessionStore,
+        // Lazy: CapabilitiesRepository needs MemeApiService, which needs this client.
+        capabilities: dagger.Lazy<CapabilitiesRepository>,
     ): OkHttpClient {
         val cache = Cache(File(context.cacheDir, "okhttp"), 50L * 1024 * 1024)
+        // Coil shares this client (MemeBrowserApp.newImageLoader), so image requests follow the same token rule.
         return OkHttpClient.Builder()
             .cache(cache)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
-            // Rewrite the base URL for every request so environment switches take effect immediately
-            .addInterceptor { chain ->
-                val original = chain.request()
-                val newBase = urlProvider.current().toHttpUrl()
-                val newUrl = original.url.newBuilder()
-                    .scheme(newBase.scheme)
-                    .host(newBase.host)
-                    .port(newBase.port)
-                    .build()
-                chain.proceed(original.newBuilder().url(newUrl).build())
-            }
-            .addInterceptor(HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.HEADERS
-            })
+            .addInterceptor(baseUrlInterceptor(urlProvider))
+            .addInterceptor(
+                AuthInterceptor(sessionStore, urlProvider, Clock.systemUTC()) { capabilities.get().invalidate(it) }
+            )
+            .addInterceptor(loggingInterceptor())
             .build()
     }
 

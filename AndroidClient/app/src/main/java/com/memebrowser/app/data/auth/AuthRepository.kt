@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import retrofit2.HttpException
 import java.time.Instant
@@ -116,11 +117,15 @@ class AuthRepository @Inject constructor(
 
         /** `scheme://host:port` of [baseUrl] (port always explicit), or null for an invalid URL. */
         fun originOf(baseUrl: String): String? = try {
-            val url = baseUrl.toHttpUrl()
-            val host = if (url.host.contains(':')) "[${url.host}]" else url.host
-            "${url.scheme}://$host:${url.port}"
+            originOf(baseUrl.toHttpUrl())
         } catch (_: IllegalArgumentException) {
             null
+        }
+
+        /** `scheme://host:port` of [url] (port always explicit, IPv6 host bracketed). */
+        fun originOf(url: HttpUrl): String {
+            val host = if (url.host.contains(':')) "[${url.host}]" else url.host
+            return "${url.scheme}://$host:${url.port}"
         }
 
         private fun parseInstant(value: String): Instant? = try {
