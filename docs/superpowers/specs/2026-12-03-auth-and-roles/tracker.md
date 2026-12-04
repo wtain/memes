@@ -9,7 +9,7 @@ worktree per phase.
 
 | Phase | What | Depends on | Plan | Status |
 |---|---|---|---|---|
-| A0 | Local staging stack: prod compose + Caddy + a VPS-like host container on the workstation, a dev-side clone database, `--profile staging` for the sync tools | — | `docs/superpowers/plans/2026-12-03-a0-staging-stack.md` | accepted 2026-12-04 (merge pending) |
+| A0 | Local staging stack: prod compose + Caddy + a VPS-like host container on the workstation, a dev-side clone database, `--profile staging` for the sync tools | — | `docs/superpowers/plans/2026-12-03-a0-staging-stack.md` | done (accepted and merged 2026-12-04, 4175eaec) |
 | A1 | Identity core: users/identities/invites/sessions, prod-only sync class Q, roles in the route policy, Google web login and Android token exchange (backend), bootstrap admin, `anonymous_access`, image-only share page | A0 (acceptance only) | `docs/superpowers/plans/2026-12-03-a1-identity-core.md` | planned |
 | A2 | People management on prod: `/api/people/*`, `auth_audit`, `/admin/people` page | A1 | to write | — |
 | A3 | Web sign-in UX: sign-in page, account menu, capabilities with role, visibility | A1 | to write | — |
