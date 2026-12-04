@@ -17,7 +17,9 @@ parse:
   model: ""
 
 # Browser origins allowed to call the API. Production hostnames only (set in settings.<env>.prod.yaml); the
-# developer origins (localhost) are not allowed on prod. Cookies and credentials are never used.
+# developer origins (localhost) are not allowed on prod. The session cookie (auth A1) is same-origin only (SPA and API
+# on one host); CORS credentials stay off. These origins are also the CSRF rule's allowed `Origin` values for cookie
+# writes (Backend/app/auth/sessions.py): an empty list refuses every cookie write.
 cors:
   origins: []
   allow_credentials: false

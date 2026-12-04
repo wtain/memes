@@ -7,9 +7,12 @@ Roles (auth A1): docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-aut
 The production backend is this same code base started with APP_STAGE=prod. A verdict is either the minimum role a
 route needs (ANON, USER, CONTRIBUTOR, ADMIN; roles in Backend/app/auth/roles.py) or DEV_ONLY. On prod:
 - DEV_ONLY answers 404 {"detail": "Not Found"}, exactly what the router answers for a path that does not exist;
-- otherwise the gate resolves the caller (`caller_resolver`), stores it on `request.state.caller`, and answers
-  401 {"detail": "Not authenticated"} to an anonymous caller and 404 {"detail": "Not Found"} to a signed-in caller
-  whose role is below the verdict; a caller with enough role gets the stock handler.
+- otherwise the gate first applies the database-free CSRF origin rule (`sessions.check_origin`, 403 "Bad origin"
+  for a cross-site cookie write) on every route, ANON included. On a route needing a role it then resolves the caller
+  (`caller_resolver`), stores it on `request.state.caller`, and answers 401 {"detail": "Not authenticated"} to an
+  anonymous caller and 404 {"detail": "Not Found"} to a signed-in caller whose role is below the verdict; a caller
+  with enough role gets the stock handler. On an ANON route the gate does not look the session up: the async
+  dependency `current_caller` resolves it on first use (ruling R9), so an image request with a cookie costs no query.
 `auth.anonymous_access: browse` lowers every USER verdict to ANON (`effective_verdict`); the setting is read once, the
 first time a route's verdict is looked up (at import on prod), and memoised with the verdict.
 A wrong method on a served path answers like the gate for a caller below the path's lowest role, else 405 + Allow.
@@ -32,7 +35,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
-from Backend.app.auth.roles import ANONYMOUS_CALLER, DEV_CALLER, Caller, Role
+from Backend.app.auth.roles import DEV_CALLER, Caller, Role
 from Backend.app.observability.logfiles import log_sampled
 from config.settings import settings
 from config.stage import is_prod
@@ -209,13 +212,43 @@ async def _session_resolver(request: Request) -> Caller:
 caller_resolver: Callable[[Request], Awaitable[Caller]] = _session_resolver
 
 
-def current_caller(request: Request) -> Caller:
-    """Dependency for handlers: the caller the gate resolved on prod, DEV_CALLER (an admin) on dev."""
+def _template_of(request: Request) -> str:
+    route = request.scope.get("route")
+    return getattr(route, "mount_prefix", "") + getattr(route, "path", "?")
+
+
+async def _resolve(request: Request, template: str) -> Caller:
+    """The caller of a prod request, resolved once per request and cached on `request.state.caller`.
+
+    A resolver failure other than an HTTPException (the database is down, ...) becomes 503 {"detail": "Service
+    unavailable"}: the request carried a token whose session cannot be checked, so it is neither served as that user nor
+    downgraded to anonymous (a 401 would make a client drop a session that is still valid).
+    """
+    cached = getattr(request.state, "caller", None)
+    if cached is not None:
+        return cached
+    try:
+        caller = await caller_resolver(request)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.getLogger(__name__).warning("caller resolution failed route=%s type=%s", template, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Service unavailable") from None
+    request.state.caller = caller
+    return caller
+
+
+async def current_caller(request: Request) -> Caller:
+    """Dependency for handlers: the caller on prod (resolved by the gate, or here on first use), DEV_CALLER on dev.
+
+    On a route needing a role the gate has already resolved it; on an ANON route this is the first and only lookup.
+    """
     if not is_prod():
         return DEV_CALLER
-    # Fail closed: on prod every gated route sets request.state.caller before its handler runs, so a missing caller
-    # can only mean a handler reached without the gate; it is treated as anonymous, never as a signed-in caller.
-    return getattr(request.state, "caller", ANONYMOUS_CALLER)
+    from Backend.app.auth.sessions import check_origin
+
+    check_origin(request, request.method)   # already done by the gate; cheap, and keeps this safe on its own
+    return await _resolve(request, _template_of(request))
 
 
 def _log_denied(template: str) -> None:
@@ -273,25 +306,18 @@ def clear_policy_cache() -> None:
     _path_min_role.cache_clear()
 
 
-def _service_unavailable() -> Response:
-    return JSONResponse({"detail": "Service unavailable"}, status_code=503)
-
-
 async def _gate(request: Request, min_role: Role, template: str) -> Response | None:
-    """Resolve the caller and store it on the request; the refusal for a caller below `min_role`, else None.
+    """CSRF origin rule on every route; then, when `min_role` is above ANONYMOUS, resolve the caller (stored on the
+    request) and return the refusal for a caller below `min_role`. None means: go on to the handler.
 
-    A resolver failure other than an HTTPException (the database is down, ...) answers 503 with a fixed body, on every
-    route including ANON ones: the request carried a token whose session cannot be checked, so it is neither served as
-    that user nor downgraded to anonymous (a 401 would make a client drop a session that is still valid).
+    Raises HTTPException 403 (bad origin) or 503 (the caller cannot be established).
     """
-    try:
-        caller = await caller_resolver(request)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logging.getLogger(__name__).warning("caller resolution failed route=%s type=%s", template, type(exc).__name__)
-        return _service_unavailable()
-    request.state.caller = caller
+    from Backend.app.auth.sessions import check_origin
+
+    check_origin(request, request.method)
+    if min_role == Role.ANONYMOUS:
+        return None   # ANON: no lookup here; `current_caller` resolves on first use if the handler asks (R9)
+    caller = await _resolve(request, template)
     if caller.role >= min_role:
         return None
     if caller.role == Role.ANONYMOUS:
@@ -361,6 +387,10 @@ class StageRoute(APIRoute):
             # Inside the route handler, so the router has already chosen this route (no middleware).
             refusal = await _gate(request, min_role, template)
             response = refusal if refusal is not None else await stock(request)
+            # Renewal, wherever the lookup ran (the gate or `current_caller` inside the handler). Not applied when the
+            # handler raises an HTTPException after a renewal (the exception handler builds that response), nor on the
+            # wrong-method branch of `handle`: the database expiry then slid without the cookie being re-set. Harmless:
+            # the browser cookie still has most of its 30 days, and the next renewal (24 hours on) re-sets it.
             _renew_session_cookie(request, response)
             return response
 

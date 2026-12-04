@@ -41,11 +41,16 @@ class AuthRepository:
         return (row[0], row[1]) if row is not None else None
 
     async def touch_session(self, session_id: uuid.UUID, now: datetime, new_expires_at: datetime | None = None) -> None:
-        """Record activity (last_seen_at); with `new_expires_at`, also slide the expiry."""
+        """Record activity (last_seen_at); with `new_expires_at`, also slide the expiry. A revoked session is left as
+        it is (a revoke racing a request's touch must not be followed by a write to the revoked row)."""
         values: dict = {"last_seen_at": now}
         if new_expires_at is not None:
             values["expires_at"] = new_expires_at
-        await self.session.execute(update(AuthSession).where(AuthSession.id == session_id).values(**values))
+        await self.session.execute(
+            update(AuthSession)
+            .where(AuthSession.id == session_id, AuthSession.revoked_at.is_(None))
+            .values(**values)
+        )
 
     async def revoke_session(self, session_id: uuid.UUID, now: datetime) -> None:
         await self.session.execute(

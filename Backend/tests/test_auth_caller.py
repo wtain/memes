@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 import config.stage
 from Backend.app import stage_policy
 from Backend.app.auth import caller as caller_module
+from Backend.app.auth import sessions as sessions_module
 from Backend.app.auth.roles import Caller
 from Backend.app.auth.sessions import SESSION_COOKIE, clear_session_cookie
 from Backend.app.stage_policy import ANON, ROUTE_POLICY, USER, clear_policy_cache, current_caller, make_router
@@ -108,7 +109,7 @@ def store(monkeypatch):
     monkeypatch.setattr(caller_module, "AsyncSessionLocal", lambda: FakeDb(store))
     monkeypatch.setattr(caller_module, "AuthRepository", lambda _db: FakeRepository(store))
     monkeypatch.setattr(caller_module, "_now", lambda: clock["now"])
-    monkeypatch.setattr(caller_module, "_own_origins", lambda: {OWN_ORIGIN})
+    monkeypatch.setattr(sessions_module, "_own_origins", lambda: {OWN_ORIGIN})
     return store
 
 
@@ -116,7 +117,8 @@ def store(monkeypatch):
 def client(monkeypatch, store):
     monkeypatch.setattr(config.stage, "STAGE", "prod")
     for method, path, verdict in (("GET", "/user", USER), ("POST", "/user", USER), ("GET", "/anon", ANON),
-                                  ("POST", "/logout", ANON)):
+                                  ("POST", "/logout", ANON), ("GET", "/anon-plain", ANON),
+                                  ("POST", "/anon-plain", ANON)):
         monkeypatch.setitem(ROUTE_POLICY, (method, "/api/auth-test" + path), verdict)
     clear_policy_cache()
     router = make_router(prefix="/auth-test")
@@ -127,6 +129,12 @@ def client(monkeypatch, store):
     router.get("/user")(who)
     router.post("/user")(who)
     router.get("/anon")(who)
+
+    def plain():   # an ANON handler that never asks who the caller is (like the image bytes route)
+        return {"ok": True}
+
+    router.get("/anon-plain")(plain)
+    router.post("/anon-plain")(plain)
 
     @router.post("/logout")
     def logout(response: Response):
@@ -278,8 +286,10 @@ def test_resolver_failure_is_503_without_details(client, store, caplog):
     response = client.get("/api/auth-test/user")
     assert response.status_code == 503 and response.json() == {"detail": "Service unavailable"}
     assert "secret-host" not in caplog.text and "tok" not in response.text
-    # an ANON route is refused the same way: the caller cannot be established either way
+    # an ANON route that asks for the caller is refused the same way (the lazy lookup fails) ...
     assert client.get("/api/auth-test/anon").status_code == 503
+    # ... while one that never asks is served: the gate does not look the session up on ANON routes (R9)
+    assert client.get("/api/auth-test/anon-plain").json() == {"ok": True}
 
 
 def test_resolver_logs_no_private_value(client, store, caplog):
@@ -307,3 +317,76 @@ def test_dev_never_resolves(monkeypatch, store):
     client.cookies.set(SESSION_COOKIE, "tok")
     assert client.post("/api/auth-dev/x").json() == {"role": "ADMIN"}
     assert store.lookups == []
+
+
+# ruling R9: no session lookup in the gate on ANON routes; `current_caller` resolves lazily, once
+
+
+def test_anon_route_without_current_caller_performs_no_lookup(client, store):
+    store.add("tok")
+    client.cookies.set(SESSION_COOKIE, "tok")
+    assert client.get("/api/auth-test/anon-plain").json() == {"ok": True}
+    assert client.get("/api/auth-test/anon-plain", headers={"Authorization": "Bearer tok"}).status_code == 200
+    assert store.lookups == []
+
+
+def test_anon_route_with_current_caller_resolves_once(client, store):
+    store.add("tok", user=FakeUser(role="admin"))
+    client.cookies.set(SESSION_COOKIE, "tok")
+    assert client.get("/api/auth-test/anon").json()["role"] == "ADMIN"
+    assert len(store.lookups) == 1
+
+
+def test_user_route_resolves_once_in_the_gate_and_reuses_it(client, store):
+    store.add("tok")
+    client.cookies.set(SESSION_COOKIE, "tok")
+    assert client.get("/api/auth-test/user").status_code == 200   # the handler depends on current_caller too
+    assert len(store.lookups) == 1
+
+
+def test_csrf_is_enforced_on_anon_cookie_writes(client, store):
+    client.cookies.set(SESSION_COOKIE, "tok")
+    for path in ("/api/auth-test/anon-plain", "/api/auth-test/logout"):
+        response = client.post(path, headers={"Origin": "https://evil.example"})
+        assert response.status_code == 403 and response.json() == {"detail": "Bad origin"}, path
+        assert client.post(path).status_code == 403, path
+        assert client.post(path, headers={"Origin": OWN_ORIGIN}).status_code == 200, path
+    assert store.lookups == []
+    # no cookie, no rule: an anonymous cross-site POST to an ANON route is not a cookie write
+    client.cookies.clear()
+    assert client.post("/api/auth-test/anon-plain", headers={"Origin": "https://evil.example"}).status_code == 200
+
+
+def test_renewal_also_happens_on_a_lazy_lookup(client, store):
+    store.add("tok", expires_at=NOW + DAYS_30 - timedelta(hours=25))
+    client.cookies.set(SESSION_COOKIE, "tok")
+    response = client.get("/api/auth-test/anon")
+    assert response.headers["set-cookie"].startswith(f"{SESSION_COOKIE}=tok;")
+    assert store.touches[0][2] == NOW + DAYS_30
+
+
+REAL_OWN_ORIGINS = sessions_module._own_origins
+
+
+class _Settings:
+    def __init__(self, origins):
+        self.origins = origins
+
+    def get(self, key, default=None):
+        assert key == "cors.origins"
+        return self.origins
+
+
+@pytest.mark.parametrize("origins, own_passes", [
+    ([], False), (None, False), ([""], False), ([OWN_ORIGIN], True),
+], ids=["empty", "unset", "blank", "configured"])
+def test_real_origins_setting_empty_refuses_every_cookie_write(client, store, monkeypatch, origins, own_passes):
+    monkeypatch.setattr(sessions_module, "_own_origins", REAL_OWN_ORIGINS)
+    monkeypatch.setattr(sessions_module, "settings", _Settings(origins))
+    store.add("tok")
+    client.cookies.set(SESSION_COOKIE, "tok")
+    for headers in ({}, {"Origin": "null"}, {"Origin": "https://evil.example"}):
+        assert client.post("/api/auth-test/user", headers=headers).status_code == 403
+    response = client.post("/api/auth-test/user", headers={"Origin": OWN_ORIGIN})
+    assert response.status_code == (200 if own_passes else 403)
+    assert client.get("/api/auth-test/user").status_code == 200   # reads are never refused

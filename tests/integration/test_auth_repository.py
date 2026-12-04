@@ -50,6 +50,22 @@ async def test_create_find_touch_revoke_round_trip(db_session):
     assert await repo.find_active_session(row.token_hash, later) is None
 
 
+async def test_touch_leaves_a_revoked_session_alone(db_session):
+    repo = AuthRepository(db_session)
+    user = await _user(db_session)
+    now = datetime.now(timezone.utc)
+    row, _token = await repo.create_session(user.id, "web", now + timedelta(days=1))
+    before = (await db_session.execute(
+        select(AuthSession.last_seen_at, AuthSession.expires_at).where(AuthSession.id == row.id))).one()
+    await repo.revoke_session(row.id, now)
+    await repo.touch_session(row.id, now + timedelta(hours=2), now + timedelta(days=30))
+    after = (await db_session.execute(
+        select(AuthSession.last_seen_at, AuthSession.expires_at, AuthSession.revoked_at)
+        .where(AuthSession.id == row.id))).one()
+    assert (after.last_seen_at, after.expires_at) == (before.last_seen_at, before.expires_at)
+    assert after.revoked_at == now
+
+
 async def test_expired_session_is_not_found(db_session):
     repo = AuthRepository(db_session)
     user = await _user(db_session)

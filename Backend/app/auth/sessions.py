@@ -5,8 +5,11 @@ sends `Authorization: Bearer <token>`. When both are present the bearer token wi
 """
 from typing import Literal
 
+from fastapi import HTTPException
 from starlette.requests import HTTPConnection
 from starlette.responses import Response
+
+from config.settings import settings
 
 SESSION_COOKIE = "__Host-memes_session"
 
@@ -33,6 +36,30 @@ def token_from_request(request: HTTPConnection) -> tuple[str | None, TokenSource
     if cookie:
         return cookie, "cookie"
     return None, "none"
+
+
+SAFE_METHODS = frozenset({"GET", "HEAD"})
+
+
+def _own_origins() -> set[str]:
+    """The environment's own browser origins (`cors.origins`); empty refuses every cookie write (fail closed)."""
+    return {o for o in (settings.get("cors.origins") or []) if o}
+
+
+def check_origin(request: HTTPConnection, method: str) -> None:
+    """CSRF rule (prod): a cookie-authenticated request other than GET/HEAD needs an `Origin` in `cors.origins`.
+
+    Raises 403 {"detail": "Bad origin"}. Applies whenever the request carries the session cookie and no bearer token,
+    whether the cookie names a valid session or not; database-free, so the gate runs it on every route.
+    """
+    if method.upper() in SAFE_METHODS:
+        return
+    _token, via = token_from_request(request)
+    if via != "cookie":
+        return
+    origin = request.headers.get("origin")
+    if origin is None or origin not in _own_origins():
+        raise HTTPException(status_code=403, detail="Bad origin")
 
 
 def has_session_cookie(response: Response) -> bool:
