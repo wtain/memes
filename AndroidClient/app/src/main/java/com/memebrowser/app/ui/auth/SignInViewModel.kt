@@ -1,6 +1,7 @@
 package com.memebrowser.app.ui.auth
 
 import android.app.Activity
+import com.memebrowser.app.data.api.UrlProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.memebrowser.app.data.auth.AuthRepository
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -42,6 +44,9 @@ data class SignInUiState(
     val message: String? = null,
 )
 
+/** The published web client id, or null when absent or blank (sign-in not set up). */
+internal fun clientIdOf(auth: CapabilitiesAuth?): String? = auth?.googleWebClientId?.takeUnless { it.isBlank() }
+
 /** True when the selected backend requires a signed-in user before anything else can be used. */
 internal fun gateVisible(state: AuthState, auth: CapabilitiesAuth?): Boolean =
     state == AuthState.SignedOut && (auth?.anonymousAccess ?: CLOSED) == CLOSED
@@ -54,6 +59,7 @@ class SignInViewModel @Inject constructor(
     capabilities: CapabilitiesRepository,
     private val provider: GoogleIdTokenProvider,
     private val pageviews: PageviewReporter,
+    urlProvider: UrlProvider,
 ) : ViewModel() {
 
     private data class Local(val inProgress: Boolean = false, val message: String? = null)
@@ -64,12 +70,19 @@ class SignInViewModel @Inject constructor(
     private val capsAuth: StateFlow<CapabilitiesAuth?> =
         capabilities.auth.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    init {
+        // A message is about the backend it came from: drop it when another environment is selected.
+        viewModelScope.launch {
+            urlProvider.environmentId.drop(1).collect { local.update { it.copy(message = null) } }
+        }
+    }
+
     val state: StateFlow<SignInUiState> =
         combine(auth.state, capsAuth, local) { authState, caps, local ->
             SignInUiState(
                 authState = authState,
                 gateVisible = gateVisible(authState, caps),
-                signInAvailable = caps?.googleWebClientId != null,
+                signInAvailable = clientIdOf(caps) != null,
                 inProgress = local.inProgress,
                 message = local.message,
             )
@@ -77,7 +90,7 @@ class SignInViewModel @Inject constructor(
 
     /** Runs the Google account picker on [activity] (used for this call only, never stored), then the exchange. */
     fun signIn(activity: Activity) {
-        val clientId = capsAuth.value?.googleWebClientId ?: return
+        val clientId = clientIdOf(capsAuth.value) ?: return
         if (local.value.inProgress) return
         local.value = Local(inProgress = true)
         viewModelScope.launch {

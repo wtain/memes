@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import androidx.navigation.NavType
@@ -82,8 +83,15 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
     // The gate covers every screen except the server list, so a user stuck on a closed server can switch.
     val showGate = signInState.gateVisible && currentRoute != "environments"
+    val signInShown = showGate || signInRequested
+    val closeSignIn = {
+        signInRequested = false
+        signIn.dismissMessage()
+    }
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
+            // While sign-in covers it, the screen below must not be reachable by TalkBack either.
+            modifier = if (signInShown) Modifier.clearAndSetSemantics {} else Modifier,
             navController = navController,
             startDestination = "search",
             // Short fades: the default 700 ms leaves the leaving screen (and its Back button) on top of the next
@@ -195,16 +203,16 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
             }
         }
         // On top of the NavHost (which must stay composed so navigation works); an opaque Surface blocks the screen below.
-        if (showGate || signInRequested) {
+        if (signInShown) {
             Surface(modifier = Modifier.fillMaxSize()) {
                 SignInScreen(
                     state = signInState,
                     onSignIn = signIn::signIn,
                     onChangeServer = {
-                        signInRequested = false
+                        closeSignIn()
                         navController.safeNavigate("environments")
                     },
-                    onClose = if (showGate) null else ({ signInRequested = false }),
+                    onClose = if (showGate) null else closeSignIn,
                 )
             }
         }

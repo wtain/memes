@@ -35,14 +35,15 @@ interface GoogleIdTokenProvider {
 /** Credential Manager implementation. The [Activity] is only used for this call, never kept. Never logs. */
 class CredentialManagerIdTokenProvider : GoogleIdTokenProvider {
     override suspend fun idToken(activity: Activity, webClientId: String, nonce: String): IdTokenResult {
-        val option = GetGoogleIdOption.Builder()
-            .setServerClientId(webClientId)
-            .setNonce(nonce)
-            .setFilterByAuthorizedAccounts(false)
-            .setAutoSelectEnabled(false)
-            .build()
-        val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
         val credential = try {
+            // Built inside the handler: the builders throw IllegalArgumentException on a bad client id, never crash.
+            val option = GetGoogleIdOption.Builder()
+                .setServerClientId(webClientId)
+                .setNonce(nonce)
+                .setFilterByAuthorizedAccounts(false)
+                .setAutoSelectEnabled(false)
+                .build()
+            val request = GetCredentialRequest.Builder().addCredentialOption(option).build()
             CredentialManager.create(activity).getCredential(activity, request).credential
         } catch (_: GetCredentialCancellationException) {
             return IdTokenResult.Cancelled
@@ -50,6 +51,8 @@ class CredentialManagerIdTokenProvider : GoogleIdTokenProvider {
             return IdTokenResult.NoAccount
         } catch (e: GetCredentialException) {
             return IdTokenResult.Failed(e.type)
+        } catch (_: IllegalArgumentException) {
+            return IdTokenResult.Failed("invalid_request")
         }
         if (credential !is CustomCredential ||
             credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL

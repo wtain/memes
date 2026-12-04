@@ -1,6 +1,7 @@
 package com.memebrowser.app.ui.auth
 
 import android.app.Activity
+import com.memebrowser.app.data.api.UrlProvider
 import com.memebrowser.app.data.auth.AuthRepository
 import com.memebrowser.app.data.auth.AuthState
 import com.memebrowser.app.data.auth.GoogleIdTokenProvider
@@ -41,8 +42,9 @@ class SignInViewModelTest {
     private val provider = FakeIdTokenProvider()
     private val pageviews = mockk<PageviewReporter>(relaxed = true)
     private val activity = mockk<Activity>()
+    private val urlProvider = UrlProvider().also { it.setEnvironmentId("prod-a") }
 
-    private fun viewModel() = SignInViewModel(repository, capabilities, provider, pageviews)
+    private fun viewModel() = SignInViewModel(repository, capabilities, provider, pageviews, urlProvider)
 
     @Test
     fun signInSuccessMovesToSignedIn() = runTest {
@@ -132,6 +134,34 @@ class SignInViewModelTest {
 
         capsAuth.value = CapabilitiesAuth(CLIENT_ID, "closed")
         assertTrue(vm.state.value.signInAvailable)
+    }
+
+    @Test
+    fun blankClientIdCountsAsNotSetUp() = runTest {
+        capsAuth.value = CapabilitiesAuth(googleWebClientId = "  ", anonymousAccess = "closed")
+        val vm = viewModel()
+
+        assertFalse(vm.state.value.signInAvailable)
+        assertTrue(vm.state.value.gateVisible)
+        vm.signIn(activity)
+        assertTrue(provider.calls.isEmpty())
+        coVerify(exactly = 0) { repository.nonce() }
+    }
+
+    @Test
+    fun messageClearedWhenEnvironmentChangesOrDismissed() = runTest {
+        provider.result = IdTokenResult.NoAccount
+        val vm = viewModel()
+
+        vm.signIn(activity)
+        assertEquals(SignInMessages.NO_ACCOUNT, vm.state.value.message)
+        urlProvider.setEnvironmentId("prod-b")
+        assertNull(vm.state.value.message)
+
+        vm.signIn(activity)
+        assertEquals(SignInMessages.NO_ACCOUNT, vm.state.value.message)
+        vm.dismissMessage()
+        assertNull(vm.state.value.message)
     }
 
     @Test
