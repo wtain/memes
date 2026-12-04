@@ -14,7 +14,7 @@ import Backend.app.main as main
 import config.stage
 from Backend.app import stage_policy
 from Backend.app.stage_policy import (
-    API_PREFIX, DEV_ONLY, DEV_ONLY_ROUTER_MODULES, READER, ROUTE_POLICY, StageRoute, make_router,
+    ANON, API_PREFIX, DEV_ONLY, DEV_ONLY_ROUTER_MODULES, ROUTE_POLICY, USER, StageRoute, make_router,
 )
 
 ROUTER_MODULES = [
@@ -66,9 +66,10 @@ def test_every_route_has_a_verdict_and_every_verdict_a_route():
     assert all(len(owners) == 1 for owners in declared.values()), "a (method, path) is declared twice"
 
 
-def test_verdict_counts_are_24_reader_and_73_dev_only_of_97():
-    counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (READER, DEV_ONLY)}
-    assert counts == {READER: 24, DEV_ONLY: 73}
+def test_verdict_counts_are_5_anon_19_user_and_73_dev_only_of_97():
+    # the 24 former READER routes: 5 ANON (closed mode), 19 USER
+    counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (ANON, USER, DEV_ONLY)}
+    assert counts == {ANON: 5, USER: 19, DEV_ONLY: 73}
     assert len(ROUTE_POLICY) == 97
 
 
@@ -96,7 +97,7 @@ def test_fully_dev_only_routers_carry_only_dev_only_verdicts_and_mixed_ones_do_n
         assert set(by_module[module]) == {DEV_ONLY}, module
     for module in ("images", "history", "diagnostics", "meme_from_text"):
         assert module not in DEV_ONLY_ROUTER_MODULES
-        assert READER in by_module[module], module
+        assert set(by_module[module]) - {DEV_ONLY}, module
     assert sum(len(by_module[m]) for m in DEV_ONLY_ROUTER_MODULES) == 55   # 51 by the P5a design plus the 4 ingestion bulk routes
 
 
@@ -174,7 +175,7 @@ def test_make_router_refuses_a_route_class():
 
 
 def test_verdict_lookup_is_exact_and_case_sensitive():
-    assert stage_policy.verdict_for("get", "/api/images/trending") == READER
+    assert stage_policy.verdict_for("get", "/api/images/trending") == USER
     assert stage_policy.verdict_for("GET", "/API/images/trending") is None
     assert stage_policy.verdict_for("GET", "/api/images/trending/") is None
 

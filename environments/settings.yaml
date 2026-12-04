@@ -393,3 +393,13 @@ observability:
 batch_progress:
   enabled: true
   min_interval_seconds: 10      # at most one progress write per run per interval (first, final and step reports always pass)
+
+# Accounts and roles (auth A1; docs/superpowers/specs/2026-12-03-auth-and-roles/). Prod only: dev enforces nothing.
+# anonymous_access: closed = every route needs at least a signed-in user except the ANON ones of
+# Backend/app/stage_policy.py; browse = USER routes are lowered to ANON at startup (anonymous browsing).
+auth:
+  anonymous_access: closed
+  session_days: 30                # session cookie lifetime
+  session_renew_after_hours: 24   # sliding renewal of the cookie once the session is older than this
+  last_seen_write_minutes: 60     # auth_sessions.last_seen_at written at most this often
+  invite_days: 14                 # default invite lifetime

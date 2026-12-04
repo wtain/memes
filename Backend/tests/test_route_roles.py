@@ -1,0 +1,158 @@
+"""Minimum-role route policy (auth A1, Task 2): the role matrix through the full prod app, and the dev behaviour.
+
+The matrix runs the real application with APP_STAGE=prod in a child process (prod_app_probe.py with PROBE_ROLES=1): for
+each caller role the probe patches `stage_policy.caller_resolver` and calls every (method, path) of ROUTE_POLICY with a
+database session that always fails, so a request the gate lets through ends in the handler (500, 422, 503, ...) and
+never in the gate's 401 or 404. No database, no network.
+
+Design: docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md.
+"""
+import uuid
+
+import pytest
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+
+import config.stage
+from Backend.app import stage_policy
+from Backend.app.auth.roles import ANONYMOUS_CALLER, DEV_CALLER, Caller, Role
+from Backend.app.stage_policy import (
+    ADMIN, ANON, CONTRIBUTOR, DEV_ONLY, MIN_ROLE, ROUTE_POLICY, USER, current_caller, effective_verdict, make_router,
+)
+
+from .test_prod_stage import _probe
+
+NOT_FOUND = {"detail": "Not Found"}
+NOT_AUTHENTICATED = {"detail": "Not authenticated"}
+ROLES = ("anonymous", "user", "contributor", "admin")
+ROLE_OF = {"anonymous": Role.ANONYMOUS, "user": Role.USER, "contributor": Role.CONTRIBUTOR, "admin": Role.ADMIN}
+
+# Global Constraints: the ANON routes in closed mode that exist before Task 5 (ruling R3; Task 5 adds the auth routes)
+CLOSED_MODE_ANON = {
+    ("GET", "/health"), ("GET", "/api/diagnostics/health"), ("GET", "/api/diagnostics/capabilities"),
+    ("GET", "/api/share/{image_id}"), ("GET", "/api/images/{image_id}"),
+}
+
+
+@pytest.fixture(scope="module")
+def closed(tmp_path_factory):
+    return _probe("general", tmp_path_factory.mktemp("roles-closed"), {"PROBE_ROLES": "1"})
+
+
+@pytest.fixture(scope="module")
+def browse(tmp_path_factory):
+    return _probe("general", tmp_path_factory.mktemp("roles-browse"),
+                  {"PROBE_ROLES": "1", "AUTH__ANONYMOUS_ACCESS": "browse"})
+
+
+def _assert_matrix(out, expected_verdict):
+    matrix, verdicts = out["roles"]["matrix"], out["roles"]["verdicts"]
+    assert set(verdicts) == {f"{m} {p}" for m, p in ROUTE_POLICY}
+    for (method, path), base in ROUTE_POLICY.items():
+        key = f"{method} {path}"
+        verdict = expected_verdict(base)
+        assert verdicts[key] == verdict, key
+        for role in ROLES:
+            result = matrix[role][key]
+            if verdict == DEV_ONLY:
+                assert result["status"] == 404 and result["body"] == NOT_FOUND and result["allow"] is None, (role, key)
+            elif ROLE_OF[role] >= MIN_ROLE[verdict]:
+                # served: the handler answered, not the gate (a handler's own 404 carries its own detail)
+                assert result["status"] != 401 and result["body"] not in (NOT_FOUND, NOT_AUTHENTICATED),                     (role, key, result)
+            elif role == "anonymous":
+                assert result["status"] == 401 and result["body"] == NOT_AUTHENTICATED, (role, key, result)
+            else:
+                assert result["status"] == 404 and result["body"] == NOT_FOUND, (role, key, result)
+
+
+def test_role_matrix_in_closed_mode(closed):
+    _assert_matrix(closed, lambda verdict: verdict)
+    # the matrix is not vacuous: anonymous callers are refused somewhere and served somewhere
+    statuses = {r["status"] for r in closed["roles"]["matrix"]["anonymous"].values()}
+    assert 401 in statuses and statuses - {401, 404}
+
+
+def test_browse_mode_lowers_user_to_anon(browse):
+    _assert_matrix(browse, lambda verdict: ANON if verdict == USER else verdict)
+    assert all(r["status"] != 401 for r in browse["roles"]["matrix"]["anonymous"].values())
+
+
+def test_policy_has_no_reader_verdict():
+    assert not hasattr(stage_policy, "READER") and not hasattr(stage_policy, "READER_PATHS")
+    assert set(ROUTE_POLICY.values()) <= {ANON, USER, CONTRIBUTOR, ADMIN, DEV_ONLY}
+    assert MIN_ROLE == {ANON: Role.ANONYMOUS, USER: Role.USER, CONTRIBUTOR: Role.CONTRIBUTOR, ADMIN: Role.ADMIN}
+
+
+def test_closed_mode_anon_list_is_exact():
+    assert {key for key, verdict in ROUTE_POLICY.items() if verdict == ANON} == CLOSED_MODE_ANON
+
+
+def test_effective_verdict_modes(monkeypatch):
+    assert effective_verdict(USER) == USER                      # settings.yaml default: closed
+    for verdict in (ANON, CONTRIBUTOR, ADMIN, DEV_ONLY):
+        assert effective_verdict(verdict, mode="browse") == verdict
+    assert effective_verdict(USER, mode="browse") == ANON
+    with pytest.raises(RuntimeError, match="anonymous_access"):
+        effective_verdict(USER, mode="open")
+
+
+def test_roles_and_callers():
+    assert Role.ANONYMOUS < Role.USER < Role.CONTRIBUTOR < Role.ADMIN
+    assert ANONYMOUS_CALLER == Caller(user_id=None, role=Role.ANONYMOUS, display_name=None)
+    assert ANONYMOUS_CALLER.via == "none" and ANONYMOUS_CALLER.session_id is None
+    assert DEV_CALLER == Caller(user_id=None, role=Role.ADMIN, display_name="dev", via="dev")
+
+
+def _mini_app(monkeypatch, stage: str):
+    monkeypatch.setattr(config.stage, "STAGE", stage)
+    for path, verdict in (("/anon", ANON), ("/user", USER), ("/contributor", CONTRIBUTOR), ("/admin", ADMIN),
+                          ("/dev", DEV_ONLY)):
+        monkeypatch.setitem(ROUTE_POLICY, ("GET", "/api/roles-test" + path), verdict)
+    router = make_router(prefix="/roles-test")
+
+    def who(caller: Caller = Depends(current_caller)):
+        return {"role": caller.role.name, "via": caller.via, "display_name": caller.display_name}
+
+    for path in ("/anon", "/user", "/contributor", "/admin", "/dev"):
+        router.get(path)(who)
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    return app
+
+
+def test_dev_serves_everything_as_admin(monkeypatch):
+    async def must_not_run(_request):
+        raise AssertionError("the resolver runs on prod only")
+
+    monkeypatch.setattr(stage_policy, "caller_resolver", must_not_run)
+    client = TestClient(_mini_app(monkeypatch, "dev"))
+    for path in ("/anon", "/user", "/contributor", "/admin", "/dev"):
+        response = client.get("/api/roles-test" + path)
+        assert response.status_code == 200, path
+        assert response.json() == {"role": "ADMIN", "via": "dev", "display_name": "dev"}, path
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_prod_gate_per_role_in_process(monkeypatch, role):
+    """CONTRIBUTOR and ADMIN have no production route yet, so their rows of the matrix are checked on a mini app."""
+    caller = ANONYMOUS_CALLER if role == "anonymous" else Caller(
+        user_id=uuid.uuid4(), role=ROLE_OF[role], display_name="someone", session_id=uuid.uuid4(), via="cookie")
+
+    async def resolver(_request):
+        return caller
+
+    monkeypatch.setattr(stage_policy, "caller_resolver", resolver)
+    client = TestClient(_mini_app(monkeypatch, "prod"))
+    for path, verdict in (("/anon", ANON), ("/user", USER), ("/contributor", CONTRIBUTOR), ("/admin", ADMIN),
+                          ("/dev", DEV_ONLY)):
+        response = client.get("/api/roles-test" + path)
+        if verdict == DEV_ONLY:
+            assert response.status_code == 404 and response.json() == NOT_FOUND, path
+        elif caller.role >= MIN_ROLE[verdict]:
+            assert response.status_code == 200, path
+            assert response.json() == {"role": caller.role.name, "via": caller.via,
+                                       "display_name": caller.display_name}, path
+        elif caller.role == Role.ANONYMOUS:
+            assert response.status_code == 401 and response.json() == NOT_AUTHENTICATED, path
+        else:
+            assert response.status_code == 404 and response.json() == NOT_FOUND, path

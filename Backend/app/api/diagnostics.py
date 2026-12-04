@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import AsyncGenerator
 
 from fastapi import Depends, Query
-from Backend.app.stage_policy import READER, make_router, verdict_for
+from Backend.app.stage_policy import DEV_ONLY, make_router, verdict_for
 from Backend.app.types.generated.capabilitiesfeatures import Schema as CapabilitiesFeatures
 from Backend.app.types.generated.capabilitiesresponse import Schema as CapabilitiesResponse
 from config.settings import settings
@@ -104,7 +104,7 @@ async def health(repo: DiagnosticsRepository = Depends(get_diagnostics_repo)):
 
 
 # Feature flag -> the (method, full path) routes that have to be served for the feature to exist. On dev every route
-# is served; on prod a feature is on only if the policy makes all of its routes readers.
+# is served; on prod a feature is on only if no route of it is DEV_ONLY (whatever role the routes need).
 _FEATURE_ROUTES: dict[str, tuple[tuple[str, str], ...]] = {
     "concepts": (("GET", "/api/concepts"),),
     "trends": (("GET", "/api/trends/history"),),
@@ -118,7 +118,7 @@ _FEATURE_ROUTES: dict[str, tuple[tuple[str, str], ...]] = {
 
 
 def _feature_served(routes: tuple[tuple[str, str], ...]) -> bool:
-    return not is_prod() or all(verdict_for(method, path) == READER for method, path in routes)
+    return not is_prod() or all(verdict_for(method, path) not in (None, DEV_ONLY) for method, path in routes)
 
 
 def _meme_from_text_available() -> bool:
