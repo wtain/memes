@@ -227,3 +227,64 @@ def test_response_headers_such_as_content_disposition_never_reach_the_logs():
     finally:
         subprocess.run(["docker", "rm", "-f", edge, upstream], capture_output=True)
         subprocess.run(["docker", "network", "rm", network], capture_output=True)
+
+
+def test_auth_routes_pass_to_the_backend_and_the_callbacks_code_and_state_never_reach_the_logs():
+    # Auth A1: /api/auth/* is not refused at the edge (it is no @unmounted prefix), and the Google callback's query string (an
+    # authorization code and the state) and the flow and session cookies stay out of both Caddy logs. A real upstream (`caddy respond`,
+    # alias api-metal) answers with a marker header and a Set-Cookie, so the pass-through and the absence in the logs are not vacuous.
+    suffix = uuid.uuid4().hex[:8]
+    network, upstream, edge = "a1-net-" + suffix, "a1-up-" + suffix, "a1-edge-" + suffix
+    env = {**os.environ, "MSYS_NO_PATHCONV": "1"}
+    try:
+        if subprocess.run(["docker", "network", "create", network], capture_output=True).returncode != 0:
+            pytest.skip("cannot create a docker network here")
+        up = subprocess.run(
+            ["docker", "run", "-d", "--name", upstream, "--network", network, "--network-alias", "api-metal", IMAGE,
+             "caddy", "respond", "--listen", ":8000", "--status", "200",
+             "--header", "X-Upstream: backend",
+             "--header", "Set-Cookie: __Host-memes_session=SESSIONSECRET; Path=/; Secure; HttpOnly; SameSite=Lax", "ok"],
+            capture_output=True, text=True, env=env)
+        if up.returncode != 0:
+            pytest.skip("cannot start the upstream container here: " + up.stderr[-200:])
+        run = subprocess.run(
+            ["docker", "run", "-d", "--name", edge, "--network", network, "-p", "127.0.0.1::8080",
+             "-e", "ACME_EMAIL=ops@example.test", "-e", "METAL_HOST=http://:8080", "-e", "GENERAL_HOST=http://:8081", "-e", "IT_HOST=http://:8082",
+             *caddy_mounts(), IMAGE],
+            capture_output=True, text=True, env=env)
+        if run.returncode != 0:
+            pytest.skip("cannot start the pinned caddy image here: " + run.stderr[-200:])
+        port = _wait_port(edge)
+        assert port
+        base = f"http://127.0.0.1:{port}"
+        callback = None
+        for _ in range(20):  # the upstream may still be starting
+            try:
+                callback = urllib.request.urlopen(urllib.request.Request(
+                    base + "/api/auth/callback/google?code=SECRETCODE&state=SECRETSTATE",
+                    headers={"Cookie": "__Host-memes_oauth=SECRETFLOW"}), timeout=30)
+                break
+            except OSError:
+                time.sleep(0.5)
+        assert callback is not None and callback.status == 200 and callback.headers.get("X-Upstream") == "backend"
+        others = [
+            urllib.request.Request(base + "/api/auth/login/google?next=/memes/SECRETNEXT"),
+            urllib.request.Request(base + "/api/auth/token/google", data=b'{"idToken":"SECRETIDTOKEN"}', method="POST",
+                                   headers={"Content-Type": "application/json"}),
+            urllib.request.Request(base + "/api/auth/logout", data=b"", method="POST",
+                                   headers={"Authorization": "Bearer SECRETBEARER", "Origin": "https://metal.example"}),
+            urllib.request.Request(base + "/api/auth/me", headers={"Cookie": "__Host-memes_session=SECRETCOOKIE"}),
+        ]
+        for req in others:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                assert response.status == 200 and response.headers.get("X-Upstream") == "backend", req.full_url
+        time.sleep(1)
+        file_log = subprocess.run(["docker", "exec", edge, "cat", "/var/log/caddy/access.log"], capture_output=True, text=True).stdout
+        container = subprocess.run(["docker", "logs", edge], capture_output=True, text=True)
+        assert '"path":"/api/auth/callback/google"' in file_log, "the file log must hold the request (else the test proves nothing)"
+        for text in (file_log, container.stdout + container.stderr):
+            assert "SECRET" not in text
+            assert "memes_oauth" not in text and "memes_session" not in text
+    finally:
+        subprocess.run(["docker", "rm", "-f", edge, upstream], capture_output=True)
+        subprocess.run(["docker", "network", "rm", network], capture_output=True)

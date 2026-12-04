@@ -97,6 +97,12 @@ services:
       BASE_PATH: /data/images
       BUG_REPORTS_PATH: /data/bug-reports
       PROMETHEUS_MULTIPROC_DIR: /metrics-mp
+      # Sign-in (auth A1, README "Google sign-in"): the environment's Google web client and the flow cookie's HMAC key (at least 32
+      # characters); the backend refuses to start on prod without them. The bootstrap admin email is optional (empty once an admin exists).
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:?set GOOGLE_OAUTH_CLIENT_ID (the web client of this environment)}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:?set GOOGLE_OAUTH_CLIENT_SECRET}
+      AUTH_STATE_SECRET: ${AUTH_STATE_SECRET:?set AUTH_STATE_SECRET (random, at least 32 characters)}
+      AUTH_BOOTSTRAP_ADMIN_EMAIL: ${AUTH_BOOTSTRAP_ADMIN_EMAIL:-}
     volumes:
       - ${IMAGES_DIR:?set IMAGES_DIR}:/data/images:ro
       - ${BUG_REPORTS_DIR:?set BUG_REPORTS_DIR}:/data/bug-reports

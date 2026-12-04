@@ -183,7 +183,23 @@ def test_backend_environment_is_prod_and_holds_no_literal_secret(stack):
     assert env["APP_STAGE"] == "prod"
     for key in ("DATABASE_URL", "APP_ENV"):
         assert env[key].startswith("${")  # always taken from the env file
-    assert set(env) == {"APP_ENV", "APP_STAGE", "DATABASE_URL", "BASE_PATH", "BUG_REPORTS_PATH", "PROMETHEUS_MULTIPROC_DIR"}
+    assert set(env) == {"APP_ENV", "APP_STAGE", "DATABASE_URL", "BASE_PATH", "BUG_REPORTS_PATH", "PROMETHEUS_MULTIPROC_DIR",
+                        *AUTH_REQUIRED, "AUTH_BOOTSTRAP_ADMIN_EMAIL"}
+
+
+AUTH_REQUIRED = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AUTH_STATE_SECRET")
+
+
+def test_backend_takes_the_auth_secrets_from_the_env_file(stack):
+    """Auth A1: the three sign-in secrets are required (a prod start without them fails at compose time, before the backend's
+    own startup check); the bootstrap admin email is optional (empty once the first admin exists)."""
+    env = stack["services"]["backend"]["environment"]
+    for key in AUTH_REQUIRED:
+        assert env[key].startswith("${" + key + ":?"), key
+    assert env["AUTH_BOOTSTRAP_ADMIN_EMAIL"] == "${AUTH_BOOTSTRAP_ADMIN_EMAIL:-}"
+    # never handed to the metrics sidecar or the migrate job
+    for name in ("metrics", "migrate"):
+        assert not set(stack["services"][name].get("environment", {})) & {*AUTH_REQUIRED, "AUTH_BOOTSTRAP_ADMIN_EMAIL"}
 
 
 def test_postgres_mounts_the_pg18_path_and_config_read_only(stack):
@@ -258,7 +274,8 @@ def test_sync_state_never_reaches_the_build_context():
 def test_docker_compose_config_validates(env, tmp_path):
     values = {"MEMES_ENV": env, "PROJECT_SUBNET": TABLE[env][1], "PG_PORT": TABLE[env][0], "EDGE_ALIAS": TABLE[env][2], "SVC_GID": "1",
               "BACKEND_TAG": "x", "POSTGRES_PASSWORD": "x", "DATABASE_URL": "x", "DATABASE_URL_OWNER": "x", "IMAGES_DIR": "/tmp/i",
-              "BUG_REPORTS_DIR": "/tmp/b", "PGDATA_DIR": "/tmp/p", "PGCONF_DIR": "/tmp/c", "LOGS_DIR": "/tmp/l"}
+              "BUG_REPORTS_DIR": "/tmp/b", "PGDATA_DIR": "/tmp/p", "PGCONF_DIR": "/tmp/c", "LOGS_DIR": "/tmp/l",
+              "GOOGLE_OAUTH_CLIENT_ID": "x", "GOOGLE_OAUTH_CLIENT_SECRET": "x", "AUTH_STATE_SECRET": "x"}
     envfile = tmp_path / "e.env"
     envfile.write_text(chr(10).join(f"{k}={v}" for k, v in values.items()) + chr(10), encoding="utf-8")
     done = subprocess.run(["docker", "compose", "-f", str(PROD / "compose.yaml"), "--env-file", str(envfile), "config", "-q"],

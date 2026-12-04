@@ -82,7 +82,86 @@ def test_init_twice_keeps_values(tmp_path):
     assert run(tmp_path, "init", "--lan-ip", "192.168.1.50") == 0
     third = env_values(tmp_path)
     assert third["STAGING_LAN_BIND"] == "192.168.1.50" and third["STAGING_LAN_HOST"] == "192.168.1.50"
-    assert {k: v for k, v in third.items() if not k.startswith("STAGING_LAN")} == {k: v for k, v in first.items() if not k.startswith("STAGING_LAN")}
+    lan_keys = ("STAGING_LAN", "STAGING_BACKEND_CORS")   # the CORS origins follow the LAN address
+    assert {k: v for k, v in third.items() if not k.startswith(lan_keys)} == {k: v for k, v in first.items() if not k.startswith(lan_keys)}
+
+
+LOCAL_CORS = '{origins=["https://localhost:18443"],allow_credentials=false,dynaconf_merge=false}'
+LAN_CORS = '{origins=["https://localhost:18443","https://192.168.1.50:18443"],allow_credentials=false,dynaconf_merge=false}'
+
+
+def test_init_writes_the_auth_keys(tmp_path, capsys):
+    """Auth A1 (R1, R10): a random state secret, `not-configured` Google placeholders (non-empty, so the prod startup check
+    passes; sign-in fails until the owner fills real values), no bootstrap admin, and the backend's CORS origins."""
+    assert run(tmp_path, "init") == 0
+    values = env_values(tmp_path)
+    assert PW.fullmatch(values["AUTH_STATE_SECRET"]) and len(values["AUTH_STATE_SECRET"]) >= 32
+    assert values["AUTH_STATE_SECRET"] not in [values[k] for k in PASSWORD_KEYS]
+    assert values["GOOGLE_OAUTH_CLIENT_ID"] == "not-configured"
+    assert values["GOOGLE_OAUTH_CLIENT_SECRET"] == "not-configured"
+    assert values["AUTH_BOOTSTRAP_ADMIN_EMAIL"] == ""
+    assert values["STAGING_BACKEND_CORS"] == LOCAL_CORS
+    assert values["AUTH_STATE_SECRET"] not in capsys.readouterr().out
+
+
+def test_init_adds_the_lan_origin_and_follows_the_https_port(tmp_path):
+    assert run(tmp_path, "init", "--lan-ip", "192.168.1.50") == 0
+    assert env_values(tmp_path)["STAGING_BACKEND_CORS"] == LAN_CORS
+    path = steps.env_file(tmp_path)
+    path.write_text(path.read_text(encoding="utf-8").replace("STAGING_HTTPS_PORT=18443", "STAGING_HTTPS_PORT=18444"),
+                    encoding="utf-8")
+    assert run(tmp_path, "init") == 0
+    assert env_values(tmp_path)["STAGING_BACKEND_CORS"] == LAN_CORS.replace("18443", "18444")
+
+
+def test_init_keeps_the_owners_google_values(tmp_path):
+    assert run(tmp_path, "init") == 0
+    path = steps.env_file(tmp_path)
+    text = path.read_text(encoding="utf-8")
+    secret = env_values(tmp_path)["AUTH_STATE_SECRET"]
+    for key, value in (("GOOGLE_OAUTH_CLIENT_ID", "123.apps.googleusercontent.com"), ("GOOGLE_OAUTH_CLIENT_SECRET", "real-secret"),
+                       ("AUTH_BOOTSTRAP_ADMIN_EMAIL", "owner@example.com")):
+        text = re.sub(rf"(?m)^{key}=.*$", f"{key}={value}", text)
+    path.write_text(text, encoding="utf-8")
+    assert run(tmp_path, "init") == 0
+    values = env_values(tmp_path)
+    assert values["GOOGLE_OAUTH_CLIENT_ID"] == "123.apps.googleusercontent.com"
+    assert values["GOOGLE_OAUTH_CLIENT_SECRET"] == "real-secret"
+    assert values["AUTH_BOOTSTRAP_ADMIN_EMAIL"] == "owner@example.com"
+    assert values["AUTH_STATE_SECRET"] == secret
+
+
+def test_an_env_file_from_before_auth_is_refused_until_init_runs_again(tmp_path):
+    assert run(tmp_path, "init") == 0
+    path = steps.env_file(tmp_path)
+    keys = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AUTH_STATE_SECRET", "AUTH_BOOTSTRAP_ADMIN_EMAIL",
+            "STAGING_BACKEND_CORS")
+    old = "".join(line for line in path.read_text(encoding="utf-8").splitlines(keepends=True) if line.split("=", 1)[0] not in keys)
+    path.write_text(old, encoding="utf-8")
+    before = env_values_unchecked(tmp_path)
+    with pytest.raises(steps.StagingError) as refusal:
+        steps.load_config(path, root=tmp_path)
+    assert "python -m tools.staging init" in str(refusal.value) and "AUTH_STATE_SECRET" in str(refusal.value)
+    assert run(tmp_path, "init") == 0
+    after = env_values(tmp_path)
+    assert {k: after[k] for k in before} == before   # every older value kept
+    assert after["GOOGLE_OAUTH_CLIENT_ID"] == "not-configured" and after["STAGING_BACKEND_CORS"] == LOCAL_CORS
+
+
+def env_values_unchecked(tmp_path):
+    return steps.load_config(steps.env_file(tmp_path), root=tmp_path, check=False).values
+
+
+def test_the_cors_value_replaces_the_prod_origins(monkeypatch):
+    """The backend reads the env var CORS (Dynaconf, envvar_prefix=False): the whole block replaces the YAML one, so the first origin
+    (the redirect URI's) is staging's. CORS__ORIGINS would append to the it overlay's list (merge_enabled) instead."""
+    from dynaconf import Dynaconf
+    env = steps.ROOT / "environments"
+    files = [str(env / name) for name in ("settings.yaml", "settings.it.yaml", "settings.prod.yaml", "settings.it.prod.yaml")]
+    monkeypatch.setenv("CORS", LAN_CORS)
+    built = Dynaconf(envvar_prefix=False, merge_enabled=True, settings_files=files)
+    assert list(built.get("cors.origins")) == ["https://localhost:18443", "https://192.168.1.50:18443"]
+    assert built.get("cors.allow_credentials") is False
 
 
 def test_init_refuses_busy_port_naming_it(tmp_path, capsys):

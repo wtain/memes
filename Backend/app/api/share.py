@@ -1,10 +1,18 @@
 """GET /api/share/{image_id}: a small HTML page with Open Graph / Twitter tags for pasted meme links.
 
 A chat app's preview crawler does not run JavaScript, so the SPA page /memes/{id} shows nothing there. This route
-answers with the tags and sends a person on to the real page. Read only. Every dynamic value is HTML-escaped, the
-path parameter is validated as a UUID and never echoed, and the file name is never written.
+answers with the tags and sends a person on to the real page. Read only.
 
-Design: docs/superpowers/specs/2026-11-23-shareable-meme-page-design.md
+Auth A1 (owner decision): on prod an anonymous visitor (with `auth.anonymous_access: closed`, the default) gets an
+image-only page instead: the same tags, the picture (`/api/images/{id}`, ANON) and a "Sign in to see more" link to
+`/signin?next=/memes/{id}`, with no redirect script and no meta refresh. A signed-in caller, `browse` mode and dev get
+the redirect page exactly as before. Prod answers carry `Vary: Cookie, Authorization` (the page depends on the caller).
+
+Every dynamic value is HTML-escaped, the path parameter is validated as a UUID and never echoed, and the file name is
+never written.
+
+Design: docs/superpowers/specs/2026-11-23-shareable-meme-page-design.md,
+docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md (anonymous row of the roles table).
 """
 import html
 import json
@@ -15,9 +23,10 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from Backend.app.auth.roles import Caller, Role
 from Backend.app.repositories.image_repository import ImageRepository
 from Backend.app.services.image_store import image_exists
-from Backend.app.stage_policy import make_router
+from Backend.app.stage_policy import ANON, USER, current_caller, effective_verdict, make_router
 from config.settings import settings
 from config.stage import is_prod
 from Storage.db import get_async_db
@@ -28,6 +37,8 @@ DESCRIPTION_LIMIT = 200
 DEFAULT_DESCRIPTION = "Open this meme"
 TITLE = "A meme"
 CACHE_CONTROL = "public, max-age=300"
+VARY = "Cookie, Authorization"
+SIGN_IN_TEXT = "Sign in to see more"
 
 
 async def get_share_repository(db: AsyncSession = Depends(get_async_db)) -> AsyncGenerator[ImageRepository, None]:
@@ -65,6 +76,48 @@ def _meta(attr: str, name: str, content: str) -> str:
     return f'<meta {attr}="{name}" content="{html.escape(content, quote=True)}">'
 
 
+def _image_only(caller: Caller) -> bool:
+    """True for an anonymous prod caller while anonymous visitors cannot browse (`auth.anonymous_access: closed`)."""
+    return is_prod() and caller.role == Role.ANONYMOUS and effective_verdict(USER) != ANON
+
+
+def _head(tags: list[str]) -> str:
+    return (
+        "<!doctype html>\n"
+        '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        f"<title>{TITLE}</title>\n"
+        + "\n".join(tags) + "\n"
+    )
+
+
+def _redirect_page(tags: list[str], target: str) -> str:
+    escaped_target = html.escape(target, quote=True)
+    return (
+        _head(tags)
+        + f'<meta http-equiv="refresh" content="0; url={escaped_target}">\n'
+        f"<script>location.replace({_script_literal(target)});</script>\n"
+        "</head>\n<body>\n"
+        f'<p><a href="{escaped_target}">{DEFAULT_DESCRIPTION}</a></p>\n'
+        "</body>\n</html>\n"
+    )
+
+
+def _image_only_page(tags: list[str], image_id: str, description: str) -> str:
+    """No script, no refresh: the picture and a link to the sign-in page, which returns to the meme page."""
+    image = html.escape(f"/api/images/{image_id}", quote=True)
+    sign_in = html.escape(f"/signin?next=/memes/{image_id}", quote=True)
+    return (
+        _head(tags)
+        + '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        "<style>body{margin:0;padding:16px;font-family:system-ui,sans-serif;text-align:center}"
+        "img{max-width:100%;height:auto}</style>\n"
+        "</head>\n<body>\n"
+        f'<p><img src="{image}" alt="{html.escape(description, quote=True)}"></p>\n'
+        f'<p><a href="{sign_in}">{SIGN_IN_TEXT}</a></p>\n'
+        "</body>\n</html>\n"
+    )
+
+
 def _not_found() -> HTTPException:
     return HTTPException(status_code=404, detail="Not Found")
 
@@ -74,6 +127,7 @@ async def get_share_page(
     image_id: str,
     request: Request,
     repo: ImageRepository = Depends(get_share_repository),
+    caller: Caller = Depends(current_caller),
 ):
     try:
         parsed = uuid.UUID(image_id)
@@ -108,16 +162,11 @@ async def get_share_page(
         _meta("name", "twitter:description", description),
         _meta("name", "twitter:image", image_url),
     ]
-    escaped_target = html.escape(target, quote=True)
-    page = (
-        "<!doctype html>\n"
-        '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
-        f"<title>{TITLE}</title>\n"
-        + "\n".join(tags) + "\n"
-        f'<meta http-equiv="refresh" content="0; url={escaped_target}">\n'
-        f"<script>location.replace({_script_literal(target)});</script>\n"
-        "</head>\n<body>\n"
-        f'<p><a href="{escaped_target}">{DEFAULT_DESCRIPTION}</a></p>\n'
-        "</body>\n</html>\n"
-    )
-    return HTMLResponse(page, headers={"Cache-Control": CACHE_CONTROL})
+    headers = {"Cache-Control": CACHE_CONTROL}
+    if is_prod():
+        headers["Vary"] = VARY
+    if _image_only(caller):
+        page = _image_only_page(tags, canonical_id, description)
+    else:
+        page = _redirect_page(tags, target)
+    return HTMLResponse(page, headers=headers)

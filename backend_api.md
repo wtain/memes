@@ -29,14 +29,76 @@ All HTTP methods and headers are allowed with credentials support enabled.
 
 The production backend is the same code started with `APP_STAGE=prod` (the `Dockerfile.backend` image bakes it in). With `APP_STAGE` unset or `dev` nothing in this document changes. On prod:
 
-- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path). Only `reader` routes (24 of 97) are served; every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises.
-- Served on prod: `GET /api/images`, `/api/images/{id}` (file), `/similar`, `/descriptions`, `/api/images/meme/{id}` (+ `/popularity`, `/saves` GET and POST, `/impressions`), `/api/images/trending`, `GET /api/share/{id}`, `/api/concepts*`, `/api/recommendations`, `POST /api/bug-reports`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`, `/api/diagnostics/health` and `/capabilities`, and `/health`. Everything else (flags, description feedback, popularity PUT, duplicates, history list, ratings, comics, trends, uploads, statistics, admin) is 404, for every HTTP method: a wrong method on a path that is not served on prod (e.g. `POST /api/history`) answers the same `404 {"detail": "Not Found"}` as a missing path, not `405` with an `Allow` header. A wrong method on a served path keeps `405`.
+- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path): the **minimum role** it needs (`anon`, `user`, `contributor`, `admin`) or `dev_only`. 29 of 102 routes are served (10 `anon`, 19 `user`); every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises. See [Authentication and roles](#authentication-and-roles) for who the caller is and what a refusal looks like.
+- `anon` (served to everyone): `/api/auth/*` (the five sign-in routes), `GET /api/images/{id}` (file), `GET /api/share/{id}`, `/api/diagnostics/health` and `/capabilities`, and `/health`.
+- `user` (a signed-in user or higher; lowered to `anon` when `auth.anonymous_access` is `browse`): `GET /api/images`, `/similar`, `/descriptions`, `/api/images/meme/{id}` (+ `/popularity` GET, `/saves` GET and POST, `/impressions`), `/api/images/trending`, `/api/concepts*`, `/api/recommendations`, `POST /api/bug-reports`, `POST /api/telemetry/pageview`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`. No route needs `contributor` or `admin` yet (phases A4 to A6).
+- Everything else (flags, description feedback, popularity PUT, duplicates, history list, ratings, comics, trends, uploads, statistics, admin) is `dev_only`, for every HTTP method: a wrong method on a path that is not served on prod (e.g. `POST /api/history`) answers the same `404 {"detail": "Not Found"}` as a missing path, not `405` with an `Allow` header. A wrong method on a served path answers like the gate for a caller below the path's lowest role, else `405`.
 - `/docs`, `/redoc` and `/openapi.json` are off, and a trailing slash is not redirected (`/api/images/trending/` is 404).
 - `GET /health` answers a fixed `{"detail": "Database unavailable"}` (503) on a database failure; on dev it still includes the exception text.
-- CORS allows only `cors.origins` (tracked setting, overridable by the env var `CORS__ORIGINS`), methods `GET` and `POST`, no credentials; localhost is not allowed.
+- CORS allows only `cors.origins` (tracked setting; the env var `CORS__ORIGINS` appends to the tracked list, the env var `CORS` with `dynaconf_merge=false` replaces the whole block, as the staging stack does), methods `GET` and `POST`, no credentials; localhost is not allowed. The first origin is also the environment's own origin for the Google redirect URI, and the list is the CSRF allow-list of cookie writes.
+- At startup the backend also refuses to start without `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` and `AUTH_STATE_SECRET` (at least 32 characters); while no admin exists it keeps an admin invite open for `AUTH_BOOTSTRAP_ADMIN_EMAIL` (optional).
 - No scheduler runs. At startup the backend refuses to start unless `APP_ENV` is set explicitly and the connected database's `current_setting('memes.environment')` equals `APP_ENV`.
 - Abuse bounds (settings `abuse.*`, `history.record_browse`, `popularity.impressions.max_rows_per_call`, `bug_reports.*`; all off or generous on dev): per-client token buckets (client = the address the server resolves from the trusted `X-Forwarded-For`, an IPv6 client keyed by its /64 prefix and an IPv4-mapped IPv6 address by its IPv4 address; process-local, so the limit is multiplied by the worker count) answer `429` with `Retry-After: 60` on saves, not-found and bug reports; history and impression recording over its budget is skipped while the response is still served; `GET /api/images` caps `q` and facets with `422`; `POST /api/bug-reports` answers `413` (body) and `507` (directory full). See the endpoints below.
 - Image files are served only for names that are plain files directly inside `BASE_PATH` (on every stage): a name with a path separator, NUL, `..`, an absolute path, a symbolic link or a directory is a 404.
+
+## Authentication and roles
+
+Accounts are invite-only and signed in with Google (auth A1; design `docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md`). Roles are ordered `anonymous < user < contributor < admin`. **On dev nothing is enforced**: every request is made by a built-in admin (`/api/auth/me` answers `{"user": {"displayName": "dev", "role": "admin"}}`) and no session is looked up.
+
+On prod:
+
+- **Who the caller is.** The web client carries the session in the cookie `__Host-memes_session` (Secure, HttpOnly, SameSite=Lax, Path=/, 30 days, renewed after 24 hours); Android sends `Authorization: Bearer <sessionToken>`. A bearer token wins over the cookie. A revoked or expired session, or a disabled user, is anonymous on the very next request.
+- **`401 {"detail": "Not authenticated"}`**: an anonymous caller on a route that needs a role (`user` or higher). Clients send the person to sign in.
+- **`404 {"detail": "Not Found"}`**: a `dev_only` route, a path that does not exist, and a signed-in caller whose role is below the route's verdict (a route the caller may not use looks like one that does not exist).
+- **`403 {"detail": "Bad origin"}`**: a request authenticated by the session cookie (no bearer) with a method other than `GET`/`HEAD` whose `Origin` is not one of `cors.origins` (CSRF rule; checked on every route, `anon` ones included, before anything else).
+- **`503 {"detail": "Service unavailable"}`**: the request carried a token whose session could not be checked (database down); it is never downgraded to anonymous.
+- `auth.anonymous_access: browse` lowers every `user` verdict to `anon` (anonymous browsing); `closed` (default) keeps them.
+- Privacy: no route answers with an email. The sign-in routes never log an email, name, token, code or state; `auth_signin_total{outcome}` counts each attempt (see `docs/observability.md`).
+
+The login, callback and token routes share one per-client limit, `abuse.auth_per_min` (10 per minute): over it they answer `429` (counted as outcome `rate_limited`). `me` and `logout` are not limited.
+
+### Start Google sign-in (web)
+
+`GET /api/auth/login/google?next=<path>` (`anon`)
+
+- `next` (optional): where to land after sign-in; only a same-origin path is kept (one leading `/`, no `//`, no backslash, no control character, at most 512 characters), anything else becomes `/`.
+- **Response**: `302` to Google's authorization endpoint (authorization code with PKCE `S256`, `state`, `nonce`, scope `openid email profile`, `prompt=select_account`, redirect URI `<first cors.origins entry>/api/auth/callback/google`), `Cache-Control: no-store`, and the flow cookie `__Host-memes_oauth` (HMAC-signed with `AUTH_STATE_SECRET`, 10 minutes, Secure, HttpOnly, SameSite=Lax, Path=/).
+- When sign-in is not configured (no client id, state secret or origin): `302` to `/signin?error=not_invited`.
+
+### Google callback (web)
+
+`GET /api/auth/callback/google?code=&state=` (`anon`; called by Google, not by the clients)
+
+- Checks `state` against the flow cookie (signature, at most 10 minutes old), exchanges the code with the PKCE verifier, verifies the ID token (issuer, audience, expiry, `nonce`, verified email), then signs the person in: an existing user by Google identity, or the claim of an open invite for that email. A session the request already carried (cookie or bearer) is revoked, so a shared browser keeps no second live session.
+- **Success**: `302` to the flow's `next` path (checked again), `Cache-Control: no-store`, the session cookie `__Host-memes_session` set and the flow cookie cleared.
+- **Any refusal** (not invited, disabled, unverified email, bad or expired state, cancelled consent, a code Google refuses, Google unreachable, sign-in not configured): `302` to `/signin?error=not_invited`, the flow cookie cleared. The reason shows only in the metric outcome.
+
+### Exchange a Google ID token (Android)
+
+`POST /api/auth/token/google` (`anon`)
+
+- **Body** (`AuthTokenRequest`, `shared/schemas/auth-token-request.schema.json`): `{"idToken": "<Google ID token whose audience is this environment's web client id>"}`. A missing or oversized token is `422` without echoing it.
+- **Success** `200` (`AuthToken`, `shared/schemas/auth-token.schema.json`), `Cache-Control: no-store`:
+
+```json
+{"sessionToken": "<opaque, 43 characters>", "expiresAt": "2027-01-03T10:00:00Z", "user": {"displayName": "Friend Person", "role": "user"}}
+```
+
+  Send it back as `Authorization: Bearer <sessionToken>`. A session the request already carried is revoked.
+- **Any refusal**: `401 {"detail": "This account is not invited."}`, whatever the reason.
+- **Errors**: `429` (the `auth` limit), `503 {"detail": "Service unavailable"}` (database).
+
+### Sign out
+
+`POST /api/auth/logout` (`anon`)
+
+- Revokes the session of every token the request carries (the bearer and the cookie, when both are sent) and clears the session cookie. `204`, also without a session. A cookie request needs an own `Origin` (`403 Bad origin` otherwise). On dev it only clears the cookie.
+
+### Who am I
+
+`GET /api/auth/me` (`anon`)
+
+- **Response** `200` (`AuthMe`, `shared/schemas/auth-me.schema.json`), `Cache-Control: no-store`: `{"user": {"displayName": "...", "role": "user" | "contributor" | "admin"}}` for a signed-in caller, `{"user": null}` for an anonymous one. Never the email.
 
 ## Data Models
 
@@ -889,12 +951,12 @@ Retrieve the actual image file.
 
 #### Share Page (link preview)
 
-`GET /api/share/{id}` (reader: also served on prod)
+`GET /api/share/{id}` (`anon`: also served on prod, to everyone)
 
 A chat app's preview crawler does not run JavaScript, so a pasted `/memes/{id}` link shows nothing. This route answers with a small HTML page that carries Open Graph and Twitter tags and sends a person on to the real page. Read only; the clients put `<backend base>/api/share/<id>` on the clipboard for "Copy link".
 
 - **Eligibility** (in this order, each failure is `404 {"detail": "Not Found"}` with no echo of the input): `id` is a valid UUID; the image exists and its status is `active`; it is not flagged; its file exists on disk.
-- **Response**: `200 text/html; charset=utf-8`, `Cache-Control: public, max-age=300`. Every value written into the HTML is escaped; the file name is never written.
+- **Response**: `200 text/html; charset=utf-8`, `Cache-Control: public, max-age=300` (on prod also `Vary: Cookie, Authorization`: the page depends on the caller). Every value written into the HTML is escaped; the file name is never written.
 - **Tags**:
 
 | Tag | Value |
@@ -907,7 +969,8 @@ A chat app's preview crawler does not run JavaScript, so a pasted `/memes/{id}` 
 | `og:url` | the share URL itself |
 | `twitter:card` | `summary_large_image` |
 
-- **Redirect** to `/memes/{id}` (`<meta http-equiv="refresh">`, `location.replace`, and a visible "Open this meme" link): relative on prod and when `GENERAL.FRONTEND_ORIGIN` is unset; on dev with that setting, `<GENERAL.FRONTEND_ORIGIN>/memes/{id}`.
+- **Redirect** to `/memes/{id}` (`<meta http-equiv="refresh">`, `location.replace`, and a visible "Open this meme" link): relative on prod and when `GENERAL.FRONTEND_ORIGIN` is unset; on dev with that setting, `<GENERAL.FRONTEND_ORIGIN>/memes/{id}`. This is the page for dev, for a signed-in caller on prod, and for everyone when `auth.anonymous_access` is `browse`.
+- **Image-only page** (prod, anonymous caller, `auth.anonymous_access: closed`): the same tags, then the picture (`<img src="/api/images/{id}">`, its alt text the description) and a link "Sign in to see more" to `/signin?next=/memes/{id}`; no script and no meta refresh. The meme page itself stays `user`.
 - **Example**: `GET /api/share/0b9f6a52-3c1e-4c7e-9a43-1f2d3e4a5b6c`
 - **Error Responses**:
   - `404`: invalid id, unknown id, not active, flagged, or file missing

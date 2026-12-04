@@ -46,7 +46,13 @@ RESERVED_PORTS = frozenset({8081, 8082, 8083, 5173, 5174, 5175, 5432, 5434, 5436
 PASSWORD_KEYS = ("MEMES_PW_OWNER", "MEMES_PW_APP", "MEMES_PW_SYNC_W", "MEMES_PW_SYNC_R", "MEMES_PW_RO")
 DEVCLONE_PASSWORD_KEYS = ("DEVCLONE_PASSWORD", "DEVCLONE_RO_PASSWORD")
 PASSWORD_RE = re.compile(r"[A-Za-z0-9+/=_.~-]{24,}")
-SECRET_KEYS = frozenset(PASSWORD_KEYS + DEVCLONE_PASSWORD_KEYS + ("POSTGRES_PASSWORD", "DATABASE_URL", "DATABASE_URL_OWNER"))
+SECRET_KEYS = frozenset(PASSWORD_KEYS + DEVCLONE_PASSWORD_KEYS + ("POSTGRES_PASSWORD", "DATABASE_URL", "DATABASE_URL_OWNER",
+                                                                  "AUTH_STATE_SECRET", "GOOGLE_OAUTH_CLIENT_SECRET"))
+# Sign-in (auth A1, ruling R1): placeholders for the Google web client (non-empty, so the prod startup check passes; sign-in fails until
+# the owner fills real values) and the cors block of the backend (R10), derived on every init from the HTTPS port and the LAN address.
+GOOGLE_PLACEHOLDER = "not-configured"
+GOOGLE_KEYS = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET")
+CORS_KEY = "STAGING_BACKEND_CORS"
 
 # Directories under deploy/staging/state/ (git-ignored). files/images/ is filled by the sync files promote, not by this tool; files/ is ONE
 # mount of the ssh host holding images/, work/ and retired/, because the gate renames from work/ into images/ and a rename across two bind
@@ -144,6 +150,15 @@ def validate_lan_ip(text: str) -> str:
     return str(ip)
 
 
+def backend_cors(https_port: str, lan_ip: str | None) -> str:
+    """The backend's `cors` block as one env value (TOML inline table, read by Dynaconf from the env var CORS). The whole block, with
+    dynaconf_merge=false, replaces the YAML one: CORS__ORIGINS would be appended to the it overlay's list (merge_enabled), leaving its
+    prod hostname first, and the first origin is the one the sign-in redirect URI is built from."""
+    origins = [f"https://localhost:{https_port}"] + ([f"https://{lan_ip}:{https_port}"] if lan_ip else [])
+    listed = ",".join(f'"{origin}"' for origin in origins)
+    return f"{{origins=[{listed}],allow_credentials=false,dynaconf_merge=false}}"
+
+
 def init_values(root: Path, existing: dict[str, str], lan_ip: str | None) -> tuple[dict[str, str], set[str]]:
     """The full value set: every existing value is kept; missing keys get their default (fixed values of the example, ports,
     fresh passwords, absolute state paths). Returns the values and the keys that were added. `lan_ip` (validated) replaces the LAN
@@ -151,7 +166,8 @@ def init_values(root: Path, existing: dict[str, str], lan_ip: str | None) -> tup
     state = state_dir(root).as_posix()
     defaults = parse_env(EXAMPLE.read_text(encoding="utf-8"))
     defaults.update({key: str(port) for key, port in PORT_DEFAULTS.items()})
-    defaults.update({key: new_password() for key in PASSWORD_KEYS + DEVCLONE_PASSWORD_KEYS + ("POSTGRES_PASSWORD",)})
+    defaults.update({key: new_password() for key in PASSWORD_KEYS + DEVCLONE_PASSWORD_KEYS + ("POSTGRES_PASSWORD", "AUTH_STATE_SECRET")})
+    defaults.update({key: GOOGLE_PLACEHOLDER for key in GOOGLE_KEYS})
     defaults.update({
         "STAGING_STATE_DIR": state,
         "IMAGES_DIR": f"{state}/files/images",
@@ -174,6 +190,7 @@ def init_values(root: Path, existing: dict[str, str], lan_ip: str | None) -> tup
     if lan_ip:
         values["STAGING_LAN_BIND"] = lan_ip
         values["STAGING_LAN_HOST"] = lan_ip
+    values[CORS_KEY] = backend_cors(values["STAGING_HTTPS_PORT"], values.get("STAGING_LAN_BIND") or None)
     added = {key for key in values if not existing.get(key)}
     return values, added
 

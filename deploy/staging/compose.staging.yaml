@@ -35,6 +35,12 @@ services:
       - warning
       - --forwarded-allow-ips
       - 172.30.10.0/24
+    # Sign-in (auth A1): the backend's own origins, https://localhost:<STAGING_HTTPS_PORT> first (the redirect URI is built from the first
+    # one) plus the LAN origin after `init --lan-ip`; also the allow-list of the cookie Origin check. The whole `cors` block (not
+    # CORS__ORIGINS, which Dynaconf would append to the it overlay's list), written by init. The four auth variables (Google client id and
+    # secret, AUTH_STATE_SECRET, AUTH_BOOTSTRAP_ADMIN_EMAIL) come from prod's own environment lines, filled from staging.env.
+    environment:
+      CORS: ${STAGING_BACKEND_CORS:?run python -m tools.staging init again}
 
   # The VPS-like ssh host (staging only; prod's host is the VPS itself). deploy/staging/host/entrypoint.sh runs the real
   # deploy/prod/host/setup-host.sh (mounted read-only, unchanged) on its first start, relays 127.0.0.1:6436 to db:5432 with socat (the

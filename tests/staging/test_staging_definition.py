@@ -85,6 +85,8 @@ def test_overlay_only_adds_staging_values():
                     "healthcheck", "network_mode", "profiles", "environment"):
             if (name, key) == ("db", "volumes"):
                 continue  # the data mount, checked below
+            if (name, key) == ("backend", "environment"):
+                continue  # prod's plus the staging CORS origins, checked below
             assert stack["services"][name].get(key) == svc.get(key), f"{name}.{key} differs from prod"
     db_prod = [v for v in prod["services"]["db"]["volumes"] if not v.endswith(":/var/lib/postgresql")]
     db_staging = stack["services"]["db"]["volumes"]
@@ -94,6 +96,12 @@ def test_overlay_only_adds_staging_values():
     backend = stack["services"]["backend"]
     assert backend["environment"]["APP_STAGE"] == "prod"
     assert backend["environment"]["APP_ENV"] == "${MEMES_ENV:?set MEMES_ENV}"
+    # auth A1 (R10): the only environment staging adds is the backend's CORS block (its own origins: the redirect URI and the
+    # cookie Origin check); the four auth variables come from prod's own lines, filled from staging.env
+    assert backend["environment"] == {**prod["services"]["backend"]["environment"],
+                                      "CORS": "${STAGING_BACKEND_CORS:?run python -m tools.staging init again}"}
+    for key in ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AUTH_STATE_SECRET", "AUTH_BOOTSTRAP_ADMIN_EMAIL"):
+        assert key in backend["environment"], key
     example = env_example()
     assert example["MEMES_ENV"] == "it" and example["EDGE_ALIAS"] == "api-it" and example["BACKEND_TAG"] == "staging"
     assert example["PROJECT_SUBNET"] == "172.31.13.0/24"
@@ -230,7 +238,7 @@ def test_example_env_has_every_variable():
 def test_example_env_holds_no_secret():
     example = env_example()
     for key, value in example.items():
-        if key.startswith("MEMES_PW_") or "PASSWORD" in key or key in ("DATABASE_URL", "DATABASE_URL_OWNER"):
+        if key.startswith("MEMES_PW_") or "PASSWORD" in key or "SECRET" in key or key in ("DATABASE_URL", "DATABASE_URL_OWNER"):
             assert value == "", key
     assert "\r" not in (STAGING / "env" / "staging.env.example").read_text(encoding="utf-8")
 
@@ -293,6 +301,9 @@ def test_docker_compose_config_validates_the_merged_staging_files(tmp_path):
             values[key] = "x" * 24 if key.startswith("MEMES_PW_") or "PASSWORD" in key or "URL" in key else (tmp_path / key.lower()).as_posix()
     values["STAGING_LAN_BIND"] = "192.168.1.50"
     values["STAGING_LAN_HOST"] = "192.168.1.50"
+    # what init writes (quotes, brackets and braces must reach the container unchanged)
+    values["STAGING_BACKEND_CORS"] = ('{origins=["https://localhost:18443","https://192.168.1.50:18443"],allow_credentials=false,'
+                                      'dynaconf_merge=false}')
     envfile.write_text("".join(f"{k}={v}\n" for k, v in values.items()), encoding="utf-8")
     stack = subprocess.run(["docker", "compose", "-p", "memes-staging-it", "-f", str(PROD / "compose.yaml"), "-f",
                             str(STAGING / "compose.staging.yaml"), "--env-file", str(envfile), "--profile", "ops", "--profile", "devclone",
@@ -332,6 +343,7 @@ def test_docker_compose_config_validates_the_merged_staging_files(tmp_path):
     assert host["environment"] == {"STAGING_GATE_FREE_FLOOR_PCT": "2"}, "the env file's value reaches the host"
     backend_cmd = stack_cfg["services"]["backend"]["command"]
     assert backend_cmd[backend_cmd.index("--forwarded-allow-ips") + 1] == "172.30.10.0/24"
+    assert stack_cfg["services"]["backend"]["environment"]["CORS"] == values["STAGING_BACKEND_CORS"]
     devclone = stack_cfg["services"]["devclone"]
     assert [(p.get("host_ip"), p.get("published"), p["target"]) for p in devclone["ports"]] == [("127.0.0.1", "15446", 5432)]
     volumes = [(v["type"], v["source"], v["target"]) for v in devclone["volumes"]]

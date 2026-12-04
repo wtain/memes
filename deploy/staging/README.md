@@ -79,7 +79,29 @@ python -m tools.staging init --lan-ip 192.168.x.y  # also publish HTTPS on this 
 Writes `deploy/staging/env/staging.env` (random passwords, absolute paths), generates the three ssh keys in `state/keys/` and prints a
 `~/.ssh/config` block for `memes-staging-it`, `memes-staging-it-sync` and `memes-staging-it-up`. Add that block to your ssh config
 once (the sync tools resolve the aliases with `ssh -G` and refuse any that does not point at the loopback). Running `init` again keeps
-every existing value and key; it only fills in what is missing (for example a `--lan-ip` added later).
+every existing value and key; it only fills in what is missing (for example a `--lan-ip` added later). An env file written before
+a key existed is refused by every other command ("staging.env lacks <KEY>: run `python -m tools.staging init` again"); running
+`init` adds the key and keeps everything else.
+
+#### Google sign-in
+
+Staging runs the prod backend, so it needs the three sign-in secrets. `init` generates `AUTH_STATE_SECRET` and writes
+`not-configured` for `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`: the backend starts, but every sign-in lands on
+`/signin?error=not_invited` until you fill in real values. `init` also writes `STAGING_BACKEND_CORS`, the backend's `cors` block
+(env var `CORS` of `compose.staging.yaml`): `https://localhost:18443` first (the redirect URI is built from the first origin), plus
+`https://<LAN address>:18443` after `init --lan-ip`; it is also the allow-list of the cookie `Origin` check. It follows
+`STAGING_HTTPS_PORT` and the LAN address on every `init`.
+
+To sign in on staging (see `deploy/prod/README.md`, "Google sign-in", for the consent screen and the Android client):
+
+1. In the Google project, create a web client for staging with the authorized redirect URI
+   `https://localhost:18443/api/auth/callback/google` (Google accepts `https` on localhost). A LAN address is not accepted as a
+   redirect URI by Google, so sign in on the workstation's browser; a phone on the LAN can use the Android token exchange, which
+   needs no redirect.
+2. Put its id and secret into `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` in `deploy/staging/env/staging.env`, and
+   your Google email into `AUTH_BOOTSTRAP_ADMIN_EMAIL` (you become the first admin at your first sign-in).
+3. `python -m tools.staging up` again (recreates the backend with the new values), then open
+   `https://localhost:18443/api/auth/login/google`.
 
 ### 2. Up
 
@@ -261,6 +283,8 @@ run (Task 5 of the plan).
 | Caddy | 80/443 on every address, ACME | 127.0.0.1:18443 (+ the `--lan-ip` address), `tls internal` (local CA) |
 | Caddy sites | `deploy/prod/edge/Caddyfile` | `deploy/staging/edge/Caddyfile`; both import `deploy/prod/edge/snippets.caddy` |
 | data | `/srv/memes/it/...` | `deploy/staging/state/` (git-ignored); Postgres data in the named volumes `staging_pgdata` and `staging_devclone` (`reset` removes both) |
+| backend origins (`cors`) | `environments/settings.it.prod.yaml` | `https://localhost:18443` (+ the `--lan-ip` origin), env var `CORS` from `STAGING_BACKEND_CORS` |
+| Google sign-in | the `it` web client (redirect `https://<it host>/api/auth/callback/google`) | `not-configured` until you fill in a staging web client (redirect `https://localhost:18443/api/auth/callback/google`) |
 
 The ssh host uses 12222, the dev clone 15446, the sync tunnel's local end 17436 (only while a `--profile staging` sync command
 runs). `init` refuses a busy port
@@ -273,7 +297,7 @@ Every staging port binds 127.0.0.1, except the Caddy HTTPS port, which also bind
 
 - `compose.staging.yaml`: overlay of the prod stack (edge network, trusted proxy subnet) plus the services `host` and `devclone`.
 - `edge/compose.staging.yaml`, `edge/compose.lan.yaml`, `edge/Caddyfile`: overlay and sites of the edge.
-- `env/staging.env.example`: the keys; `env/staging.env` (written by `init`, never committed) holds the passwords.
+- `env/staging.env.example`: the keys; `env/staging.env` (written by `init`, never committed) holds the passwords and the sign-in secrets.
 - `host/`: Dockerfile (debian:trixie-slim pinned by digest) and entrypoint of the ssh host.
 - `state/`: `pgconf/`, `files/{images,work,retired}/`, `bug-reports/`, `logs/{backend,postgres,caddy}/`, `web/`, `web-unused/`,
   `keys/` (the three ssh keypairs), `host-keys/` (the host's sshd keys).

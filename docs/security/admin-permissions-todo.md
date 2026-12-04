@@ -1,56 +1,59 @@
 # Admin Functionality Needing Permission Controls
 
-Living checklist of backend functionality that has no authorization model today and will need one
-before it's safe to expose beyond a trusted network. Not a spec — no status/lifecycle, just append
-to it as new admin-only functionality ships without permission checks.
+Living checklist of backend functionality and who may use it. Not a spec — no status/lifecycle; add
+every new route to the tables below with its verdict.
 
-## Current state (as of the discovery admin page, 2026-11-02)
+## Current state (auth A1, 2026-12-04)
 
-Update 2026-11-02: three read-only routes under `/api/admin/discovery/*` were added (S7, 60 routes in
-total). The memes route is admin data; the queries and misses routes return search text, so they are
-listed under "Personal data" below. None of them logs search text.
+Roles exist. Accounts are invite-only, signed in with Google, and ordered `anonymous < user < contributor
+< admin` (`Backend/app/auth/roles.py`; design
+`docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md`). Every route has one
+verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`): the minimum role it needs on prod (`ANON`,
+`USER`, `CONTRIBUTOR`, `ADMIN`) or `DEV_ONLY`. A route without a verdict fails the prod import and
+`Backend/tests/test_stage_policy.py` on dev (default deny).
 
-There is no authentication or authorization anywhere in this backend today. Anyone who can reach a
-backend process's port can call any endpoint, including the ones below.
-
-The first version of this list (2026-07-28) named five endpoints. It has been rebuilt from the code:
-every route in every router under `Backend/app/api/` (57 routes, all mounted under `/api` by the
-`include_router` lines in `Backend/app/main.py`, plus the root `GET /health`) is classified in the
-three tables below, and every frontend page that calls an admin or personal-data route is named
-(checked against `Frontend/memes-frontend/src/app/router.tsx` and `AppLayout.tsx`). Re-do that
-inventory (`rg -n "@router\.(get|put|post|delete|patch)" Backend/app/api`) whenever a router changes.
+- **Prod** (`APP_STAGE=prod`) enforces the verdicts: 29 of 102 routes are served (10 `ANON`, 19 `USER`;
+  none needs `CONTRIBUTOR` or `ADMIN` yet, those arrive with phases A4 to A6). An anonymous caller below a
+  verdict gets `401`, a signed-in caller below it `404`, and every `DEV_ONLY` route is `404` for everyone
+  (its router is often not even imported). Cookie writes need an own `Origin` (`403`). `auth.anonymous_access:
+  browse` would lower every `USER` verdict to `ANON`; the default is `closed`. Caddy refuses the dev-only
+  prefixes and every `PUT`/`PATCH`/`DELETE` again at the edge. See `backend_api.md`, "Authentication and roles".
+- **Dev** (the workstation, `APP_STAGE` unset) still enforces nothing: every request is made by a built-in
+  admin, so anyone who can reach a dev backend port can call every route, including the admin ones below.
+  The interim mitigation below is about dev only.
 
 `environments/.env.*` (gitignored, per-environment) can configure LAN-facing origins
 (`GENERAL.FRONTEND_ORIGIN` / `ALTERNATIVE_FRONTEND_ORIGIN` in `Backend/app/main.py`'s CORS setup) —
-meaning a given environment's backend is not guaranteed to be reachable from localhost only. Origin
-restriction is a browser-enforced CORS check, not a server-side authorization boundary: it does not
-stop a direct HTTP client (curl, another service on the LAN, etc.) from calling these endpoints
-regardless of `Origin`.
+meaning a dev backend is not guaranteed to be reachable from localhost only. Origin restriction is a
+browser-enforced CORS check, not a server-side authorization boundary.
 
-## Interim mitigation (accepted for now, not a substitute for real controls)
+The route inventory was rebuilt from the code; re-do it (`rg -n "@router\.(get|put|post|delete|patch)"
+Backend/app/api`, or read `ROUTE_POLICY`) whenever a router changes. The **Prod** column is the verdict.
+
+## Interim mitigation on dev (accepted for now, not a substitute for real controls)
 
 Two layers, neither of which is real access control on its own:
 
-1. **Nothing in the frontend hides these endpoints.** The pages `/admin`, `/admin/profiles`,
+1. **Nothing in the dev frontend hides these endpoints.** The pages `/admin`, `/admin/profiles`,
    `/ingestion` and `/upload` have links in the header navigation, and the curator panel is on every
-   `MemePage`. Treat the UI as a convenience, not a barrier.
+   `MemePage`. Treat the UI as a convenience, not a barrier. (A `VITE_STAGE=prod` build hides them.)
 2. **The batch-trigger allow-list is fixed, server-side code** (`batch/registry.py`, reading
-   `environments/batch_registry.yaml`, 32 entries today) — a caller can only ever trigger a
-   registered script, with no way to supply an arbitrary module path or extra CLI arguments. This
-   bounds *what* an unauthenticated caller could do, but does not stop them from doing it.
+   `environments/batch_registry.yaml`) — a caller can only ever trigger a registered script, with no way
+   to supply an arbitrary module path or extra CLI arguments.
 
-Anyone with network access to a backend port (which may include the LAN, depending on
-per-environment config) can trigger any registered batch job, read run history/status for all of
-them, edit meme profiles and notes, flag and promote images, upload files, and read the pasted
-meme-from-text messages in `search_history` and `meme_text_ratings`. This is accepted as a known
-gap for now, not resolved.
+Anyone with network access to a dev backend port can trigger any registered batch job, edit meme
+profiles and notes, flag and promote images, upload files, and read the pasted meme-from-text messages
+in `search_history` and `meme_text_ratings` and the emails in `users` (see "Personal data" below). This
+is accepted as a known gap for the workstation.
 
-## Endpoints needing permission controls once a model exists
+## Routes and their verdicts
 
 Page names below are the frontend routes (`router.tsx`). The batch admin page is at `/admin` (the
 "Admin" link; older docs call it `/admin/batches`).
 
 ### Admin only
+
+All `DEV_ONLY`: not served on prod. When one of them ships to prod it gets an `ADMIN` (or `CONTRIBUTOR`) verdict.
 
 | Route | Why | Called from |
 |---|---|---|
@@ -69,6 +72,7 @@ Page names below are the frontend routes (`router.tsx`). The batch admin page is
 | `PUT /api/images/{image_id}/descriptions/{prompt_key}/reject` | Same, and deletes the image's Ollama tags | `/memes/:id` |
 | `PUT /api/images/meme/{image_id}/mark_flagged` | Flags an image; `move_flagged` later moves the file out of the library | meme cards (the Flagged checkbox), the `/memes/:id` toggle and `/duplicates` (flags the losers of a resolved cluster) |
 | `PUT /api/images/meme/{image_id}/unmark_flagged` | Reverses a flag | meme cards, the `/memes/:id` toggle and `/duplicates` (undo) |
+| `PUT /api/images/meme/{image_id}/popularity` | Sets a meme's popularity by hand | `/memes/:id` |
 | `POST /api/images/duplicates/clusters/{cluster_id}/dismiss` | Records duplicate decisions that hide candidate pairs | `/duplicates` |
 | `POST /api/images/duplicates/pairs/undo-dismiss` | Reverses those decisions | `/duplicates` |
 | `GET /api/ingestion/run` | State of the intake run | `/ingestion` |
@@ -78,8 +82,12 @@ Page names below are the frontend routes (`router.tsx`). The batch admin page is
 | `POST /api/ingestion/clusters/{tier}/resolve` | Reject or keep decisions; rejected images leave the library path | `/ingestion` |
 | `POST /api/ingestion/images/{image_id}/undo-reject` | Reverses a rejection | `/ingestion` |
 | `POST /api/uploads` | Writes image files into the intake directory (rate-limited per IP, which is not authorization) | `/upload` |
+| `GET /api/ingestion/bulks`, `POST /api/ingestion/bulks`, `GET /api/ingestion/bulks/{bulk_id}`, `POST /api/ingestion/bulks/{bulk_id}/merge` | Ingestion bulks | `/ingestion`, `/admin` |
+| `/api/comics*`, `/api/recut/*` | Comics building and screenshot recut review (writes files into the library) | `/admin/comics*`, `/admin/recut` |
 
 ### Personal data: restrict to the owner or admins
+
+All `DEV_ONLY` (not served on prod).
 
 | Route | Why | Called from |
 |---|---|---|
@@ -92,32 +100,51 @@ Page names below are the frontend routes (`router.tsx`). The batch admin page is
 | `DELETE /api/meme-from-text/ratings` | Removes one rating | `/reply` |
 | `DELETE /api/meme-from-text/ratings/text` | "Forget text": clears the stored text and the matching `search_history` rows. Anyone can erase them, or probe hashes | `/reply` |
 
-Also note that `POST /api/meme-from-text/search` (public, below) writes one `search_history` row per
+Also note that `POST /api/meme-from-text/search` (`USER`, below) writes one `search_history` row per
 fresh message unless `search.meme_from_text.query_log.enabled` is false, and `GET /api/images?q=`
 writes a `search` row; the personal data is created by routes that look like plain reads.
 
-### Public or low risk
+**Accounts (auth A1).** `users` holds each account's email, display name and role; `user_identities` the
+Google subject; `invites` invited emails; `auth_sessions` session token hashes. No route returns an email
+(`/api/auth/me` answers display name and role only) and no log line or metric carries one. On prod the
+last three are class Q (never synced, `sync/registry.py`). `users` is class P: pulled to dev so dev can
+show who contributed, so **`users` on dev holds emails — handle it like `search_history`**: readable by
+`ocr_readonly` (`DATABASE_URL_READONLY`), present in every dev dump under `Storage/backups/`, and never
+pasted into an agent prompt, a bug report or a log.
 
-| Route | Why it can stay open |
+### Served on prod (`ANON` and `USER`)
+
+| Route | Prod | Why it is open to that role |
+|---|---|---|
+| `GET /health`, `GET /api/diagnostics/health`, `GET /api/diagnostics/capabilities` | `ANON` | Liveness, and which features this stage has |
+| `GET /api/auth/login/google`, `GET /api/auth/callback/google`, `POST /api/auth/token/google`, `POST /api/auth/logout`, `GET /api/auth/me` | `ANON` | Sign-in itself. Login, callback and token share the per-client `auth` limit; refusals are generic |
+| `GET /api/images/{image_id}` | `ANON` | Image bytes: a shared link's picture must load for an anonymous visitor. Image ids are random UUIDs |
+| `GET /api/share/{image_id}` | `ANON` | Link preview. An anonymous visitor gets an image-only page (picture, preview tags, "Sign in to see more"); a signed-in one is redirected to the meme page |
+| `GET /api/images`, `/{image_id}/similar`, `/{image_id}/descriptions`, `/meme/{image_id}`, `/meme/{image_id}/popularity`, `/meme/{image_id}/impressions`, `/trending` | `USER` | Search and browse |
+| `GET`, `POST /api/images/meme/{image_id}/saves` | `USER` | Save counts (the POST is rate-limited per client) |
+| `GET /api/concepts`, `/concepts/top-images`, `/concepts/for-image`, `/concepts/{concept_id}` | `USER` | Read-only concept browsing (no concept management endpoint exists) |
+| `GET /api/recommendations` | `USER` | Read-only |
+| `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy` | `USER` | Retrieval and vocabulary. Search writes the query log (see above) |
+| `POST /api/history/{search_id}/not-found` | `USER` | "I didn't find it" report on a search (rate-limited) |
+| `POST /api/telemetry/pageview` | `USER` | Page-visit beacon, a counter only (rate-limited) |
+| `POST /api/bug-reports` | `USER` | Log upload from the Android client: `.txt`/`.log` only, size cap, rate-limited. A write: its files are untrusted data |
+
+### Dev only, low risk
+
+| Route | Why |
 |---|---|
-| `GET /health`, `GET /api/diagnostics/health` | Liveness |
-| `GET /api/diagnostics/statistics` | Corpus counts. `?live=true` recomputes and stores the snapshot, so an open endpoint can be used to add load (rate-limit when auth arrives) |
-| `GET /api/images`, `/{image_id}/similar`, `/{image_id}/descriptions`, `/meme/{image_id}`, `/meme/{image_id}/get_flagged` | Search and browse |
-| `GET /api/images/{image_id}` | Image bytes |
-| `GET /api/images/flagged`, `/untagged`, `/no-ocr`, `/duplicates`, `/duplicates/clusters/{cluster_id}/similarity`, `/duplicates/decisions` | Review lists (reads only; their write counterparts are above) |
-| `GET /api/concepts`, `/concepts/top-images`, `/concepts/for-image`, `/concepts/{concept_id}` | Read-only concept browsing (no concept management endpoint exists) |
-| `GET /api/trends/dates`, `/dates/{run_date}/runs`, `/dates/{run_date}/runs/latest`, `/runs/{run_id}`, `/history` | Read-only trends (sources are managed by a script, not an endpoint) |
-| `GET /api/recommendations` | Read-only |
-| `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`, `GET /api/meme-from-text/profiles/{image_id}` | Retrieval and vocabulary; the profile read feeds the curator panel and exposes nothing the page does not show. Search writes the query log (see above) |
-| `POST /api/bug-reports` | Anonymous log upload from the Android client: `.txt`/`.log` only, 10 MB cap, rate-limited per IP. It is a write, so revisit it with the admin routes |
+| `GET /api/diagnostics/statistics` | Corpus counts. `?live=true` recomputes and stores the snapshot (load) |
+| `GET /api/images/meme/{image_id}/get_flagged`, `/api/images/flagged`, `/untagged`, `/no-ocr`, `/duplicates`, `/duplicates/clusters/{cluster_id}/similarity`, `/duplicates/decisions` | Review lists (reads only; their write counterparts are above) |
+| `GET /api/trends/dates`, `/dates/{run_date}/runs`, `/dates/{run_date}/runs/latest`, `/runs/{run_id}`, `/history` | Read-only trends (sources are managed by a script) |
+| `GET /api/meme-from-text/profiles/{image_id}` | Feeds the curator panel; exposes nothing the page does not show |
 
 ## Second routes to the same data
 
 Closing the HTTP routes above does not close these:
 
 - **`DATABASE_URL_READONLY`** (role `ocr_readonly`, in each `environments/.env.<environment>`): a
-  `SELECT` grant on all tables and sequences, so it reads `search_history` (pasted messages) and
-  `meme_text_ratings` directly. Hand it out accordingly (see the section below). Its grants are
+  `SELECT` grant on all tables and sequences, so it reads `search_history` (pasted messages),
+  `meme_text_ratings` and `users` (emails) directly. Hand it out accordingly (see the section below). Its grants are
   tracked in `Storage/dev_roles.sql`; `python -m tools.dev_roles --env <env> --check` verifies them.
 - **Database dumps in `Storage/backups/`**: full copies of every table, including both of the above.
   Untracked, but on the developer's disk and potentially copied elsewhere.
@@ -140,12 +167,12 @@ Closing the HTTP routes above does not close these:
 
 (Extend this list as future admin-only functionality ships without its own permission model.)
 
-## When a permission model exists
+## When a route ships to prod
 
-Revisit this file: replace "interim mitigation" above with the actual model (roles, tokens,
-whatever gets chosen), and check off / remove entries above as they get real guards. Until then,
-treat every endpoint under `/api/admin/*` as unauthenticated by default — don't assume a new
-`/api/admin/*` endpoint is safe just because it's "just for admins" in name.
+Give it the lowest verdict that works and add it to the tables above: `USER` for anything a reader does,
+`CONTRIBUTOR` for adding content, `ADMIN` for curation, people and batch jobs. A dev-only route stays
+`DEV_ONLY`. Never assume a `/api/admin/*` route is safe because of its name: the verdict is the guard, and
+on dev there is none.
 
 ## Related: read-only DB credentials for agent/subagent use (2026-08-06)
 
