@@ -52,6 +52,13 @@ android {
     }
 
     buildTypes {
+        // Debug installs as its own app next to the release one (owner, 2026-12-05): package com.memebrowser.app.debug,
+        // launcher name "Meme Browser (debug)" (src/debug/res/values/strings.xml). Google sign-in needs an Android OAuth
+        // client for this package too (deploy/prod/README.md, "Google sign-in").
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(

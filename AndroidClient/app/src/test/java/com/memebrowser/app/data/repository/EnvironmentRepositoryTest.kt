@@ -30,7 +30,7 @@ class EnvironmentRepositoryTest {
 
     @Test
     fun `restoreSelectedBaseUrl points urlProvider at the persisted selection`() = runTest {
-        val selected = BackendEnvironment("builtin-it", "IT", "http://192.168.1.41:8083", true)
+        val selected = BackendEnvironment("builtin-it", "IT", "http://192.168.1.118:8083", true)
         every { store.environments } returns flowOf(DEFAULT_ENVIRONMENTS)
         every { store.selectedEnvironmentId } returns flowOf(selected.id)
 

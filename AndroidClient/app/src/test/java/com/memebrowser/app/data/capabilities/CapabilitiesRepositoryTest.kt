@@ -148,7 +148,7 @@ class CapabilitiesRepositoryTest {
             coEvery { api.getCapabilities() } returns prod.copy(
                 stage = "dev", features = prod.features.copy(trends = true, admin = true)
             )
-            urls.setBaseUrl("http://192.168.1.41:8082/")
+            urls.setBaseUrl("http://192.168.1.118:8082/")
             assertTrue(awaitItem().showFlagged) // show-all while loading
             assertTrue(awaitItem().showFlagged) // loaded dev answer
             cancelAndIgnoreRemainingEvents()

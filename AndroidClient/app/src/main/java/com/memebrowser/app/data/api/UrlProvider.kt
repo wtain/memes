@@ -7,7 +7,7 @@ import javax.inject.Singleton
 
 @Singleton
 class UrlProvider @Inject constructor() {
-    private val _baseUrl = MutableStateFlow("http://192.168.1.41:8082/")
+    private val _baseUrl = MutableStateFlow("http://192.168.1.118:8082/")
     val baseUrl: StateFlow<String> = _baseUrl
 
     /**

@@ -120,8 +120,9 @@ To sign in on staging (see `deploy/prod/README.md`, "Google sign-in", for the co
    your Google email into `AUTH_BOOTSTRAP_ADMIN_EMAIL` (you become the first admin at your first sign-in).
 3. `python -m tools.staging up` again (recreates the backend with the new values), then open
    `https://localhost:18443/api/auth/login/google`.
-4. For the Android app (optional): the Android OAuth client of the same Google project (package `com.memebrowser.app`, SHA-1 of
-   `AndroidClient/app/debug.keystore`, see `deploy/prod/README.md`) needs no staging-specific setup; the app asks for a token for
+4. For the Android app (optional): the Android OAuth client of the same Google project (package `com.memebrowser.app.debug` for a
+   debug build, `com.memebrowser.app` for a release build; SHA-1 of the signing key, `AndroidClient/app/debug.keystore` for debug,
+   see `deploy/prod/README.md`) needs no staging-specific setup; the app asks for a token for
    the staging web client id it reads from the capabilities. To also check `azp`, put the Android client id into
    `GOOGLE_OAUTH_ANDROID_CLIENT_IDS` (empty: not checked). An env file from before auth A7a lacks that key: run `init` once
    before the next `up`.

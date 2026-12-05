@@ -154,12 +154,18 @@ Fields absent from `required[]` are emitted as nullable with `= null`.
 3. Run the generator: `python AndroidClient/scripts/generate_dtos.py`
 4. Commit both the schema and the regenerated `Models.kt`
 
+## Debug and release side by side
+
+A debug build installs as its own app, `com.memebrowser.app.debug` ("Meme Browser (debug)", version name ending `-debug`), so it
+sits next to the release app (`com.memebrowser.app`) and each keeps its own environments and sign-in. Google sign-in on a debug
+build needs the Android OAuth client for `com.memebrowser.app.debug` (`deploy/prod/README.md`, "Google sign-in").
+
 ## Default environments
 
 | Name | Default URL |
 |---|---|
-| General | `http://192.168.1.41:8082` |
-| IT | `http://192.168.1.41:8083` |
-| Metal | `http://192.168.1.41:8081` |
+| General | `http://192.168.1.118:8082` |
+| IT | `http://192.168.1.118:8083` |
+| Metal | `http://192.168.1.118:8081` |
 
 These can be edited in the app's Environment Manager screen (gear icon in the search toolbar). Custom environments can also be added and deleted.

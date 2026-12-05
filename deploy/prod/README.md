@@ -96,7 +96,9 @@ shorter than 32 characters).
 3. **Android client** (same project, type *Android*): package `com.memebrowser.app`, and the SHA-1 of each signing key that
    should sign in: the stable debug key committed as `AndroidClient/app/debug.keystore` (`keytool -list -v -keystore
    AndroidClient/app/debug.keystore -alias androiddebugkey -storepass android`) and the release key (the keystore of
-   `ANDROID_KEYSTORE_BASE64`). One Android client per key (package + SHA-1 pair). The app asks Google for an ID token whose
+   `ANDROID_KEYSTORE_BASE64`). One Android client per key (package + SHA-1 pair). Debug builds install as a separate app,
+   package `com.memebrowser.app.debug` (signed with the debug key), so they need one more Android client: that package with the
+   debug key's SHA-1. The app asks Google for an ID token whose
    audience is the environment's **web** client id, which is what `POST /api/auth/token/google` checks; the Android client itself
    has no secret. Put the Android client ids, comma-separated, into `GOOGLE_OAUTH_ANDROID_CLIENT_IDS` (optional, auth A7a): the
    token route then also requires the token's `azp` (the client that asked for it) to be one of them. Empty, `azp` is not checked

@@ -80,7 +80,7 @@ class EnvironmentManagerScreenTest {
     @Test
     fun environmentBaseUrls_areDisplayed() {
         setContent()
-        composeTestRule.onNodeWithText("http://192.168.1.41:8082").assertIsDisplayed()
+        composeTestRule.onNodeWithText("http://192.168.1.118:8082").assertIsDisplayed()
     }
 
     @Test
