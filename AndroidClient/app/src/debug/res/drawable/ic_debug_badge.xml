@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug launcher badge: a red band with "DEBUG" in block letters across the lower part of the adaptive icon's safe zone
+     (108 x 108 viewport, safe zone = the centred 66 dp circle). Drawn over the normal foreground by ic_launcher_foreground_debug. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#D32F2F" android:pathData="M0,60 H108 V78 H0 Z" />
+    <group android:translateY="64.5">
+        <group android:translateX="33">
+            <path android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="miter"
+                android:pathData="M0,0 V9 H4 L6,7 V2 L4,0 Z" />
+        </group>
+        <group android:translateX="42">
+            <path android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="miter"
+                android:pathData="M6,0 H0 V9 H6 M0,4.5 H5" />
+        </group>
+        <group android:translateX="51">
+            <path android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="miter"
+                android:pathData="M0,0 V9 H4.5 L6,7.5 V6 L4.5,4.5 H0 M4.5,4.5 L6,3 V1.5 L4.5,0 H0" />
+        </group>
+        <group android:translateX="60">
+            <path android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="miter"
+                android:pathData="M0,0 V9 H6 V0" />
+        </group>
+        <group android:translateX="69">
+            <path android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="miter"
+                android:pathData="M6,1.5 V0 H0 V9 H6 V4.5 H3.5" />
+        </group>
+    </group>
+</vector>

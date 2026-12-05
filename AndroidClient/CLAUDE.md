@@ -215,6 +215,8 @@ Design: `docs/superpowers/specs/2026-11-08-android-ingestion-sync/2026-11-08-a4-
   `gridMinSizeDp` (100..300, default 160), `skippedUpdateTag`. The album-sync batch size stays in `TrackerSettingsStore` (the engine reads it); the settings screen
   (route `settings`, drawer entry "Settings") and the sync screen both edit that one value.
 - `UpdateManager` (singleton, `data/update/`) owns the GitHub check, download and install and one `status` flow; `AboutViewModel` and `StartupUpdateViewModel` share it.
+  It follows one channel, `BuildConfig.UPDATE_TAG_PREFIX`: `android-v` (release) or `android-debug-v` (debug, the pre-releases `android-release.yml`
+  publishes next to each release); `latestFor` / `isNewer` never match the other channel's tags. Debug builds are package `com.memebrowser.app.debug`.
 - `StartupUpdateDialogHost` (in `NavGraph`) + the activity-scoped `StartupUpdateViewModel` check once per launch when enabled and offer Yes/No. A silent failed check;
   "No" stores the tag in `skippedUpdateTag` (not offered again at startup; About still offers it).
 

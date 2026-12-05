@@ -26,6 +26,8 @@ android {
         versionName = System.getenv("ANDROID_VERSION") ?: "dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "ANDROID_VERSION", "\"${System.getenv("ANDROID_VERSION") ?: "dev"}\"")
+        // GitHub release channel the in-app update check follows (UpdateManager); debug overrides it below.
+        buildConfigField("String", "UPDATE_TAG_PREFIX", "\"android-v\"")
     }
 
     signingConfigs {
@@ -58,6 +60,8 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            // Debug builds update only from the debug pre-releases (android-release.yml), never to the release package.
+            buildConfigField("String", "UPDATE_TAG_PREFIX", "\"android-debug-v\"")
         }
         release {
             isMinifyEnabled = true

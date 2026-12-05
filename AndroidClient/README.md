@@ -160,6 +160,12 @@ A debug build installs as its own app, `com.memebrowser.app.debug` ("Meme Browse
 sits next to the release app (`com.memebrowser.app`) and each keeps its own environments and sign-in. Google sign-in on a debug
 build needs the Android OAuth client for `com.memebrowser.app.debug` (`deploy/prod/README.md`, "Google sign-in").
 
+The debug app's launcher icon carries a red "DEBUG" band (`app/src/debug/res/`). Updates follow two channels: every Android
+release (`android-release.yml`) publishes the release APK under `android-vX.Y.Z` and the debug APK of the same commit as a
+pre-release under `android-debug-vX.Y.Z`. The in-app update check (`UpdateManager`, `BuildConfig.UPDATE_TAG_PREFIX`) of a release
+build only looks at `android-v` tags and that of a debug build only at `android-debug-v` tags, so each app only ever offers its own
+kind of APK.
+
 ## Default environments
 
 | Name | Default URL |

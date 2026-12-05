@@ -94,6 +94,20 @@ python -m tools.staging init                       # loopback only
 python -m tools.staging init --lan-ip 192.168.x.y  # also publish HTTPS on this LAN address (for a phone)
 ```
 
+A phone reaches the LAN address only if Windows Firewall lets inbound TCP to `STAGING_HTTPS_PORT` (default 18443) through; Docker
+Desktop's own rules cover the Public profile only, and a home Wi-Fi is usually Private. On the workstation the dev ports already pass
+through the inbound rule "Pet projects" (5173-5175, 8081-8083); add the staging port to it once, from an **admin** PowerShell:
+
+```powershell
+Set-NetFirewallRule -DisplayName 'Pet projects' -LocalPort 5173,5174,5175,8081,8082,8083,18443
+(Get-NetFirewallRule -DisplayName 'Pet projects' | Get-NetFirewallPortFilter).LocalPort -join ','   # check: lists 18443
+```
+
+(`-LocalPort` replaces the whole list, so keep the existing ports in it.) Without a rule of your own:
+`New-NetFirewallRule -DisplayName 'Memes staging' -Direction Inbound -Protocol TCP -LocalPort 18443 -Profile Private -Action Allow`.
+Symptom when it is missing: the app shows a connection error and Caddy's access log (`/var/log/caddy/access.log` in the caddy
+container) has no request from the phone.
+
 Writes `deploy/staging/env/staging.env` (random passwords, absolute paths), generates the three ssh keys in `state/keys/` and prints a
 `~/.ssh/config` block for `memes-staging-it`, `memes-staging-it-sync` and `memes-staging-it-up`. Add that block to your ssh config
 once (the sync tools resolve the aliases with `ssh -G` and refuse any that does not point at the loopback). Running `init` again keeps

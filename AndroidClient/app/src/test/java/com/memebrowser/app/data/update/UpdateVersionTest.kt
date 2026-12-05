@@ -41,4 +41,35 @@ class UpdateVersionTest {
             statusFor(release("android-v2.0.0"), "android-v1.0.0")
         )
     }
+
+    @Test
+    fun `a release build follows only release tags`() {
+        val releases = listOf(release("android-debug-v1.40.0"), release("android-v1.39.0"), release("android-v1.38.0"))
+        assertEquals("android-v1.39.0", latestFor(releases, RELEASE_TAG_PREFIX)?.tagName)
+    }
+
+    @Test
+    fun `a debug build follows only debug tags`() {
+        val releases = listOf(release("android-v1.40.0"), release("android-debug-v1.39.0"), release("android-v1.38.0"))
+        assertEquals("android-debug-v1.39.0", latestFor(releases, DEBUG_TAG_PREFIX)?.tagName)
+        assertEquals(null, latestFor(listOf(release("android-v1.40.0")), DEBUG_TAG_PREFIX))
+    }
+
+    @Test
+    fun `debug versions compare within the debug channel`() {
+        assertTrue(isNewer("android-debug-v1.40.0", "android-debug-v1.39.0", DEBUG_TAG_PREFIX))
+        assertFalse(isNewer("android-debug-v1.39.0", "android-debug-v1.39.0", DEBUG_TAG_PREFIX))
+        assertFalse(isNewer("android-v9.0.0", "android-debug-v1.39.0", DEBUG_TAG_PREFIX))
+        assertTrue(isNewer("android-debug-v1.39.0", "dev", DEBUG_TAG_PREFIX))
+        assertEquals(
+            UpdateStatus.Available("android-debug-v2.0.0", "https://example/app.apk"),
+            statusFor(release("android-debug-v2.0.0"), "android-debug-v1.0.0", DEBUG_TAG_PREFIX)
+        )
+    }
+
+    @Test
+    fun `a release build never takes a debug tag`() {
+        assertFalse(isNewer("android-debug-v9.0.0", "android-v1.0.0"))
+        assertEquals(UpdateStatus.UpToDate, statusFor(release("android-debug-v9.0.0"), "android-v1.0.0"))
+    }
 }
