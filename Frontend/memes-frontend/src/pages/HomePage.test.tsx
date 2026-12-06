@@ -33,7 +33,7 @@ function renderHome(
     </MemoryRouter>
   )
   if (options.prod) {
-    tree = <FeaturesContext.Provider value={{ stage: "prod", capabilities: null }}>{tree}</FeaturesContext.Provider>
+    tree = <FeaturesContext.Provider value={{ stage: "prod", capabilities: null, role: null, auth: null, status: 'ready' as const, reload: () => undefined }}>{tree}</FeaturesContext.Provider>
   }
   return render(options.strict ? <StrictMode>{tree}</StrictMode> : tree)
 }

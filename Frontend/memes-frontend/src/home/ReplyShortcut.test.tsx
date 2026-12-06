@@ -28,12 +28,12 @@ describe("ReplyShortcut", () => {
   })
 
   it("renders nothing on a prod build", () => {
-    const { container } = renderShortcut({ stage: "prod", capabilities: null })
+    const { container } = renderShortcut({ stage: "prod", capabilities: null, role: null, auth: null, status: 'ready' as const, reload: () => undefined })
     expect(container).toBeEmptyDOMElement()
   })
 
   it("still renders nothing on prod when the capability is on (build flag wins)", () => {
-    const { container } = renderShortcut({ stage: "prod", capabilities: ALL_ON })
+    const { container } = renderShortcut({ stage: "prod", capabilities: ALL_ON, role: null, auth: null, status: "ready", reload: () => undefined })
     expect(container).toBeEmptyDOMElement()
   })
 })

@@ -15,9 +15,11 @@ export type Feature =
   | "curator"    // MemePage curator controls: profile editor, description feedback, note, flag toggle, popularity set control
   | "comics"     // MemeComicsBlock, the card "Add to comics" action, every /api/comics call
   | "concepts"
+  | "contribute" // MemePage note and flag-suggestion controls, "My suggestions"
+  | "people"     // /admin/people
 
 /** What a prod build still shows; every other feature is hidden there. */
-const SHOWN_ON_PROD: ReadonlySet<Feature> = new Set<Feature>(["concepts"])
+const SHOWN_ON_PROD: ReadonlySet<Feature> = new Set<Feature>(["concepts", "contribute", "people"])
 
 /** The backend capability flag that must also be on for a feature, or null when the feature has none. */
 const CAPABILITY: Record<Feature, keyof CapabilitiesFeatures | null> = {
@@ -31,7 +33,12 @@ const CAPABILITY: Record<Feature, keyof CapabilitiesFeatures | null> = {
   curator: null,
   comics: "comics",
   concepts: "concepts",
+  contribute: "contribute",
+  people: "managePeople",
 }
+
+/** Role-gated features: on prod a missing capabilities answer hides them (fail closed). */
+const FAIL_CLOSED: ReadonlySet<Feature> = new Set<Feature>(["contribute", "people"])
 
 export const ALL_FEATURES = Object.keys(CAPABILITY) as Feature[]
 
@@ -54,13 +61,16 @@ export function isFeatureVisible(
   if (stage === "dev") return true
   if (!SHOWN_ON_PROD.has(feature)) return false
   const key = CAPABILITY[feature]
-  if (key === null || capabilities === null) return true
+  if (capabilities === null) return !FAIL_CLOSED.has(feature)
+  if (key === null) return true
   return capabilities[key] !== false
 }
 
 /** Path prefixes owned by a feature, for redirects. */
 const ROUTE_FEATURES: ReadonlyArray<readonly [string, Feature]> = [
+  ["/admin/people", "people"],
   ["/admin", "admin"],
+  ["/my-suggestions", "contribute"],
   ["/untagged", "cleanup"],
   ["/no-ocr", "cleanup"],
   ["/flagged", "cleanup"],

@@ -2,9 +2,11 @@ import { render, screen, within, fireEvent, waitFor } from "@testing-library/rea
 import { StrictMode } from "react"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import AppLayout from "../app/AppLayout"
-import type { CapabilitiesFeatures } from "../types/generated/all"
-import { fetchCapabilities } from "./capabilities"
+import type { CapabilitiesAuth, CapabilitiesFeatures } from "../types/generated/all"
+import { fetchCapabilities, type CapabilitiesSnapshot, type Role } from "./capabilities"
 import { FeaturesProvider } from "./FeaturesProvider"
+import { useContext } from "react"
+import { FeaturesContext } from "./useFeature"
 import type { Stage } from "./visibility"
 
 const ALL_ON: CapabilitiesFeatures = {
@@ -18,7 +20,10 @@ const PATHS = [
   "/admin/recut", "/admin/discovery", "/admin/comics", "/admin/comics/candidates", "/admin/comics/c1",
 ]
 
-function renderApp(path: string, stage: Stage, load?: () => Promise<CapabilitiesFeatures | null>) {
+const AUTH: CapabilitiesAuth = { googleWebClientId: null, anonymousAccess: "browse" }
+const snap = (features: CapabilitiesFeatures, role: Role = "admin"): CapabilitiesSnapshot => ({ features, role, auth: AUTH })
+
+function renderApp(path: string, stage: Stage, load?: () => Promise<CapabilitiesSnapshot | null>) {
   return render(
     <StrictMode>
       <FeaturesProvider stage={stage} loadCapabilities={load}>
@@ -65,7 +70,7 @@ describe("menu on a prod build", () => {
   })
 
   it("lets a capability take Concepts away, and the Library group with it", async () => {
-    renderApp("/explore", "prod", () => Promise.resolve({ ...ALL_ON, concepts: false }))
+    renderApp("/explore", "prod", () => Promise.resolve(snap({ ...ALL_ON, concepts: false })))
     await waitFor(() => expect(groupButtons()).toEqual(["Find"]))
   })
 
@@ -87,7 +92,7 @@ describe("menu on a prod build", () => {
 
 describe("menu on a dev build", () => {
   it("shows every group and never asks the backend for capabilities", () => {
-    const load = vi.fn().mockResolvedValue({ ...ALL_ON, admin: false, concepts: false })
+    const load = vi.fn().mockResolvedValue(snap({ ...ALL_ON, admin: false, concepts: false }))
     renderApp("/explore", "dev", load)
     expect(groupButtons()).toEqual(["Find", "Library", "Cleanup", "Admin"])
     expect(load).not.toHaveBeenCalled()
@@ -101,7 +106,7 @@ describe("menu on a dev build", () => {
 
 describe("route redirects", () => {
   it.each(PATHS)("%s redirects to / on a prod build", path => {
-    renderApp(path, "prod", () => Promise.resolve(ALL_ON))
+    renderApp(path, "prod", () => Promise.resolve(snap(ALL_ON)))
     expect(screen.getByText("home-content")).toBeInTheDocument()
     expect(screen.queryByText(`page-${path}`)).not.toBeInTheDocument()
   })
@@ -112,8 +117,41 @@ describe("route redirects", () => {
   })
 
   it("redirects /concepts once a capability turns it off", async () => {
-    renderApp("/concepts", "prod", () => Promise.resolve({ ...ALL_ON, concepts: false }))
+    renderApp("/concepts", "prod", () => Promise.resolve(snap({ ...ALL_ON, concepts: false })))
     await waitFor(() => expect(screen.getByText("home-content")).toBeInTheDocument())
+  })
+})
+
+function Probe() {
+  const v = useContext(FeaturesContext)
+  return (
+    <div>
+      <span data-testid="status">{v.status}</span>
+      <span data-testid="role">{String(v.role)}</span>
+      <button onClick={v.reload}>reload</button>
+    </div>
+  )
+}
+
+describe("capabilities loading state", () => {
+  it("is failed after a null answer and reload() loads again", async () => {
+    let down = true // StrictMode runs the first effect twice, so count by state, not by call
+    const load = vi.fn(() => Promise.resolve(down ? null : snap(ALL_ON, "contributor")))
+    render(<StrictMode><FeaturesProvider stage="prod" loadCapabilities={load}><Probe /></FeaturesProvider></StrictMode>)
+    await waitFor(() => expect(screen.getByTestId("status")).toHaveTextContent("failed"))
+    expect(screen.getByTestId("role")).toHaveTextContent("null")
+    const calls = load.mock.calls.length
+    down = false
+    fireEvent.click(screen.getByText("reload"))
+    await waitFor(() => expect(screen.getByTestId("status")).toHaveTextContent("ready"))
+    expect(load.mock.calls.length).toBeGreaterThan(calls)
+    expect(screen.getByTestId("role")).toHaveTextContent("contributor")
+  })
+
+  it("is failed when the loader rejects", async () => {
+    const load = vi.fn().mockRejectedValue(new Error("down"))
+    render(<FeaturesProvider stage="prod" loadCapabilities={load}><Probe /></FeaturesProvider>)
+    await waitFor(() => expect(screen.getByTestId("status")).toHaveTextContent("failed"))
   })
 })
 
@@ -122,9 +160,9 @@ describe("fetchCapabilities", () => {
 
   it("returns the features of a good answer", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
-      ok: true, json: () => Promise.resolve({ stage: "prod", environment: "it", features: ALL_ON }),
+      ok: true, json: () => Promise.resolve({ stage: "prod", environment: "it", features: ALL_ON, role: "contributor", auth: AUTH }),
     }))
-    await expect(fetchCapabilities("http://x")).resolves.toEqual(ALL_ON)
+    await expect(fetchCapabilities("http://x")).resolves.toEqual(snap(ALL_ON, "contributor"))
     expect(fetch).toHaveBeenCalledWith("http://x/api/diagnostics/capabilities", expect.anything())
   })
 

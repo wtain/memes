@@ -20,7 +20,7 @@ describe("isFeatureVisible", () => {
   })
 
   it("hides the whole write/admin surface on a prod build, even when the capabilities are all on", () => {
-    const hidden = ALL_FEATURES.filter(f => f !== "concepts")
+    const hidden = ALL_FEATURES.filter(f => !["concepts", "contribute", "people"].includes(f))
     expect(hidden).toEqual(expect.arrayContaining([
       "cleanup", "admin", "statistics", "trends", "reply", "upload", "history", "curator", "comics",
     ]))
@@ -39,6 +39,20 @@ describe("isFeatureVisible", () => {
     expect(isFeatureVisible("concepts", "prod", { ...ALL_ON, concepts: false })).toBe(false)
     expect(isFeatureVisible("comics", "prod", ALL_ON)).toBe(false)
   })
+})
+
+describe("role-gated features", () => {
+  it.each(["contribute", "people"] as const)("%s fails closed on prod without capabilities", feature => {
+    expect(isFeatureVisible(feature, "prod", null)).toBe(false)
+  })
+
+  it.each([["contribute", "contribute"], ["people", "managePeople"]] as const)(
+    "%s follows the %s flag on prod and is always shown on dev", (feature, key) => {
+      expect(isFeatureVisible(feature, "prod", { ...ALL_ON, [key]: false })).toBe(false)
+      expect(isFeatureVisible(feature, "prod", { ...ALL_OFF, [key]: true })).toBe(true)
+      expect(isFeatureVisible(feature, "dev", ALL_OFF)).toBe(true)
+      expect(isFeatureVisible(feature, "dev", null)).toBe(true)
+    })
 })
 
 describe("buildStage", () => {
@@ -62,6 +76,8 @@ describe("featureForPath", () => {
     ["/statistics", "statistics"], ["/trends", "trends"], ["/trends/date/2026-01-01", "trends"],
     ["/trends/history/PERSON/x", "trends"], ["/reply", "reply"], ["/upload", "upload"],
     ["/concepts", "concepts"], ["/concepts/3", "concepts"],
+    ["/admin/people", "people"], ["/admin/people/x", "people"], ["/admin/batches", "admin"],
+    ["/my-suggestions", "contribute"],
   ])("%s belongs to %s", (path, feature) => {
     expect(featureForPath(path)).toBe(feature)
   })
