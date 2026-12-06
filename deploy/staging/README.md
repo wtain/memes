@@ -117,6 +117,8 @@ a key existed is refused by every other command ("staging.env lacks <KEY>: run `
 
 #### Google sign-in
 
+The web sign-in page is at `https://<lan-ip>:18443/signin`.
+
 Staging runs the prod backend, so it needs the three sign-in secrets. `init` generates `AUTH_STATE_SECRET` and writes
 `not-configured` for `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`: the backend starts, but every sign-in lands on
 `/signin?error=not_invited` until you fill in real values. `init` also writes `STAGING_BACKEND_CORS`, the backend's `cors` block

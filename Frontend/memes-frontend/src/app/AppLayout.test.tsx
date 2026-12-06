@@ -1,6 +1,8 @@
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import AppLayout from './AppLayout'
+import { AuthContext } from '../auth/useAuth'
+import { FeaturesContext } from '../features/useFeature'
 
 let exploreMountCount = 0
 function DummyExplore() {
@@ -161,5 +163,23 @@ describe('AppLayout menu', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Untagged' }))
     expect(screen.getByText('untagged-content')).toBeInTheDocument()
     expect(exploreMountCount).toBe(1)
+  })
+  it('shows no account menu on a dev build', () => {
+    renderApp('/')
+    expect(screen.queryByRole('button', { name: /Local admin/ })).toBeNull()
+  })
+
+  it('shows the account menu at the right end of the nav on a prod build', () => {
+    render(
+      <FeaturesContext.Provider value={{ stage: 'prod', capabilities: null, role: 'admin', auth: null, status: 'ready', reload: () => undefined }}>
+        <AuthContext.Provider value={{ status: 'signedIn', user: { displayName: 'Ada', role: 'admin' }, signIn: () => undefined, signOut: async () => undefined, refresh: async () => undefined }}>
+          <MemoryRouter initialEntries={['/']}>
+            <Routes><Route element={<AppLayout />}><Route path="/" element={<div>home-content</div>} /></Route></Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </FeaturesContext.Provider>
+    )
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    expect(within(nav).getByRole('button', { name: /Ada/ })).toHaveTextContent('Admin')
   })
 })

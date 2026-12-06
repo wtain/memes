@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Outlet, NavLink, matchPath, useLocation, useNavigate } from "react-router-dom"
+import { AccountMenu } from "../auth/AccountMenu"
 import { FeatureRouteGuard } from "../features/FeaturesProvider"
 import { useFeatureCheck } from "../features/useFeature"
 import type { Feature } from "../features/visibility"
@@ -195,6 +196,7 @@ export default function AppLayout() {
               </div>
             )
           })}
+          <AccountMenu />
         </nav>
       </header>
 
