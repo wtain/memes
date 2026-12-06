@@ -67,4 +67,10 @@ describe("SignInPage", () => {
     setup("/signin?next=%2F%2Fevil.example", "signedIn")
     expect(screen.getByText("home")).toBeInTheDocument()
   })
+
+  it("shows the spinner instead of the button while the caller is loading", () => {
+    setup("/signin", "loading")
+    expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument()
+    expect(screen.queryByTestId("signin_google")).not.toBeInTheDocument()
+  })
 })

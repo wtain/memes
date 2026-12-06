@@ -1,6 +1,6 @@
-import { authFetch } from "../../auth/authFetch"
 import { useState } from "react"
 import { ComicsRequestError } from "../../api/errors"
+import { authFetch } from "../../auth/authFetch"
 import { describeComicsError } from "../../comics/comicsErrors"
 
 type Props = { url: string }

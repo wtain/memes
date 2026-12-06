@@ -2,16 +2,9 @@ import { useContext, type ReactNode } from "react"
 import { Navigate, useLocation } from "react-router-dom"
 import { FeaturesContext } from "../features/useFeature"
 import { safeNext } from "./safeNext"
+import { Spinner } from "./Spinner"
 import { UnreachableScreen } from "./UnreachableScreen"
 import { useAuth } from "./useAuth"
-
-function Spinner() {
-  return (
-    <div role="status" aria-label="Loading" className="flex min-h-screen items-center justify-center">
-      <div className="h-8 w-8 animate-spin rounded-full border-4 border-gray-300 border-t-gray-600" />
-    </div>
-  )
-}
 
 /**
  * Prod builds only (a dev build is the local admin and never sees sign in): nothing of the app renders

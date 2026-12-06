@@ -13,11 +13,15 @@ export function AccountMenu() {
   const location = useLocation()
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!open) return
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false)
+      if (e.key === "Escape") {
+        setOpen(false)
+        buttonRef.current?.focus()
+      }
     }
     function onMouseDown(e: MouseEvent) {
       if (rootRef.current !== null && !rootRef.current.contains(e.target as Node)) setOpen(false)
@@ -36,6 +40,7 @@ export function AccountMenu() {
     return (
       <div ref={rootRef} className="relative ml-auto">
         <button
+          ref={buttonRef}
           type="button"
           aria-haspopup="menu"
           aria-expanded={open}

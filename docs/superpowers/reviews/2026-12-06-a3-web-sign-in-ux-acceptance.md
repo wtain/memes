@@ -13,7 +13,7 @@ Prerequisites: staging rebuilt from this branch (`python -m tools.staging up`), 
 | 3 | An uninvited Google account shows "This account is not invited." and stays signed out | open |
 | 4 | The invited account lands in the app; the menu shows its name and role | open |
 | 5 | Sign out ends on `/signin`; the Back button shows no private page | open |
-| 6 | With the stack stopped the page says "Can't reach the server"; "Try again" works after `up` | open |
+| 6 | With the backend service stopped (the edge keeps serving the web build) the page says "Can't reach the server"; "Try again" works after starting it again | open |
 | 7 | `auth.anonymous_access: browse` (staging override) shows the app with a "Sign in" link | open |
 | 8 | A shared meme link still opens the image-only page | open |
 

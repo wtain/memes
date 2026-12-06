@@ -93,8 +93,10 @@ describe("AccountMenu", () => {
     fireEvent.click(button)
     expect(button).toHaveAttribute("aria-expanded", "true")
     expect(screen.getByTestId("signout")).toBeInTheDocument()
+    screen.getByTestId("signout").focus()
     fireEvent.keyDown(document, { key: "Escape" })
     expect(button).toHaveAttribute("aria-expanded", "false")
+    expect(button).toHaveFocus()
     expect(screen.queryByTestId("signout")).toBeNull()
   })
 

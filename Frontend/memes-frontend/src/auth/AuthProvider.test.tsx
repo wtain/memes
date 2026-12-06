@@ -71,4 +71,27 @@ describe("AuthProvider", () => {
     await waitFor(() => expect(screen.getByTestId("s").textContent).toBe("anonymous:-"))
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+
+  it("reloads on a pageshow restored from the back/forward cache, prod only", async () => {
+    const reload = vi.fn()
+    vi.stubGlobal("location", { ...window.location, reload })
+    fetchMock.mockResolvedValue(json(200, { user: null }))
+    const { unmount } = renderAuth("prod", true)
+    await waitFor(() => expect(screen.getByTestId("s").textContent).toBe("anonymous:-"))
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }))
+    expect(reload).not.toHaveBeenCalled()
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))
+    expect(reload).toHaveBeenCalledTimes(1)
+    unmount()
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not listen for pageshow on a dev build", () => {
+    const reload = vi.fn()
+    vi.stubGlobal("location", { ...window.location, reload })
+    renderAuth("dev")
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }))
+    expect(reload).not.toHaveBeenCalled()
+  })
 })

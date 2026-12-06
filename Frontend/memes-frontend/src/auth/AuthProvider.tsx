@@ -55,10 +55,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState({ status: "anonymous", user: null })
       loadMe().then(s => { if (!cancelled) setState(s) })
     }
+    // A page restored from the back/forward cache (Back after sign out) shows stale signed-in state: reload it.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload()
+    }
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+    window.addEventListener("pageshow", onPageShow)
     return () => {
       cancelled = true
       window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+      window.removeEventListener("pageshow", onPageShow)
     }
   }, [dev])
 

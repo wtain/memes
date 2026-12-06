@@ -1,5 +1,5 @@
 import { authFetch } from "../../auth/authFetch"
-import { BulkRequiredError,type MemesApi, type IngestionTier, type BatchRunFilters } from "../MemesApi"
+import { BulkRequiredError, type MemesApi, type IngestionTier, type BatchRunFilters } from "../MemesApi"
 import type {
   Concept, ImageDescription, Meme, MemeSearchRequest, MemeSearchResponse, UploadResponse,
   TrendEntry, TrendHistoryEntry, TrendsRun, StatisticsResponse,

@@ -1,5 +1,6 @@
 import { Navigate, useSearchParams } from "react-router-dom"
 import { safeNext } from "../auth/safeNext"
+import { Spinner } from "../auth/Spinner"
 import { useAuth } from "../auth/useAuth"
 import { Button } from "../ui"
 
@@ -9,6 +10,7 @@ export default function SignInPage() {
   const next = safeNext(params.get("next"))
   const error = params.get("error")
 
+  if (status === "loading") return <Spinner />
   if (status === "signedIn") return <Navigate to={next} replace />
 
   return (
