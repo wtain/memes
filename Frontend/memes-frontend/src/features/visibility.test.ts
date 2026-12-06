@@ -3,11 +3,11 @@ import { ALL_FEATURES, buildStage, DEFAULT_ROUTE, featureForPath, isFeatureVisib
 
 const ALL_ON: CapabilitiesFeatures = {
   memeFromText: true, concepts: true, trends: true, comics: true, ratings: true,
-  statistics: true, uploads: true, history: true, admin: true,
+  statistics: true, uploads: true, history: true, admin: true, contribute: true, managePeople: true,
 }
 const ALL_OFF: CapabilitiesFeatures = {
   memeFromText: false, concepts: false, trends: false, comics: false, ratings: false,
-  statistics: false, uploads: false, history: false, admin: false,
+  statistics: false, uploads: false, history: false, admin: false, contribute: false, managePeople: false,
 }
 
 describe("isFeatureVisible", () => {

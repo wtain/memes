@@ -62,8 +62,8 @@ class AuthRepositoryTest {
 
     private fun caps(stage: String) = CapabilitiesResponse(
         stage, "general",
-        CapabilitiesFeatures(false, true, false, false, false, false, false, false, false),
-        CapabilitiesAuth("web-client.apps.example", "closed")
+        CapabilitiesFeatures(false, true, false, false, false, false, false, false, false, false, false),
+        CapabilitiesAuth("web-client.apps.example", "closed"), "anonymous"
     )
 
     @Before

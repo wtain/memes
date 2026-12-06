@@ -82,7 +82,9 @@ data class CapabilitiesFeatures(
     @SerialName("statistics") val statistics: Boolean,
     @SerialName("uploads") val uploads: Boolean,
     @SerialName("history") val history: Boolean,
-    @SerialName("admin") val admin: Boolean
+    @SerialName("admin") val admin: Boolean,
+    @SerialName("contribute") val contribute: Boolean,
+    @SerialName("managePeople") val managePeople: Boolean
 )
 
 @Serializable
@@ -854,7 +856,8 @@ data class CapabilitiesResponse(
     @SerialName("stage") val stage: String,
     @SerialName("environment") val environment: String,
     @SerialName("features") val features: CapabilitiesFeatures,
-    @SerialName("auth") val auth: CapabilitiesAuth? = null
+    @SerialName("auth") val auth: CapabilitiesAuth? = null,
+    @SerialName("role") val role: String
 )
 
 @Serializable

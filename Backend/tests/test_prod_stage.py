@@ -179,9 +179,12 @@ def test_capabilities_payload_on_prod(probe):
     assert out["capabilities"]["status"] == 200
     assert out["capabilities"]["body"] == {
         "stage": "prod", "environment": env_name,
-        "features": {"memeFromText": False, "concepts": True, "trends": False, "comics": False, "ratings": False,
-                     "statistics": False, "uploads": False, "history": False, "admin": False},
+        # the probe is anonymous on a closed server: every group needs a signed-in role, so every flag is false
+        "features": {"memeFromText": False, "concepts": False, "trends": False, "comics": False, "ratings": False,
+                     "statistics": False, "uploads": False, "history": False, "admin": False,
+                     "contribute": False, "managePeople": False},
         "auth": {"googleWebClientId": "probe-client-id", "anonymousAccess": "closed"},
+        "role": "anonymous",
     }
 
 

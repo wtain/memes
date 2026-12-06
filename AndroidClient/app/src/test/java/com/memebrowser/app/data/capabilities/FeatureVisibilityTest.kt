@@ -11,10 +11,10 @@ import org.junit.Test
 class FeatureVisibilityTest {
 
     private fun features(all: Boolean = true, block: (CapabilitiesFeatures) -> CapabilitiesFeatures = { it }) =
-        block(CapabilitiesFeatures(all, all, all, all, all, all, all, all, all))
+        block(CapabilitiesFeatures(all, all, all, all, all, all, all, all, all, all, all))
 
     private fun caps(stage: String, f: CapabilitiesFeatures) =
-        CapabilitiesResponse(stage, "general", f, CapabilitiesAuth(null, "browse"))
+        CapabilitiesResponse(stage, "general", f, CapabilitiesAuth(null, "browse"), "admin")
 
     private fun assertAll(v: FeatureVisibility, expected: Boolean) {
         assertEquals(expected, v.showFlagged)

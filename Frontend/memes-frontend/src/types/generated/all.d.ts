@@ -1843,6 +1843,14 @@ export interface CapabilitiesFeatures {
   uploads: boolean;
   history: boolean;
   admin: boolean;
+  /**
+   * The caller may submit contributions (POST /api/contributions/notes); false until that route exists
+   */
+  contribute: boolean;
+  /**
+   * The caller may manage users (GET /api/people/users); false until that route exists
+   */
+  managePeople: boolean;
   [k: string]: unknown;
 }
 /**
@@ -1859,6 +1867,10 @@ export interface CapabilitiesResponse {
   environment: string;
   features: CapabilitiesFeatures;
   auth?: CapabilitiesAuth;
+  /**
+   * The role of the caller (the session cookie or bearer token of the request); always admin on dev. The answer varies per caller and is never cached.
+   */
+  role: "anonymous" | "user" | "contributor" | "admin";
   [k: string]: unknown;
 }
 /**

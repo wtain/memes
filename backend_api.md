@@ -1435,22 +1435,25 @@ Returns backend liveness and a live database connectivity probe.
 
 #### Capabilities
 
-Tells a client which feature groups this backend serves and which environment and stage it is. Public, no parameters. Web and Android effective visibility is the build flag AND the capability. It deliberately carries **no** git SHA, revision or schema head (the release revision lives in the database marker `memes.revision`, the schema head in `alembic_version`).
+Tells a client which feature groups this backend serves and which environment and stage it is. Public, no parameters, but it answers for the caller (session cookie or bearer token; an invalid or missing token is anonymous), so it carries `Cache-Control: private, no-store`. Web and Android effective visibility is the build flag AND the capability. It deliberately carries **no** git SHA, revision or schema head (the release revision lives in the database marker `memes.revision`, the schema head in `alembic_version`).
 
 - **URL**: `/api/diagnostics/capabilities`
 - **Method**: `GET`
 - **Response**: `CapabilitiesResponse` (`shared/schemas/capabilitiesresponse.schema.json`)
   - `stage`: `dev` or `prod` (`APP_STAGE`; unset means `dev`)
   - `environment`: `APP_ENV` of the backend (`metal`, `general` or `it`)
-  - `features`: booleans `memeFromText` (true only when a query parser is configured, `parse.model`), `concepts`, `trends`, `comics`, `ratings`, `statistics`, `uploads`, `history`, `admin`. On `dev` every group that has routes is true; on `prod` only `concepts` can be true (and `memeFromText` where a parser is configured; the prod overlay switches it off)
+  - `features`: booleans `memeFromText` (true only when a query parser is configured, `parse.model`), `concepts`, `trends`, `comics`, `ratings`, `statistics`, `uploads`, `history`, `admin`, plus `contribute` (the caller may submit contributions, route `POST /api/contributions/notes`) and `managePeople` (the caller may manage users, route `GET /api/people/users`). On `dev` every flag is true. On `prod` a flag is true only when every route of the group has a verdict in `ROUTE_POLICY`, none is `DEV_ONLY`, and the caller's role reaches each verdict (with `auth.anonymous_access: browse` lowering `USER` to anonymous); so an anonymous visitor of a closed server sees every flag false, and `contribute` and `managePeople` stay false until the routes of those phases exist (`memeFromText` additionally needs a configured parser; the prod overlay switches it off)
+  - `role` (auth A3): the caller's role, one of `anonymous`, `user`, `contributor`, `admin`; always `admin` on `dev`
   - `auth` (`CapabilitiesAuth`, `shared/schemas/capabilitiesauth.schema.json`, auth A7a; always sent, optional in the schema so clients still decode an older backend's answer): `googleWebClientId` is the Google web client id the Android app asks an ID token for (`GOOGLE_OAUTH_CLIENT_ID`; `null` when unset or the staging placeholder `not-configured`), `anonymousAccess` is `auth.anonymous_access` (`closed` or `browse`). On `dev` always `{"googleWebClientId": null, "anonymousAccess": "browse"}` (dev enforces nothing)
 - **Example**: `GET /api/diagnostics/capabilities` on a prod backend
 
 ```json
 { "stage": "prod", "environment": "general",
   "features": { "memeFromText": false, "concepts": true, "trends": false, "comics": false,
-                "ratings": false, "statistics": false, "uploads": false, "history": false, "admin": false },
-  "auth": { "googleWebClientId": "123-abc.apps.googleusercontent.com", "anonymousAccess": "closed" } }
+                "ratings": false, "statistics": false, "uploads": false, "history": false, "admin": false,
+                "contribute": false, "managePeople": false },
+  "auth": { "googleWebClientId": "123-abc.apps.googleusercontent.com", "anonymousAccess": "closed" },
+  "role": "user" }
 ```
 
 #### Statistics

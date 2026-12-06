@@ -27,8 +27,8 @@ class CapabilitiesRepositoryTest {
 
     private val prod = CapabilitiesResponse(
         "prod", "general",
-        CapabilitiesFeatures(false, true, false, false, false, false, false, false, false),
-        CapabilitiesAuth("web-client.apps.example", "closed")
+        CapabilitiesFeatures(false, true, false, false, false, false, false, false, false, false, false),
+        CapabilitiesAuth("web-client.apps.example", "closed"), "anonymous"
     )
     private val api = mockk<MemeApiService>()
     private val urls = UrlProvider().apply { setBaseUrl("https://prod.example/") }

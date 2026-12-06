@@ -8,7 +8,8 @@
     "stage": { "type": "string", "enum": ["dev", "prod"] },
     "environment": { "type": "string", "description": "APP_ENV of the backend: metal, general or it" },
     "features": { "$ref": "./capabilitiesfeatures.schema.json" },
-    "auth": { "$ref": "./capabilitiesauth.schema.json" }
+    "auth": { "$ref": "./capabilitiesauth.schema.json" },
+    "role": { "type": "string", "enum": ["anonymous", "user", "contributor", "admin"], "description": "The role of the caller (the session cookie or bearer token of the request); always admin on dev. The answer varies per caller and is never cached." }
   },
-  "required": ["stage", "environment", "features"]
+  "required": ["stage", "environment", "features", "role"]
 }

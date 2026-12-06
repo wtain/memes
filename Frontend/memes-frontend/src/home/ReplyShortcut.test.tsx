@@ -7,7 +7,7 @@ import { ReplyShortcut } from "./ReplyShortcut"
 
 const ALL_ON: CapabilitiesFeatures = {
   memeFromText: true, concepts: true, trends: true, comics: true, ratings: true,
-  statistics: true, uploads: true, history: true, admin: true,
+  statistics: true, uploads: true, history: true, admin: true, contribute: true, managePeople: true,
 }
 
 function renderShortcut(value?: React.ComponentProps<typeof FeaturesContext.Provider>["value"]) {

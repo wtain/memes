@@ -9,11 +9,12 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 from unittest.mock import AsyncMock
 
 from Backend.app.api import diagnostics as diagnostics_module
+from Backend.app.auth.roles import ANONYMOUS_CALLER
 from Backend.app.api.diagnostics import router as diagnostics_router
 from Backend.app.services.statistics_snapshot_service import statistics_payload
 
@@ -298,7 +299,7 @@ def _capabilities_auth(monkeypatch, stage, client_id=None, anonymous_access="clo
     real_get = stage_policy.settings.get
     monkeypatch.setattr(stage_policy, "settings", SimpleNamespace(
         get=lambda key, default=None: anonymous_access if key == "auth.anonymous_access" else real_get(key, default)))
-    body = asyncio.run(diagnostics_module.capabilities()).model_dump(mode="json")
+    body = asyncio.run(diagnostics_module.capabilities(Response(), ANONYMOUS_CALLER)).model_dump(mode="json")
     return body["auth"]
 
 
@@ -322,5 +323,5 @@ def test_capabilities_auth_on_dev(monkeypatch):
 
 def test_capabilities_route_carries_the_auth_block(client):
     body = client.get("/api/diagnostics/capabilities").json()
-    assert set(body) == {"stage", "environment", "features", "auth"}
+    assert set(body) == {"stage", "environment", "features", "auth", "role"}
     assert set(body["auth"]) == {"googleWebClientId", "anonymousAccess"}

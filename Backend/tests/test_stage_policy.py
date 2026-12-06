@@ -189,11 +189,12 @@ def test_capabilities_on_dev_lists_every_group_as_served():
     assert response.status_code == 200
     body = response.json()
     assert body["stage"] == "dev" and body["environment"] == "general"
-    assert set(body) == {"stage", "environment", "features", "auth"}
+    assert set(body) == {"stage", "environment", "features", "auth", "role"}
+    assert body["role"] == "admin"
     assert body["auth"] == {"googleWebClientId": None, "anonymousAccess": "browse"}
     features = body["features"]
     assert set(features) == {"memeFromText", "concepts", "trends", "comics", "ratings", "statistics", "uploads",
-                             "history", "admin"}
+                             "history", "admin", "contribute", "managePeople"}
     assert all(isinstance(value, bool) for value in features.values())
     assert all(features[name] for name in ("concepts", "trends", "comics", "ratings", "statistics", "uploads",
-                                           "history", "admin"))
+                                           "history", "admin", "contribute", "managePeople"))

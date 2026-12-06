@@ -348,8 +348,8 @@ class AuthInterceptorTest {
         const val TOKEN = "tok-SECRETSECRETSECRETSECRETSECRETSECRET"
         val PROD = CapabilitiesResponse(
             "prod", "general",
-            CapabilitiesFeatures(false, true, false, false, false, false, false, false, false),
-            CapabilitiesAuth("web-client.apps.example", "closed"),
+            CapabilitiesFeatures(false, true, false, false, false, false, false, false, false, false, false),
+            CapabilitiesAuth("web-client.apps.example", "closed"), "anonymous",
         )
     }
 }

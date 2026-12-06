@@ -3,9 +3,18 @@ import os
 from datetime import datetime, timezone
 from typing import AsyncGenerator
 
-from fastapi import Depends, Query
+from fastapi import Depends, Query, Response
+from Backend.app.auth.roles import Caller
 from Backend.app.auth import web_flow
-from Backend.app.stage_policy import DEV_ONLY, anonymous_access, make_router, verdict_for
+from Backend.app.stage_policy import (
+    DEV_ONLY,
+    MIN_ROLE,
+    anonymous_access,
+    current_caller,
+    effective_verdict,
+    make_router,
+    verdict_for,
+)
 from Backend.app.types.generated.capabilitiesauth import Schema as CapabilitiesAuth
 from Backend.app.types.generated.capabilitiesfeatures import Schema as CapabilitiesFeatures
 from Backend.app.types.generated.capabilitiesresponse import Schema as CapabilitiesResponse
@@ -116,17 +125,27 @@ _FEATURE_ROUTES: dict[str, tuple[tuple[str, str], ...]] = {
     "uploads": (("POST", "/api/uploads"),),
     "history": (("GET", "/api/history"),),
     "admin": (("GET", "/api/admin/batches/runs"),),
+    # Routes of later auth phases (A4, A2): without a verdict a route counts as not served, so both are false until then.
+    "contribute": (("POST", "/api/contributions/notes"),),
+    "managePeople": (("GET", "/api/people/users"),),
 }
 
 
-def _feature_served(routes: tuple[tuple[str, str], ...]) -> bool:
-    return not is_prod() or all(verdict_for(method, path) not in (None, DEV_ONLY) for method, path in routes)
+def _feature_served(routes: tuple[tuple[str, str], ...], caller: Caller) -> bool:
+    """Dev: always. Prod: every route has a verdict, none is DEV_ONLY, and the caller's role reaches each one."""
+    if not is_prod():
+        return True
+    for method, path in routes:
+        verdict = verdict_for(method, path)
+        if verdict is None or verdict == DEV_ONLY or caller.role < MIN_ROLE[effective_verdict(verdict)]:
+            return False
+    return True
 
 
-def _meme_from_text_available() -> bool:
+def _meme_from_text_available(caller: Caller) -> bool:
     """True only when a query parser is configured (parse.model); pure, it does not build or register the parser."""
     try:
-        return load_config(settings.get) is not None and _feature_served((("POST", "/api/meme-from-text/search"),))
+        return load_config(settings.get) is not None and _feature_served((("POST", "/api/meme-from-text/search"),), caller)
     except Exception:
         return False
 
@@ -140,15 +159,17 @@ def _auth_capabilities() -> CapabilitiesAuth:
 
 
 @router.get("/capabilities", response_model=CapabilitiesResponse)
-async def capabilities():
-    """What this backend serves. Public; deliberately no revision, schema head or git SHA (see backend_api.md)."""
-    features = {"memeFromText": _meme_from_text_available()}
-    features.update({name: _feature_served(routes) for name, routes in _FEATURE_ROUTES.items()})
+async def capabilities(response: Response, caller: Caller = Depends(current_caller)):
+    """What this backend serves to this caller. Public; deliberately no revision, schema head or git SHA (see backend_api.md)."""
+    response.headers["Cache-Control"] = "private, no-store"   # varies with the cookie
+    features = {"memeFromText": _meme_from_text_available(caller)}
+    features.update({name: _feature_served(routes, caller) for name, routes in _FEATURE_ROUTES.items()})
     return CapabilitiesResponse(
         stage="prod" if is_prod() else "dev",
         environment=os.environ.get("APP_ENV", "general"),
         features=CapabilitiesFeatures(**features),
         auth=_auth_capabilities(),
+        role=caller.role.name.lower(),
     )
 
 
