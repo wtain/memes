@@ -11,14 +11,18 @@ worktree per phase.
 |---|---|---|---|---|
 | A0 | Local staging stack: prod compose + Caddy + a VPS-like host container on the workstation, a dev-side clone database, `--profile staging` for the sync tools | — | `docs/superpowers/plans/2026-12-03-a0-staging-stack.md` | done (accepted and merged 2026-12-04, 4175eaec) |
 | A1 | Identity core: users/identities/invites/sessions, prod-only sync class Q, roles in the route policy, Google web login and Android token exchange (backend), bootstrap admin, `anonymous_access`, image-only share page | A0 (acceptance only) | `docs/superpowers/plans/2026-12-03-a1-identity-core.md` | done (accepted and merged 2026-12-04, ba7fcf6e) |
-| A2 | People management on prod: `/api/people/*`, `auth_audit`, `/admin/people` page | A1 | to write | — |
-| A3 | Web sign-in UX: sign-in page, account menu, capabilities with role, visibility | A1 | to write | — |
-| A4 | Contributions on prod: notes and flag suggestions, My suggestions | A1, A3 | to write | — |
-| A5 | Review on dev and sync: `contribution_decisions` (D), pull of contributions/users, `/admin/contributions` | A4 | to write | — |
-| A6 | Uploads on prod: `/api/contributions/uploads`, prod inbox, gate pull of inbox files, decision 9 superseded | A4, A5 | to write | — |
+| A2 | People management on prod: `/api/people/*`, `auth_audit`, `/admin/people` page | A1, A3 (page) | `docs/superpowers/plans/2026-12-06-a2-people-management.md` | planned (run after A3) |
+| A3 | Web sign-in UX: sign-in page, account menu, capabilities with role, visibility | A1 | `docs/superpowers/plans/2026-12-06-a3-web-sign-in-ux.md` | planned (next) |
+| A4 | Contributions on prod: notes and flag suggestions, My suggestions | A1, A3 | `docs/superpowers/plans/2026-12-06-a4-contributions-on-prod.md` | planned (draft: revalidate before starting) |
+| A5 | Review on dev and sync: `contribution_decisions` (D), pull of contributions/users, `/admin/contributions` | A4 | `docs/superpowers/plans/2026-12-06-a5-review-on-dev-and-sync.md` | planned (draft: revalidate before starting) |
+| A6 | Uploads on prod: `/api/contributions/uploads`, prod inbox, gate pull of inbox files, decision 9 superseded | A4, A5 | `docs/superpowers/plans/2026-12-06-a6-uploads-on-prod.md` | planned (draft: revalidate before starting) |
 | A7a | Android sign-in: Credential Manager, per-environment encrypted token, host-scoped interceptor, sign-in gate, debug-only user CA trust for staging; backend nonce + `azp` (A1 review M-3) and capabilities `auth` | A1 | `docs/superpowers/plans/2026-12-04-a7a-android-sign-in.md` | merged 2026-12-05 (review `docs/superpowers/reviews/2026-12-04-a7a-android-sign-in-review.md`); phone acceptance on staging after the CI build |
-| A7b | Android contributor actions (note, flag suggestions, My suggestions, uploads to prod) | A7a, A4 (A6 for uploads) | to write | — |
-| A8 | Rollout: Google clients per environment, runbook, docs, board item 135 closed | all | to write | — |
+| A7b | Android contributor actions (note, flag suggestions, My suggestions, uploads to prod), A7a carry-over, drawer account row | A7a, A3, A4 (A6 for uploads) | `docs/superpowers/plans/2026-12-06-a7b-android-contributor-actions.md` | planned (draft: revalidate before starting) |
+| A8 | Rollout: Google clients per environment, runbook, docs, board item 135 closed | all | `docs/superpowers/plans/2026-12-06-a8-rollout.md` | planned (draft: revalidate before starting) |
+
+Execution order (2026-12-06): **A3 -> A2 -> A4 -> A5 -> A6 -> A7b -> A8.** A2's page needs A3's sign-in state and `people` feature, so A3 goes
+first. The plans of A4-A8 were written ahead of their predecessors (owner request); each starts with a "revalidate" note and must be
+re-read against the real interfaces of the phase before it. Everything the owner has to try by hand is collected in `owner-checklist.md`.
 
 ## Decisions made while planning (2026-12-03)
 
