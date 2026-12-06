@@ -39,7 +39,7 @@ environment (`https://192.168.1.118:18443`), Caddy's CA installed on the phone.
 
 Each plan ends with an acceptance task that lists exactly what to try; the lines below are the summary. The controller appends the real results.
 
-- [ ] A3 web sign-in: signed-out visitor lands on the sign-in page, deep link returns after sign in, uninvited refused, sign out, "Can't reach the server" screen, share link image-only.
+- [ ] A3 web sign-in (built; checklist in `docs/superpowers/reviews/2026-12-06-a3-web-sign-in-ux-acceptance.md`): signed-out visitor lands on the sign-in page, deep link returns after sign in, uninvited refused, sign out, "Can't reach the server" screen, share link image-only.
 - [ ] A2 people page: invite, role change, disable and enable, cannot demote yourself, audit rows without emails.
 - [ ] A4 contributions: suggest note and flag, replace, withdraw, daily cap, only own rows visible.
 - [ ] A5 review: pull, accept with edited note, reject with comment, promote, contributor sees decisions, decided rows stay decided.
