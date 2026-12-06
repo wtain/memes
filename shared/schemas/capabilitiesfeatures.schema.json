@@ -17,5 +17,5 @@
     "contribute": { "type": "boolean", "description": "The caller may submit contributions (POST /api/contributions/notes); false until that route exists" },
     "managePeople": { "type": "boolean", "description": "The caller may manage users (GET /api/people/users); false until that route exists" }
   },
-  "required": ["memeFromText", "concepts", "trends", "comics", "ratings", "statistics", "uploads", "history", "admin", "contribute", "managePeople"]
+  "required": ["memeFromText", "concepts", "trends", "comics", "ratings", "statistics", "uploads", "history", "admin"]
 }

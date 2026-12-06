@@ -42,6 +42,13 @@ describe("isFeatureVisible", () => {
 })
 
 describe("role-gated features", () => {
+  it.each(["contribute", "people"] as const)("%s is hidden on prod when an older backend omits its key", feature => {
+    const older = { ...ALL_ON } as Partial<CapabilitiesFeatures>
+    delete older.contribute
+    delete older.managePeople
+    expect(isFeatureVisible(feature, "prod", older as CapabilitiesFeatures)).toBe(false)
+  })
+
   it.each(["contribute", "people"] as const)("%s fails closed on prod without capabilities", feature => {
     expect(isFeatureVisible(feature, "prod", null)).toBe(false)
   })

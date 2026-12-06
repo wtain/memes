@@ -194,4 +194,19 @@ class CapabilitiesRepositoryTest {
         )
         assertFalse(a.showTrends)
     }
+
+    @Test
+    fun `a true pre-A3 answer without role contribute managePeople and auth decodes to unknown and false`() {
+        val body = """{"stage":"prod","environment":"general","features":{"memeFromText":false,"concepts":true,
+            "trends":false,"comics":true,"ratings":false,"statistics":false,"uploads":true,"history":false,
+            "admin":false}}"""
+        val decoded = NetworkModule.json.decodeFromString<CapabilitiesResponse>(body)
+        assertNull(decoded.role)
+        assertNull(decoded.auth)
+        assertNull(decoded.features.contribute)
+        assertNull(decoded.features.managePeople)
+        assertTrue(decoded.features.concepts)
+        val v = FeatureVisibility(decoded)
+        assertFalse(v.showTrends)
+    }
 }

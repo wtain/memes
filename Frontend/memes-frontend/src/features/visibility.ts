@@ -63,6 +63,8 @@ export function isFeatureVisible(
   const key = CAPABILITY[feature]
   if (capabilities === null) return !FAIL_CLOSED.has(feature)
   if (key === null) return true
+  // A role-gated feature needs its flag to be true: an older backend that omits the key hides it.
+  if (FAIL_CLOSED.has(feature)) return capabilities[key] === true
   return capabilities[key] !== false
 }
 

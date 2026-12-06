@@ -1846,11 +1846,11 @@ export interface CapabilitiesFeatures {
   /**
    * The caller may submit contributions (POST /api/contributions/notes); false until that route exists
    */
-  contribute: boolean;
+  contribute?: boolean;
   /**
    * The caller may manage users (GET /api/people/users); false until that route exists
    */
-  managePeople: boolean;
+  managePeople?: boolean;
   [k: string]: unknown;
 }
 /**
@@ -1868,9 +1868,9 @@ export interface CapabilitiesResponse {
   features: CapabilitiesFeatures;
   auth?: CapabilitiesAuth;
   /**
-   * The role of the caller (the session cookie or bearer token of the request); always admin on dev. The answer varies per caller and is never cached.
+   * The role of the caller (the session cookie or bearer token of the request); always admin on dev. The answer varies per caller and is never cached. Optional so a client still decodes an older backend's answer (missing means unknown, treated as anonymous).
    */
-  role: "anonymous" | "user" | "contributor" | "admin";
+  role?: "anonymous" | "user" | "contributor" | "admin";
   [k: string]: unknown;
 }
 /**

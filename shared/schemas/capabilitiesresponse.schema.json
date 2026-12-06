@@ -9,7 +9,7 @@
     "environment": { "type": "string", "description": "APP_ENV of the backend: metal, general or it" },
     "features": { "$ref": "./capabilitiesfeatures.schema.json" },
     "auth": { "$ref": "./capabilitiesauth.schema.json" },
-    "role": { "type": "string", "enum": ["anonymous", "user", "contributor", "admin"], "description": "The role of the caller (the session cookie or bearer token of the request); always admin on dev. The answer varies per caller and is never cached." }
+    "role": { "type": "string", "enum": ["anonymous", "user", "contributor", "admin"], "description": "The role of the caller (the session cookie or bearer token of the request); always admin on dev. The answer varies per caller and is never cached. Optional so a client still decodes an older backend's answer (missing means unknown, treated as anonymous)." }
   },
-  "required": ["stage", "environment", "features", "role"]
+  "required": ["stage", "environment", "features"]
 }
