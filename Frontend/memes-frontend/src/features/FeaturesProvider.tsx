@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, useState, type ReactNode } from "react"
 import { Navigate, useLocation } from "react-router-dom"
 import { fetchCapabilities, type CapabilitiesSnapshot } from "./capabilities"
 import { FeaturesContext } from "./useFeature"
@@ -38,10 +38,10 @@ export function FeaturesProvider({ children, stage = buildStage(), loadCapabilit
     return () => controller.abort()
   }, [stage, loadCapabilities, attempt])
 
-  const reload = () => {
+  const reload = useCallback(() => {
     setResult({ snapshot: null, status: stage === "prod" ? "loading" : "ready" })
     setAttempt(n => n + 1)
-  }
+  }, [stage])
 
   const { snapshot, status } = result
   return (
@@ -58,8 +58,10 @@ export function FeaturesProvider({ children, stage = buildStage(), loadCapabilit
 
 /** Layout-level guard: a hidden route goes to the default browse route, whatever the path under it. */
 export function FeatureRouteGuard({ children }: { children: ReactNode }) {
-  const { stage, capabilities } = useContext(FeaturesContext)
+  const { stage, capabilities, status } = useContext(FeaturesContext)
   const { pathname } = useLocation()
+  // Nothing private renders until the capabilities are known (a prod build never decides by the build flag alone).
+  if (stage === "prod" && status !== "ready") return null
   const feature = featureForPath(pathname)
   if (feature !== null && !isFeatureVisible(feature, stage, capabilities)) {
     return <Navigate to={DEFAULT_ROUTE} replace />

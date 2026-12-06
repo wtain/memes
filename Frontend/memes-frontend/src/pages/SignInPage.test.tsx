@@ -1,0 +1,70 @@
+import { render, screen, fireEvent } from "@testing-library/react"
+import { MemoryRouter, Route, Routes } from "react-router-dom"
+import { describe, expect, it, vi } from "vitest"
+import { AuthContext, type AuthStatus, type AuthValue } from "../auth/useAuth"
+import SignInPage from "./SignInPage"
+
+function setup(url: string, status: AuthStatus = "anonymous", signIn = vi.fn()) {
+  const value: AuthValue = {
+    status, user: status === "signedIn" ? { displayName: "A", role: "user" } : null,
+    signIn, signOut: async () => undefined, refresh: async () => undefined,
+  }
+  render(
+    <AuthContext.Provider value={value}>
+      <MemoryRouter initialEntries={[url]}>
+        <Routes>
+          <Route path="/signin" element={<SignInPage />} />
+          <Route path="/" element={<div>home</div>} />
+          <Route path="/search" element={<div>search</div>} />
+        </Routes>
+      </MemoryRouter>
+    </AuthContext.Provider>,
+  )
+  return signIn
+}
+
+describe("SignInPage", () => {
+  it("shows the heading, the invitation hint and the button", () => {
+    setup("/signin")
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument()
+    expect(screen.getByText("Access is by invitation.")).toBeInTheDocument()
+    expect(screen.getByTestId("signin_google")).toHaveTextContent("Sign in with Google")
+  })
+
+  it("shows no message without an error", () => {
+    setup("/signin")
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
+
+  it("explains not_invited", () => {
+    setup("/signin?error=not_invited")
+    expect(screen.getByRole("alert")).toHaveTextContent("This account is not invited.")
+  })
+
+  it("shows the generic failure for any other error value", () => {
+    setup("/signin?error=whatever")
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed. Try again.")
+  })
+
+  it("calls signIn with the sanitised next", () => {
+    const signIn = setup("/signin?next=%2Fsearch%3Fq%3Dcat")
+    fireEvent.click(screen.getByTestId("signin_google"))
+    expect(signIn).toHaveBeenCalledWith("/search?q=cat")
+  })
+
+  it("replaces an unsafe next by /", () => {
+    const signIn = setup("/signin?next=%2F%2Fevil.example")
+    fireEvent.click(screen.getByTestId("signin_google"))
+    expect(signIn).toHaveBeenCalledWith("/")
+  })
+
+  it("sends a signed-in visitor to the safe next", () => {
+    setup("/signin?next=%2Fsearch", "signedIn")
+    expect(screen.getByText("search")).toBeInTheDocument()
+  })
+
+  it("sends a signed-in visitor with an evil next to /", () => {
+    setup("/signin?next=%2F%2Fevil.example", "signedIn")
+    expect(screen.getByText("home")).toBeInTheDocument()
+  })
+})

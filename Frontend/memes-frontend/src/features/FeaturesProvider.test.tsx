@@ -105,15 +105,21 @@ describe("menu on a dev build", () => {
 })
 
 describe("route redirects", () => {
-  it.each(PATHS)("%s redirects to / on a prod build", path => {
+  it.each(PATHS)("%s redirects to / on a prod build", async path => {
     renderApp(path, "prod", () => Promise.resolve(snap(ALL_ON)))
-    expect(screen.getByText("home-content")).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText("home-content")).toBeInTheDocument())
     expect(screen.queryByText(`page-${path}`)).not.toBeInTheDocument()
   })
 
-  it("leaves the browse routes alone on a prod build", () => {
+  it("renders nothing of the page while the capabilities load, and nothing when they failed", async () => {
     renderApp("/search", "prod", () => Promise.resolve(null))
-    expect(screen.getByText("search-content")).toBeInTheDocument()
+    expect(screen.queryByText("search-content")).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText("search-content")).not.toBeInTheDocument())
+  })
+
+  it("leaves the browse routes alone on a prod build once the capabilities are known", async () => {
+    renderApp("/search", "prod", () => Promise.resolve(snap(ALL_ON)))
+    await waitFor(() => expect(screen.getByText("search-content")).toBeInTheDocument())
   })
 
   it("redirects /concepts once a capability turns it off", async () => {
