@@ -162,8 +162,8 @@ class CapabilitiesRepositoryTest {
         // (or an unknown top-level key) is ignored and the known flags are still honoured.
         val body = """{"stage":"prod","environment":"general","newTopLevel":1,"features":{
             "memeFromText":false,"concepts":true,"trends":false,"comics":false,"ratings":false,
-            "statistics":false,"uploads":false,"history":false,"admin":false,"someFutureFlag":true},
-            "auth":{"googleWebClientId":null,"anonymousAccess":"closed"}}"""
+            "statistics":false,"uploads":false,"history":false,"admin":false,"contribute":false,"managePeople":false,"someFutureFlag":true},
+            "auth":{"googleWebClientId":null,"anonymousAccess":"closed"},"role":"user"}"""
         val decoded = NetworkModule.json.decodeFromString<CapabilitiesResponse>(body)
         assertTrue(decoded.features.concepts)
         assertFalse(decoded.features.trends)
@@ -173,12 +173,13 @@ class CapabilitiesRepositoryTest {
     @Test
     fun `an answer without auth from an older backend still decodes to the same visibility`() {
         val features = """"features":{"memeFromText":false,"concepts":true,"trends":false,"comics":true,
-            "ratings":false,"statistics":false,"uploads":true,"history":false,"admin":false}"""
+            "ratings":false,"statistics":false,"uploads":true,"history":false,"admin":false,
+            "contribute":false,"managePeople":false}"""
         val withoutAuth = NetworkModule.json.decodeFromString<CapabilitiesResponse>(
-            """{"stage":"prod","environment":"general",$features}"""
+            """{"stage":"prod","environment":"general",$features,"role":"user"}"""
         )
         val withAuth = NetworkModule.json.decodeFromString<CapabilitiesResponse>(
-            """{"stage":"prod","environment":"general",$features,
+            """{"stage":"prod","environment":"general",$features,"role":"user",
             "auth":{"googleWebClientId":"web-client.apps.example","anonymousAccess":"closed"}}"""
         )
         assertNull(withoutAuth.auth)
