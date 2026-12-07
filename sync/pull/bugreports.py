@@ -149,9 +149,10 @@ def write_ledger(directory: Path, ledger: dict) -> None:
 # ---------------------------------------------------------------------------------------------------------------------------------
 # planning
 
-def parse_listing(raw: bytes) -> tuple:
+def parse_listing(raw: bytes, name_re: re.Pattern = NAME_RE) -> tuple:
     """`(files, anomalies)` of a `pull-list` answer: records are NUL-separated `f<TAB>size<TAB>sha<TAB>name`; everything else (anomaly rows,
-    undecodable or malformed rows, names outside the pattern, duplicate names) counts as an anomaly and is never fetched."""
+    undecodable or malformed rows, names outside the pattern `name_re` (fullmatch), duplicate names) counts as an anomaly and is never fetched.
+    The contribution-inbox step (sync/pull/inbox.py) passes its own name rule."""
     files, seen, anomalies = [], set(), 0
     parts = raw.split(b"\x00")
     if parts and parts[-1] == b"":
@@ -163,7 +164,7 @@ def parse_listing(raw: bytes) -> tuple:
             anomalies += 1
             continue
         if len(fields) != 4 or fields[0] != "f" or not fields[1].isdigit() or not SHA_RE.fullmatch(fields[2]) \
-                or not NAME_RE.fullmatch(fields[3]) or fields[3] in seen:
+                or not name_re.fullmatch(fields[3]) or fields[3] in seen:
             anomalies += 1
             continue
         seen.add(fields[3])
@@ -292,9 +293,11 @@ def _fsync_dir(path: Path) -> None:
             os.close(fd)
 
 
-def _store_member(tar: tarfile.TarFile, member: tarfile.TarInfo, listed: Listed, directory: Path) -> str:
-    """Stream one member into a hidden temp file, verify its hash, publish it. Returns `new` or `same`; raises _Hostile / OSError."""
-    tmp = directory / f".bugpull-{secrets.token_hex(6)}.tmp"
+def _store_member(tar: tarfile.TarFile, member: tarfile.TarInfo, listed: Listed, directory: Path, name: str | None = None,
+                  tmp_dir: Path | None = None) -> str:
+    """Stream one member into a hidden temp file (in `tmp_dir`, default the dev directory itself), verify its hash, publish it in `directory`
+    as `name` (default the listed name). Returns `new` or `same`; raises _Hostile / OSError."""
+    tmp = (tmp_dir or directory) / f".bugpull-{secrets.token_hex(6)}.tmp"
     try:
         src = tar.extractfile(member)
         if src is None:
@@ -313,7 +316,7 @@ def _store_member(tar: tarfile.TarFile, member: tarfile.TarInfo, listed: Listed,
             os.fsync(out.fileno())
         if h.hexdigest() != listed.sha:
             raise _Hostile("sha_mismatch")
-        result = publish(directory, tmp, listed.name, listed.sha)
+        result = publish(directory, tmp, name or listed.name, listed.sha)
         _fsync_dir(directory)
         return result
     finally:
@@ -333,13 +336,17 @@ def _batches(files: list):
         yield batch
 
 
-def _fetch_batch(transport: Any, batch: list, directory: Path, state_path: Path, ledger: dict, run_id: str, counter: int) -> tuple:
-    """Returns `(verified Listed list, failed count)`; the ledger (dict, in place and on disk) gains every file that is on dev."""
+def _fetch_batch(transport: Any, batch: list, directory: Path, state_path: Path, ledger: dict, run_id: str, counter: int, *,
+                 target: str = "bug", tmp_dir: Path | None = None, name_of: Any = None, save_ledger: Any = None) -> tuple:
+    """Returns `(verified Listed list, failed count)`; the ledger (dict, in place and on disk) gains every file that is on dev.
+
+    The contribution-inbox step reuses it with `target="inbox"` (the gate's `pull-tar inbox`), `tmp_dir` (member temp files outside the
+    inbox's top level), `name_of(listed)` (the dev name) and `save_ledger(ledger)` (its own ledger file). The tar temp stays in `state_path`."""
     expected = {f.name: f for f in batch}
     tmp_tar = state_path / f".bugpull-{run_id}-{counter}.tar"
     verified, seen, failed = [], set(), 0
     try:
-        reply = transport.pull_tar([f.name for f in batch], tmp_tar)
+        reply = transport.pull_tar([f.name for f in batch], tmp_tar, target=target)
         if not reply.ok:
             return [], len(batch)
         try:
@@ -365,12 +372,15 @@ def _fetch_batch(transport: Any, batch: list, directory: Path, state_path: Path,
                     continue
                 seen.add(member.name)
                 try:
-                    _store_member(tar, member, listed, directory)
+                    _store_member(tar, member, listed, directory, name_of(listed) if name_of else None, tmp_dir)
                 except (_Hostile, OSError, tarfile.TarError, ValueError):
                     continue
                 ledger[listed.name] = listed.sha
                 try:
-                    write_ledger(state_path, ledger)  # the dev file exists: record it before anything is deleted on prod
+                    if save_ledger is None:
+                        write_ledger(state_path, ledger)  # the dev file exists: record it before anything is deleted on prod
+                    else:
+                        save_ledger(ledger)
                 except OSError:
                     ledger.pop(listed.name, None)  # not recorded: not deleted on prod, picked up again by the next run
                     continue
@@ -382,27 +392,29 @@ def _fetch_batch(transport: Any, batch: list, directory: Path, state_path: Path,
     return verified, failed
 
 
-def _delete(transport: Any, files: list) -> tuple:
-    """`(deleted, failed)`; a file prod keeps (hash changed since, not regular) counts as failed, one already gone does not."""
-    deleted = failed = 0
-    for i in range(0, len(files), DELETE_CHUNK):
-        chunk = files[i:i + DELETE_CHUNK]
+def delete_statuses(transport: Any, pairs: list, target: str = "bug") -> dict:
+    """`{name: status}` of `delete-verified` for `(sha256, name)` pairs, sent in chunks. A name the gate gave no answer for (a failed ssh, an
+    exit 1 with an empty stdout) is absent: nothing can be assumed either way, and the next pull sends the pair again."""
+    statuses: dict = {}
+    for i in range(0, len(pairs), DELETE_CHUNK):
+        chunk = pairs[i:i + DELETE_CHUNK]
         try:
-            reply = transport.delete_verified([(f.sha, f.name) for f in chunk])
+            reply = transport.delete_verified(chunk, target=target)
         except PreconditionError:
-            failed += len(chunk)
             continue
-        statuses = {}
+        sent = {name for _, name in chunk}
         for part in reply.out.split(b"\x00"):
             status, _, name = part.decode("utf-8", "replace").partition("\t")
-            if name:
+            if name in sent:
                 statuses[name] = status
-        for f in chunk:
-            status = statuses.get(f.name)
-            if status == "deleted":
-                deleted += 1
-            elif status != "missing":
-                failed += 1
+    return statuses
+
+
+def _delete(transport: Any, files: list) -> tuple:
+    """`(deleted, failed)`; a file prod keeps (hash changed since, not regular) counts as failed, one already gone does not."""
+    statuses = delete_statuses(transport, [(f.sha, f.name) for f in files])
+    deleted = sum(1 for f in files if statuses.get(f.name) == "deleted")
+    failed = sum(1 for f in files if statuses.get(f.name) not in ("deleted", "missing"))
     return deleted, failed
 
 

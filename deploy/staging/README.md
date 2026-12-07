@@ -249,6 +249,9 @@ only) and the generators (`sync.render`, `sync.roles`, `sync.backup`) and `sync.
   `BUG_REPORTS_PATH` and never `<BASE_PATH>/bug_reports`: the `BASE_PATH` of `.env.it.staging` is the live `it` library folder, which
   the clone serves and the sync tools only read). `BUG_REPORTS_PATH` and `PATH_INGESTION_SOURCE` are removed from the process
   environment, like `DATABASE_URL` and `BASE_PATH`;
+- pulled contribution uploads (auth A6) land in `deploy/staging/state/dev-contributions-inbox/` (`sync.pull.contribution_inbox.dev_dir` of
+  the overlay; never the shell's `PATH_INGESTION_SOURCE`, the live library's ingestion inbox; a target overlapping it or `BASE_PATH` is
+  refused). Nothing ingests that folder; empty it by hand after a check;
 - the tunnel's local end is 127.0.0.1:17436 (`sync.prod.local_port`; `STAGING_TUNNEL_PORT` of `staging.env` only documents it, change
   both together).
 

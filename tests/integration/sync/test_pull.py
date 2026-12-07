@@ -232,7 +232,9 @@ def test_first_pull_into_an_empty_dev_mirror_makes_dev_equal_prod_and_writes_bot
         assert table_state(world.dev_side, t) == table_state(world.prod_side, t), t
     assert table_state(world.dev_side, "meme_saves")[0] == 4 and table_state(world.dev_side, "meme_impressions")[0] == 6
     st = state_of(tmp_path)
-    assert list(st) == ["env", "run_id", "finished_at", "snapshot_at", "snapshot", "applied", "ratings", "prod_image_ids", "tables", "bug_reports"]
+    assert list(st) == ["env", "run_id", "finished_at", "snapshot_at", "snapshot", "applied", "ratings", "prod_image_ids", "tables", "bug_reports",
+                        "contribution_inbox"]
+    assert st["contribution_inbox"] == {"status": "skipped", "pulled": 0, "deleted_on_prod": 0, "failed": 0}  # no gate transport here
     assert st["env"] == "general" and st["run_id"] == rid(2) and st["applied"] is True and st["prod_image_ids"] == 2
     assert st["tables"]["meme_saves"] == {"prod": 4, "replaced": 4} and st["tables"]["meme_text_ratings"] == {"prod": 0, "replaced": 0}
     assert st["ratings"]["mode"] == "skip" and st["ratings"]["prod_count"] == 0 and st["snapshot"] and st["snapshot_at"].endswith("Z")

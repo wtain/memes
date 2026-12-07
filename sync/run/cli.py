@@ -118,7 +118,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allow-growth", action="store_true", help="pull: lift the growth and row-ceiling guards")
     p.add_argument("--allow-dev-discard", action="store_true", help="pull: lift the dev_only_discarded guards (dev-only rows the mirror would delete)")
     p.add_argument("--ignore-running-batches", action="store_true", help="data: lift the dev running-batch precondition")
-    p.add_argument("--skip-files", action="store_true", help="pull: do not pull bug reports (the files step still promotes the image files)")
+    p.add_argument("--skip-files", action="store_true", help="pull: do not pull files, neither bug reports nor contribution uploads "
+                                                                  "(the files step still promotes the image files)")
     return p
 
 

@@ -7,8 +7,8 @@ writes nothing to prod or dev and no `pull_state.json`; it exits 0 also when a g
 
 `--apply` re-plans, then refuses (exit 3: a different plan hash or a tripped guard that no lift flag removes) before any write. After the
 typed confirmation `<env> <dev database>` (what is written is DEV, so the dev database name is what the owner types) the six tables are
-mirrored in one dev transaction (`sync.pull.apply`), `pull_state.json` is written right after the commit and again after the bug-report
-step (a hook that reports `skipped` until T6). Prod is never written: the connection is the read-only `sync_reader` session.
+mirrored in one dev transaction (`sync.pull.apply`), `pull_state.json` is written right after the commit, again after the bug-report
+step and again after the contribution-inbox step (auth A6, `sync.pull.inbox`). Prod is never written: the connection is the read-only `sync_reader` session.
 
 Exit codes (interfaces.md i): 0 clean or dry run, 1 other failure (a rolled-back apply, a failed bug-report step), 2 handshake or
 precondition (including a held lock or a bad flag), 3 guard or plan hash before any write.
@@ -27,7 +27,7 @@ from sync.config import (ENVIRONMENTS, EXIT_GUARD, EXIT_OK, ConfigError, Precond
                          add_profile_argument, load_cli_settings, mark_dry, new_run_id, profile_flags, run_dir, state_dir)
 from sync.model import Klass
 from sync.pull import apply as apply_mod
-from sync.pull import bugreports, state
+from sync.pull import bugreports, inbox, state
 from sync.pull import plan as plan_mod
 from sync.pull import snapshot as snap
 
@@ -71,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allow-growth", action="store_true", help="lift the growth and row-ceiling guards")
     p.add_argument("--allow-dev-discard", action="store_true",
                    help="lift the dev_only_discarded guards: the mirror may delete dev-only rows beyond the configured bound, or any on a first pull")
-    p.add_argument("--skip-files", action="store_true", help="do not pull bug reports")
+    p.add_argument("--skip-files", action="store_true", help="do not pull files: neither bug reports nor contribution uploads")
     p.add_argument("--top", type=int, default=None, help="ids listed per category in report.md and the summary (default sync.report.top_n)")
     p.add_argument("--run-id", default=None, help="run id (sync.run passes it to its children)")
     p.add_argument("--json", dest="json_path", default=None, metavar="PATH", help="also write report.json to PATH ('-' for stdout)")
@@ -365,10 +365,15 @@ def discard_note(p: plan_mod.Plan) -> str:
 
 def _after_plan(args, settings, run_id, folder, inp, p: plan_mod.Plan, hs, pre, dev, prod, directory, facts, transport, now, out, ask) -> int:
     env = settings.env
-    lists, checks = bugreports.plan_report(settings, None if args.skip_files else transport)
-    p.section.lists = lists
-    p.section.checks = list(p.section.checks) + checks
-    p.section.flags["bug_reports"] = "on" if (transport is not None and not args.skip_files) else "off"  # part of the structural plan hash
+    files_transport = None if args.skip_files else transport
+    lists, checks = bugreports.plan_report(settings, files_transport)
+    # auth A6: the contribution inbox needs gate version 2 (D12); asked once here and handed to the plan and to the apply step
+    inbox_gate = inbox.gate_supports_inbox(files_transport) if files_transport is not None else False
+    inbox_lists, inbox_checks = inbox.plan_report(settings, files_transport, gate_ok=inbox_gate)
+    p.section.lists = {**lists, **inbox_lists}
+    p.section.checks = list(p.section.checks) + checks + inbox_checks
+    p.section.flags["bug_reports"] = "on" if files_transport is not None else "off"  # part of the structural plan hash
+    p.section.flags["contribution_inbox"] = "on" if (files_transport is not None and inbox_gate) else "off"
     if not args.apply:
         doc = report.Document(env=env, run_id=run_id, tool=TOOL, dry=True, sections=[p.section], handshake=hs, preconditions=pre)
         doc.apply_command = report.apply_command(TOOL, env, doc.plan_hash, apply_flags(args))
@@ -416,13 +421,22 @@ def _after_plan(args, settings, run_id, folder, inp, p: plan_mod.Plan, hs, pre, 
     bug = state.skipped_bug_reports() if args.skip_files else bugreports.run(settings, transport, directory, run_id)
     doc_state["bug_reports"] = {k: bug[k] for k in state.BUG_FIELDS}
     state.write_state(directory, doc_state)  # stage 2: after the bug-report step
+    upload = (inbox.run(settings, files_transport, directory, run_id, gate_ok=inbox_gate) if p.section.flags["contribution_inbox"] == "on"
+              else state.skipped_bug_reports())
+    doc_state["contribution_inbox"] = {k: upload[k] for k in state.BUG_FIELDS}
+    state.write_state(directory, doc_state)  # stage 3: after the contribution-inbox step
 
     done = report.Document(env=env, run_id=run_id, tool=TOOL, dry=False, sections=[p.section], handshake=hs, preconditions=pre,
                            result=result_of(p, outcome, inp))
     _emit(done, folder, args, settings, out)
     _print_result(p, outcome, out)
+    problems = []
     if bug.get("failed"):
-        raise ApplyFailed(f"{bug['failed']} bug report(s) failed; the tables are committed (state: {bug['status']})")
+        problems.append(f"{bug['failed']} bug report(s) failed (state: {bug['status']})")
+    if upload.get("failed"):
+        problems.append(f"{upload['failed']} contribution upload(s) failed (state: {upload['status']})")
+    if problems:
+        raise ApplyFailed("; ".join(problems) + "; the tables are committed")
     return EXIT_OK
 
 

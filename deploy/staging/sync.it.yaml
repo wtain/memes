@@ -22,3 +22,6 @@ sync:
     bug_reports:
       dev_dir: deploy/staging/state/dev-bug-reports  # pulled bug reports land here, never in <BASE_PATH>/bug_reports: the staging
                                                      # dev file's BASE_PATH is the live it library (the clone serves it read-only)
+    contribution_inbox:
+      dev_dir: deploy/staging/state/dev-contributions-inbox  # pulled uploads (auth A6) land here, never in the shell's PATH_INGESTION_SOURCE
+                                                             # (the live library's ingestion inbox)

@@ -359,6 +359,13 @@ sync:                           # dev/prod data sync (docs/superpowers/specs/202
       max_file_mb: 10
       max_files: 200
       max_total_mb: 200
+    contribution_inbox:         # auth A6: contributors' uploads, prod inbox -> dev ingestion inbox (sync/pull/inbox.py), every environment
+      allowed_extensions: [.jpg, .jpeg, .png, .gif, .webp, .bmp, .tif, .tiff]   # the eight upload extensions (the gate's name rule)
+      max_file_mb: 20           # the upload limit per file
+      max_files: 2000           # per pull; the rest waits for the next one (the prod inbox holds at most 2000 files, 2048 MB)
+      max_total_mb: 2048
+      # dev_dir: not set on purpose: a live pull publishes into the shell's PATH_INGESTION_SOURCE (dev's ingestion inbox); the staging
+      # profile sets its own (deploy/staging/sync.it.yaml) and never takes the shell's
   report:
     max_ids: 100000             # ids per category kept in report.json for large pulled tables
     top_n: 50                   # ids listed per category in report.md

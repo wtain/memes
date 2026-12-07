@@ -17,7 +17,7 @@ Guards (id, value, limit, lifting flag). `Guard.tripped` is the raw condition an
 the plan hash, so a dry run's hash stays valid for an apply that lifts a guard; `effective_blocking` applies the lifts.
 
 Plan hash (owner decision A, 2026-11-14): the section is `structural`, so its hash covers only the tables in scope, the ratings mode, the
-flags (`skip_files`, `bug_reports`, `text_cap`) and each guard's id and tripped state. It does not cover prod row ids, row digests or the
+flags (`skip_files`, `bug_reports`, `contribution_inbox`, `text_cap`) and each guard's id and tripped state. It does not cover prod row ids, row digests or the
 bug-report lists: readers write to prod every minute, so a content-bound hash could never survive the time between a dry run and its apply.
 The ids and counts stay in `report.json` / `report.md`, which the owner reads.
 """
@@ -333,6 +333,7 @@ def build_plan(inp: PlanInput) -> Plan:
     guards = build_guards(inp)
     flags = {"ratings_mode": inp.mode, "skip_files": bool(inp.skip_files), "text_cap": inp.limits.text_cap}
     flags["bug_reports"] = "off" if inp.skip_files else "on"  # the cli sets "off" too when it has no gate transport
+    flags["contribution_inbox"] = "off" if inp.skip_files else "on"  # the cli sets "off" too without a transport or with a gate below 2
     section = report.Section(SECTION, TOOL, entries=entries, guards=guards, flags=flags, estimate=estimate(entries, inp.mode),
                              structural=True)
     return Plan(section, inp.mode, inp.previous is None, part,

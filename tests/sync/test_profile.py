@@ -30,6 +30,8 @@ sync:
   pull:
     bug_reports:
       dev_dir: deploy/staging/state/dev-bug-reports
+    contribution_inbox:
+      dev_dir: deploy/staging/state/dev-contributions-inbox
 """
 
 
@@ -615,6 +617,27 @@ def test_guard_refuses_a_bug_report_dir_under_a_base_path(tmp_root, env_file):
     _write(tmp_root / "deploy" / "staging" / "sync.it.yaml",
            OVERLAY.replace("deploy/staging/state/dev-bug-reports", f"{base}/bug_reports"))
     with pytest.raises(ConfigError, match="bug_reports.dev_dir"):
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+
+
+def test_overlay_without_a_contribution_inbox_dir_is_refused(tmp_root):
+    _write(tmp_root / "deploy" / "staging" / "sync.it.yaml",
+           OVERLAY.replace("      dev_dir: deploy/staging/state/dev-contributions-inbox\n", "      max_files: 5\n"))
+    with pytest.raises(ConfigError, match="sync.pull.contribution_inbox.dev_dir"):
+        check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
+
+
+@pytest.mark.parametrize("env_file", [".env.it.staging", ".env.it", ".env.general"])
+@pytest.mark.parametrize("key,target", [("PATH_INGESTION_SOURCE", "{v}"), ("PATH_INGESTION_SOURCE", "{v}/sub"), ("BASE_PATH", "{v}/inbox"),
+                                        ("PATH_INGESTION_SOURCE", "{parent}")])
+def test_guard_refuses_a_contribution_inbox_dir_that_overlaps_a_live_inbox_or_library(tmp_root, env_file, key, target):
+    value = (tmp_root / "live" / "inbox").as_posix()
+    path = tmp_root / "environments" / env_file
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    _write(path, old + f"{key}={value}\n")
+    _write(tmp_root / "deploy" / "staging" / "sync.it.yaml",
+           OVERLAY.replace("deploy/staging/state/dev-contributions-inbox", target.format(v=value, parent=(tmp_root / "live").as_posix())))
+    with pytest.raises(ConfigError, match="contribution_inbox.dev_dir"):
         check_profile_targets(load_settings("it", root=tmp_root, profile="staging"), ssh_resolver=local)
 
 

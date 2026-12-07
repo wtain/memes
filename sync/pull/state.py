@@ -20,7 +20,10 @@ STATE_FILE = "pull_state.json"
 LEDGER_FILE = "ratings_ledger.json"
 ARCHIVE_FILE = "ratings_archive.jsonl"
 BUG_LEDGER_FILE = "bugreports_ledger.json"
+CONTRIBUTION_LEDGER_FILE = "contribution_inbox_ledger.json"  # auth A6: {name: sha256} of inbox uploads received and not yet deleted on prod
 STATE_FIELDS = ("env", "run_id", "finished_at", "snapshot_at", "snapshot", "applied", "ratings", "prod_image_ids", "tables", "bug_reports")
+# Optional fields: written by every pull since auth A6, absent from older state files (absent = skipped), so those stay readable.
+OPTIONAL_STATE_FIELDS = ("contribution_inbox",)
 RATINGS_FIELDS = ("mode", "prod_count", "max_updated_at", "keys_sha256")
 BUG_FIELDS = ("status", "pulled", "deleted_on_prod", "failed")
 BUG_STATUSES = ("done", "partial", "skipped")
@@ -37,12 +40,13 @@ def skipped_bug_reports() -> dict:
 
 
 def build_state(*, env: str, run_id: str, now: _dt.datetime, snapshot_at: str, snapshot: str, ratings: dict, prod_image_ids: int,
-                tables: dict, bug_reports: dict | None = None) -> dict:
-    """The document of interfaces.md a, exactly those fields, in that order."""
+                tables: dict, bug_reports: dict | None = None, contribution_inbox: dict | None = None) -> dict:
+    """The document of interfaces.md a, exactly those fields, in that order (`contribution_inbox` has the shape of `bug_reports`)."""
     return {"env": env, "run_id": run_id, "finished_at": utc_text(now), "snapshot_at": snapshot_at, "snapshot": snapshot, "applied": True,
             "ratings": {k: ratings[k] for k in RATINGS_FIELDS}, "prod_image_ids": int(prod_image_ids),
             "tables": {t: {"prod": int(v["prod"]), "replaced": int(v["replaced"])} for t, v in sorted(tables.items())},
-            "bug_reports": {k: (bug_reports or skipped_bug_reports())[k] for k in BUG_FIELDS}}
+            "bug_reports": {k: (bug_reports or skipped_bug_reports())[k] for k in BUG_FIELDS},
+            "contribution_inbox": {k: (contribution_inbox or skipped_bug_reports())[k] for k in BUG_FIELDS}}
 
 
 def state_problems(doc: object) -> list:
@@ -60,6 +64,9 @@ def state_problems(doc: object) -> list:
         problems.append("ratings_shape")
     if not isinstance(doc["bug_reports"], dict) or doc["bug_reports"].get("status") not in BUG_STATUSES:
         problems.append("bug_reports_shape")
+    if "contribution_inbox" in doc and (not isinstance(doc["contribution_inbox"], dict)
+                                        or doc["contribution_inbox"].get("status") not in BUG_STATUSES):
+        problems.append("contribution_inbox_shape")
     return problems
 
 
