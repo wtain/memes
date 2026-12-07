@@ -123,6 +123,23 @@ async def test_same_text_as_pending_or_as_live_note_is_no_change(world):
     assert len(repo.rows) == 1
 
 
+async def test_same_payload_after_a_decision_is_a_new_pending_row(world):
+    repo, images, svc, who = world
+    img = images.add()
+    note = await svc.submit_note(who, NOW, img, "mine")
+    repo.decide(note)
+    again = await svc.submit_note(who, NOW + timedelta(minutes=1), img, "mine")
+    assert again.id != note.id and again.status == "pending"
+    assert (note.status, note.superseded_by) == ("superseded", again.id)
+    assert await repo.decision_for(note) is not None
+    flag = await svc.submit_flag(who, NOW, img, "offensive", None, None)
+    repo.decide(flag, "rejected")
+    again_flag = await svc.submit_flag(who, NOW + timedelta(minutes=2), img, "offensive", None, None)
+    assert again_flag.id != flag.id and flag.status == "superseded"
+    # an undecided identical pending row is still "no change"
+    assert await codes(svc.submit_flag(who, NOW, img, "offensive", None, None)) == "no_change"
+
+
 async def test_crlf_is_stored_as_lf_and_compared_as_lf(world):
     repo, images, svc, who = world
     img = images.add(note="line one\nline two")

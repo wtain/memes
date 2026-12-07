@@ -72,6 +72,36 @@ async def test_list_mine_joins_only_the_decision_of_the_same_row_and_hash(db_ses
     assert await repo.decision_for(stale) is None and await repo.decision_for(plain) is None
 
 
+class _ActiveImages:
+    async def get_status(self, image_id):
+        return "active"
+
+    async def get_description_note(self, image_id):
+        return None
+
+
+async def test_same_payload_after_a_decision_is_a_new_row_and_without_one_is_no_change(db_session):
+    from Backend.app.auth.roles import Caller, Role
+    from Backend.app.services.contribution_service import ContributionError, ContributionService
+    repo = ContributionRepository(db_session)
+    service = ContributionService(repo, _ActiveImages())
+    user, image = uuid.uuid4(), uuid.uuid4()
+    caller = Caller(user_id=user, role=Role.CONTRIBUTOR, display_name="Reader")
+    first = await service.submit_flag(caller, NOW, image, "offensive", None, None)
+    with pytest.raises(ContributionError) as refused:
+        await service.submit_flag(caller, NOW, image, "offensive", None, None)
+    assert refused.value.code == "no_change"
+    db_session.add(ContributionDecision(contribution_id=first.id, decision="accepted", payload_sha256=first.payload_sha256,
+                                        comment=None, decided_at=NOW))
+    await db_session.flush()
+    second = await service.submit_flag(caller, NOW.replace(minute=5), image, "offensive", None, None)
+    assert second.id != first.id and second.status == "pending"
+    await db_session.refresh(first)
+    assert (first.status, first.superseded_by) == ("superseded", second.id)
+    pairs = {row.id: d for row, d in await repo.list_mine(user, None, None, 10)}
+    assert pairs[first.id].decision == "accepted" and pairs[second.id] is None
+
+
 async def test_concurrent_submit_leaves_one_pending(db_engine):
     user, image = uuid.uuid4(), uuid.uuid4()
     results = []

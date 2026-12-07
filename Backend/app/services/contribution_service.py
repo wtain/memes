@@ -99,7 +99,8 @@ class ContributionService:
         user_id = self._user(caller)
         sha = payload_sha256(payload)
         pending = await self.repo.get_pending(user_id, image_id, kind)
-        if pending is not None and pending.payload_sha256 == sha:
+        # A row the owner already decided stays "pending" on prod; an identical new suggestion is a fresh one for review, not "no change".
+        if pending is not None and pending.payload_sha256 == sha and await self.repo.decision_for(pending) is None:
             raise ContributionError("no_change")
         await self._check_cap(user_id, now)
         try:
