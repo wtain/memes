@@ -40,7 +40,7 @@ export default function ReviewRow({ memesApi, item, onDecided }: Props) {
   const unreadable = item.payloadProblem !== null || item.payload === null
   // The suggested keeper is text from prod: only a real meme id becomes a link.
   const duplicateId = item.payload?.duplicateOf === undefined ? null : parseMemeId(item.payload.duplicateOf)
-  const isDuplicate =item.kind === "flag" && item.payload?.reason === "duplicate"
+  const isDuplicate = item.kind === "flag" && item.payload?.reason === "duplicate"
 
   async function decide(decision: "accepted" | "rejected") {
     const request: ContributionDecideRequest = { decision }
@@ -77,7 +77,7 @@ export default function ReviewRow({ memesApi, item, onDecided }: Props) {
           {item.kind === "note" ? "Note" : "Flag"} from <strong className="normal-case">{contributorLabel(item)}</strong>
         </p>
 
-        {item.payload !== null && item.payloadProblem !== null && (
+        {item.payload !== null && item.payloadProblem === "hash_mismatch" && (
           <p className="text-sm text-red-800">This suggestion does not match its stored hash. It can only be rejected.</p>
         )}
         {item.payload === null ? (

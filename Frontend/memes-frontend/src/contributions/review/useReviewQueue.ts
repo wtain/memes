@@ -16,6 +16,14 @@ function paramsOf(filters: Filters, cursor?: string) {
   return params
 }
 
+/** Append a page; a row already listed (decided between two page loads) is shown once, with the newer data. */
+function mergePage(items: ContributionReviewItem[], next: ContributionReviewItem[]): ContributionReviewItem[] {
+  const fresh = new Map(next.map((item) => [item.id, item]))
+  const merged = items.map((item) => fresh.get(item.id) ?? item)
+  const known = new Set(items.map((item) => item.id))
+  return [...merged, ...next.filter((item) => !known.has(item.id))]
+}
+
 /** The owner's review queue: the first page per filter set, "show more" by cursor, the contributor list and in-place row updates. */
 export function useReviewQueue(memesApi: MemesApi, filters: Filters) {
   const { kind, user, state } = filters
@@ -52,7 +60,7 @@ export function useReviewQueue(memesApi: MemesApi, filters: Filters) {
     try {
       const page = await memesApi.listContributionReview(paramsOf(filters, current.nextCursor))
       // A result for filters that are no longer current is dropped.
-      setLoaded((previous) => previous?.key !== key ? previous : { key, items: [...previous.items, ...page.items], nextCursor: page.nextCursor, failed: false })
+      setLoaded((previous) => previous?.key !== key ? previous : { key, items: mergePage(previous.items, page.items), nextCursor: page.nextCursor, failed: false })
     } catch (e) {
       setError({ key, message: reviewMessageFor(e) })
     } finally {

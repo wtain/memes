@@ -186,6 +186,16 @@ describe("AdminContributionsPage", () => {
     expect(await screen.findAllByLabelText("Final text")).toHaveLength(2)
   })
 
+  it("shows a row once when the next page repeats its id, with the newer data", async () => {
+    const list = vi.fn().mockImplementation(async (params: { cursor?: string }) => params.cursor === undefined
+      ? { items: [item()], nextCursor: "cur" }
+      : { items: [item({ decision: { result: "rejected", comment: "newer", decidedAt: "2026-12-02T10:00:00Z" } })], nextCursor: null })
+    setup([], { listContributionReview: list })
+    await userEvent.click(await screen.findByRole("button", { name: "Show more" }))
+    expect(await screen.findByText("newer")).toBeInTheDocument()
+    expect(screen.getAllByRole("listitem")).toHaveLength(1)
+  })
+
   it("drops a show-more result that arrives after the filters changed", async () => {
     let release: (page: unknown) => void = () => undefined
     const late = new Promise((resolve) => { release = resolve })
