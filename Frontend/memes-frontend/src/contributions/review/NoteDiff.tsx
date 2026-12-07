@@ -4,7 +4,7 @@ import { diffWords } from "./diffWords"
 export default function NoteDiff({ before, after }: { before: string; after: string }) {
   const parts = diffWords(before, after)
   return (
-    <p className="whitespace-pre-wrap break-words text-sm" aria-label="Changes">
+    <p role="group" className="whitespace-pre-wrap break-words text-sm" aria-label="Changes">
       {parts.map((part, index) => {
         const space = index > 0 ? " " : ""
         if (part.kind === "del") return <span key={index}>{space}<del className="bg-red-100 text-red-800">{part.text}</del></span>

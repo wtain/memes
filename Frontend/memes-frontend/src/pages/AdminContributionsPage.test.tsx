@@ -185,4 +185,39 @@ describe("AdminContributionsPage", () => {
     await waitFor(() => expect(api.listContributionReview).toHaveBeenLastCalledWith({ state: "pending", cursor: "cur" }))
     expect(await screen.findAllByLabelText("Final text")).toHaveLength(2)
   })
+
+  it("drops a show-more result that arrives after the filters changed", async () => {
+    let release: (page: unknown) => void = () => undefined
+    const late = new Promise((resolve) => { release = resolve })
+    const list = vi.fn().mockImplementation((params: { cursor?: string; kind?: string }) => {
+      if (params.cursor !== undefined) return late
+      if (params.kind === "flag") return Promise.resolve({ items: [item({ id: "f1", kind: "flag", payload: { reason: "other", comment: "flagged one" } })], nextCursor: null })
+      return Promise.resolve({ items: [item()], nextCursor: "cur" })
+    })
+    setup([], { listContributionReview: list })
+    await userEvent.click(await screen.findByRole("button", { name: "Show more" }))
+    await userEvent.selectOptions(screen.getByLabelText("Kind"), "flag")
+    expect(await screen.findByText("flagged one")).toBeInTheDocument()
+    release({ items: [item({ id: "late", payload: { text: "late note" } })], nextCursor: null })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(screen.getByText("flagged one")).toBeInTheDocument()
+    expect(screen.queryByText("late note")).not.toBeInTheDocument()
+    expect(screen.queryByText("Loading...")).not.toBeInTheDocument()
+  })
+
+  it("names the image link and links a duplicate only when it is a real meme id", async () => {
+    setup([item({ id: "f1", kind: "flag", payload: { reason: "duplicate", duplicateOf: '"><script>x</script>' } })])
+    expect(await screen.findByRole("link", { name: "Open meme" })).toHaveAttribute("href", "/memes/m1")
+    expect(screen.queryByRole("link", { name: /script/ })).not.toBeInTheDocument()
+    expect(screen.getByText("That meme address is not valid.")).toBeInTheDocument()
+  })
+
+  it("shows the payload of a hash mismatch read-only, Accept disabled, Reject allowed", async () => {
+    setup([item({ payloadProblem: "hash_mismatch" })])
+    expect(await screen.findByText(/does not match its stored hash/)).toBeInTheDocument()
+    expect(screen.getByText("the dog sat", { selector: "p.whitespace-pre-wrap" })).toBeInTheDocument()
+    expect(screen.queryByLabelText("Final text")).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled()
+  })
 })

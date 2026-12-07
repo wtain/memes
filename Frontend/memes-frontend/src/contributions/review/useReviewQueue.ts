@@ -22,7 +22,7 @@ export function useReviewQueue(memesApi: MemesApi, filters: Filters) {
   const key = `${kind}|${user}|${state}`
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [contributors, setContributors] = useState<ContributionContributor[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ key: string; message: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -51,9 +51,10 @@ export function useReviewQueue(memesApi: MemesApi, filters: Filters) {
     setError(null)
     try {
       const page = await memesApi.listContributionReview(paramsOf(filters, current.nextCursor))
-      setLoaded({ key, items: [...current.items, ...page.items], nextCursor: page.nextCursor, failed: false })
+      // A result for filters that are no longer current is dropped.
+      setLoaded((previous) => previous?.key !== key ? previous : { key, items: [...previous.items, ...page.items], nextCursor: page.nextCursor, failed: false })
     } catch (e) {
-      setError(reviewMessageFor(e))
+      setError({ key, message: reviewMessageFor(e) })
     } finally {
       setBusy(false)
     }
@@ -69,7 +70,7 @@ export function useReviewQueue(memesApi: MemesApi, filters: Filters) {
     loading: current === null,
     failed: current?.failed ?? false,
     hasMore: current?.nextCursor != null,
-    error: current?.failed ? GENERIC_MESSAGE : error,
+    error: current?.failed ? GENERIC_MESSAGE : error?.key === key ? error.message : null,
     busy,
     showMore,
     replace,

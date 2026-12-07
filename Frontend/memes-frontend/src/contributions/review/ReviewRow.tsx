@@ -38,7 +38,9 @@ export default function ReviewRow({ memesApi, item, onDecided }: Props) {
 
   const open = item.status === "pending" && item.decision === null
   const unreadable = item.payloadProblem !== null || item.payload === null
-  const isDuplicate = item.kind === "flag" && item.payload?.reason === "duplicate"
+  // The suggested keeper is text from prod: only a real meme id becomes a link.
+  const duplicateId = item.payload?.duplicateOf === undefined ? null : parseMemeId(item.payload.duplicateOf)
+  const isDuplicate =item.kind === "flag" && item.payload?.reason === "duplicate"
 
   async function decide(decision: "accepted" | "rejected") {
     const request: ContributionDecideRequest = { decision }
@@ -52,7 +54,7 @@ export default function ReviewRow({ memesApi, item, onDecided }: Props) {
           setError(BAD_ADDRESS_MESSAGE)
           return
         }
-        if (id !== item.payload?.duplicateOf) request.duplicateOf = id
+        if (id !== duplicateId) request.duplicateOf = id
       }
     }
     setBusy(true)
@@ -67,7 +69,7 @@ export default function ReviewRow({ memesApi, item, onDecided }: Props) {
 
   return (
     <li className={`flex gap-3 rounded border p-3 ${open ? "bg-white" : "bg-gray-100 text-gray-600"}`}>
-      <Link to={`/memes/${encodeURIComponent(item.imageId)}`} className="shrink-0">
+      <Link to={`/memes/${encodeURIComponent(item.imageId)}`} className="shrink-0" aria-label="Open meme">
         <img src={memesApi.getImageUrlById(item.imageId)} alt="" loading="lazy" className="h-24 w-24 rounded object-cover" />
       </Link>
       <div className="min-w-0 flex-1 space-y-2">
@@ -75,7 +77,10 @@ export default function ReviewRow({ memesApi, item, onDecided }: Props) {
           {item.kind === "note" ? "Note" : "Flag"} from <strong className="normal-case">{contributorLabel(item)}</strong>
         </p>
 
-        {unreadable ? (
+        {item.payload !== null && item.payloadProblem !== null && (
+          <p className="text-sm text-red-800">This suggestion does not match its stored hash. It can only be rejected.</p>
+        )}
+        {item.payload === null ? (
           <p className="text-sm">Unreadable suggestion.</p>
         ) : item.kind === "note" ? (
           <div className="space-y-1">
@@ -94,7 +99,9 @@ export default function ReviewRow({ memesApi, item, onDecided }: Props) {
             {item.payload?.duplicateOf !== undefined && (
               <p className="text-sm">
                 Other meme:{" "}
-                <Link className="text-blue-600 underline" to={`/memes/${encodeURIComponent(item.payload.duplicateOf)}`}>{item.payload.duplicateOf}</Link>
+                {duplicateId !== null
+                  ? <Link className="text-blue-600 underline" to={`/memes/${encodeURIComponent(duplicateId)}`}>{duplicateId}</Link>
+                  : <span>{BAD_ADDRESS_MESSAGE}</span>}
               </p>
             )}
             {item.currentlyFlagged && <p className="text-xs text-gray-600">This meme is already flagged here.</p>}
