@@ -45,6 +45,13 @@ describe("SuggestNoteDialog", () => {
     expect(screen.getByText("You already suggested a note. Sending again replaces it.")).toBeInTheDocument()
   })
 
+  it("says so and blocks sending when the text is over the limit", () => {
+    const { api } = setup({ note: "x".repeat(1001), pendingNote: null, pendingFlag: null })
+    expect(screen.getByText("Too long: at most 1000 characters.")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Send suggestion" })).toBeDisabled()
+    expect(api.suggestNote).not.toHaveBeenCalled()
+  })
+
   it("does not send an empty note", () => {
     const { api } = setup({ note: null, pendingNote: null, pendingFlag: null })
     expect(screen.getByRole("button", { name: "Send suggestion" })).toBeDisabled()

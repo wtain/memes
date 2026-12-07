@@ -167,6 +167,8 @@ def test_post_flag_201_and_errors(world):
     post = lambda **b: client.post("/api/contributions/flags", json={"imageId": str(img), **b})
     assert (post(reason="nope").status_code, post(reason="nope").json()) == (422, {"detail": "bad_reason"})
     assert post(reason="offensive", duplicateOf=str(other)).json() == {"detail": "bad_duplicate"}
+    assert post(reason="duplicate").json() == {"detail": "bad_duplicate"}
+    assert post(reason="duplicate", duplicateOf=str(uuid.uuid4())).json() == {"detail": "bad_duplicate"}
     assert post(reason="other").json() == {"detail": "comment_required"}
     assert post(reason="offensive", comment="y" * 301).json() == {"detail": "too_long"}
     assert post(reason="offensive", comment="a\x00b").json() == {"detail": "bad_text"}

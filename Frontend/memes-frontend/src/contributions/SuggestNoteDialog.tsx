@@ -48,6 +48,7 @@ export default function SuggestNoteDialog({ memesApi, imageId, context, onClose,
           onChange={(e) => setText(e.target.value)}
         />
         <p className={`text-xs ${tooLong ? "text-red-700" : "text-gray-500"}`}>{text.length} / {NOTE_MAX_CHARS}</p>
+        {tooLong && <p className="text-xs text-red-700">Too long: at most {NOTE_MAX_CHARS} characters.</p>}
       </div>
       {error !== null && <p role="alert" className="rounded border border-red-300 bg-red-50 p-2 text-red-800">{error}</p>}
       <div className="flex justify-end gap-2">

@@ -55,7 +55,7 @@ def _clean_text(raw, required: bool, max_chars: int | None = None) -> str | None
     reject NUL and UTF-8 would reject a surrogate, a 500 instead of a 422)."""
     if not isinstance(raw, str):
         raise ContributionError("bad_text")
-    text = raw.strip()
+    text = raw.replace("\r\n", "\n").replace("\r", "\n").strip()   # one line ending form, so a pasted CRLF text equals the stored LF one
     for ch in text:
         cat = unicodedata.category(ch)
         if cat == "Cs" or (cat == "Cc" and ch not in "\n\t"):
@@ -124,7 +124,7 @@ class ContributionService:
             text = _clean_text(text, required=True)
             await self._require_active_image(image_id)
             current = await self.images_repo.get_description_note(str(image_id))
-            if current is not None and current.strip() == text:
+            if current is not None and current.replace("\r\n", "\n").replace("\r", "\n").strip() == text:
                 raise ContributionError("no_change")
             return await self._store(caller, now, image_id, "note", {"text": text})
         except ContributionError:
@@ -137,14 +137,17 @@ class ContributionService:
             self._user(caller)
             if not isinstance(reason, str) or reason not in FLAG_REASONS:
                 raise ContributionError("bad_reason")
-            if duplicate_of is not None and (reason != "duplicate" or duplicate_of == image_id):
+            if (duplicate_of is not None and (reason != "duplicate" or duplicate_of == image_id))                     or (reason == "duplicate" and duplicate_of is None):
                 raise ContributionError("bad_duplicate")
             comment = _clean_text(comment, required=False, max_chars=COMMENT_MAX_CHARS) if comment is not None else None
             if reason == "other" and comment is None:
                 raise ContributionError("comment_required")
             await self._require_active_image(image_id)
             if duplicate_of is not None:
-                await self._require_active_image(duplicate_of)
+                try:
+                    await self._require_active_image(duplicate_of)
+                except ContributionError:
+                    raise ContributionError("bad_duplicate") from None
             payload = {"reason": reason}
             if comment is not None:
                 payload["comment"] = comment

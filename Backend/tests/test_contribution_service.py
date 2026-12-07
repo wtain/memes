@@ -113,6 +113,14 @@ async def test_same_text_as_pending_or_as_live_note_is_no_change(world):
     assert len(repo.rows) == 1
 
 
+async def test_crlf_is_stored_as_lf_and_compared_as_lf(world):
+    repo, images, svc, who = world
+    img = images.add(note="line one\nline two")
+    assert await codes(svc.submit_note(who, NOW, img, "line one\r\nline two\r")) == "no_change"
+    row = await svc.submit_note(who, NOW, img, "a\r\nb\rc")
+    assert row.payload == {"text": "a\nb\nc"}
+
+
 async def test_note_and_flag_pending_rows_are_independent(world):
     repo, images, svc, who = world
     img = images.add()
@@ -135,7 +143,7 @@ async def test_note_limits_and_hostile_text(world):
     assert await codes(svc.submit_note(who, NOW, img, "   ")) == "bad_text"
     assert await codes(svc.submit_note(who, NOW, img, "x" * (constants.note_max_chars() + 1))) == "too_long"
     assert (await svc.submit_note(who, NOW, img, "x" * constants.note_max_chars())).status == "pending"
-    for bad in ("a\x00b", "a\ud800b", "a\x07b", "a\rb", None, 5):
+    for bad in ("a\x00b", "a\ud800b", "a\x07b", None, 5):
         assert await codes(svc.submit_note(who, NOW, img, bad)) == "bad_text"
     ok = await svc.submit_note(who, NOW, img, "line1\n\tline2 <b>&\" ' é 😀 ​")
     assert ok.status == "pending"
@@ -152,10 +160,12 @@ async def test_note_for_missing_or_inactive_image_is_not_found(world):
 async def test_flag_reasons(world):
     repo, images, svc, who = world
     img = images.add()
+    other = images.add()
     for reason in constants.FLAG_REASONS:
         comment = "why" if reason == "other" else None
-        expected = {"reason": reason, **({"comment": comment} if comment else {})}
-        assert (await svc.submit_flag(who, NOW, img, reason, comment, None)).payload == expected
+        dup = other if reason == "duplicate" else None
+        expected = {"reason": reason, **({"comment": comment} if comment else {}), **({"duplicateOf": str(dup)} if dup else {})}
+        assert (await svc.submit_flag(who, NOW, img, reason, comment, dup)).payload == expected
     for bad in ("nope", "", None, "DUPLICATE"):
         assert await codes(svc.submit_flag(who, NOW, img, bad, None, None)) == "bad_reason"
 
@@ -167,8 +177,10 @@ async def test_flag_duplicate_of_rules(world):
     assert row.payload == {"reason": "duplicate", "comment": "same meme", "duplicateOf": str(other)}
     assert await codes(svc.submit_flag(who, NOW, img, "other", None, other)) == "bad_duplicate"
     assert await codes(svc.submit_flag(who, NOW, img, "duplicate", None, img)) == "bad_duplicate"
-    assert await codes(svc.submit_flag(who, NOW, img, "duplicate", None, uuid.uuid4())) == "not_found"
-    assert await codes(svc.submit_flag(who, NOW, img, "duplicate", None, images.add("rejected"))) == "not_found"
+    assert await codes(svc.submit_flag(who, NOW, img, "duplicate", None, None)) == "bad_duplicate"
+    assert await codes(svc.submit_flag(who, NOW, img, "duplicate", None, uuid.uuid4())) == "bad_duplicate"
+    assert await codes(svc.submit_flag(who, NOW, img, "duplicate", None, images.add("rejected"))) == "bad_duplicate"
+    assert await codes(svc.submit_flag(who, NOW, uuid.uuid4(), "duplicate", None, other)) == "not_found"
     assert await codes(svc.submit_flag(who, NOW, images.add("pending"), "other", "why", None)) == "not_found"
 
 

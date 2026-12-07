@@ -1,5 +1,6 @@
 import { ContributionRequestError } from "../api/errors"
 
+/** Mirrors the server setting `contributions.note_max_chars` (environments/settings.yaml); the server enforces it. */
 export const NOTE_MAX_CHARS = 1000
 export const COMMENT_MAX_CHARS = 300
 

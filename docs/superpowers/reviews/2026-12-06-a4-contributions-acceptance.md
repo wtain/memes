@@ -16,7 +16,7 @@ staging settings override (restore it afterwards).
 | 4 | Send a note: the dialog is prefilled with the live note, the counter shows 1..1000; after sending, "My suggestions" has one "Waiting" row | open |
 | 5 | Send a different note for the same meme: the dialog says "You already suggested a note. Sending again replaces it."; afterwards one "Waiting" row and one "Replaced by a newer suggestion" row | open |
 | 6 | Send the same text again: "Nothing changed." | open |
-| 7 | Send a flag (reason Other without a comment is refused; comment over 300 characters is refused; Duplicate accepts a meme address or id) | open |
+| 7 | Send a flag (reason Other without a comment is refused; comment over 300 characters is refused; Duplicate accepts a meme address or id; a Duplicate with an address that does not exist or is not active is refused with "That meme address is not valid."; a Duplicate without an address is refused) | open |
 | 8 | Withdraw the flag: the row becomes "Withdrawn"; withdraw it again from a stale tab: "It was already settled." | open |
 | 9 | With `daily_cap` = 2, the third send answers "Daily limit reached." | open |
 | 10 | Hostile text (`<img src=x onerror=alert(1)>`, 10,000 characters, only spaces) as a note: shown escaped as text, refused, refused | open |
