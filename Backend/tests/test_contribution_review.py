@@ -99,16 +99,18 @@ class FakeRepo:
         return row
 
     def _view(self, row) -> ReviewRow:
-        d = self.decisions.get(row.id)
-        if d is not None and d.payload_sha256 != row.payload_sha256:
-            d = None
+        any_d = self.decisions.get(row.id)
+        d = any_d if any_d is not None and any_d.payload_sha256 == row.payload_sha256 else None
+        flat = row.payload_too_large or (isinstance(row.payload, dict) and not any(isinstance(v, (dict, list)) for v in row.payload.values()))
         earlier = sorted((self.decisions[o.id] for o in self.rows
                           if o.id in self.decisions and (o.user_id, o.image_id, o.kind) == (row.user_id, row.image_id, row.kind)
                           and (o.created_at, o.id) < (row.created_at, row.id)), key=lambda x: x.decided_at)
         user = self.users.get(row.user_id)
         image = str(row.image_id)
-        return ReviewRow(id=row.id, user_id=row.user_id, kind=row.kind, image_id=row.image_id, status=row.status, payload=row.payload,
-                         payload_too_large=row.payload_too_large, payload_sha256=row.payload_sha256, created_at=row.created_at,
+        return ReviewRow(id=row.id, user_id=row.user_id, kind=row.kind, image_id=row.image_id, status=row.status,
+                         payload=row.payload if flat else None,
+                         payload_too_large=row.payload_too_large, payload_flat=flat,
+                         payload_sha256=row.payload_sha256, created_at=row.created_at,
                          contributor_name=user.display_name if user else None, contributor_status=user.status if user else None,
                          decision=d.decision if d else None, decision_comment=d.comment if d else None,
                          decided_at=d.decided_at if d else None,
@@ -116,7 +118,7 @@ class FakeRepo:
                          earlier_decided_at=earlier[-1].decided_at if earlier else None,
                          image_status=self.images.status.get(image), current_note=self.images.notes.get(image),
                          currently_flagged=self.images.flagged.get(image, False),
-                         rank=0 if row.status == "pending" and d is None else 1)
+                         rank=0 if row.status == "pending" and any_d is None else 1)
 
     async def get(self, contribution_id):
         row = next((r for r in self.rows if r.id == contribution_id and r.kind in ("note", "flag")), None)
@@ -150,7 +152,7 @@ class FakeRepo:
         if state == "pending":
             views = [v for v in views if v.rank == 0]
         elif state == "decided":
-            views = [v for v in views if v.decision is not None]
+            views = [v for v in views if v.id in self.decisions]
         views.sort(key=lambda v: (v.rank, v.created_at, v.id))
         if after is not None:
             views = [v for v in views if (v.rank, v.created_at, v.id) > after]

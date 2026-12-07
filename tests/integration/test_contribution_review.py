@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from Backend.app.contributions.constants import payload_sha256
@@ -159,8 +159,13 @@ async def test_a_decision_row_of_another_hash_still_blocks_a_second_decision(db_
     await db_session.flush()
     svc = review_service_for(db_session)
     item = (await svc.repo.get(row.id))
-    assert item.decision is None and item.rank == 0
+    assert item.decision is None and item.rank == 1   # not matched, but it ranks with the decided rows
     assert await code_of(svc.decide(row.id, "accepted", None, None, None, NOW)) == "already_decided"
+    # it never sits in the pending queue as an item nobody can clear; it is listed under decided (decision null: other hash)
+    assert row.id not in [e.row.id for e in (await svc.queue(None, row.user_id, "pending", None, 100)).items]
+    decided = [e for e in (await svc.queue(None, row.user_id, "decided", None, 100)).items]
+    assert [e.row.id for e in decided] == [row.id] and decided[0].row.decision is None
+    assert [p.pending for p in await svc.contributors() if p.user_id == row.user_id] == [0]
 
 
 # --- queue ------------------------------------------------------------------------------------------------------------------------
@@ -229,6 +234,47 @@ async def test_queue_caps_the_payload_and_marks_bad_shapes(db_session):
     assert await code_of(svc.decide(big.id, "accepted", None, "a fine edit", None, NOW)) == "bad_payload"
     await svc.decide(big.id, "rejected", None, None, None, NOW)
     assert (await decision_of(db_session, big.id)).payload_sha256 == big.payload_sha256
+
+
+HOSTILE = {   # name -> jsonb text; all below 16 KiB as jsonb prints them ('{"": ' per object level), deeper than Python's recursion limit
+    "deep_object": '{"":' * 2500 + '"x"' + '}' * 2500,
+    "deep_array": '[' * 5000 + ']' * 5000,
+    "deep_inside_flat_key": '{"reason": "offensive", "comment": ' + '[' * 3000 + ']' * 3000 + '}',
+    "many_numbers": '[' + ','.join(['1'] * 3000) + ']',
+    "top_string": '"just a string"',
+    "top_number": '42',
+    "top_null": 'null',
+    "top_bool": 'true',
+}
+
+
+async def test_hostile_payloads_are_unreadable_and_never_decoded(db_session):
+    """A pulled jsonb nested thousands of levels deep (PostgreSQL accepts it) would make the driver's json decoder raise RecursionError:
+    the queue must still answer, mark those rows unreadable, show the others, and let the owner reject them."""
+    svc = review_service_for(db_session)
+    user = uuid.uuid4()
+    hostile = {}
+    for i, (name, raw) in enumerate(HOSTILE.items()):
+        row_id = uuid.uuid4()
+        await db_session.execute(text(
+            "INSERT INTO contributions (id, user_id, kind, image_id, status, payload, payload_sha256, created_at, status_changed_at) "
+            "VALUES (:id, :user, :kind, :image, 'pending', CAST(:payload AS jsonb), :sha, :at, :at)"),
+            {"id": row_id, "user": user, "kind": "flag" if "flat" in name else "note", "image": await make_image(db_session),
+             "payload": raw, "sha": "0" * 64, "at": NOW + timedelta(seconds=i)})
+        hostile[row_id] = name
+    fine = await make_row(db_session, await make_image(db_session), user_id=user, at=NOW + timedelta(minutes=5))
+    page = await svc.queue(None, user, "pending", None, 100)   # the default state: undecided pending, oldest first
+    got = {e.row.id: (e.payload, e.payload_problem) for e in page.items}
+    assert set(got) == set(hostile) | {fine.id}
+    for row_id, name in hostile.items():
+        assert got[row_id] == (None, "invalid"), name   # invalid, not too_large: the shape gate, not the size cap, caught them
+    assert got[fine.id] == ({"text": "a better note"}, None)
+    for row_id, name in hostile.items():
+        assert (await svc.repo.get(row_id)).payload is None, name
+        assert await code_of(svc.decide(row_id, "accepted", None, None, None, NOW)) == "bad_payload", name
+        result = await svc.decide(row_id, "rejected", "unreadable", None, None, NOW)
+        assert result.item.row.decision == "rejected" and result.item.payload_problem == "invalid", name
+    assert [e.row.id for e in (await svc.queue(None, user, "pending", None, 100)).items] == [fine.id]
 
 
 async def test_contributors_lists_display_names_counts_and_never_emails(db_session):
