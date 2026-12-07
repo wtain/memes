@@ -42,7 +42,7 @@ Each plan ends with an acceptance task that lists exactly what to try; the lines
 - [ ] A3 web sign-in (built; checklist in `docs/superpowers/reviews/2026-12-06-a3-web-sign-in-ux-acceptance.md`): signed-out visitor lands on the sign-in page, deep link returns after sign in, uninvited refused, sign out, "Can't reach the server" screen, share link image-only.
 - [ ] A2 people page (built; checklist in `docs/superpowers/reviews/2026-12-06-a2-people-management-acceptance.md`): invite, role change, disable and enable, cannot demote yourself, audit rows without emails.
 - [ ] A4 contributions (built; checklist in `docs/superpowers/reviews/2026-12-06-a4-contributions-acceptance.md`): suggest note and flag, replace, withdraw, daily cap, only own rows visible.
-- [ ] A5 review: pull, accept with edited note, reject with comment, promote, contributor sees decisions, decided rows stay decided.
+- [ ] A5 review (built; checklist in `docs/superpowers/reviews/2026-12-06-a5-review-acceptance.md`; needs a dev backend on the staging clone with the scheduler off): pull, accept with edited note, reject with comment, promote, contributor sees decisions, decided rows stay decided.
 - [ ] A6 uploads: contributor uploads, duplicates refused, pull brings files to the dev inbox and deletes the prod copy only after verification.
 - [ ] A7b Android: drawer account row, suggest actions, My suggestions, sync uploads as contributions, unreachable screen.
 - [ ] A8 rollout: Google clients per environment (owner), VPS secrets (owner), release `it`, then `general`, then `metal`, a day apart.

@@ -102,7 +102,7 @@ Promotes the class D rows of the promotable images to prod (additions and overwr
 | `--first-seed` | prod is in state `seeding` (`memes.state`); resumable by running again |
 | `--verify-only` | only the verify phase (read only) against the newest `committed.json` of the environment; not combinable with `--first-seed` |
 | `--only TABLE[,..]` | restrict to class D tables (parents are added). While the plan adds new images, every `sync.promote.required_tables` table must be among the compared ones, or the guard `only_excludes_required_tables` refuses the apply (exit 3, no lift): a new image must not reach prod without its OCR and embeddings |
-| `--limit-images N` | cap new and changed images per run; the global sets (concepts, absorptions) are then skipped |
+| `--limit-images N` | cap new and changed images per run; the global sets (concepts, contribution decisions, absorptions) are then skipped, so owner decisions on contributions reach prod only with a promote without this flag |
 | `--batch-size N` | images per prod transaction (default `sync.promote.batch_size`, 500) |
 | `--max-report-age AGE` | age limit of `files-promoted.json` (`2h`, `90m`, `7200s`, `1d`; default 2h) |
 | `--top N`, `--run-id ID`, `--json PATH` | shared report flags |

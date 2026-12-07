@@ -14,7 +14,7 @@ wins). Status of the work: `tracker.md` in the same folder.
 
 Every table of `Storage/models.py` has exactly one class in `sync/registry.py`. The full list, with load mode and scope per table,
 is the generated page [docs/sync-registry.md](../sync-registry.md) (never edit it by hand; `python -m sync.render --write`
-regenerates it). Today: 51 tables, 22 class D, 7 class P, 19 class X, 3 class Q (prod-only, never pulled or promoted: the auth tables
+regenerates it). Today: 54 tables, 23 class D, 8 class P, 19 class X, 4 class Q (prod-only, never pulled or promoted: the auth tables
 `user_identities`, `invites`, `auth_sessions`, written by the prod backend; `user_identities` and `invites` are backed up, so they
 reach dev only inside the backup dump that `sync.fetch_backup` copies, see [security.md](security.md)).
 
@@ -30,6 +30,16 @@ Disk assets (`excluded/`, `rejected/`, `pre-cuts/`, `converted_originals/`, the 
 
 Because every table has one origin, data flows only away from its origin and nothing is merged. A dev-to-prod command can never
 write a class P or X table; the pull can never write prod.
+
+## The contributions round trip (auth and roles, A4 and A5)
+
+Contributors on prod suggest notes and flags (class P table `contributions`). The pull mirrors `contributions` and `users` into dev;
+on dev the owner reviews them at `/admin/contributions` (a note accepted with optionally edited text becomes the image's description
+note, a flag accepted runs the normal flag) and every decision is a row of the class D table `contribution_decisions` (upsert by
+contribution id, never deleted, no foreign key). The next **full** promote ships the decisions (a `--limit-images` run skips every global
+set, so it ships none), and the contributor sees "Accepted" or "Not accepted" in My suggestions only then, when the decision's payload
+hash equals the row's. A pull never touches `contribution_decisions`, so a decided row stays decided. Pulled text is untrusted data: the
+review page reads at most 16 KiB of flat string values per payload.
 
 ## Who initiates, and which way
 
