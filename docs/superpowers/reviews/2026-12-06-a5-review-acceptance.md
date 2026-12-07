@@ -5,7 +5,13 @@ Status: open. Tasks 1-4 are built and reviewed (commits 4e37bad5, 94db3730, 7e6e
 token or secret in chat; a line per item ("ok" or what you saw) is enough. Read every dry-run report before its `--apply`.
 
 Prerequisites: staging rebuilt from this branch (`python -m tools.staging up`: it runs migration `f5c8a2d9e316` and the grants); the A4
-checks done, so the contributor account has one pending note and one pending flag (on two different memes) in `contributions`.
+checks done, so the contributor account has **three** pending suggestions (one note, one flag and one more note or flag, each on a different
+meme) in `contributions`.
+
+**Migrate the dev clone first.** `clone-dev` dumps the live dev `it` database, which is not at this branch's migration head, and
+`tools.staging up` migrates only the staging prod database. Without this the review page answers 500 (no table) and the promote handshake
+refuses (`alembic_version_differs`). From `Storage/`, load `environments/.env.it.staging` (the clone, owner role) and run `alembic upgrade
+head`; confirm the clone is at `f5c8a2d9e316`. **Never run it with `.env.it`** (that is the live dev database).
 
 **Dev side of the staging pair (needs care).** The review page runs on a dev backend against the staging *clone* database:
 
@@ -13,6 +19,9 @@ checks done, so the contributor account has one pending note and one pending fla
   and not a staging port), `APP_STAGE` unset, and the scheduler off (`SCHEDULER__ENABLED=false` in the shell). The startup log must say
   `scheduler: starting 0 job(s)`. If it does not, **stop**: a scheduler against the clone would move files of the live `it` corpus.
 - A Vite dev server on a free port with `VITE_BACKEND_API_URL` pointing at that backend.
+- **Safety:** the `BASE_PATH` of `.env.it.staging` is the live `it` library (`deploy/staging/README.md`). Use this backend only for
+  `/admin/contributions` and opening memes: no batch trigger from `/admin/batches`, no recut, comics or ingestion action (they write or move files
+  there). Run uvicorn **without** `--reload`, and stop the backend right after step 11.
 - The promote in step 8 must run **without** `--limit-images` (a capped run skips every global set, so it would ship no decision).
 
 | # | Check | Result |
@@ -22,12 +31,12 @@ checks done, so the contributor account has one pending note and one pending fla
 | 3 | The note row shows the current note, the proposal and a word diff; edit the "Final text", add a comment, Accept: the row shows "Accepted" | open |
 | 4 | The dev clone's `description_notes` for that meme holds the **edited** text (`psql` on the clone, owner role) | open |
 | 5 | The flag row: Reject with a comment: the row shows "Rejected"; the meme is not flagged | open |
-| 6 | Double-click Accept on a second pending row (or decide it in two tabs): one decision row only; the second answer is the fixed "already decided" message | open |
+| 6 | Open the third pending row in two browser tabs and press Accept in both: one decision row only; the second answer is the fixed "already decided" message | open |
 | 7 | Before the promote, the contributor's My suggestions still show both rows as "Waiting" | open |
-| 8 | `python -m sync.promote --env it --profile staging` (no `--limit-images`): the dry-run report lists `contribution_decisions` with 2 rows to add; apply | open |
-| 9 | After the promote the contributor's My suggestions show "Accepted" and "Not accepted" with the reviewer's comment; the note's meme dialog no longer says "Sending again replaces it" | open |
+| 8 | `python -m sync.promote --env it --profile staging` (no `--limit-images`): the dry-run report lists `contribution_decisions` with 3 rows to add; apply | open |
+| 9 | After the promote the contributor's My suggestions show "Accepted" and "Not accepted" with the reviewer's comment; the accepted note's meme dialog no longer says "Sending again replaces it" and sending the same text again is accepted as a new suggestion (not "Nothing changed.") | open |
 | 10 | Pull again (dry run, read, apply): the decided rows are still decided on dev (the mirror-replace did not touch `contribution_decisions`) | open |
-| 11 | As the contributor, withdraw a *new* pending row, pull, and open it on dev: it is greyed out and cannot be decided ("not pending"); try Withdraw on a decided row: refused with "It was already settled." | open |
+| 11 | As the contributor, withdraw a *new* pending row, pull, and open it on dev: it is greyed out and cannot be decided ("not pending"); the Withdraw button is hidden on a decided row; from the contributor's browser session call `POST /api/contributions/{id}/withdraw` for a decided row (devtools or curl with the session cookie): `409 not_pending` | open |
 | 12 | On the prod-shaped stack (staging backend, `APP_STAGE=prod`) `GET /api/admin/contributions` answers 404 and the Admin menu has no Contributions entry | open |
 | 13 | Logs of both backends and `/metrics` carry no note text, comment, email or contributor name | open |
 
