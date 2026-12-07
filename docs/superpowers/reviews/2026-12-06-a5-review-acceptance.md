@@ -11,7 +11,7 @@ meme) in `contributions`.
 **Migrate the dev clone first.** `clone-dev` dumps the live dev `it` database, which is not at this branch's migration head, and
 `tools.staging up` migrates only the staging prod database. Without this the review page answers 500 (no table) and the promote handshake
 refuses (`alembic_version_differs`). From `Storage/`, load `environments/.env.it.staging` (the clone, owner role) and run `alembic upgrade
-head`; confirm the clone is at `f5c8a2d9e316`. **Never run it with `.env.it`** (that is the live dev database).
+head`; confirm the clone is at `f5c8a2d9e316`. **Never run it with `.env.it`** (that is the live dev database). A stale `DATABASE_URL` left in the shell from an earlier load would point alembic at the live dev database: start from a fresh shell and echo the database name before running.
 
 **Dev side of the staging pair (needs care).** The review page runs on a dev backend against the staging *clone* database:
 
@@ -34,7 +34,7 @@ head`; confirm the clone is at `f5c8a2d9e316`. **Never run it with `.env.it`** (
 | 6 | Open the third pending row in two browser tabs and press Accept in both: one decision row only; the second answer is the fixed "already decided" message | open |
 | 7 | Before the promote, the contributor's My suggestions still show both rows as "Waiting" | open |
 | 8 | `python -m sync.promote --env it --profile staging` (no `--limit-images`): the dry-run report lists `contribution_decisions` with 3 rows to add; apply | open |
-| 9 | After the promote the contributor's My suggestions show "Accepted" and "Not accepted" with the reviewer's comment; the accepted note's meme dialog no longer says "Sending again replaces it" and sending the same text again is accepted as a new suggestion (not "Nothing changed.") | open |
+| 9 | After the promote the contributor's My suggestions show "Accepted" and "Not accepted" with the reviewer's comment; the accepted note's meme dialog no longer says "Sending again replaces it" and sending the same proposal text again is accepted as a new suggestion (not "Nothing changed."; if the accepted final text equals the live note, the live-note check still answers "Nothing changed.", which is correct) | open |
 | 10 | Pull again (dry run, read, apply): the decided rows are still decided on dev (the mirror-replace did not touch `contribution_decisions`) | open |
 | 11 | As the contributor, withdraw a *new* pending row, pull, and open it on dev: it is greyed out and cannot be decided ("not pending"); the Withdraw button is hidden on a decided row; from the contributor's browser session call `POST /api/contributions/{id}/withdraw` for a decided row (devtools or curl with the session cookie): `409 not_pending` | open |
 | 12 | On the prod-shaped stack (staging backend, `APP_STAGE=prod`) `GET /api/admin/contributions` answers 404 and the Admin menu has no Contributions entry | open |
