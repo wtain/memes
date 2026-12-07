@@ -291,8 +291,9 @@ def test_auth_routes_pass_to_the_backend_and_the_callbacks_code_and_state_never_
 
 
 def test_people_routes_pass_to_the_backend_and_neither_the_request_uri_nor_authorization_reach_the_logs():
-    # Auth A2: /api/people/* is not refused at the edge (it is no @unmounted prefix; GET and POST pass), and the request URI (user and
-    # invite ids), the Authorization header and the session cookie stay out of both Caddy logs. A real upstream (`caddy respond`, alias
+    # Auth A2: /api/people/* is not refused at the edge (it is no @unmounted prefix; GET and POST pass), and the query string, the
+    # Authorization header and the session cookie stay out of both Caddy logs; the path (with user and invite ids) is logged by
+    # design, see the known accepted exception in docs/observability.md. A real upstream (`caddy respond`, alias
     # api-metal) answers with a marker header, so the pass-through and the absence in the logs are not vacuous.
     suffix = uuid.uuid4().hex[:8]
     network, upstream, edge = "a2-net-" + suffix, "a2-up-" + suffix, "a2-edge-" + suffix

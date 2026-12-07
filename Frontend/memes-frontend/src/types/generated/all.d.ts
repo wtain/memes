@@ -1848,7 +1848,7 @@ export interface CapabilitiesFeatures {
    */
   contribute?: boolean;
   /**
-   * The caller may manage users (GET /api/people/users); false until that route exists
+   * The caller may manage users (GET and POST /api/people/*, admins only)
    */
   managePeople?: boolean;
   [k: string]: unknown;
