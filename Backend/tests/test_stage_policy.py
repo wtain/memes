@@ -36,7 +36,7 @@ ADDED_BY_P5A = {   # the second one by observability O4a, the third by the share
     ("POST", "/api/people/users/{user_id}/revoke-sessions"),
     ("POST", "/api/contributions/notes"), ("POST", "/api/contributions/flags"),
     ("POST", "/api/contributions/{contribution_id}/withdraw"), ("GET", "/api/contributions/mine"),
-    ("GET", "/api/contributions/context/{image_id}"),
+    ("GET", "/api/contributions/context/{image_id}"), ("POST", "/api/contributions/uploads"),   # the last: auth A6
     ("GET", "/api/admin/contributions"), ("GET", "/api/admin/contributions/contributors"),
     ("POST", "/api/admin/contributions/{contribution_id}/decide"),
 }
@@ -78,13 +78,13 @@ def test_every_route_has_a_verdict_and_every_verdict_a_route():
     assert all(len(owners) == 1 for owners in declared.values()), "a (method, path) is declared twice"
 
 
-def test_verdict_counts_are_11_anon_19_user_5_contributor_8_admin_and_76_dev_only_of_119():
+def test_verdict_counts_are_11_anon_19_user_6_contributor_8_admin_and_76_dev_only_of_120():
     # the 24 former READER routes: 5 ANON (closed mode), 19 USER; plus the 5 ANON sign-in routes of auth A1 and the
     # Android sign-in nonce of auth A7a; plus the 8 ADMIN people routes of auth A2;
-    # plus the 5 CONTRIBUTOR contribution routes of auth A4; plus the 3 DEV_ONLY review routes of auth A5
+    # plus the 5 CONTRIBUTOR contribution routes of auth A4 and the upload route of auth A6; plus the 3 DEV_ONLY review routes of auth A5
     counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (ANON, USER, CONTRIBUTOR, ADMIN, DEV_ONLY)}
-    assert counts == {ANON: 11, USER: 19, CONTRIBUTOR: 5, ADMIN: 8, DEV_ONLY: 76}
-    assert len(ROUTE_POLICY) == 119
+    assert counts == {ANON: 11, USER: 19, CONTRIBUTOR: 6, ADMIN: 8, DEV_ONLY: 76}
+    assert len(ROUTE_POLICY) == 120
 
 
 def test_every_router_is_made_by_make_router_and_every_route_is_a_stage_route():

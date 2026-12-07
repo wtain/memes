@@ -1,13 +1,13 @@
 """Contribution rows (auth epic A4). Never commits: the request's `get_async_db` session does.
 
-`submit` is the only writer of new rows. The partial unique indexes allow one pending note and one pending flag per (user, image), so
+`submit` writes new note and flag rows, `insert_upload` the upload rows (auth A6: a plain insert, never a supersede). The partial unique indexes allow one pending note and one pending flag per (user, image), so
 the old pending row is closed (`superseded`, `superseded_by` = the new id) before the new one is inserted, both inside one savepoint;
 a second tab racing the first loses on the index, and retries after reading the winner (the `try_create_invite` pattern).
 """
 import uuid
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,11 +29,43 @@ class ContributionRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def count_since(self, user_id: uuid.UUID, since: datetime) -> int:
-        """Contributions of any kind and later status created at or after `since` (a withdrawn one still counts)."""
-        return (await self.session.execute(
-            select(func.count()).select_from(Contribution)
-            .where(Contribution.user_id == user_id, Contribution.created_at >= since))).scalar_one()
+    async def count_since(self, user_id: uuid.UUID, since: datetime, kinds: tuple[str, ...] | None = None) -> int:
+        """Contributions of the given kinds (None = every kind), any later status, created at or after `since` (a withdrawn one
+        still counts)."""
+        stmt = select(func.count()).select_from(Contribution).where(Contribution.user_id == user_id, Contribution.created_at >= since)
+        if kinds is not None:
+            stmt = stmt.where(Contribution.kind.in_(list(kinds)))
+        return (await self.session.execute(stmt)).scalar_one()
+
+    async def lock_upload_digests(self, user_id: uuid.UUID, digests: list[str]) -> None:
+        """Transaction-scoped advisory locks of one upload request (auth A6, D5): first the uploader's own key (so two requests of one
+        person count the daily allowance one after the other), then one key per content digest IN SORTED ORDER (two multi-file
+        requests never wait on each other in a cycle). Held until the request's commit or rollback, so a second worker sees the first
+        one's row (or its inbox file) once it gets the lock."""
+        await self.session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                                   {"key": f"contribution-upload-user:{user_id}"})
+        for digest in sorted(set(digests)):
+            await self.session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                                       {"key": f"contribution-upload:{digest}"})
+
+    async def upload_hashes_present(self, digests: list[str]) -> set[str]:
+        """The subset of `digests` already named by an upload contribution of any user and any status (the file may have been pulled
+        off the prod inbox already, and prod `images` does not hold it before a promote)."""
+        if not digests:
+            return set()
+        sha = Contribution.payload["sha256"].astext
+        rows = await self.session.execute(
+            select(sha).where(Contribution.kind == "upload", sha.in_(list(set(digests)))).distinct())
+        return {row[0] for row in rows.all()}
+
+    async def insert_upload(self, user_id: uuid.UUID, payload: dict, sha: str, now: datetime,
+                            row_id: uuid.UUID | None = None) -> Contribution:
+        """Insert one pending row of kind `upload` (image_id null). A plain insert: an upload never supersedes anything (D3)."""
+        row = Contribution(id=row_id or uuid.uuid4(), user_id=user_id, kind="upload", image_id=None, status="pending",
+                           payload=payload, payload_sha256=sha, created_at=now, status_changed_at=now)
+        self.session.add(row)
+        await self.session.flush()
+        return row
 
     async def get_pending(self, user_id: uuid.UUID, image_id: uuid.UUID, kind: str) -> Contribution | None:
         return (await self.session.execute(

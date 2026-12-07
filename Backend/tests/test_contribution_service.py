@@ -28,8 +28,8 @@ class FakeRepo:
     async def decision_for(self, row):
         return next((d for d in self.decisions if d.contribution_id == row.id and d.payload_sha256 == row.payload_sha256), None)
 
-    async def count_since(self, user_id, since):
-        return sum(1 for r in self.rows if r.user_id == user_id and r.created_at >= since)
+    async def count_since(self, user_id, since, kinds=None):
+        return sum(1 for r in self.rows if r.user_id == user_id and r.created_at >= since and (kinds is None or r.kind in kinds))
 
     async def get_pending(self, user_id, image_id, kind):
         return next((r for r in self.rows if (r.user_id, r.image_id, r.kind, r.status) == (user_id, image_id, kind, "pending")), None)

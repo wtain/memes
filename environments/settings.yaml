@@ -124,7 +124,7 @@ abuse:
   telemetry_per_min: 0          # POST /api/telemetry/pageview; over the limit: 429 (0 = off)
   meme_search_per_min: 0        # POST /api/meme-from-text/search (Ollama parse + embed per call); over the limit: 429 (0 = off)
   auth_per_min: 10              # GET /api/auth/login/google, GET /api/auth/callback/google, POST /api/auth/token/google together; over the limit: 429
-  contributions_per_min: 30     # POST /api/contributions/notes, /flags and /{id}/withdraw together (per client address); over the limit: 429
+  contributions_per_min: 30     # the four contribution POSTs (/notes, /flags, /{id}/withdraw, /uploads) together (per client address); over the limit: 429
   recording_per_min: 0          # history rows + impression rows together; over the budget the recording is skipped and the response still served
   max_q_chars: 0                # GET /api/images q longer than this: 422 (0 = no cap)
   max_facets: 0                 # more facet values than this: 422 (0 = no cap)
@@ -410,3 +410,9 @@ auth:
 contributions:
   daily_cap: 200                  # notes and flags together, per user and UTC day; over it: 429 daily_cap
   note_max_chars: 1000            # longest note text (after trimming); over it: 422 too_long
+  # Uploads (auth A6, POST /api/contributions/uploads into CONTRIBUTIONS_INBOX_PATH; settings.prod.yaml sets the prod bounds)
+  upload_daily_cap: 200           # stored files per user and UTC day (separate from daily_cap); a request over the rest: 429 daily_cap
+  upload_max_files: 50            # files per request; more: 422 too_many_files
+  upload_max_body_mb: 0           # request body over this many MB: 413 too_large before multipart parsing (0 = no bound)
+  upload_inbox_max_files: 0       # the contributions inbox holds at most this many files; beyond: 507 inbox_full (0 = no cap)
+  upload_inbox_max_total_mb: 0    # ... and at most this many MB in total (0 = no cap)

@@ -7,7 +7,7 @@
 #
 # It creates (all idempotent): the Grafana tunnel account memesync-obs (--obs-key; one for all environments), the log directories under
 # /srv/memes/<env>/logs and /srv/memes/edge/logs/caddy; group memesync-<env>; users memesync-<env> (verb and tunnel keys) and memeup-<env> (upload only, chrooted);
-# /srv/memes/<env>/{images,bug-reports,work,retired,staging/incoming,pgdata,backups,web} with the owners and modes of interfaces.md d;
+# /srv/memes/<env>/{images,bug-reports,contributions-inbox,work,retired,staging/incoming,pgdata,backups,web} with the owners and modes of interfaces.md d;
 # /opt/memes (gate, facts writer, backup, restore); /etc/memes/gate.conf (section of this environment, secrets: none) and /etc/memes/<env>/
 # (0700, where the owner puts backup.env and restore.env by hand); /var/lib/memes/<env> (the facts files); the sshd drop-in and the key files;
 # the systemd units and timers; XFS project quotas when asked and possible; the docker network memes-edge when absent.
@@ -117,6 +117,9 @@ mk() { # mode owner group path
 }
 mk 2755 "$SYNC_USER" "$GROUP" "$ENV_ROOT/images"
 mk 2775 "$BACKEND_UID" "$GROUP" "$ENV_ROOT/bug-reports"
+# contributor uploads (auth A6): the backend writes <contribution id>.<ext>, the gate account deletes through the group (the backend's
+# umask 002 keeps the files group-writable), like bug-reports
+mk 2775 "$BACKEND_UID" "$GROUP" "$ENV_ROOT/contributions-inbox"
 mk 0700 "$SYNC_USER" "$GROUP" "$ENV_ROOT/work"
 mk 0700 "$SYNC_USER" "$GROUP" "$ENV_ROOT/retired"
 mk 0755 root root "$ENV_ROOT/staging"
@@ -192,7 +195,8 @@ apply_quota() { # name dir size
   say "quota $name=$size applied (project $pname, id $projid)"
 }
 qi=0
-for name in images bug-reports backups incoming pgdata; do
+# contributions-inbox last: the project id of a target is its position here, so the earlier ids never move
+for name in images bug-reports backups incoming pgdata contributions-inbox; do
   qi=$((qi + 1))
   if [ -n "${QUOTA[$name]:-}" ]; then
     case "$name" in
@@ -203,7 +207,7 @@ for name in images bug-reports backups incoming pgdata; do
   fi
 done
 for name in "${!QUOTA[@]}"; do
-  case "$name" in images|bug-reports|backups|incoming|pgdata) ;; *) die "unknown quota target '$name'" ;; esac
+  case "$name" in images|bug-reports|backups|incoming|pgdata|contributions-inbox) ;; *) die "unknown quota target '$name'" ;; esac
 done
 if [ "${#QUOTA[@]}" = 0 ]; then
   say "NOTE no --quota given: no XFS project quota set; free-space alarms (disk.json, verify A3) are the only guard against a full disk"

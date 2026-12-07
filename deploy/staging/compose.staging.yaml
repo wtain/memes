@@ -63,6 +63,7 @@ services:
       - .:/opt/deploy/prod:ro
       - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/files:/srv/memes/it/files
       - ${BUG_REPORTS_DIR:?set BUG_REPORTS_DIR}:/srv/memes/it/bug-reports
+      - ${CONTRIBUTIONS_INBOX_DIR:?set CONTRIBUTIONS_INBOX_DIR}:/srv/memes/it/contributions-inbox
       - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/host-keys:/var/lib/staging-host/hostkeys
       - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/keys/tunnel.pub:/run/staging-keys/tunnel.pub:ro
       - ${STAGING_STATE_DIR:?set STAGING_STATE_DIR}/keys/verb.pub:/run/staging-keys/verb.pub:ro

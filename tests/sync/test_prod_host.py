@@ -205,6 +205,8 @@ def test_setup_host_refuses_unknown_environment_and_non_root():
 def test_setup_host_sets_the_documented_modes_and_network():
     text = (DEPLOY / "host" / "setup-host.sh").read_text(encoding="utf-8")
     for expected in ('mk 2755 "$SYNC_USER" "$GROUP" "$ENV_ROOT/images"', 'mk 2775 "$BACKEND_UID" "$GROUP" "$ENV_ROOT/bug-reports"',
+                     'mk 2775 "$BACKEND_UID" "$GROUP" "$ENV_ROOT/contributions-inbox"',   # auth A6
+                     "for name in images bug-reports backups incoming pgdata contributions-inbox; do",
                      'mk 0700 "$SYNC_USER" "$GROUP" "$ENV_ROOT/work"', 'mk 0700 "$SYNC_USER" "$GROUP" "$ENV_ROOT/retired"',
                      'mk 0755 root root "$ENV_ROOT/staging"', 'mk 2770 "$UP_USER" "$GROUP" "$ENV_ROOT/staging/incoming"',
                      'mk 0700 "$PG_UID" "$PG_UID" "$ENV_ROOT/pgdata"', 'mk 0750 root "$GROUP" "$ENV_ROOT/backups"',

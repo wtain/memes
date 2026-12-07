@@ -90,6 +90,15 @@
 		reverse_proxy {args[1]}:8000
 	}
 
+	# Contributor uploads (auth A6): several images per request, so the one other route with a larger body (45 MB; the backend has the
+	# same bound, contributions.upload_max_body_mb). Exact path: /api/contributions/* keeps the 64KB below.
+	handle /api/contributions/uploads {
+		request_body {
+			max_size 45MB
+		}
+		reverse_proxy {args[1]}:8000
+	}
+
 	handle /api/* {
 		request_body {
 			max_size 64KB

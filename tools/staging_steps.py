@@ -58,8 +58,8 @@ CORS_KEY = "STAGING_BACKEND_CORS"
 # mount of the ssh host holding images/, work/ and retired/, because the gate renames from work/ into images/ and a rename across two bind
 # mounts fails (EXDEV). host-keys/ keeps the host's sshd keys across container recreation. The Postgres data is the named volume
 # staging_pgdata (compose.staging.yaml), not a directory here.
-STATE_SUBDIRS = ("pgconf", "files/images", "files/work", "files/retired", "bug-reports", "logs/backend", "logs/postgres", "logs/caddy",
-                 "web", "web-unused", "keys", "host-keys")
+STATE_SUBDIRS = ("pgconf", "files/images", "files/work", "files/retired", "bug-reports", "contributions-inbox", "logs/backend",
+                 "logs/postgres", "logs/caddy", "web", "web-unused", "keys", "host-keys")
 
 # The ssh host (service `host`): one ed25519 keypair per role in state/keys/<name> (private, never printed or committed) and <name>.pub
 # (mounted read-only into the host, given to deploy/prod/host/setup-host.sh). The ssh alias of each role (deploy/staging/sync.it.yaml) and
@@ -172,6 +172,7 @@ def init_values(root: Path, existing: dict[str, str], lan_ip: str | None) -> tup
         "STAGING_STATE_DIR": state,
         "IMAGES_DIR": f"{state}/files/images",
         "BUG_REPORTS_DIR": f"{state}/bug-reports",
+        "CONTRIBUTIONS_INBOX_DIR": f"{state}/contributions-inbox",
         "PGCONF_DIR": f"{state}/pgconf",
         "LOGS_DIR": f"{state}/logs",
         "WEB_ROOT_IT": f"{state}/web",

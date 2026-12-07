@@ -1277,6 +1277,10 @@ export interface UploadedFile {
    * 0-based position of the file in the request's files parts. Optional for backward compatibility; the server always sets it.
    */
   index?: number;
+  /**
+   * POST /api/contributions/uploads only (auth A6), on accepted files: the id of the contribution row recorded for the file (a uuid). Absent on duplicates and on POST /api/uploads.
+   */
+  contribution_id?: string;
   [k: string]: unknown;
 }
 /**

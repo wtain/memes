@@ -31,6 +31,7 @@ Only Caddy publishes beyond the loopback (Docker publishes bypass ufw). The back
 |---|---|---|
 | `/srv/memes/<env>/images` | backend `/data/images`, **read-only** | `memesync-<env>`, 755 (files 644) |
 | `/srv/memes/<env>/bug-reports` | backend `/data/bug-reports`, read-write | uid 10001 (`SVC_UID`), group `memesync-<env>`, 2775 |
+| `/srv/memes/<env>/contributions-inbox` (`CONTRIBUTIONS_INBOX_DIR`) | backend `/data/contributions-inbox` (`CONTRIBUTIONS_INBOX_PATH`), read-write: contributor uploads (auth A6), `<contribution id>.<ext>` | uid 10001 (`SVC_UID`), group `memesync-<env>`, 2775 (setup-host.sh; optional quota target `contributions-inbox`). Transient files, not in the prod backup (a pulled file lives on dev). Release order: re-run `setup-host.sh`, set `CONTRIBUTIONS_INBOX_DIR` in the env file, then deploy the compose (it refuses to start without the key) |
 | `/srv/memes/<env>/pgdata` | db `/var/lib/postgresql` (PG18 layout; `PGDATA` is below it) | postgres uid |
 | rendered Postgres config directory (`PGCONF_DIR`) | db `/etc/memes`, read-only | root |
 | `/srv/memes/<env>/web` | caddy `/srv/memes/<env>/web`, read-only | `memesync-<env>` |

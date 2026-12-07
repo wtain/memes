@@ -156,8 +156,19 @@ def test_images_are_mounted_read_only_and_bug_reports_read_write(stack):
     images = [v for v in volumes if v.endswith(":/data/images:ro")]
     bugs = [v for v in volumes if ":/data/bug-reports" in v]
     assert len(images) == 1 and len(bugs) == 1 and not bugs[0].endswith(":ro")
-    assert len(volumes) == 4, "the backend mounts images, bug reports, the log directory and the metrics volume"
+    assert len(volumes) == 5, "the backend mounts images, bug reports, the contributions inbox, the log directory and the metrics volume"
     assert stack["services"]["backend"]["environment"]["BASE_PATH"] == "/data/images"
+
+
+def test_the_contributions_inbox_is_a_read_write_bind_mount_of_the_backend_only(stack):
+    """Auth A6 (plan D22): the host directory /srv/memes/<env>/contributions-inbox, outside BASE_PATH, required at compose time."""
+    backend = stack["services"]["backend"]
+    inbox = [v for v in backend["volumes"] if v.endswith(":/data/contributions-inbox")]
+    assert inbox == ["${CONTRIBUTIONS_INBOX_DIR:?set CONTRIBUTIONS_INBOX_DIR}:/data/contributions-inbox"]
+    assert backend["environment"]["CONTRIBUTIONS_INBOX_PATH"] == "/data/contributions-inbox"
+    others = [name for name, service in stack["services"].items() if name != "backend"
+              and any("contributions-inbox" in str(v) for v in service.get("volumes") or [])]
+    assert others == []
 
 
 def test_backend_command_flags(stack):
@@ -183,8 +194,8 @@ def test_backend_environment_is_prod_and_holds_no_literal_secret(stack):
     assert env["APP_STAGE"] == "prod"
     for key in ("DATABASE_URL", "APP_ENV"):
         assert env[key].startswith("${")  # always taken from the env file
-    assert set(env) == {"APP_ENV", "APP_STAGE", "DATABASE_URL", "BASE_PATH", "BUG_REPORTS_PATH", "PROMETHEUS_MULTIPROC_DIR",
-                        *AUTH_REQUIRED, *AUTH_OPTIONAL}
+    assert set(env) == {"APP_ENV", "APP_STAGE", "DATABASE_URL", "BASE_PATH", "BUG_REPORTS_PATH", "CONTRIBUTIONS_INBOX_PATH",
+                        "PROMETHEUS_MULTIPROC_DIR", *AUTH_REQUIRED, *AUTH_OPTIONAL}
 
 
 AUTH_REQUIRED = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AUTH_STATE_SECRET")
@@ -276,7 +287,7 @@ def test_sync_state_never_reaches_the_build_context():
 def test_docker_compose_config_validates(env, tmp_path):
     values = {"MEMES_ENV": env, "PROJECT_SUBNET": TABLE[env][1], "PG_PORT": TABLE[env][0], "EDGE_ALIAS": TABLE[env][2], "SVC_GID": "1",
               "BACKEND_TAG": "x", "POSTGRES_PASSWORD": "x", "DATABASE_URL": "x", "DATABASE_URL_OWNER": "x", "IMAGES_DIR": "/tmp/i",
-              "BUG_REPORTS_DIR": "/tmp/b", "PGDATA_DIR": "/tmp/p", "PGCONF_DIR": "/tmp/c", "LOGS_DIR": "/tmp/l",
+              "BUG_REPORTS_DIR": "/tmp/b", "CONTRIBUTIONS_INBOX_DIR": "/tmp/u", "PGDATA_DIR": "/tmp/p", "PGCONF_DIR": "/tmp/c", "LOGS_DIR": "/tmp/l",
               "GOOGLE_OAUTH_CLIENT_ID": "x", "GOOGLE_OAUTH_CLIENT_SECRET": "x", "AUTH_STATE_SECRET": "x"}
     envfile = tmp_path / "e.env"
     envfile.write_text(chr(10).join(f"{k}={v}" for k, v in values.items()) + chr(10), encoding="utf-8")
@@ -344,6 +355,10 @@ def test_caddyfile_keeps_log_filter_headers_limits_and_404s():
     assert "Referrer-Policy no-referrer" in text and "X-Content-Type-Options nosniff" in text
     assert "Content-Security-Policy" in text and "sandbox" in text
     assert "max_size 11MB" in text and "max_size 64KB" in text and "max_header_size" in text
+    # auth A6: the contributor uploads have their own 45MB bound, and its handle comes before the generic /api/* one (first match wins)
+    uploads = text.index("handle /api/contributions/uploads {")
+    assert "max_size 45MB" in text[uploads:text.index("}", text.index("max_size", uploads)) + 1]
+    assert uploads < text.index("handle /api/* {")
     for prefix in ("/api/admin*", "/api/uploads*", "/api/comics*", "/api/ingestion*", "/api/recut*", "/api/trends*"):
         assert prefix in text
     assert re.search(r"# basic_auth \{", text), "the basic-auth stanza stays in place, commented"

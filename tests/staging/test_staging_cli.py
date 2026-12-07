@@ -422,8 +422,8 @@ def test_up_runs_every_step_and_creates_the_state_tree(tmp_path):
     assert [s.name for s in runner.steps][-3:] == ["edge-up", "host-up", "export-ca"]
     state = tmp_path / "deploy" / "staging" / "state"
     assert not (state / "pgdata").exists(), "the Postgres data is a named volume, not a state directory"
-    for sub in ("pgconf", "files/images", "files/work", "files/retired", "bug-reports", "logs/backend", "logs/postgres", "logs/caddy",
-                "web", "keys", "host-keys"):
+    for sub in ("pgconf", "files/images", "files/work", "files/retired", "bug-reports", "contributions-inbox", "logs/backend",
+                "logs/postgres", "logs/caddy", "web", "keys", "host-keys"):
         assert (state / sub).is_dir(), sub
 
 

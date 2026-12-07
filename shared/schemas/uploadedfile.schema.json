@@ -9,7 +9,8 @@
     "size_bytes":        { "type": "integer" },
     "content_type":      { "type": "string" },
     "status":            { "type": "string", "description": "\"accepted\": written to the ingestion inbox. \"duplicate\": the same content is already in the library (any status) or the inbox; nothing was written. Both mean the file is done." },
-    "index":             { "type": "integer", "description": "0-based position of the file in the request's files parts. Optional for backward compatibility; the server always sets it." }
+    "index":             { "type": "integer", "description": "0-based position of the file in the request's files parts. Optional for backward compatibility; the server always sets it." },
+    "contribution_id":   { "type": "string", "description": "POST /api/contributions/uploads only (auth A6), on accepted files: the id of the contribution row recorded for the file (a uuid). Absent on duplicates and on POST /api/uploads." }
   },
   "required": ["original_filename", "saved_as", "size_bytes", "content_type", "status"]
 }

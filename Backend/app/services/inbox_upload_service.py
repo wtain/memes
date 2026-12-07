@@ -154,30 +154,44 @@ def _is_link_like(path: Path) -> bool:
         return False
 
 
-def _resolve_inbox() -> Path:
-    raw = settings.get("PATH_INGESTION_SOURCE")
+def _resolve_inbox_setting(key: str, inside_base_allowed: bool) -> Path:
+    """The directory named by setting `key`: set, absolute, an existing directory, not BASE_PATH and not containing it (and, unless
+    `inside_base_allowed`, not inside it either). Otherwise InboxUnavailableError. Logs the configured path, never an uploaded name."""
+    raw = settings.get(key)
     if not raw:
-        raise InboxUnavailableError("PATH_INGESTION_SOURCE is not configured on this server")
+        raise InboxUnavailableError(f"{key} is not configured on this server")
     inbox = Path(raw)
     if not inbox.is_absolute():
-        logger.error("PATH_INGESTION_SOURCE is not an absolute path: %s", raw)
-        raise InboxUnavailableError("PATH_INGESTION_SOURCE must be an absolute path")
+        logger.error("%s is not an absolute path: %s", key, raw)
+        raise InboxUnavailableError(f"{key} must be an absolute path")
     if not inbox.is_dir():
-        logger.warning("The ingestion inbox directory does not exist: %s", raw)
+        logger.warning("The inbox directory of %s does not exist: %s", key, raw)
         raise InboxUnavailableError("The ingestion inbox directory does not exist")
     base_raw = settings.get("BASE_PATH")
     if base_raw:
         resolved_inbox, resolved_base = inbox.resolve(), Path(base_raw).resolve()
-        # BASE_PATH/inbox (a subdirectory) is the supported convention; the library itself is not an inbox.
-        if resolved_inbox == resolved_base or resolved_inbox in resolved_base.parents:
-            logger.error("PATH_INGESTION_SOURCE (%s) must not be BASE_PATH or contain it", raw)
-            raise InboxUnavailableError("PATH_INGESTION_SOURCE must not be the image library directory")
+        # BASE_PATH/inbox (a subdirectory) is the supported convention of the ingestion inbox; the library itself is not an inbox.
+        inside = resolved_base in resolved_inbox.parents
+        if resolved_inbox == resolved_base or resolved_inbox in resolved_base.parents or (inside and not inside_base_allowed):
+            logger.error("%s (%s) must not be BASE_PATH, contain it or lie inside it", key, raw)
+            raise InboxUnavailableError(f"{key} must not be the image library directory")
     return inbox
 
 
-def prepare_inbox(total_bytes: int = 0) -> tuple[Path, Path]:
-    """Resolve and check the inbox and its staging directory, remove stale staging files. Blocking I/O."""
-    inbox = _resolve_inbox()
+def _resolve_inbox() -> Path:
+    """The ingestion inbox of the dev upload route (PATH_INGESTION_SOURCE; BASE_PATH/inbox is allowed)."""
+    return _resolve_inbox_setting("PATH_INGESTION_SOURCE", inside_base_allowed=True)
+
+
+def resolve_contributions_inbox() -> Path:
+    """The prod contributions inbox (auth A6): CONTRIBUTIONS_INBOX_PATH only, never PATH_INGESTION_SOURCE, outside BASE_PATH."""
+    return _resolve_inbox_setting("CONTRIBUTIONS_INBOX_PATH", inside_base_allowed=False)
+
+
+def prepare_inbox(total_bytes: int = 0, resolver=None) -> tuple[Path, Path]:
+    """Resolve and check the inbox (`resolver`, default the ingestion inbox) and its staging directory, remove stale staging files.
+    Blocking I/O."""
+    inbox = (resolver or _resolve_inbox)()
     staging = inbox / STAGING_DIR_NAME
     if _is_link_like(staging) or (staging.exists() and not staging.is_dir()):
         logger.error("The inbox staging path is not a plain directory: %s", staging)
@@ -222,6 +236,8 @@ class _InboxIndex:
     def __init__(self, inbox: Path):
         self._by_size: dict[int, list[str]] = {}
         self._digests: dict[str, str] = {}
+        self.file_count = 0    # regular files at the top level (the staging directory is not one)
+        self.total_bytes = 0
         count = 0
         with os.scandir(inbox) as entries:
             for entry in entries:
@@ -233,6 +249,8 @@ class _InboxIndex:
                     if entry.is_file(follow_symlinks=False):
                         size = entry.stat(follow_symlinks=False).st_size
                         self._by_size.setdefault(size, []).append(entry.path)
+                        self.file_count += 1
+                        self.total_bytes += size
                 except OSError:
                     continue
 
@@ -343,6 +361,20 @@ def _write_one(inbox: Path, staging: Path, candidate: UploadCandidate, digest: s
         raise InboxWriteError("Could not write the file into the ingestion inbox") from exc
 
 
+def publish_new(inbox: Path, staging: Path, data: bytes, name: str) -> None:
+    """Stage `data` and publish it as `inbox/name` with the no-clobber primitive (auth A6: `name` is `<contribution id>.<ext>`, so it is
+    new). Readers of the inbox (the gate, ingestion) never see a half-written file. Raises InboxWriteError; never leaves the staged
+    file behind."""
+    staged = staging / uuid.uuid4().hex
+    try:
+        staged.write_bytes(data)
+        _publish_once(staged, inbox / name)
+    except OSError as exc:
+        staged.unlink(missing_ok=True)
+        logger.error("Could not write an upload into the contributions inbox (%s)", type(exc).__name__)  # never a file name
+        raise InboxWriteError("Could not write the file into the inbox") from exc
+
+
 def _write_all(inbox: Path, staging: Path, candidates: list[UploadCandidate],
                digests: list[str], library_hashes: set[str]) -> list[StoredFile]:
     stored: list[StoredFile] = []
@@ -370,14 +402,16 @@ def _write_all(inbox: Path, staging: Path, candidates: list[UploadCandidate],
 class InboxUploadService:
     """Stores validated uploads in the ingestion inbox. `repo` needs `existing_content_hashes`."""
 
-    def __init__(self, repo):
+    def __init__(self, repo, inbox_resolver=None):
+        """`inbox_resolver` returns the target directory (default: the ingestion inbox, PATH_INGESTION_SOURCE)."""
         self._repo = repo
+        self._resolver = inbox_resolver   # None: prepare_inbox's default
 
     async def store(self, candidates: list[UploadCandidate]) -> list[StoredFile]:
         if not candidates:
             return []
         total_bytes = sum(len(c.data) for c in candidates)
-        inbox, staging = await asyncio.to_thread(prepare_inbox, total_bytes)
+        inbox, staging = await asyncio.to_thread(prepare_inbox, total_bytes, self._resolver)
         digests = await asyncio.to_thread(lambda: [hashlib.sha256(c.data).hexdigest() for c in candidates])
         try:
             library_hashes = await self._repo.existing_content_hashes(set(digests))

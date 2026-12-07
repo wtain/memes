@@ -49,6 +49,14 @@ bug_reports:
   max_files: 200
   max_total_mb: 200
 
+# Contributor uploads (auth A6). The edge bounds the body at 45 MB too (deploy/prod/edge/snippets.caddy); the backend holds a request's
+# files in memory until they are written (mem_limit 768m, /tmp tmpfs 256m for the multipart spool).
+contributions:
+  upload_max_body_mb: 45
+  upload_max_files: 10
+  upload_inbox_max_files: 2000
+  upload_inbox_max_total_mb: 2048
+
 # Two workers x (5 + 5) = 20 connections per environment; the database role limit of P5d is sized from it.
 database:
   pool_size: 5

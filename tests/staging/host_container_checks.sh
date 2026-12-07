@@ -37,6 +37,7 @@ check host_keys_persisted bash -c "ls /var/lib/staging-host/hostkeys/etc/ssh/ssh
 check admin_key_has_no_private_half bash -c "test \$(grep -c . /home/staging/.ssh/authorized_keys) = 1 && ! grep -rq 'PRIVATE KEY' /home /root /var/lib/staging-host/setup.done"
 check images_owner_mode test "$(stat -L -c '%U %G %a' $R/images)" = "memesync-it memesync-it 2755"
 check bug_reports_owner_mode test "$(stat -c '%u %G %a' $R/bug-reports)" = "10001 memesync-it 2775"
+check contributions_inbox_owner_mode test "$(stat -c '%u %G %a' $R/contributions-inbox)" = "10001 memesync-it 2775"
 check images_work_retired_one_mount bash -c "for d in images work retired; do [ \"\$(readlink $R/\$d)\" = files/\$d ] || exit 1; done"
 # the reason for the single mount: the gate account can rename from work/ into images/ (no EXDEV)
 check rename_work_to_images su -s /bin/sh memesync-it -c "echo x > $R/work/t3.tmp && python3 -c 'import os; os.rename(\"$R/work/t3.tmp\", \"$R/images/t3.tmp\")' && rm $R/images/t3.tmp"

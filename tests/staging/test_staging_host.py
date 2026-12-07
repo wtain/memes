@@ -45,6 +45,7 @@ def _start(name, state, env=None):
     args = ["docker", "run", "-d", "--name", name, "--add-host", "db:127.0.0.1", "-p", "127.0.0.1::22",
             "-v", f"{(state / 'files').as_posix()}:/srv/memes/it/files",
             "-v", f"{(state / 'bug-reports').as_posix()}:/srv/memes/it/bug-reports",
+            "-v", f"{(state / 'contributions-inbox').as_posix()}:/srv/memes/it/contributions-inbox",
             "-v", f"{(state / 'host-keys').as_posix()}:/var/lib/staging-host/hostkeys",
             "-v", f"{(ROOT / 'deploy' / 'prod').as_posix()}:/opt/deploy/prod:ro"]
     for k in steps.KEY_NAMES:

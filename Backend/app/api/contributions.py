@@ -8,7 +8,11 @@ Every route is CONTRIBUTOR (a contributor or an admin) on prod.
 Writes are POST only (the edge refuses PUT, PATCH and DELETE under /api/*). Every answer, errors included, is `Cache-Control: no-store`.
 A refusal is `{"detail": <code>}`: 404 not_found; 409 no_change, not_pending (also a withdraw of a row the owner already decided), conflict; 422 bad_reason, bad_duplicate, comment_required,
 bad_text, too_long, bad_cursor; 429 daily_cap (the per-client rate limit answers 429 with a Retry-After instead).
-On dev the three POSTs answer 409 `contributions_are_made_on_prod` (before validation), `mine` is an empty page (the synthetic admin
+- `POST /api/contributions/uploads` (multipart `files`, auth A6) -> the `UploadResponse` of POST /api/uploads; files go to the prod
+  contributions inbox (services/contribution_upload_service.py); request-level refusals 409 not_withdrawable (withdraw of an upload),
+  413 too_large (body middleware), 422 too_many_files, 429 daily_cap, 503 inbox_unavailable / duplicate_check_unavailable, 507 inbox_full,
+  500 inbox_write_failed. The shared validation lives in services/upload_validation.py: the dev-only uploads router is never imported.
+On dev the four POSTs answer 409 `contributions_are_made_on_prod` (before validation), `mine` is an empty page (the synthetic admin
 has no user id; pulled rows of others are for the A5 review) and `context` answers the live note with no pendings.
 Privacy (docs/observability.md): the caller is the actor and only their own rows are ever returned; no note text, comment, id or
 name reaches a log line or a metric label. Design: docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md.
@@ -17,14 +21,18 @@ import uuid
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import Depends, HTTPException, Query, Request, Response
+from fastapi import Depends, File, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from Backend.app.auth.roles import Caller
+from Backend.app.contributions import constants
 from Backend.app.repositories.contribution_repository import ContributionRepository
 from Backend.app.repositories.image_repository import ImageRepository
 from Backend.app.services import abuse
 from Backend.app.services.contribution_service import ContributionError, ContributionService
+from Backend.app.services.contribution_upload_service import (  # noqa: F401 (count_upload_body_refusal: main.py's body limit)
+    ContributionUploadService, count_upload_body_refusal, count_upload_refusal)
+from Backend.app.services.upload_validation import UploadedFile, UploadResponse, check_files
 from Backend.app.stage_policy import current_caller, make_router
 from Backend.app.types.generated.contribution import Decision, Schema as Contribution
 from Backend.app.types.generated.contribution_context import Schema as ContributionContext
@@ -38,7 +46,10 @@ router = make_router(prefix="/contributions", tags=["contributions"])
 
 NO_STORE = {"Cache-Control": "no-store"}
 STATUS_BY_CODE = {"not_found": 404, "no_change": 409, "not_pending": 409, "conflict": 409, "bad_reason": 422, "bad_duplicate": 422,
-                  "comment_required": 422, "bad_text": 422, "too_long": 422, "bad_cursor": 422, "daily_cap": 429}
+                  "comment_required": 422, "bad_text": 422, "too_long": 422, "bad_cursor": 422, "daily_cap": 429,
+                  # auth A6: a withdraw of an upload, and the request-level refusals of POST /uploads (never failed[] entries, plan D1)
+                  "not_withdrawable": 409, "too_many_files": 422, "inbox_unavailable": 503, "duplicate_check_unavailable": 503,
+                  "inbox_full": 507, "inbox_write_failed": 500}
 
 
 def _now() -> datetime:
@@ -111,6 +122,34 @@ async def withdraw(contribution_id: uuid.UUID, response: Response, db: AsyncSess
     except ContributionError as error:
         raise _refuse(error) from None
     return _contribution(row)
+
+
+def _upload_service(db: AsyncSession) -> ContributionUploadService:
+    repo, images = ContributionRepository(db), ImageRepository(db)
+    return ContributionUploadService(ContributionService(repo, images), repo, images)
+
+
+@router.post("/uploads", dependencies=[Depends(_writable), Depends(_rate_limit)], response_model=UploadResponse,
+             response_model_exclude_none=True)
+async def upload_files(response: Response, files: list[UploadFile] = File(...), db: AsyncSession = Depends(get_async_db),
+                       caller: Caller = Depends(current_caller)):
+    """Auth A6: the answer of POST /api/uploads (`uploaded[]` accepted|duplicate with `contribution_id` on accepted, `failed[]` for a
+    permanent problem of one file); every transient refusal is a request-level code (STATUS_BY_CODE)."""
+    response.headers.update(NO_STORE)
+    if len(files) > constants.upload_max_files():
+        count_upload_refusal()
+        raise _refuse(ContributionError("too_many_files"))
+    candidates, content_types, failed = await check_files(files)
+    count_upload_refusal(len(failed))
+    try:
+        stored = await _upload_service(db).store(caller, _now(), candidates)
+    except ContributionError as error:
+        raise _refuse(error) from None
+    uploaded = [UploadedFile(index=item.candidate.index, original_filename=item.candidate.original_filename, saved_as=item.saved_as,
+                             size_bytes=len(item.candidate.data), content_type=content_type, status=item.status,
+                             contribution_id=str(item.contribution_id) if item.contribution_id is not None else None)
+                for item, content_type in zip(stored, content_types)]
+    return UploadResponse(uploaded=uploaded, failed=failed, total_accepted=len(uploaded), total_failed=len(failed))
 
 
 @router.get("/mine", response_model=ContributionPage)

@@ -26,8 +26,10 @@ SIGNIN_OUTCOMES = frozenset({"ok", "not_invited", "disabled", "invalid_token", "
 # People actions of the admin page (auth A2): the audit actions, a fixed set. Never an email, a name or an id.
 PEOPLE_ACTIONS = frozenset({"invite_created", "invite_revoked", "role_changed", "user_disabled", "user_enabled", "sessions_revoked"})
 # Contributions (auth A4): kind and outcome of one submission or withdrawal. Never a text, a comment, an id or a user.
+# Uploads (auth A6): created per stored file, duplicate per file already known, refused per failed file and per refused request.
+# Never a file name or a digest.
 CONTRIBUTION_KINDS = frozenset({"note", "flag", "upload"})
-CONTRIBUTION_OUTCOMES = frozenset({"created", "superseded", "withdrawn", "refused"})
+CONTRIBUTION_OUTCOMES = frozenset({"created", "superseded", "withdrawn", "refused", "duplicate"})
 PAGEVIEW_CLIENTS = frozenset({"web", "android"})
 # Web route templates of Frontend/memes-frontend/src/app/router.tsx (every non-admin one) and the Android destination names of
 # AndroidClient/.../ui/NavGraph.kt (route without its arguments). Anything else is counted as "other".

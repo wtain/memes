@@ -16,8 +16,10 @@ ROOT = Path(__file__).resolve().parents[2]
 PROD = ROOT / "deploy" / "prod"
 STAGING = ROOT / "deploy" / "staging"
 
-# sha256 of deploy/prod/edge/Caddyfile before the snippets moved to snippets.caddy (commit 798d5018).
-PRE_SPLIT_CADDYFILE_SHA256 = "9d0b9a500db3e34225d512c98aab67bc92771ea624f2ecf610e0dcdb7d2ed954"
+# sha256 of the effective prod Caddyfile: before the snippets moved to snippets.caddy (commit 798d5018) it was
+# 9d0b9a500db3e34225d512c98aab67bc92771ea624f2ecf610e0dcdb7d2ed954; auth A6 added the 45MB handle of /api/contributions/uploads
+# (a deliberate change of the edge; re-pin only with such a change).
+PRE_SPLIT_CADDYFILE_SHA256 = "c78b62d3355e6065673388deee84af900e4d2796152e2db134a852b5ec31af32"
 
 
 # ------------------------------------------------------------------------------------------------ compose loading and merging
@@ -120,6 +122,9 @@ def test_host_service_runs_the_prod_provisioning_on_the_loopback():
     state = "${STAGING_STATE_DIR:?set STAGING_STATE_DIR}"
     assert f"{state}/files:/srv/memes/it/files" in volumes
     assert "${BUG_REPORTS_DIR:?set BUG_REPORTS_DIR}:/srv/memes/it/bug-reports" in volumes
+    # auth A6: the same host directory the backend writes contributor uploads into (prod compose: /data/contributions-inbox)
+    assert "${CONTRIBUTIONS_INBOX_DIR:?set CONTRIBUTIONS_INBOX_DIR}:/srv/memes/it/contributions-inbox" in volumes
+    assert "CONTRIBUTIONS_INBOX_DIR" in env_example()
     assert f"{state}/host-keys:/var/lib/staging-host/hostkeys" in volumes
     key_mounts = [v for v in volumes if "}/keys" in v]
     assert key_mounts == [f"{state}/keys/{k}.pub:/run/staging-keys/{k}.pub:ro" for k in ("tunnel", "verb", "upload")], \

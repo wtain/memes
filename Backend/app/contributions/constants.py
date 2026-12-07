@@ -27,6 +27,31 @@ def daily_cap() -> int:
     return int(settings.get("contributions.daily_cap", 200))
 
 
+def upload_daily_cap() -> int:
+    """Uploaded files (contributions of kind `upload`) one user may store per UTC day (auth A6; separate from `daily_cap`)."""
+    return int(settings.get("contributions.upload_daily_cap", 200))
+
+
+def upload_max_files() -> int:
+    """Most files one POST /api/contributions/uploads may carry; more is refused whole (422 too_many_files)."""
+    return int(settings.get("contributions.upload_max_files", 50))
+
+
+def upload_max_body_bytes() -> int:
+    """contributions.upload_max_body_mb as bytes: the request body bound of POST /api/contributions/uploads (0 = no bound)."""
+    return int(float(settings.get("contributions.upload_max_body_mb", 0)) * 1024 * 1024)
+
+
+def upload_inbox_caps() -> tuple[int, int]:
+    """(contributions.upload_inbox_max_files, contributions.upload_inbox_max_total_mb in bytes) of the prod contributions inbox;
+    0 = no cap. A request that would pass either answers 507 inbox_full."""
+    return (int(settings.get("contributions.upload_inbox_max_files", 0)),
+            int(float(settings.get("contributions.upload_inbox_max_total_mb", 0)) * 1024 * 1024))
+
+
+UPLOAD_FILE_NAME_MAX_CHARS = 120   # fixed: the original file name kept in an upload payload (`fileName`), extension included
+
+
 def note_max_chars() -> int:
     """Longest note text a contribution may carry, after trimming."""
     return int(settings.get("contributions.note_max_chars", 1000))
@@ -37,7 +62,8 @@ def payload_sha256(payload: dict) -> str:
 
     Definition (A5's decision hash check depends on this exact form, do not change it):
     `json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")`.
-    Note payload `{"text": <trimmed>}`; flag payload `{"reason", "comment", "duplicateOf"}` with absent keys omitted (no nulls).
+    Note payload `{"text": <trimmed>}`; flag payload `{"reason", "comment", "duplicateOf"}` with absent keys omitted (no nulls);
+    upload payload `{"fileName", "sha256", "size"}` (auth A6: size is the byte count as a decimal string).
     Payload values are strings only, so recomputing from the stored jsonb gives the same hash.
     """
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)

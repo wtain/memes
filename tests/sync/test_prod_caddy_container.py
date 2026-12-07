@@ -411,3 +411,82 @@ def test_contribution_routes_pass_to_the_backend_and_no_text_query_or_credential
     finally:
         subprocess.run(["docker", "rm", "-f", edge, upstream], capture_output=True)
         subprocess.run(["docker", "network", "rm", network], capture_output=True)
+
+
+UPSTREAM_READER_IMAGE = "python:3.11-slim"
+UPSTREAM_READER = r"""
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        left = int(self.headers.get("Content-Length") or 0)
+        while left > 0:
+            chunk = self.rfile.read(min(left, 1 << 20))
+            if not chunk:
+                break
+            left -= len(chunk)
+        self.send_response(200 if left == 0 else 400)
+        self.send_header("X-Upstream", "backend")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    def log_message(self, *args):
+        pass
+http.server.ThreadingHTTPServer(("", 8000), H).serve_forever()
+"""
+
+
+def test_contributor_uploads_pass_with_45mb_while_the_dev_upload_route_stays_refused():
+    # Auth A6 (plan D7): POST /api/contributions/uploads has its own 45MB body bound at the edge (the generic /api/* bound is 64KB, which
+    # still applies to the other contribution routes); POST /api/uploads stays an @unmounted prefix (404 at the edge).
+    suffix = uuid.uuid4().hex[:8]
+    network, upstream, edge = "a6-net-" + suffix, "a6-up-" + suffix, "a6-edge-" + suffix
+    env = {**os.environ, "MSYS_NO_PATHCONV": "1"}
+    try:
+        if subprocess.run(["docker", "network", "create", network], capture_output=True).returncode != 0:
+            pytest.skip("cannot create a docker network here")
+        # The body bound only bites while the body is read, so the upstream must read it all (`caddy respond` does not): a stdlib
+        # server in the python image the backend is built from, used only if it is already present (never pulled here).
+        if subprocess.run(["docker", "image", "inspect", UPSTREAM_READER_IMAGE], capture_output=True).returncode != 0:
+            pytest.skip(f"needs the local image {UPSTREAM_READER_IMAGE}")
+        up = subprocess.run(
+            ["docker", "run", "-d", "--name", upstream, "--network", network, "--network-alias", "api-metal", UPSTREAM_READER_IMAGE,
+             "python", "-c", UPSTREAM_READER],
+            capture_output=True, text=True, env=env)
+        if up.returncode != 0:
+            pytest.skip("cannot start the upstream container here: " + up.stderr[-200:])
+        run = subprocess.run(
+            ["docker", "run", "-d", "--name", edge, "--network", network, "-p", "127.0.0.1::8080",
+             "-e", "ACME_EMAIL=ops@example.test", "-e", "METAL_HOST=http://:8080", "-e", "GENERAL_HOST=http://:8081", "-e", "IT_HOST=http://:8082",
+             *caddy_mounts(), IMAGE],
+            capture_output=True, text=True, env=env)
+        if run.returncode != 0:
+            pytest.skip("cannot start the pinned caddy image here: " + run.stderr[-200:])
+        port = _wait_port(edge)
+        assert port
+        base = f"http://127.0.0.1:{port}"
+        headers = {"Content-Type": "multipart/form-data; boundary=zz"}
+
+        def post(path, size):
+            req = urllib.request.Request(base + path, data=b"x" * size, method="POST", headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=60) as response:
+                    return response.status, response.headers.get("X-Upstream")
+            except urllib.error.HTTPError as error:
+                return error.code, error.headers.get("X-Upstream")
+
+        for _ in range(20):  # the upstream may still be starting
+            try:
+                if post("/api/contributions/uploads", 10)[0] == 200:
+                    break
+            except OSError:
+                pass
+            time.sleep(0.5)
+        assert post("/api/contributions/uploads", 40 * 1000 * 1000) == (200, "backend")
+        # Caddy's 45MB is 45 MiB (47,185,920 bytes), the same as the backend's contributions.upload_max_body_mb x 1024 x 1024
+        assert post("/api/contributions/uploads", 45 * 1024 * 1024 + 1)[0] == 413
+        assert post("/api/contributions/notes", 100 * 1024)[0] == 413          # the generic 64KB bound still applies there
+        assert post("/api/contributions/uploads/x", 100 * 1024)[0] == 413     # exact path only
+        for path in ("/api/uploads", "/api/uploads/x"):
+            assert post(path, 10) == (404, None), path
+    finally:
+        subprocess.run(["docker", "rm", "-f", edge, upstream], capture_output=True)
+        subprocess.run(["docker", "network", "rm", network], capture_output=True)

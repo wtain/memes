@@ -1,4 +1,5 @@
-"""Contributions (auth A4): a contributor's note replacement or flag suggestion, withdrawal and listing.
+"""Contributions (auth A4): a contributor's note replacement or flag suggestion, withdrawal and listing; the upload rows of auth A6
+(`upload_allowance`, `record_upload`; the files themselves: contribution_upload_service.py).
 
 Runs in the request's transaction (the repository never commits). Payloads are immutable: a new submission supersedes the pending one.
 Privacy: note text and comments are stored and returned, never logged and never a metric label; errors carry a fixed code only.
@@ -12,6 +13,7 @@ from typing import Generic, TypeVar
 
 from Backend.app import observability
 from Backend.app.auth.roles import Caller
+from Backend.app.contributions import constants
 from Backend.app.contributions.constants import COMMENT_MAX_CHARS, FLAG_REASONS, KINDS, daily_cap, payload_sha256
 from Backend.app.contributions.text import TextRefused, clean_text
 from Backend.app.repositories.contribution_repository import ContributionRepository, SubmitConflict
@@ -24,7 +26,9 @@ DEFAULT_PAGE = 50
 class ContributionError(Exception):
     """`code` is one of not_found, no_change, bad_reason, bad_duplicate, daily_cap, not_pending, bad_text, too_long (note over
     note_max_chars or flag comment over COMMENT_MAX_CHARS), comment_required (reason `other` without a comment), bad_cursor,
-    conflict (fixed, no text). `not_pending` also answers a withdraw of a row the owner already decided."""
+    conflict (fixed, no text). `not_pending` also answers a withdraw of a row the owner already decided; `not_withdrawable` a withdraw
+    of an upload (auth A6). The upload route's request-level codes: too_many_files, inbox_unavailable, duplicate_check_unavailable,
+    inbox_full, inbox_write_failed (contribution_upload_service.UploadRefused)."""
 
     def __init__(self, code: str):
         super().__init__(code)
@@ -90,10 +94,26 @@ class ContributionService:
         if await self.images_repo.get_status(str(image_id)) != "active":
             raise ContributionError("not_found")
 
+    @staticmethod
+    def _day_start(now: datetime) -> datetime:
+        return now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+
     async def _check_cap(self, user_id: uuid.UUID, now: datetime) -> None:
-        start = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-        if await self.repo.count_since(user_id, start) >= daily_cap():
+        """contributions.daily_cap counts notes and flags only; uploads have their own cap (auth A6, D9)."""
+        if await self.repo.count_since(user_id, self._day_start(now), kinds=("note", "flag")) >= daily_cap():
             raise ContributionError("daily_cap")
+
+    async def upload_allowance(self, caller: Caller, now: datetime) -> int:
+        """How many more files the caller may store today (contributions.upload_daily_cap minus today's upload rows, at least 0)."""
+        used = await self.repo.count_since(self._user(caller), self._day_start(now), kinds=("upload",))
+        return max(0, constants.upload_daily_cap() - used)
+
+    async def record_upload(self, caller: Caller, now: datetime, payload: dict, row_id: uuid.UUID | None = None):
+        """One pending row of kind `upload` for a file the caller stored (a plain insert, never through `_store`: an upload never
+        supersedes another, D3). The allowance is checked once per request, before any write (`upload_allowance`)."""
+        row = await self.repo.insert_upload(self._user(caller), payload, payload_sha256(payload), now, row_id)
+        _record("upload", "created")
+        return row
 
     async def _store(self, caller: Caller, now: datetime, image_id: uuid.UUID, kind: str, payload: dict):
         user_id = self._user(caller)
@@ -158,6 +178,8 @@ class ContributionService:
         try:
             if row is None or row.user_id != user_id:   # another person's row looks the same as a missing one
                 raise ContributionError("not_found")
+            if row.kind == "upload":   # the file is in the prod inbox and the pull takes it whatever the row says (auth A6, D4)
+                raise ContributionError("not_withdrawable")
             if row.status != "pending":
                 raise ContributionError("not_pending")
             if await self.repo.decision_for(row) is not None:   # decided on dev, the promote has not changed the status: the decision wins

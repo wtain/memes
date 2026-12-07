@@ -29,8 +29,10 @@ from Backend.app.api.telemetry import router as telemetry_router
 from Backend.app.observability import enabled as metrics_enabled
 from Backend.app.observability import logfiles
 from Backend.app.observability.middleware import RequestIdMiddleware, SlowRequestMiddleware
-from Backend.app.middleware import (BodyLimitMiddleware, ClientContextMiddleware, TELEMETRY_BODY_LIMIT_BYTES,
+from Backend.app.middleware import (BodyLimitMiddleware, ClientContextMiddleware, CONTRIBUTION_UPLOAD_PATH, TELEMETRY_BODY_LIMIT_BYTES,
                                     TELEMETRY_PATH)
+from Backend.app.contributions import constants as contribution_constants
+from Backend.app.services.contribution_upload_service import count_upload_body_refusal
 from Backend.app.auth.bootstrap import bootstrap_at_startup, require_auth_secrets
 from Backend.app.prod_startup import verify_environment_marker
 from Backend.app.scheduler import start_scheduler, stop_scheduler
@@ -208,6 +210,10 @@ app.add_exception_handler(RequestValidationError, validation_error_handler)
 # /api/bug-reports (a limit of bug_reports.max_body_mb: 0 switches it off, as on dev).
 # POST /api/telemetry/pageview: 1 KB body cap, no bug-report charge (the endpoint charges abuse.telemetry_per_min itself).
 app.add_middleware(BodyLimitMiddleware, path=TELEMETRY_PATH, limit_bytes=TELEMETRY_BODY_LIMIT_BYTES, charge=False)
+# POST /api/contributions/uploads (auth A6): contributions.upload_max_body_mb (0 = off on dev, 45 on prod), 413 {"detail": "too_large"},
+# no bug-report charge (the route charges abuse.contributions_per_min itself).
+app.add_middleware(BodyLimitMiddleware, path=CONTRIBUTION_UPLOAD_PATH, limit_bytes=lambda: contribution_constants.upload_max_body_bytes(),
+                   charge=False, detail="too_large", headers={"Cache-Control": "no-store"}, on_refuse=count_upload_body_refusal)
 app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(ClientContextMiddleware)
 if metrics_enabled():

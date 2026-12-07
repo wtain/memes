@@ -29,7 +29,7 @@ SCHEMAS = Path(__file__).resolve().parents[2] / "shared" / "schemas"
 ROUTES = {
     ("POST", "/api/contributions/notes"), ("POST", "/api/contributions/flags"),
     ("POST", "/api/contributions/{contribution_id}/withdraw"), ("GET", "/api/contributions/mine"),
-    ("GET", "/api/contributions/context/{image_id}"),
+    ("GET", "/api/contributions/context/{image_id}"), ("POST", "/api/contributions/uploads"),   # the last: auth A6
 }
 
 
@@ -102,7 +102,7 @@ def world(monkeypatch):
     return repo, images, who, make_client(monkeypatch, repo, images, who)
 
 
-def test_policy_has_five_contributor_lines():
+def test_policy_has_six_contributor_lines():
     mine = {key: verdict for key, verdict in ROUTE_POLICY.items() if key[1].startswith("/api/contributions/")}
     assert set(mine) == ROUTES and set(mine.values()) == {CONTRIBUTOR}
     assert {m for m, _p in mine} == {"GET", "POST"}   # the edge refuses PUT, PATCH and DELETE under /api/*

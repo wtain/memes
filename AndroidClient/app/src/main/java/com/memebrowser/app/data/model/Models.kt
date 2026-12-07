@@ -710,7 +710,8 @@ data class UploadedFile(
     @SerialName("size_bytes") val size_bytes: Int,
     @SerialName("content_type") val content_type: String,
     @SerialName("status") val status: String,
-    @SerialName("index") val index: Int? = null
+    @SerialName("index") val index: Int? = null,
+    @SerialName("contribution_id") val contribution_id: String? = null
 )
 
 @Serializable
