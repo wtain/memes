@@ -119,6 +119,13 @@
     "AuthMe":                         { "$ref": "auth-me.schema.json" },
     "AuthToken":                      { "$ref": "auth-token.schema.json" },
     "AuthTokenRequest":               { "$ref": "auth-token-request.schema.json" },
-    "AuthNonce":                      { "$ref": "auth-nonce.schema.json" }
+    "AuthNonce":                      { "$ref": "auth-nonce.schema.json" },
+    "PeopleUser":                     { "$ref": "people-user.schema.json" },
+    "PeopleInvite":                   { "$ref": "people-invite.schema.json" },
+    "PeopleUsersResponse":            { "$ref": "people-users-response.schema.json" },
+    "PeopleInvitesResponse":          { "$ref": "people-invites-response.schema.json" },
+    "CreateInviteRequest":            { "$ref": "create-invite-request.schema.json" },
+    "ChangeRoleRequest":              { "$ref": "change-role-request.schema.json" },
+    "PeopleRevokedResponse":          { "$ref": "people-revoked-response.schema.json" }
   }
 }

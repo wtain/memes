@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "people-invite.schema.json",
+  "title": "PeopleInvite",
+  "description": "One invite as the admin people page shows it; `state` is derived from the claimed, revoked and expiry times",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "email",
+    "role",
+    "state",
+    "createdAt",
+    "expiresAt"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "email": {
+      "type": "string"
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "user",
+        "contributor",
+        "admin"
+      ]
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "open",
+        "claimed",
+        "expired",
+        "revoked"
+      ]
+    },
+    "createdAt": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

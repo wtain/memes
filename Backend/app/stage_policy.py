@@ -61,6 +61,15 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/auth/nonce"): ANON,
     ("POST", "/api/auth/logout"): ANON,
     ("GET", "/api/auth/me"): ANON,
+    # people.py (auth A2; on dev the GETs read the pulled users and every POST answers 409 people_are_managed_on_prod)
+    ("GET", "/api/people/users"): ADMIN,
+    ("GET", "/api/people/invites"): ADMIN,
+    ("POST", "/api/people/invites"): ADMIN,
+    ("POST", "/api/people/invites/{invite_id}/revoke"): ADMIN,
+    ("POST", "/api/people/users/{user_id}/role"): ADMIN,
+    ("POST", "/api/people/users/{user_id}/disable"): ADMIN,
+    ("POST", "/api/people/users/{user_id}/enable"): ADMIN,
+    ("POST", "/api/people/users/{user_id}/revoke-sessions"): ADMIN,
     # admin.py
     ("GET", "/api/admin/batches/metrics"): DEV_ONLY,
     ("GET", "/api/admin/batches/names"): DEV_ONLY,

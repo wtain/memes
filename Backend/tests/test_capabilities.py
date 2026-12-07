@@ -66,9 +66,10 @@ def test_feature_flags_follow_the_callers_role(prod, monkeypatch):
 
 
 def test_features_without_a_route_are_false_on_prod(prod):
-    """A3 ships before the routes of A2 and A4: no verdict means not served, whoever asks."""
+    """No verdict means not served, whoever asks: contribute (A4) has no route yet; managePeople has had one since A2."""
     features = _call(CALLERS["admin"])[0].features
-    assert features.contribute is False and features.managePeople is False
+    assert features.contribute is False and features.managePeople is True
+    assert _call(CALLERS["user"])[0].features.managePeople is False
 
 
 def test_capabilities_not_cacheable(prod):

@@ -88,6 +88,11 @@ data class CapabilitiesFeatures(
 )
 
 @Serializable
+data class ChangeRoleRequest(
+    @SerialName("role") val role: String
+)
+
+@Serializable
 data class ClusterSimilarityCandidate(
     @SerialName("distance") val distance: Float,
     @SerialName("source") val source: String
@@ -169,6 +174,12 @@ data class ComicsSummary(
 data class Concept(
     @SerialName("id") val id: Int,
     @SerialName("name") val name: String
+)
+
+@Serializable
+data class CreateInviteRequest(
+    @SerialName("email") val email: String,
+    @SerialName("role") val role: String
 )
 
 @Serializable
@@ -392,6 +403,31 @@ data class MemeTag(
 data class PageViewBeacon(
     @SerialName("client") val client: String,
     @SerialName("page") val page: String
+)
+
+@Serializable
+data class PeopleInvite(
+    @SerialName("id") val id: String,
+    @SerialName("email") val email: String,
+    @SerialName("role") val role: String,
+    @SerialName("state") val state: String,
+    @SerialName("createdAt") val createdAt: String?,
+    @SerialName("expiresAt") val expiresAt: String
+)
+
+@Serializable
+data class PeopleRevokedResponse(
+    @SerialName("revoked") val revoked: Int
+)
+
+@Serializable
+data class PeopleUser(
+    @SerialName("id") val id: String,
+    @SerialName("displayName") val displayName: String,
+    @SerialName("email") val email: String,
+    @SerialName("role") val role: String,
+    @SerialName("status") val status: String,
+    @SerialName("lastLoginAt") val lastLoginAt: String?
 )
 
 @Serializable
@@ -781,6 +817,16 @@ data class MemeSearchRequest(
     @SerialName("limit") val limit: Int? = null,
     @SerialName("record") val record: Boolean? = null,
     @SerialName("tags") val tags: List<MemeTag>? = null
+)
+
+@Serializable
+data class PeopleInvitesResponse(
+    @SerialName("invites") val invites: List<PeopleInvite>
+)
+
+@Serializable
+data class PeopleUsersResponse(
+    @SerialName("users") val users: List<PeopleUser>
 )
 
 @Serializable

@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "people-users-response.schema.json",
+  "title": "PeopleUsersResponse",
+  "description": "GET /api/people/users: every user, oldest first",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "users"
+  ],
+  "properties": {
+    "users": {
+      "type": "array",
+      "items": {
+        "$ref": "./people-user.schema.json"
+      }
+    }
+  }
+}

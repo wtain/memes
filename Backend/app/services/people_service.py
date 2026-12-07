@@ -9,10 +9,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from Backend.app import observability
 from Backend.app.auth.bootstrap import invite_lifetime
 from Backend.app.auth.claim import normalise_email
 from Backend.app.auth.roles import Caller
-from Backend.app.observability.metrics import record_people_action
 from Backend.app.repositories.auth_repository import AuthRepository
 
 ROLES = ("user", "contributor", "admin")
@@ -74,7 +74,9 @@ class PeopleService:
         if detail is not None and detail not in ROLES:  # the only free-form-looking value allowed is a role name
             raise ValueError("audit detail must be a role name")
         await self.repo.add_audit(actor.user_id, action, target_id, detail)
-        record_people_action(action)
+        if observability.enabled():   # the metrics module is not imported at all while metrics are off
+            from Backend.app.observability.metrics import record_people_action
+            record_people_action(action)
 
     async def list_users(self):
         return await self.repo.list_users()

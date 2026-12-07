@@ -12,8 +12,8 @@ verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`): the minimum role it n
 `USER`, `CONTRIBUTOR`, `ADMIN`) or `DEV_ONLY`. A route without a verdict fails the prod import and
 `Backend/tests/test_stage_policy.py` on dev (default deny).
 
-- **Prod** (`APP_STAGE=prod`) enforces the verdicts: 30 of 103 routes are served (11 `ANON`, 19 `USER`;
-  none needs `CONTRIBUTOR` or `ADMIN` yet, those arrive with phases A4 to A6). An anonymous caller below a
+- **Prod** (`APP_STAGE=prod`) enforces the verdicts: 38 of 111 routes are served (11 `ANON`, 19 `USER`,
+  8 `ADMIN`; none needs `CONTRIBUTOR` yet, that arrives with phase A4). An anonymous caller below a
   verdict gets `401`, a signed-in caller below it `404`, and every `DEV_ONLY` route is `404` for everyone
   (its router is often not even imported). Cookie writes need an own `Origin` (`403`). `auth.anonymous_access:
   browse` would lower every `USER` verdict to `ANON`; the default is `closed`. Caddy refuses the dev-only
@@ -133,6 +133,21 @@ an agent prompt, a bug report or a log.
 | `POST /api/history/{search_id}/not-found` | `USER` | "I didn't find it" report on a search (rate-limited) |
 | `POST /api/telemetry/pageview` | `USER` | Page-visit beacon, a counter only (rate-limited) |
 | `POST /api/bug-reports` | `USER` | Log upload from the Android client: `.txt`/`.log` only, size cap, rate-limited. A write: its files are untrusted data |
+
+### Served on prod to admins (`ADMIN`)
+
+The people routes of auth A2 (`Backend/app/api/people.py`, `backend_api.md` "People"). Not under `/api/admin*`, which stays dev-only.
+
+| Route | Prod | Why it is admin only |
+|---|---|---|
+| `GET /api/people/users`, `GET /api/people/invites` | `ADMIN` | Lists every account and invite with the **email**. On dev they read the pulled `users` (dev has no admin check: handle that data like the Accounts note above) |
+| `POST /api/people/invites`, `POST /api/people/invites/{id}/revoke` | `ADMIN` | Decides who may register, and as which role |
+| `POST /api/people/users/{id}/role`, `/disable`, `/enable`, `/revoke-sessions` | `ADMIN` | Changes a person's role or access. The service refuses acting on yourself and removing the last active admin (row-locked) |
+
+Every write adds one row to `auth_audit` (class Q, prod only): actor, action, target user, and a role name as detail, never an email,
+name or id in free text. `people_actions_total{action}` counts them. On dev every `POST` answers `409 people_are_managed_on_prod`
+(people are managed on prod; the next pull would overwrite a dev edit). An answer carries emails (admins only) but never a token hash
+or a session id, and an email never reaches a log line or a metric label.
 
 ### Dev only, low risk
 

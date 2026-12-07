@@ -5,8 +5,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 PRIVATE_PREFIX = "/api/meme-from-text"
-# The token exchange body is a Google ID token: a 422 must not echo it back (it would land in client-side error logs).
-PRIVATE_PREFIXES = (PRIVATE_PREFIX, "/api/auth")
+# The token exchange body is a Google ID token and a people body an email: a 422 must not echo either back (client-side error logs).
+PRIVATE_PREFIXES = (PRIVATE_PREFIX, "/api/auth", "/api/people")
 
 
 def sanitised_errors(errors) -> list[dict]:

@@ -1962,3 +1962,77 @@ export interface AuthNonce {
    */
   nonce: string;
 }
+/**
+ * One person as the admin people page shows it (admins only; carries the email, never a token or a session id)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleUser".
+ */
+export interface PeopleUser {
+  id: string;
+  displayName: string;
+  email: string;
+  role: "user" | "contributor" | "admin";
+  status: "active" | "disabled";
+  lastLoginAt: string | null;
+}
+/**
+ * One invite as the admin people page shows it; `state` is derived from the claimed, revoked and expiry times
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleInvite".
+ */
+export interface PeopleInvite {
+  id: string;
+  email: string;
+  role: "user" | "contributor" | "admin";
+  state: "open" | "claimed" | "expired" | "revoked";
+  createdAt: string | null;
+  expiresAt: string;
+}
+/**
+ * GET /api/people/users: every user, oldest first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleUsersResponse".
+ */
+export interface PeopleUsersResponse {
+  users: PeopleUser[];
+}
+/**
+ * GET /api/people/invites: every invite, newest first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleInvitesResponse".
+ */
+export interface PeopleInvitesResponse {
+  invites: PeopleInvite[];
+}
+/**
+ * POST /api/people/invites: invite an email address with a role
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "CreateInviteRequest".
+ */
+export interface CreateInviteRequest {
+  email: string;
+  role: "user" | "contributor" | "admin";
+}
+/**
+ * POST /api/people/users/{id}/role: the new role
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ChangeRoleRequest".
+ */
+export interface ChangeRoleRequest {
+  role: "user" | "contributor" | "admin";
+}
+/**
+ * POST /api/people/users/{id}/revoke-sessions: how many open sessions were revoked
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleRevokedResponse".
+ */
+export interface PeopleRevokedResponse {
+  revoked: number;
+}

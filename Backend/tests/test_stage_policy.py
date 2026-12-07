@@ -14,21 +14,26 @@ import Backend.app.main as main
 import config.stage
 from Backend.app import stage_policy
 from Backend.app.stage_policy import (
-    ANON, API_PREFIX, DEV_ONLY, DEV_ONLY_ROUTER_MODULES, ROUTE_POLICY, USER, StageRoute, make_router,
+    ADMIN, ANON, API_PREFIX, DEV_ONLY, DEV_ONLY_ROUTER_MODULES, ROUTE_POLICY, USER, StageRoute, make_router,
 )
 
 ROUTER_MODULES = [
     "admin", "admin_discovery", "admin_profiles", "auth", "bug_reports", "comics", "concepts", "diagnostics", "history",
-    "images", "ingestion", "meme_from_text", "meme_profiles", "meme_text_ratings", "recommendations", "recut", "share", "telemetry",
+    "images", "ingestion", "meme_from_text", "meme_profiles", "meme_text_ratings", "people", "recommendations", "recut", "share",
+    "telemetry",
     "trends", "uploads",
 ]
 SNAPSHOT = Path(__file__).parent / "data" / "dev_route_snapshot.json"
-ADDED_BY_P5A = {   # the second one by observability O4a, the third by the shareable meme page, then ingestion bulks, then auth A1
+ADDED_BY_P5A = {   # the second one by observability O4a, the third by the shareable meme page, then ingestion bulks, then auth A1, then people A2
     ("GET", "/api/diagnostics/capabilities"), ("POST", "/api/telemetry/pageview"), ("GET", "/api/share/{image_id}"),
     ("GET", "/api/ingestion/bulks"), ("POST", "/api/ingestion/bulks"),
     ("GET", "/api/ingestion/bulks/{bulk_id}"), ("POST", "/api/ingestion/bulks/{bulk_id}/merge"),
     ("GET", "/api/auth/login/google"), ("GET", "/api/auth/callback/google"), ("POST", "/api/auth/token/google"),
     ("POST", "/api/auth/logout"), ("GET", "/api/auth/me"), ("GET", "/api/auth/nonce"),
+    ("GET", "/api/people/users"), ("GET", "/api/people/invites"), ("POST", "/api/people/invites"),
+    ("POST", "/api/people/invites/{invite_id}/revoke"), ("POST", "/api/people/users/{user_id}/role"),
+    ("POST", "/api/people/users/{user_id}/disable"), ("POST", "/api/people/users/{user_id}/enable"),
+    ("POST", "/api/people/users/{user_id}/revoke-sessions"),
 }
 
 
@@ -68,12 +73,12 @@ def test_every_route_has_a_verdict_and_every_verdict_a_route():
     assert all(len(owners) == 1 for owners in declared.values()), "a (method, path) is declared twice"
 
 
-def test_verdict_counts_are_11_anon_19_user_and_73_dev_only_of_103():
+def test_verdict_counts_are_11_anon_19_user_8_admin_and_73_dev_only_of_111():
     # the 24 former READER routes: 5 ANON (closed mode), 19 USER; plus the 5 ANON sign-in routes of auth A1 and the
-    # Android sign-in nonce of auth A7a
-    counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (ANON, USER, DEV_ONLY)}
-    assert counts == {ANON: 11, USER: 19, DEV_ONLY: 73}
-    assert len(ROUTE_POLICY) == 103
+    # Android sign-in nonce of auth A7a; plus the 8 ADMIN people routes of auth A2
+    counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (ANON, USER, ADMIN, DEV_ONLY)}
+    assert counts == {ANON: 11, USER: 19, ADMIN: 8, DEV_ONLY: 73}
+    assert len(ROUTE_POLICY) == 111
 
 
 def test_every_router_is_made_by_make_router_and_every_route_is_a_stage_route():

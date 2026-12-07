@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "change-role-request.schema.json",
+  "title": "ChangeRoleRequest",
+  "description": "POST /api/people/users/{id}/role: the new role",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "role"
+  ],
+  "properties": {
+    "role": {
+      "type": "string",
+      "enum": [
+        "user",
+        "contributor",
+        "admin"
+      ]
+    }
+  }
+}

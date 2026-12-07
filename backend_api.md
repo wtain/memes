@@ -29,9 +29,9 @@ All HTTP methods and headers are allowed with credentials support enabled.
 
 The production backend is the same code started with `APP_STAGE=prod` (the `Dockerfile.backend` image bakes it in). With `APP_STAGE` unset or `dev` nothing in this document changes. On prod:
 
-- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path): the **minimum role** it needs (`anon`, `user`, `contributor`, `admin`) or `dev_only`. 30 of 103 routes are served (11 `anon`, 19 `user`); every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises. See [Authentication and roles](#authentication-and-roles) for who the caller is and what a refusal looks like.
+- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path): the **minimum role** it needs (`anon`, `user`, `contributor`, `admin`) or `dev_only`. 38 of 111 routes are served (11 `anon`, 19 `user`, 8 `admin`); every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises. See [Authentication and roles](#authentication-and-roles) for who the caller is and what a refusal looks like.
 - `anon` (served to everyone): `/api/auth/*` (the six sign-in routes), `GET /api/images/{id}` (file), `GET /api/share/{id}`, `/api/diagnostics/health` and `/capabilities`, and `/health`.
-- `user` (a signed-in user or higher; lowered to `anon` when `auth.anonymous_access` is `browse`): `GET /api/images`, `/similar`, `/descriptions`, `/api/images/meme/{id}` (+ `/popularity` GET, `/saves` GET and POST, `/impressions`), `/api/images/trending`, `/api/concepts*`, `/api/recommendations`, `POST /api/bug-reports`, `POST /api/telemetry/pageview`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`. No route needs `contributor` or `admin` yet (phases A4 to A6).
+- `user` (a signed-in user or higher; lowered to `anon` when `auth.anonymous_access` is `browse`): `GET /api/images`, `/similar`, `/descriptions`, `/api/images/meme/{id}` (+ `/popularity` GET, `/saves` GET and POST, `/impressions`), `/api/images/trending`, `/api/concepts*`, `/api/recommendations`, `POST /api/bug-reports`, `POST /api/telemetry/pageview`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`. - `admin` (an admin only): the eight `/api/people/*` routes (see [People](#people)). No route needs `contributor` yet (phases A4 to A6).
 - Everything else (flags, description feedback, popularity PUT, duplicates, history list, ratings, comics, trends, uploads, statistics, admin) is `dev_only`, for every HTTP method: a wrong method on a path that is not served on prod (e.g. `POST /api/history`) answers the same `404 {"detail": "Not Found"}` as a missing path, not `405` with an `Allow` header. A wrong method on a served path answers like the gate for a caller below the path's lowest role, else `405`.
 - `/docs`, `/redoc` and `/openapi.json` are off, and a trailing slash is not redirected (`/api/images/trending/` is 404).
 - `GET /health` answers a fixed `{"detail": "Database unavailable"}` (503) on a database failure; on dev it still includes the exception text.
@@ -108,6 +108,27 @@ The login, callback, token and nonce routes share one per-client limit, `abuse.a
 `GET /api/auth/me` (`anon`)
 
 - **Response** `200` (`AuthMe`, `shared/schemas/auth-me.schema.json`), `Cache-Control: no-store`: `{"user": {"displayName": "...", "role": "user" | "contributor" | "admin"}}` for a signed-in caller, `{"user": null}` for an anonymous one. Never the email.
+
+## People
+
+Admin-only management of who may sign in (auth A2). All eight routes are `admin`: an anonymous caller gets `401 {"detail": "Not authenticated"}`, a signed-in user or contributor gets `404 {"detail": "Not Found"}`. Writes are `POST` only (the edge refuses `PUT`, `PATCH` and `DELETE`) and the routes sit outside `/api/admin*`, which is dev-only. Shared types: `people-user`, `people-invite`, `people-users-response`, `people-invites-response`, `create-invite-request`, `change-role-request`, `people-revoked-response` under `shared/schemas/`. Each write also writes one `auth_audit` row (no email in it) and counts `people_actions_total{action}`.
+
+**Privacy.** An email appears only in these answers: never in a log line or a metric label, and no answer carries a token hash or a session id. A `422` does not echo the rejected input.
+
+**Dev.** The two `GET` routes work on dev and read the `users` pulled from prod. Every `POST` answers `409 {"detail": "people_are_managed_on_prod"}`: people are managed on prod, a dev edit would be overwritten by the next pull.
+
+**Errors.** A refusal is `{"detail": "<code>"}`: `409` `self` (changing or disabling yourself), `last_admin` (demoting or disabling the only active admin), `invite_exists` (an open, unexpired invite for that email already exists), `user_exists` (that email already has an account); `404` `not_found`; `422` `bad_role` (not `user`, `contributor` or `admin`), `bad_email` (malformed). A body that is missing a field or has a wrong type is `422` too.
+
+| Route | Verdict | Body | Response |
+|---|---|---|---|
+| `GET /api/people/users` | `admin` | | `200` `{users: [{id, displayName, email, role, status, lastLoginAt}]}`, oldest first; `status` is `active` or `disabled`, `lastLoginAt` is a UTC time or `null` |
+| `GET /api/people/invites` | `admin` | | `200` `{invites: [{id, email, role, state, createdAt, expiresAt}]}`, newest first; `state` is `open`, `claimed`, `expired` or `revoked` |
+| `POST /api/people/invites` | `admin` | `{email, role}` | `201` the invite. The email is trimmed and lower-cased. An older open invite that has expired is revoked and replaced |
+| `POST /api/people/invites/{id}/revoke` | `admin` | | `204`; `404 not_found` for an unknown, claimed or already revoked invite |
+| `POST /api/people/users/{id}/role` | `admin` | `{role}` | `200` the user. Not yourself, not the last active admin; the same role is a no-op |
+| `POST /api/people/users/{id}/disable` | `admin` | | `200` the user (`status: disabled`); also revokes all its sessions. Not yourself, not the last active admin |
+| `POST /api/people/users/{id}/enable` | `admin` | | `200` the user (`status: active`) |
+| `POST /api/people/users/{id}/revoke-sessions` | `admin` | | `200` `{revoked: n}`, the number of open sessions ended |
 
 ## Data Models
 
