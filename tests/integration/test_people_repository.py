@@ -56,9 +56,12 @@ async def test_concurrent_demotion_keeps_one_admin(db_engine):
     """Two admins each demote the other in separate transactions; exactly one succeeds, the other gets last_admin."""
     now = datetime.now(timezone.utc)
     async with AsyncSession(db_engine, expire_on_commit=False) as setup:
-        # no other active admin may exist in this test database during the run
-        await setup.execute(delete(User).where(User.role == "admin"))
-        a = User(email=f"{uuid.uuid4().hex}@example.invalid", display_name="A", role="admin", status="active")
+        # The last-admin rule needs exactly these two active admins. Every other integration test either rolls back
+        # (db_session) or deletes its own committed rows (test_auth_claim), so none should exist; fail loudly if
+        # some do (a leftover from a killed run) instead of deleting rows that are not ours.
+        others = (await setup.execute(select(User.id).where(User.role == "admin", User.status == "active"))).scalars().all()
+        assert others == [], "the test database holds other active admins; clean them up by hand"
+        a =User(email=f"{uuid.uuid4().hex}@example.invalid", display_name="A", role="admin", status="active")
         b = User(email=f"{uuid.uuid4().hex}@example.invalid", display_name="B", role="admin", status="active")
         setup.add_all([a, b])
         await setup.commit()
