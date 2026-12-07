@@ -10,6 +10,7 @@ base_path       = /srv/memes/general/images            # BASE_PATH, the serving 
 work_dir        = /srv/memes/general/work              # batches, record.tsv, counters.json, gate.lock; same filesystem as base_path
 incoming_dir    = /srv/memes/general/staging/incoming  # where the upload account drops <id>.tar
 bug_reports_dir = /srv/memes/general/bug-reports       # BUG_REPORTS_PATH (P4 verbs)
+contributions_inbox_dir = /srv/memes/general/contributions-inbox  # CONTRIBUTIONS_INBOX_PATH (auth A6: the P4 verbs with `inbox`)
 backups_dir     = /srv/memes/general/backups           # backup.sh output (fetch-backup)
 facts_dir       = /var/lib/memes/general               # disk.json and containment.json written by the root timer
 postgres_path   = /srv/memes/general/pgdata            # optional: reported by handshake as the Postgres volume
@@ -23,9 +24,11 @@ replace_day_min  = 200     # commit: names replaced (existing name, different by
 replace_day_pct  = 5       #   ... replace_day_pct percent of the regular files in base_path)
 sweep_age_hours  = 6       # sweep deletes work batches and incoming/* older than this
 lock_timeout_s   = 60      # how long a locked verb waits for work/gate.lock before exit 2
-pull_min_age_s   = 60      # pull-list ignores bug reports modified within this many seconds
+pull_min_age_s   = 60      # pull-list (both directories) ignores files modified within this many seconds
 bug_max_file_mb  = 10      # pull-list/pull-tar: one bug report
 bug_max_total_mb = 100     # pull-tar: bytes per call
+inbox_max_file_mb  = 20    # pull-list inbox/pull-tar inbox: one contributor upload (the backend refuses more than 20 MB)
+inbox_max_total_mb = 200   # pull-tar inbox: bytes per call
 probe_require_other_read = true   # handshake exits 3 when the images directory is not readable by "other" (any backend uid)
 
 # [metal]

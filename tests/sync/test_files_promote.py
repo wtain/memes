@@ -15,7 +15,7 @@ from sync.config import SyncSettings
 from sync.files import manifest as manifest_mod
 from sync.files import promote
 from sync.files.transport import LocalTransport
-from tests.sync.gate_helpers import ENV_NAME, Tree
+from tests.sync.gate_helpers import ENV_NAME, Tree, gate
 
 N = 700  # the 0.5 % left-out tripwire allows 3 problem images out of 700
 
@@ -186,7 +186,7 @@ def test_first_seed_dry_run_then_apply(world):
     assert len(world.prod_images()) == N
     p = applied.promoted
     assert p["complete"] is True and len(p["images"]) == N and p["left_out"] == [] and p["replaced"] == 0
-    assert p["env"] == "general" and p["run_id"] == applied.report["run_id"] and p["gate_version"] == "1"
+    assert p["env"] == "general" and p["run_id"] == applied.report["run_id"] and p["gate_version"] == gate.GATE_VERSION
     assert p["manifest_sha256"] == manifest_mod.manifest_sha256(world.rows)
     first = p["images"][0]
     assert first == {"id": world.rows[0][0], "filename": "img0000.jpg", "size": len(content(0)), "content_hash": sha(content(0))}

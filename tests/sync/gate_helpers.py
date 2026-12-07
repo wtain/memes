@@ -43,20 +43,21 @@ class Result:
 
 
 class Tree:
-    """One environment on disk: images (base), work, staging/incoming, bug-reports, backups, facts."""
+    """One environment on disk: images (base), work, staging/incoming, bug-reports, contributions inbox, backups, facts."""
 
     def __init__(self, root: Path, **conf):
         self.root = root
-        for name in ("images", "work", "incoming", "bug", "backups", "facts"):
+        for name in ("images", "work", "incoming", "bug", "inbox", "backups", "facts"):
             (root / name).mkdir()
         self.base, self.work, self.incoming = root / "images", root / "work", root / "incoming"
         self.bug, self.backups, self.facts = root / "bug", root / "backups", root / "facts"
+        self.inbox = root / "inbox"
         self.conf_path = root / "gate.conf"
         self.write_conf(**conf)
 
     def write_conf(self, **conf):
         values = {"base_path": self.base, "work_dir": self.work, "incoming_dir": self.incoming, "bug_reports_dir": self.bug,
-                  "backups_dir": self.backups, "facts_dir": self.facts, "probe_require_other_read": "false", "lock_timeout_s": "5"}
+                  "contributions_inbox_dir": self.inbox, "backups_dir": self.backups, "facts_dir": self.facts, "probe_require_other_read": "false", "lock_timeout_s": "5"}
         values.update(conf)
         lines = ["[%s]  # a comment after the header" % ENV_NAME] + ["%s = %s   # inline comment" % (k, v) for k, v in values.items()]
         self.conf_path.write_text("\n".join(lines) + "\n", encoding="utf-8")

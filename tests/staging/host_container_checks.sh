@@ -50,6 +50,16 @@ echo "LOG handshake: rc=$rc out=$out"
 S $VERB pull-list > /tmp/pull.out 2>/tmp/pull.err; rc=$?
 check verb_pull_list_through_gate bash -c "[ $rc -eq 0 ] && tr '\0' '\n' < /tmp/pull.out | grep -q \"^f	12	.*	20261203T000000Z_00000000-0000-0000-0000-000000000001.json\$\""
 echo "LOG pull-list: rc=$rc out=$(tr '\0' '|' < /tmp/pull.out) err=$(cat /tmp/pull.err)"
+# auth A6: the same verbs on the contributions inbox (the bind mount the backend writes). The backend's `.uploading` staging directory is
+# skipped (one record only); delete-verified with the right sha256 deletes the file through the gate group.
+INBOX_NAME=00000000-0000-4000-8000-000000000001.jpg
+S $VERB pull-list inbox > /tmp/pullin.out 2>/tmp/pullin.err; rc=$?
+check verb_pull_list_inbox_through_gate bash -c "[ $rc -eq 0 ] && [ \"\$(tr '\0' '\n' < /tmp/pullin.out | grep -c .)\" = 1 ] && tr '\0' '\n' < /tmp/pullin.out | grep -q \"^f	9	.*	$INBOX_NAME\$\""
+echo "LOG pull-list inbox: rc=$rc out=$(tr '\0' '|' < /tmp/pullin.out) err=$(cat /tmp/pullin.err)"
+INBOX_SHA=$(sha256sum "$R/contributions-inbox/$INBOX_NAME" | cut -d' ' -f1)
+printf '%s\0%s\0' "$INBOX_SHA" "$INBOX_NAME" | S $VERB delete-verified inbox > /tmp/delin.out 2>/tmp/delin.err; rc=$?
+check verb_delete_verified_inbox_through_gate bash -c "[ $rc -eq 0 ] && [ ! -e $R/contributions-inbox/$INBOX_NAME ] && tr '\0' '\n' < /tmp/delin.out | grep -qx \"deleted	$INBOX_NAME\""
+echo "LOG delete-verified inbox: rc=$rc out=$(tr '\0' '|' < /tmp/delin.out) err=$(cat /tmp/delin.err)"
 out=$(S $VERB 'sh -c id' 2>&1); rc=$?
 check verb_shell_refused bash -c "[ $rc -eq 2 ] && echo '$out' | grep -q unknown_verb && ! echo '$out' | grep -q uid="
 

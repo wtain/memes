@@ -2,7 +2,7 @@
 (same mounts, with tmp_path directories in place of deploy/staging/state/), with the three keys `python -m tools.staging init` really
 generates. host_container_checks.sh then checks, from inside the container, that the REAL setup-host.sh, sshd drop-in and gate apply:
 the tunnel key forwards only to 127.0.0.1:6436 (relayed by socat to `db:5432`, here a fake Postgres on the container loopback), the
-verb key reaches only the gate (pull-list sees the bug-reports mount), the upload key lands in the chroot, password login is refused.
+verb key reaches only the gate (pull-list sees the bug-reports mount, `pull-list inbox`/`delete-verified inbox` the contributions inbox), the upload key lands in the chroot, password login is refused.
 
 Needs a Docker daemon and the pinned base image locally (skipped otherwise); the build needs apt (network). Throwaway containers
 `staging-t3-*` and `staging-e4-*` (the gate's free-space floor), removed afterwards; the image `memes-staging-host:t3test` is kept as a build cache. Nothing is published beyond the
@@ -29,6 +29,7 @@ HOST_DIR = ROOT / "deploy" / "staging" / "host"
 BASE_IMAGE = "debian@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2"
 IMAGE = "memes-staging-host:t3test"
 BUG_NAME = "20261203T000000Z_00000000-0000-0000-0000-000000000001.json"
+INBOX_NAME = "00000000-0000-4000-8000-000000000001.jpg"  # auth A6: a contributor upload, `<contribution id>.<ext>`
 
 
 def _run(cmd, **kw):
@@ -88,6 +89,10 @@ def host(tmp_path_factory):
     bug = state / "bug-reports" / BUG_NAME
     bug.write_bytes(b'{"t3": true}')
     os.utime(bug, (time.time() - 3600, time.time() - 3600))  # older than the gate's pull_min_age_s
+    upload = state / "contributions-inbox" / INBOX_NAME
+    upload.write_bytes(b"\xff\xd8\xffupload")  # 9 bytes
+    os.utime(upload, (time.time() - 3600, time.time() - 3600))
+    (state / "contributions-inbox" / ".uploading").mkdir()  # the backend's staging directory: skipped by `pull-list inbox`
 
     name = "staging-t3-host-" + secrets.token_hex(4)
     try:
@@ -121,7 +126,8 @@ def results(host):
 
 REQUIRED = """marker_written sshd_listening socat_relay_running sshd_config_valid dropin_is_prods_template gate_installed_from_prod
 sshd_password_auth_off sshd_it_permitopen host_keys_persisted admin_key_has_no_private_half images_owner_mode bug_reports_owner_mode
-images_work_retired_one_mount rename_work_to_images verb_handshake_runs_gate verb_pull_list_through_gate verb_shell_refused
+contributions_inbox_owner_mode images_work_retired_one_mount rename_work_to_images verb_handshake_runs_gate verb_pull_list_through_gate
+verb_pull_list_inbox_through_gate verb_delete_verified_inbox_through_gate verb_shell_refused
 tunnel_reaches_postgres_through_socat tunnel_not_other_port tunnel_not_db_directly tunnel_not_sshd verb_key_cannot_forward
 tunnel_runs_nothing upload_lands_in_chroot upload_cannot_list_etc upload_cannot_see_images upload_no_shell
 upload_key_not_valid_for_verb_account password_login_refused gate_conf_root_0644 gate_conf_it_floor_default

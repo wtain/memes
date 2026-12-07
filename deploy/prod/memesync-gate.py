@@ -19,6 +19,9 @@ change (device mismatch, free space below the floor, replace cap, missing facts 
 (`gate: <reason>: <detail>`), with hostile names escaped to printable ASCII.
 
 Verbs not built on purpose (decision 27): retire, restore, purge.
+
+`pull-list`, `pull-tar` and `delete-verified` take one optional argument, `inbox` (auth A6): the contributions inbox directory (contributor
+uploads named `<uuid>.<ext>`, its own name rule and caps) instead of the bug-report directory. Version 2 is the first gate with it.
 """
 from __future__ import annotations
 
@@ -37,7 +40,7 @@ import unicodedata
 import uuid
 from datetime import datetime, timezone
 
-GATE_VERSION = "1"
+GATE_VERSION = "2"  # 2: the `inbox` argument of the three pull verbs (auth A6); a client checks it before using that argument
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_PRECONDITION = 0, 1, 2, 3
 
@@ -87,6 +90,11 @@ def printable(text: object, limit: int = 80) -> str:
 NAME_RE = re.compile(r"[^/\\\x00-\x1f.][^/\\\x00-\x1f]{0,254}")
 BATCH_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 BUG_NAME_RE = re.compile(r"[0-9TZ_-]+_[0-9a-f-]{36}\.[a-z0-9]{1,8}")
+# A stored contributor upload: `<contribution id>.<ext>`, a lowercase canonical uuid and one of the eight upload extensions of the backend
+# (Backend/app/services/upload_validation.py ALLOWED_EXTENSIONS). Always used with fullmatch.
+INBOX_NAME_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:jpg|jpeg|png|gif|webp|bmp|tif|tiff)")
+# The backend's staging directory inside the inbox (inbox_upload_service.STAGING_DIR_NAME): skipped by pull-list when it is a directory
+INBOX_STAGING_DIR = ".uploading"
 BACKUP_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.dump")
 SHA_RE = re.compile(r"[0-9a-f]{64}")
 RESERVED = {"CON", "PRN", "AUX", "NUL"} | {"COM%d" % i for i in range(1, 10)} | {"LPT%d" % i for i in range(1, 10)}
@@ -336,6 +344,7 @@ DEFAULTS = {
     "max_member_mb": "200", "max_members": "5000", "max_batch_mb": "600", "free_floor_pct": "10",
     "replace_day_min": "200", "replace_day_pct": "5", "sweep_age_hours": "6", "lock_timeout_s": "60",
     "pull_min_age_s": "60", "bug_max_file_mb": "10", "bug_max_total_mb": "100", "probe_require_other_read": "true",
+    "inbox_max_file_mb": "20", "inbox_max_total_mb": "200",
 }
 
 
@@ -348,6 +357,7 @@ class Context:
             "work": section.get("work_dir", root + "/work"),
             "incoming": section.get("incoming_dir", root + "/staging/incoming"),
             "bug": section.get("bug_reports_dir", root + "/bug-reports"),
+            "inbox": section.get("contributions_inbox_dir", root + "/contributions-inbox"),
             "backups": section.get("backups_dir", root + "/backups"),
             "facts": section.get("facts_dir", "/var/lib/memes/%s" % env),
             "postgres": section.get("postgres_path", ""),
@@ -364,6 +374,8 @@ class Context:
             self.pull_min_age = float(section.get("pull_min_age_s", DEFAULTS["pull_min_age_s"]))
             self.bug_max_file = int(float(section.get("bug_max_file_mb", DEFAULTS["bug_max_file_mb"])) * MIB)
             self.bug_max_total = int(float(section.get("bug_max_total_mb", DEFAULTS["bug_max_total_mb"])) * MIB)
+            self.inbox_max_file = int(float(section.get("inbox_max_file_mb", DEFAULTS["inbox_max_file_mb"])) * MIB)
+            self.inbox_max_total = int(float(section.get("inbox_max_total_mb", DEFAULTS["inbox_max_total_mb"])) * MIB)
             self.probe_other_read = section.get("probe_require_other_read", DEFAULTS["probe_require_other_read"]).strip().lower() in ("1", "true", "yes", "on")
         except ValueError as exc:
             raise GateError(EXIT_USAGE, "config_value", str(exc))
@@ -952,40 +964,60 @@ def verb_sweep(ctx: Context, args):
     ctx.emit({"removed": removed})
 
 
-# ---------------------------------------------------------------- P4 verbs: bug reports
+# ---------------------------------------------------------------- P4 verbs: bug reports, and (auth A6) the contributions inbox
 
 
-def _bug_candidates(ctx: Context):
-    bug = ctx.dir("bug")
+class PullTarget:
+    """What the three pull verbs work on: the directory key of Context.paths, the name rule (fullmatch), the per-file and per-call caps,
+    and the one directory name to skip silently (None: every entry that is not a good file is an anomaly)."""
+
+    def __init__(self, key: str, regex, max_file: int, max_total: int, skip_dir=None):
+        self.key, self.regex, self.max_file, self.max_total, self.skip_dir = key, regex, max_file, max_total, skip_dir
+
+
+def pull_target(ctx: Context, args) -> PullTarget:
+    """`inbox` (the only argument main() lets through) selects the contributions inbox; no argument is the bug-report directory."""
+    if args == ["inbox"]:
+        return PullTarget("inbox", INBOX_NAME_RE, ctx.inbox_max_file, ctx.inbox_max_total, skip_dir=INBOX_STAGING_DIR)
+    if args:
+        raise GateError(EXIT_USAGE, "bad_args", printable(" ".join(args)))
+    return PullTarget("bug", BUG_NAME_RE, ctx.bug_max_file, ctx.bug_max_total)
+
+
+def _pull_candidates(ctx: Context, target: PullTarget):
+    d = ctx.dir(target.key)
     now = time.time()
     good, anomalies = [], []
-    for name in sorted(bug.listdir()):
+    for name in sorted(d.listdir()):
         try:
-            st = bug.lstat(name)
+            st = d.lstat(name)
         except FileNotFoundError:
             continue
+        if target.skip_dir is not None and name == target.skip_dir and stat.S_ISDIR(st.st_mode):
+            continue  # the backend's staging directory (a real directory, not a link): never listed, never looked into
         if now - st.st_mtime < ctx.pull_min_age:
             continue  # settling (or being written): neither listed nor reported
         typ = entry_type(name, st.st_mode)
         if typ != "f":
             anomalies.append(("anomaly:" + ("hidden" if typ == "h" else "invalid_name" if typ == "invalid" else "not_regular:" + typ), name, st.st_size))
-        elif not BUG_NAME_RE.fullmatch(name):
+        elif not target.regex.fullmatch(name):
             anomalies.append(("anomaly:name", name, st.st_size))
         elif st.st_nlink != 1:
             anomalies.append(("anomaly:nlink", name, st.st_size))
-        elif st.st_size > ctx.bug_max_file:
+        elif st.st_size > target.max_file:
             anomalies.append(("anomaly:too_big", name, st.st_size))
         else:
             good.append((name, st.st_size))
-    return bug, good, anomalies
+    return d, good, anomalies
 
 
 def verb_pull_list(ctx: Context, args):
-    bug, good, anomalies = _bug_candidates(ctx)
+    target = pull_target(ctx, args)
+    d, good, anomalies = _pull_candidates(ctx, target)
     out = bytearray()
     for name, _ in good:
         try:
-            size, sha = hash_file(bug, name)
+            size, sha = hash_file(d, name)
         except (OSError, GateError):
             anomalies.append(("anomaly:unreadable", name, 0))
             continue
@@ -996,26 +1028,27 @@ def verb_pull_list(ctx: Context, args):
 
 
 def verb_pull_tar(ctx: Context, args):
-    names = valid_names(read_names(ctx), regex=BUG_NAME_RE)
+    target = pull_target(ctx, args)
+    names = valid_names(read_names(ctx), regex=target.regex)
     if len(names) > ctx.max_members:
         raise GateError(EXIT_PRECONDITION, "too_many_names")
-    bug = ctx.dir("bug")
+    d = ctx.dir(target.key)
     total = 0
     for name in names:  # check everything before the first byte goes out
         try:
-            st = bug.lstat(name)
+            st = d.lstat(name)
         except FileNotFoundError:
             raise GateError(EXIT_FAIL, "no_such_file", name)
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
             raise GateError(EXIT_FAIL, "not_regular", name)
-        if st.st_size > ctx.bug_max_file:
+        if st.st_size > target.max_file:
             raise GateError(EXIT_PRECONDITION, "file_too_big", name)
         total += st.st_size
-    if total > ctx.bug_max_total:
+    if total > target.max_total:
         raise GateError(EXIT_PRECONDITION, "pull_too_big", str(total))
     tar = tarfile.open(fileobj=ctx.stdout, mode="w|", format=tarfile.PAX_FORMAT)
     for name in names:
-        fd = bug.open(name, os.O_RDONLY)
+        fd = d.open(name, os.O_RDONLY)
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
@@ -1031,32 +1064,60 @@ def verb_pull_tar(ctx: Context, args):
     tar.close()
 
 
+def _identity(st):
+    """What must stay equal from the first lstat to the unlink: the same file (device, inode), not rewritten (size, mtime)."""
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _hash_open(d: Dir, name: str):
+    """(sha256, fstat before, fstat after) of the file the descriptor opened by `name` (O_NOFOLLOW) really is."""
+    fd = d.open(name, os.O_RDONLY)
+    try:
+        first = os.fstat(fd)
+        if not stat.S_ISREG(first.st_mode):
+            raise GateError(EXIT_FAIL, "not_regular", printable(name))
+        _, digest = hash_fd(fd)
+        return digest, first, os.fstat(fd)
+    finally:
+        os.close(fd)
+
+
 def verb_delete_verified(ctx: Context, args):
+    """Deletes a named file only when its sha256, computed now, equals the one dev sent, and the file did not change or get swapped while it
+    was hashed (the lstat before, the descriptor that was hashed and the lstat after are the same unchanged file). Never a link, never a
+    directory, only an exact name of the target's rule directly in its directory. Missing is done (deleted earlier); anything else is kept."""
+    target = pull_target(ctx, args)
     pairs = read_fields(ctx, 2)
     seen = set()
     for sha, name in pairs:
-        if not SHA_RE.fullmatch(sha) or not BUG_NAME_RE.fullmatch(name) or name in seen:
+        if not SHA_RE.fullmatch(sha) or not target.regex.fullmatch(name) or name in seen:
             raise GateError(EXIT_USAGE, "bad_pair", printable(name))
         seen.add(name)
-    bug = ctx.dir("bug")
+    d = ctx.dir(target.key)
     out, bad = bytearray(), False
     for sha, name in pairs:
         try:
-            before = bug.lstat(name)
+            before = d.lstat(name)
             if not stat.S_ISREG(before.st_mode):
                 status = "not_regular"
             else:
-                size, actual = hash_file(bug, name)
-                after = bug.lstat(name)
+                actual, opened, hashed = _hash_open(d, name)
+                after = d.lstat(name)
                 if actual != sha:
                     status = "mismatch"
-                elif (after.st_ino, after.st_size, after.st_mtime_ns) != (before.st_ino, before.st_size, before.st_mtime_ns):
-                    status = "mismatch"  # changed while it was hashed: keep it
+                elif not stat.S_ISREG(after.st_mode) or not _identity(before) == _identity(opened) == _identity(hashed) == _identity(after):
+                    status = "mismatch"  # changed or swapped while it was hashed: keep it
                 else:
-                    bug.unlink(name)
+                    d.unlink(name)
                     status = "deleted"
         except FileNotFoundError:
             status = "missing"
+        except GateError:
+            status = "not_regular"  # swapped for something that is not a regular file between the lstat and the open
+        except OSError as exc:
+            if exc.errno != errno.ELOOP:
+                raise
+            status = "not_regular"  # became a symlink between the lstat and the open (O_NOFOLLOW)
         if status not in ("deleted", "missing"):
             bad = True
         out += ("%s\t%s" % (status, name)).encode("utf-8") + b"\x00"
@@ -1194,7 +1255,8 @@ def main(argv, environ=None, stdin=None, stdout=None, stderr=None) -> int:
         verb, *args = command.split()
         if verb not in VERBS:
             raise GateError(EXIT_USAGE, "unknown_verb", printable(verb))
-        flags = {"hash": {"--names"}, "fetch-backup": {"--meta"}}.get(verb, set())
+        flags = {"hash": {"--names"}, "fetch-backup": {"--meta"},
+                 "pull-list": {"inbox"}, "pull-tar": {"inbox"}, "delete-verified": {"inbox"}}.get(verb, set())
         if verb in ("receive", "verify", "commit"):
             _batch_id(args)
         elif len(set(args)) != len(args) or not set(args) <= flags:

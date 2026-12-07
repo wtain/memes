@@ -43,7 +43,9 @@ Per environment, separate accounts and keys (a key of one environment never work
 
 One standard-library Python file, the forced command of the verb key. The client chooses only the verb (`SSH_ORIGINAL_COMMAND`) and its arguments.
 Names arrive NUL-separated on stdin and are validated by the gate, never by a shell. Verbs (see `interfaces.md` g): `handshake`, `list`, `hash`,
-`receive`, `verify`, `commit`, `sweep`, `pull-list`, `pull-tar`, `delete-verified`, `fetch-backup`, `disk`, `containment`. Protections:
+`receive`, `verify`, `commit`, `sweep`, `pull-list`, `pull-tar`, `delete-verified`, `fetch-backup`, `disk`, `containment`. The three pull verbs also take `inbox`
+(auth A6, gate version 2): the contributions inbox, where contributors' uploads (`<uuid>.<ext>`) are untrusted bytes like bug reports: the gate only lists, hashes,
+tars and deletes them (delete only on an equal sha256 of an unchanged regular file), never opens them as images. Protections:
 
 - A **strict tar extractor** accepts only regular files with names matching a conservative regex, no links, devices, FIFOs, directories, duplicates or oversize
   members (defaults: 200 MB per member, 5000 members, 600 MB per batch), written with `O_EXCL|O_NOFOLLOW` by name into a private batch directory.

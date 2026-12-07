@@ -52,6 +52,7 @@ check dir_srv mode_is $R root root 755
 check dir_env mode_is $R/it root root 755
 check dir_images mode_is $R/it/images memesync-it memesync-it 2755
 check dir_bug_reports test "$(stat -c "%u %G %a" $R/it/bug-reports)" = "10001 memesync-it 2775"
+check dir_contributions_inbox test "$(stat -c "%u %G %a" $R/it/contributions-inbox)" = "10001 memesync-it 2775"
 check dir_work mode_is $R/it/work memesync-it memesync-it 700
 check dir_retired mode_is $R/it/retired memesync-it memesync-it 700
 check dir_staging mode_is $R/it/staging root root 755
@@ -99,6 +100,8 @@ out=$(S $VERB 'sh -c id' 2>&1); rc=$?
 check verb_no_shell bash -c "[ $rc -eq 2 ] && echo '$out' | grep -q unknown_verb && ! echo '$out' | grep -q uid="
 out=$(S $VERB 'fetch-backup --meta' 2>&1); rc=$?
 check verb_fetch_backup_reaches_gate bash -c "[ $rc -eq 3 ] && echo '$out' | grep -q no_backup"
+out=$(S $VERB 'pull-list inbox' 2>&1); rc=$?
+check verb_pull_list_inbox_reaches_gate bash -c "[ $rc -eq 0 ] && [ -z '$out' ]"
 out=$(S $VERB disk 2>&1); rc=$?
 check verb_disk_prints_facts bash -c "[ $rc -eq 0 ] && echo '$out' | python3 -c 'import json,sys; d=json.loads(sys.stdin.readline()); assert d[\"mounts\"][\"images\"][\"free_pct\"] > 0'"
 out=$(S $VERB containment 2>&1); rc=$?

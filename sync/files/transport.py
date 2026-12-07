@@ -102,9 +102,9 @@ class Transport(Protocol):
     def verify(self, batch_id: str, sums: bytes) -> GateReply: ...
     def commit(self, batch_id: str) -> GateReply: ...
     def sweep(self) -> GateReply: ...
-    def pull_list(self) -> GateReply: ...
-    def pull_tar(self, names: list, dest: str | os.PathLike) -> GateReply: ...
-    def delete_verified(self, pairs: list) -> GateReply: ...
+    def pull_list(self, target: str = "bug") -> GateReply: ...
+    def pull_tar(self, names: list, dest: str | os.PathLike, target: str = "bug") -> GateReply: ...
+    def delete_verified(self, pairs: list, target: str = "bug") -> GateReply: ...
     def disk(self) -> GateReply: ...
     def containment(self) -> GateReply: ...
     def fetch_backup_meta(self) -> GateReply: ...
@@ -115,6 +115,16 @@ def check_batch_id(batch_id: str) -> str:
     if not isinstance(batch_id, str) or not BATCH_ID_RE.match(batch_id):
         raise GateFailure("bad_batch_id")
     return batch_id
+
+
+PULL_TARGETS = {"bug": "", "inbox": " inbox"}  # the pull verbs' target -> what follows the verb (gate version 2 and newer for `inbox`)
+
+
+def _pull_verb(verb: str, target: str) -> str:
+    """`pull-list`, `pull-tar` or `delete-verified` for the bug-report directory, `<verb> inbox` for the contributions inbox (auth A6)."""
+    if not isinstance(target, str) or target not in PULL_TARGETS:
+        raise GateFailure("bad_target")
+    return verb + PULL_TARGETS[target]
 
 
 def clean_code(text: str, fallback: str = "failed") -> str:
@@ -171,18 +181,19 @@ class _VerbTransport:
     def sweep(self) -> GateReply:
         return self._run("sweep", b"", SHORT_TIMEOUT_S)
 
-    # P4 bug-report verbs: names and hashes travel NUL-separated on stdin, as the gate reads them
+    # P4 bug-report verbs: names and hashes travel NUL-separated on stdin, as the gate reads them. `target="inbox"` (auth A6) works on the
+    # contributions inbox instead (the gate's `<verb> inbox`, gate version 2 and newer); the name rule and caps are the gate's.
 
-    def pull_list(self) -> GateReply:
-        return self._run("pull-list", b"", LONG_TIMEOUT_S)
+    def pull_list(self, target: str = "bug") -> GateReply:
+        return self._run(_pull_verb("pull-list", target), b"", LONG_TIMEOUT_S)
 
-    def pull_tar(self, names: list, dest: str | os.PathLike) -> GateReply:
-        """The named bug reports as a tar written to the file `dest` (the stream is never held in memory)."""
-        return self._run_to_file("pull-tar", _nul_join(names), dest, LONG_TIMEOUT_S)
+    def pull_tar(self, names: list, dest: str | os.PathLike, target: str = "bug") -> GateReply:
+        """The named files as a tar written to the file `dest` (the stream is never held in memory)."""
+        return self._run_to_file(_pull_verb("pull-tar", target), _nul_join(names), dest, LONG_TIMEOUT_S)
 
-    def delete_verified(self, pairs: list) -> GateReply:
+    def delete_verified(self, pairs: list, target: str = "bug") -> GateReply:
         """`pairs` are `(sha256, name)`; the gate deletes a file only when its current hash equals the one sent."""
-        return self._run("delete-verified", _nul_join([x for pair in pairs for x in pair]), LONG_TIMEOUT_S)
+        return self._run(_pull_verb("delete-verified", target), _nul_join([x for pair in pairs for x in pair]), LONG_TIMEOUT_S)
 
     # P6 (sync.verify) verbs: read-only facts. `fetch_backup_meta` asks for the header only (`--meta`); `fetch_backup` (the dump) is used by sync.fetch_backup alone.
 
