@@ -106,6 +106,11 @@ export function makeMockApi(overrides: Partial<MemesApi> = {}): MemesApi {
     disablePerson: vi.fn().mockResolvedValue({ id: 'u', displayName: '', email: '', role: 'user', status: 'disabled', lastLoginAt: null }),
     enablePerson: vi.fn().mockResolvedValue({ id: 'u', displayName: '', email: '', role: 'user', status: 'active', lastLoginAt: null }),
     revokePersonSessions: vi.fn().mockResolvedValue({ revoked: 0 }),
+    getContributionContext: vi.fn().mockResolvedValue({ note: null, pendingNote: null, pendingFlag: null }),
+    suggestNote: vi.fn().mockResolvedValue({ id: 'c-new', kind: 'note', imageId: 'meme-1', imageUrl: '/api/images/meme-1', payload: { text: '' }, status: 'pending', createdAt: '2026-12-01T10:00:00Z', statusChangedAt: '2026-12-01T10:00:00Z', decision: null }),
+    suggestFlag: vi.fn().mockResolvedValue({ id: 'c-new', kind: 'flag', imageId: 'meme-1', imageUrl: '/api/images/meme-1', payload: { reason: 'other' }, status: 'pending', createdAt: '2026-12-01T10:00:00Z', statusChangedAt: '2026-12-01T10:00:00Z', decision: null }),
+    listMyContributions: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
+    withdrawContribution: vi.fn().mockResolvedValue({ id: 'c1', kind: 'note', imageId: 'meme-1', imageUrl: '/api/images/meme-1', payload: { text: '' }, status: 'withdrawn', createdAt: '2026-12-01T10:00:00Z', statusChangedAt: '2026-12-01T10:00:00Z', decision: null }),
     ...overrides,
   } as MemesApi
 }

@@ -34,7 +34,7 @@ PAGEVIEW_CLIENTS = frozenset({"web", "android"})
 PAGE_ALLOWLIST = frozenset({
     "/", "/explore", "/untagged", "/duplicates", "/no-ocr", "/flagged", "/trending-memes", "/trends", "/trends/date/:date",
     "/trends/history/:label/:name", "/reply", "/search", "/recommendations", "/concepts", "/upload", "/statistics", "/ingestion",
-    "/memes/:id", "/concepts/:id",
+    "/memes/:id", "/concepts/:id", "/my-suggestions",
     "search", "detail", "flagged", "environments", "sync", "upload", "settings", "about", "trends", "statistics", "recommendations",
 })
 SEARCH_BUCKETS = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30)

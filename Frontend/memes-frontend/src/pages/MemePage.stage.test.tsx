@@ -52,7 +52,62 @@ describe('MemePage on a prod build', () => {
   })
 })
 
+function renderContributor(contribute: boolean, overrides: Parameters<typeof makeMockApi>[0] = {}) {
+  const api = makeMockApi({
+    getDescriptions: vi.fn().mockResolvedValue([]),
+    getContributionContext: vi.fn().mockResolvedValue({ note: 'live note', pendingNote: null, pendingFlag: null }),
+    ...overrides,
+  })
+  const router = createMemoryRouter(
+    [{ path: '/memes/:id', element: <MemePage memesApi={api} /> }],
+    { initialEntries: [`/memes/${DEFAULT_MOCK_MEME.id}`] },
+  )
+  const snapshot = { features: { contribute } as never, role: 'contributor' as const, auth: { googleWebClientId: null, anonymousAccess: 'browse' as const } }
+  render(
+    <StrictMode>
+      <FeaturesProvider stage="prod" loadCapabilities={() => Promise.resolve(snapshot)}>
+        <RouterProvider router={router} />
+      </FeaturesProvider>
+    </StrictMode>,
+  )
+  return api
+}
+
+describe('MemePage contribution buttons on a prod build', () => {
+  it('shows the two buttons to a contributor and opens the dialogs with the live context', async () => {
+    const api = renderContributor(true)
+    expect(await screen.findByRole('button', { name: 'Suggest a note' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Suggest a flag' })).toBeInTheDocument()
+    await waitFor(() => expect(api.getContributionContext).toHaveBeenCalledWith(DEFAULT_MOCK_MEME.id))
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest a note' }))
+    expect(await screen.findByDisplayValue('live note')).toBeInTheDocument()
+  })
+
+  it('shows neither button without the contribute capability and never asks for the context', async () => {
+    const api = renderContributor(false)
+    await screen.findByText(`Meme ${DEFAULT_MOCK_MEME.id}`)
+    await act(async () => {})
+    expect(screen.queryByRole('button', { name: 'Suggest a note' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Suggest a flag' })).not.toBeInTheDocument()
+    expect(api.getContributionContext).not.toHaveBeenCalled()
+  })
+
+  it('shows no buttons when capabilities are missing (fail closed)', async () => {
+    renderMeme('prod')
+    await screen.findByText(`Meme ${DEFAULT_MOCK_MEME.id}`)
+    expect(screen.queryByRole('button', { name: 'Suggest a note' })).not.toBeInTheDocument()
+  })
+})
+
 describe('MemePage on a dev build', () => {
+  it('has no contribution buttons: the curator panel is shown instead', async () => {
+    const api = renderMeme('dev')
+    await screen.findByLabelText('Situation')
+    expect(screen.queryByRole('button', { name: 'Suggest a note' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Suggest a flag' })).not.toBeInTheDocument()
+    expect(api.getContributionContext).not.toHaveBeenCalled()
+  })
+
   it('keeps every curator control and the comics block', async () => {
     const api = renderMeme('dev')
     await screen.findByLabelText('Situation')

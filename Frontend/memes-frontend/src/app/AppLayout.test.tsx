@@ -205,4 +205,33 @@ describe('AppLayout menu', () => {
       expect(screen.queryByRole('button', { name: /^Admin/ })).toBeNull()
     })
   })
+
+  describe('My suggestions entry', () => {
+    function renderStage(stage: 'dev' | 'prod', capabilities: Record<string, boolean> | null) {
+      render(
+        <FeaturesContext.Provider value={{ stage, capabilities: capabilities as never, role: null, auth: null, status: 'ready', reload: () => undefined }}>
+          <MemoryRouter initialEntries={['/']}>
+            <Routes><Route element={<AppLayout />}><Route path="/" element={<div>home-content</div>} /></Route></Routes>
+          </MemoryRouter>
+        </FeaturesContext.Provider>
+      )
+    }
+
+    it('is shown on prod when the contribute capability is true', () => {
+      renderStage('prod', { contribute: true })
+      open('Library')
+      expect(screen.getByRole('menuitem', { name: 'My suggestions' })).toHaveAttribute('href', '/my-suggestions')
+    })
+
+    it('is hidden on prod without the capability', () => {
+      renderStage('prod', { contribute: false, concepts: false })
+      expect(screen.queryByRole('button', { name: /^Library/ })).toBeNull()
+    })
+
+    it('is hidden on a dev build, where the feature is always visible', () => {
+      renderStage('dev', null)
+      open('Library')
+      expect(screen.queryByRole('menuitem', { name: 'My suggestions' })).toBeNull()
+    })
+  })
 })

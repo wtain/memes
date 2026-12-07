@@ -12,6 +12,7 @@ import type {
   RecutAdjustRequest, RecutDecision, RecutProposalDetail, RecutProposalPage, RecutStats, MemePopularity, MemeSaves, MemeImpressions, TrendingMemesResponse,
   ComicsPage, ComicsDetail, ComicsAddability, ComicsByImage, ComicsBuildResult, ComicsCandidatePage,
   PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
+  Contribution, ContributionContext, ContributionFlagRequest, ContributionNoteRequest, ContributionPage,
 } from "../types/generated/all";
 import type { Category } from "../curator/types";
 import type {
@@ -178,4 +179,11 @@ export interface MemesApi {
   disablePerson(id: string): Promise<PeopleUser>
   enablePerson(id: string): Promise<PeopleUser>
   revokePersonSessions(id: string): Promise<PeopleRevokedResponse>
+
+  /** Contributions on prod (auth A4). A refusal throws ContributionRequestError with the status and the reason code only. */
+  getContributionContext(imageId: string): Promise<ContributionContext>
+  suggestNote(request: ContributionNoteRequest): Promise<Contribution>
+  suggestFlag(request: ContributionFlagRequest): Promise<Contribution>
+  listMyContributions(cursor?: string): Promise<ContributionPage>
+  withdrawContribution(id: string): Promise<Contribution>
 }

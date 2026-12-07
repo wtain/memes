@@ -14,6 +14,7 @@ import type {
   RecutAdjustRequest, RecutDecision, RecutProposalDetail, RecutProposalPage, RecutStats, MemePopularity, MemePopularityUpdate, MemeSaves, MemeImpressions, TrendingMemesResponse,
   ComicsPage, ComicsDetail, ComicsAddability, ComicsByImage, ComicsBuildResult, ComicsCandidatePage,
   PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
+  Contribution, ContributionContext, ContributionFlagRequest, ContributionNoteRequest, ContributionPage,
 } from "../../types/generated/all"
 import type { Category } from "../../curator/types"
 import {
@@ -21,7 +22,7 @@ import {
   type DiscoveryMemes, type DiscoveryMisses, type DiscoveryQueries,
   type MemesParams, type MissesParams, type QueriesParams,
 } from "../../discovery/types"
-import { MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, PeopleRequestError } from "../errors"
+import { MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, PeopleRequestError, ContributionRequestError } from "../errors"
 
 const bulkQuery = (bulkId?: string) => (bulkId ? `?bulk_id=${encodeURIComponent(bulkId)}` : "")
 
@@ -996,6 +997,43 @@ export class HttpMemesApi implements MemesApi {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
     })
     if (!response.ok) throw new PeopleRequestError(response.status, await readDetailCode(response))
+    return response
+  }
+
+  async getContributionContext(imageId: string): Promise<ContributionContext> {
+    const response = await this.contributionFetch(`/api/contributions/context/${encodeURIComponent(imageId)}`)
+    return response.json()
+  }
+
+  async suggestNote(request: ContributionNoteRequest): Promise<Contribution> {
+    const response = await this.contributionFetch("/api/contributions/notes", "POST", request)
+    return response.json()
+  }
+
+  async suggestFlag(request: ContributionFlagRequest): Promise<Contribution> {
+    const response = await this.contributionFetch("/api/contributions/flags", "POST", request)
+    return response.json()
+  }
+
+  async listMyContributions(cursor?: string): Promise<ContributionPage> {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""
+    const response = await this.contributionFetch(`/api/contributions/mine${query}`)
+    return response.json()
+  }
+
+  async withdrawContribution(id: string): Promise<Contribution> {
+    const response = await this.contributionFetch(`/api/contributions/${encodeURIComponent(id)}/withdraw`, "POST")
+    return response.json()
+  }
+
+  /** Same-origin call of a contributions route; the session cookie is the only credential. A refusal carries the status and reason code, never the server text. */
+  private async contributionFetch(path: string, method = "GET", body?: unknown): Promise<Response> {
+    const headers: Record<string, string> = { "Accept": "application/json" }
+    if (body !== undefined) headers["Content-Type"] = "application/json"
+    const response = await authFetch(`${this.baseUrl}${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    if (!response.ok) throw new ContributionRequestError(response.status, await readDetailCode(response))
     return response
   }
 

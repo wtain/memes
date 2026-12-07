@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import type { MemesApi } from "../api/MemesApi"
+import { ContributeBar } from "../contributions/ContributeBar"
 import { MemeDetails } from "../components/MemeDetails"
 import ProfileEditor from "../components/curator/ProfileEditor"
 import type { Meme } from "../types/generated/all"
@@ -65,6 +66,8 @@ function MemeLoader({ id, memesApi, onRetry }: { id: string; memesApi: MemesApi;
       </h1>
 
       <MemeDetails meme={meme} memesApi={memesApi} />
+
+      <ContributeBar memesApi={memesApi} imageId={meme.id} />
 
       {curator && <ProfileEditor key={meme.id} memesApi={memesApi} imageId={meme.id} />}
     </div>
