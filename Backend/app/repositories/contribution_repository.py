@@ -11,13 +11,18 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from Storage.models import Contribution
+from Storage.models import Contribution, ContributionDecision
 
 MAX_ATTEMPTS = 4
 
 
 class SubmitConflict(Exception):
     """Every attempt lost the race on the pending-row unique index (practically unreachable)."""
+
+
+def _decision_join():
+    """A decision belongs to a row only when its id AND its payload hash match (the owner decided exactly this payload)."""
+    return (ContributionDecision.contribution_id == Contribution.id) & (ContributionDecision.payload_sha256 == Contribution.payload_sha256)
 
 
 class ContributionRepository:
@@ -72,13 +77,22 @@ class ContributionRepository:
         await self.session.flush()
 
     async def list_mine(self, user_id: uuid.UUID, kind: str | None, after: tuple[datetime, uuid.UUID] | None,
-                        limit: int) -> list[Contribution]:
-        """Newest first, keyset on (created_at, id); `after` is the last row of the previous page."""
-        stmt = select(Contribution).where(Contribution.user_id == user_id)
+                        limit: int) -> list[tuple[Contribution, ContributionDecision | None]]:
+        """Newest first, keyset on (created_at, id); `after` is the last row of the previous page. Each row comes with the owner's
+        decision when one matches it (A5), else None; another user's decision can never match (decision rows are keyed by row id)."""
+        stmt = select(Contribution, ContributionDecision).outerjoin(ContributionDecision, _decision_join()) \
+            .where(Contribution.user_id == user_id)
         if kind is not None:
             stmt = stmt.where(Contribution.kind == kind)
         if after is not None:
             stmt = stmt.where((Contribution.created_at < after[0])
                               | ((Contribution.created_at == after[0]) & (Contribution.id < after[1])))
         stmt = stmt.order_by(Contribution.created_at.desc(), Contribution.id.desc()).limit(limit)
-        return list((await self.session.execute(stmt)).scalars())
+        return [(row, decision) for row, decision in (await self.session.execute(stmt)).all()]
+
+    async def decision_for(self, row: Contribution) -> ContributionDecision | None:
+        """The owner's decision on this row, only when it was made on this exact payload (hash equal)."""
+        return (await self.session.execute(
+            select(ContributionDecision).where(ContributionDecision.contribution_id == row.id,
+                                               ContributionDecision.payload_sha256 == row.payload_sha256)
+            .execution_options(populate_existing=True))).scalar_one_or_none()

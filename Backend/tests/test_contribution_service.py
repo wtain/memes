@@ -17,6 +17,16 @@ NOW = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
 class FakeRepo:
     def __init__(self):
         self.rows = []
+        self.decisions = []   # SimpleNamespace(contribution_id, decision, payload_sha256, comment, decided_at)
+
+    def decide(self, row, result="accepted", comment=None, sha=None, at=NOW):
+        """The owner's decision, as the promote would have written it (a different `sha` makes it a mismatching one)."""
+        d = SimpleNamespace(contribution_id=row.id, decision=result, payload_sha256=sha or row.payload_sha256, comment=comment, decided_at=at)
+        self.decisions.append(d)
+        return d
+
+    async def decision_for(self, row):
+        return next((d for d in self.decisions if d.contribution_id == row.id and d.payload_sha256 == row.payload_sha256), None)
 
     async def count_since(self, user_id, since):
         return sum(1 for r in self.rows if r.user_id == user_id and r.created_at >= since)
@@ -45,7 +55,7 @@ class FakeRepo:
         rows.sort(key=lambda r: (r.created_at, r.id), reverse=True)
         if after is not None:
             rows = [r for r in rows if (r.created_at, r.id) < after]
-        return rows[:limit]
+        return [(r, await self.decision_for(r)) for r in rows[:limit]]
 
 
 class FakeImages:
@@ -293,7 +303,7 @@ async def test_list_mine_newest_first_with_keyset_cursor_and_kind_filter(world):
     seen, cursor = [], None
     while True:
         page = await svc.list_mine(who, NOW, "note", cursor, 2)
-        seen += [r.id for r in page.items]
+        seen += [r.id for r, _d in page.items]
         cursor = page.next_cursor
         if cursor is None:
             break
@@ -301,7 +311,7 @@ async def test_list_mine_newest_first_with_keyset_cursor_and_kind_filter(world):
     assert seen == [r.id for r in expected]
     everything = await svc.list_mine(who, NOW, None, None, 100)
     assert len(everything.items) == 6 and everything.next_cursor is None
-    assert all(r.user_id == who.user_id for r in everything.items)
+    assert all(r.user_id == who.user_id for r, _d in everything.items)
 
 
 async def test_bad_cursor_and_kind(world):
@@ -319,6 +329,7 @@ async def test_context(world):
     f = await svc.submit_flag(who, NOW, img, "other", "why", None)
     full = await svc.context(who, NOW, img)
     assert (full.pending_note.id, full.pending_flag.id) == (n.id, f.id)
+    assert (full.pending_note_decision, full.pending_flag_decision) == (None, None)
     assert await codes(svc.context(who, NOW, uuid.uuid4())) == "not_found"
 
 
@@ -357,3 +368,69 @@ async def test_metrics_helper_counts_unknown_values_as_other(monkeypatch):
     metrics.record_contribution("secret text", "who knows")
     metrics.record_contribution(None, 5)
     assert seen == [("note", "created"), ("other", "other"), ("other", "other")]
+
+
+# --- the owner's decision (auth A5, Task 2) ----------------------------------------------------------------------------------------
+
+async def mine(svc, who):
+    return (await svc.list_mine(who, NOW, None, None, 100)).items
+
+
+async def test_list_mine_pairs_each_row_with_its_matching_decision(world):
+    repo, images, svc, who = world
+    accepted = await svc.submit_note(who, NOW, images.add(), "a")
+    rejected = await svc.submit_flag(who, NOW + timedelta(minutes=1), images.add(), "other", "why", None)
+    plain = await svc.submit_note(who, NOW + timedelta(minutes=2), images.add(), "c")
+    repo.decide(accepted, "accepted", "thanks")
+    repo.decide(rejected, "rejected", None)
+    pairs = {row.id: d for row, d in await mine(svc, who)}
+    assert (pairs[accepted.id].decision, pairs[accepted.id].comment) == ("accepted", "thanks")
+    assert (pairs[rejected.id].decision, pairs[rejected.id].comment) == ("rejected", None)
+    assert pairs[plain.id] is None
+
+
+async def test_a_decision_with_a_different_hash_is_ignored(world):
+    repo, images, svc, who = world
+    row = await svc.submit_note(who, NOW, images.add(), "a")
+    repo.decide(row, "accepted", sha="0" * 64)
+    assert [d for _r, d in await mine(svc, who)] == [None]
+
+
+async def test_a_withdrawn_row_still_shows_the_owners_decision(world):
+    repo, images, svc, who = world
+    row = await svc.submit_note(who, NOW, images.add(), "a")
+    row.status = "withdrawn"   # the contributor withdrew after the pull, before the decision reached prod
+    repo.decide(row, "rejected", "no")
+    ((got, decision),) = await mine(svc, who)
+    assert (got.status, decision.decision, decision.comment) == ("withdrawn", "rejected", "no")
+
+
+async def test_another_users_decision_never_leaks(world):
+    repo, images, svc, who = world
+    other = Caller(user_id=uuid.uuid4(), role=Role.CONTRIBUTOR, display_name="Other")
+    theirs = await svc.submit_note(other, NOW, images.add(), "theirs")
+    mine_row = await svc.submit_note(who, NOW, images.add(), "mine")
+    repo.decide(theirs, "accepted", "zq-their-comment")
+    items = await mine(svc, who)
+    assert [(r.id, d) for r, d in items] == [(mine_row.id, None)]
+
+
+async def test_a_decided_row_cannot_be_withdrawn(world):
+    repo, images, svc, who = world
+    row = await svc.submit_note(who, NOW, images.add(), "a")
+    repo.decide(row, "accepted")
+    assert await codes(svc.withdraw(who, NOW, row.id)) == "not_pending"
+    assert row.status == "pending"
+    other = await svc.submit_note(who, NOW, images.add(), "b")
+    repo.decide(other, "accepted", sha="0" * 64)   # a mismatching decision does not block the withdraw
+    assert (await svc.withdraw(who, NOW, other.id)).status == "withdrawn"
+
+
+async def test_context_pendings_carry_their_decision(world):
+    repo, images, svc, who = world
+    img = images.add(note="live")
+    n = await svc.submit_note(who, NOW, img, "mine")
+    f = await svc.submit_flag(who, NOW, img, "other", "why", None)
+    repo.decide(n, "accepted", "ok")
+    full = await svc.context(who, NOW, img)
+    assert full.pending_note_decision.comment == "ok" and full.pending_flag_decision is None

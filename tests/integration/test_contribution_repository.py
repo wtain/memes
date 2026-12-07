@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from Backend.app.repositories.contribution_repository import ContributionRepository
-from Storage.models import Contribution
+from Storage.models import Contribution, ContributionDecision
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
@@ -48,9 +48,28 @@ async def test_count_since_and_list_mine_on_real_rows(db_session):
         await repo.submit(user, uuid.uuid4(), "note", {"text": str(n)}, "h", NOW.replace(minute=n))
     assert await repo.count_since(user, NOW.replace(minute=1)) == 2
     rows = await repo.list_mine(user, None, None, 2)
-    assert [r.created_at.minute for r in rows] == [2, 1]
-    rest = await repo.list_mine(user, "note", (rows[-1].created_at, rows[-1].id), 5)
-    assert [r.created_at.minute for r in rest] == [0]
+    assert [r.created_at.minute for r, _d in rows] == [2, 1] and all(d is None for _r, d in rows)
+    last = rows[-1][0]
+    rest = await repo.list_mine(user, "note", (last.created_at, last.id), 5)
+    assert [r.created_at.minute for r, _d in rest] == [0]
+
+
+async def test_list_mine_joins_only_the_decision_of_the_same_row_and_hash(db_session):
+    repo = ContributionRepository(db_session)
+    user, other = uuid.uuid4(), uuid.uuid4()
+    ok, _ = await repo.submit(user, uuid.uuid4(), "note", {"text": "a"}, "h-ok", NOW.replace(minute=1))
+    stale, _ = await repo.submit(user, uuid.uuid4(), "note", {"text": "b"}, "h-new", NOW.replace(minute=2))
+    plain, _ = await repo.submit(user, uuid.uuid4(), "note", {"text": "c"}, "h-c", NOW.replace(minute=3))
+    theirs, _ = await repo.submit(other, uuid.uuid4(), "note", {"text": "d"}, "h-d", NOW)
+    for row, sha, result in ((ok, "h-ok", "accepted"), (stale, "h-old", "rejected"), (theirs, "h-d", "accepted")):
+        db_session.add(ContributionDecision(contribution_id=row.id, decision=result, payload_sha256=sha, comment="c-" + result, decided_at=NOW))
+    await db_session.flush()
+    got = {row.id: d for row, d in await repo.list_mine(user, None, None, 10)}
+    assert set(got) == {ok.id, stale.id, plain.id}   # the other user's row is not listed, so neither is their decision
+    assert (got[ok.id].decision, got[ok.id].comment) == ("accepted", "c-accepted")
+    assert got[stale.id] is None and got[plain.id] is None   # a decision for a different hash is ignored
+    assert (await repo.decision_for(ok)).decision == "accepted"
+    assert await repo.decision_for(stale) is None and await repo.decision_for(plain) is None
 
 
 async def test_concurrent_submit_leaves_one_pending(db_engine):

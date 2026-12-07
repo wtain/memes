@@ -2037,7 +2037,7 @@ export interface PeopleRevokedResponse {
   revoked: number;
 }
 /**
- * One suggestion of the signed-in contributor (a note replacement or a flag suggestion); never another person's. `decision` stays null until the owner review (A5)
+ * One suggestion of the signed-in contributor (a note replacement or a flag suggestion); never another person's. `decision` is null until the owner has decided this exact payload (A5)
  *
  * This interface was referenced by `AllSchema`'s JSON-Schema
  * via the `definition` "Contribution".
@@ -2060,11 +2060,15 @@ export interface Contribution {
   createdAt: string;
   statusChangedAt: string;
   /**
-   * Filled by the owner review (A5): the result and an optional comment
+   * The owner's decision on this row (A5), shown only when it was made on this exact payload; wins over `status`
    */
   decision: {
-    result?: "accepted" | "rejected";
-    comment?: string | null;
+    result: "accepted" | "rejected";
+    /**
+     * At most 300 characters, written by the owner for the contributor
+     */
+    comment: string | null;
+    decidedAt: string;
   } | null;
 }
 /**

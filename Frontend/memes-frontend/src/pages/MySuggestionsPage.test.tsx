@@ -92,8 +92,8 @@ describe("MySuggestionsPage", () => {
     setup({
       listMyContributions: vi.fn().mockResolvedValue({
         items: [
-          row({ id: "a", kind: "flag", payload: { reason: "offensive" }, decision: { result: "accepted", comment: null } }),
-          row({ id: "r", decision: { result: "rejected", comment: null } }),
+          row({ id: "a", kind: "flag", payload: { reason: "offensive" }, decision: { result: "accepted", comment: null, decidedAt: "2026-12-02T10:00:00Z" } }),
+          row({ id: "r", decision: { result: "rejected", comment: null, decidedAt: "2026-12-02T10:00:00Z" } }),
         ],
         nextCursor: null,
       }),
@@ -101,6 +101,24 @@ describe("MySuggestionsPage", () => {
     expect(await screen.findByText("Accepted")).toBeInTheDocument()
     expect(screen.getByText("Not accepted")).toBeInTheDocument()
     expect(screen.getByText("The meme will leave the site with a later update.")).toBeInTheDocument()
+  })
+
+  it("shows the owner's comment as plain text, for either result, and nothing when there is none", async () => {
+    setup({
+      listMyContributions: vi.fn().mockResolvedValue({
+        items: [
+          row({ id: "r", decision: { result: "rejected", comment: "Not quite right <b>sorry</b>", decidedAt: "2026-12-02T10:00:00Z" } }),
+          row({ id: "a", payload: { text: "other note" }, decision: { result: "accepted", comment: "Thanks!", decidedAt: "2026-12-02T10:00:00Z" } }),
+          row({ id: "n", payload: { text: "third" }, decision: { result: "accepted", comment: null, decidedAt: "2026-12-02T10:00:00Z" } }),
+        ],
+        nextCursor: null,
+      }),
+    })
+    expect(await screen.findByText("Thanks!")).toBeInTheDocument()
+    const hostile = screen.getByText(/Not quite right/)
+    expect(hostile.textContent).toContain("<b>sorry</b>")
+    expect(document.querySelector("b")).toBeNull()
+    expect(screen.getAllByText("Comment from the reviewer:")).toHaveLength(2)
   })
 
   it("renders hostile text escaped", async () => {

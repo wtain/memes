@@ -246,6 +246,26 @@ def test_context(world):
     assert client.get("/api/contributions/context/not-a-uuid").status_code == 422
 
 
+def test_mine_withdraw_and_context_show_the_owners_decision(world):
+    repo, images, who, client = world
+    img = images.add()
+    decided = client.post("/api/contributions/notes", json={"imageId": str(img), "text": "zq-note"}).json()
+    flag = client.post("/api/contributions/flags", json={"imageId": str(img), "reason": "other", "comment": "why"}).json()
+    row = next(r for r in repo.rows if str(r.id) == decided["id"])
+    repo.decide(row, "rejected", "not this time")
+    repo.decide(next(r for r in repo.rows if str(r.id) == flag["id"]), "accepted", None, sha="0" * 64)   # wrong hash: ignored
+    page = client.get("/api/contributions/mine").json()
+    check_schema(page, "contribution-page.schema.json")
+    by_id = {i["id"]: i for i in page["items"]}
+    got = by_id[decided["id"]]["decision"]
+    assert {k: got[k] for k in ("result", "comment")} == {"result": "rejected", "comment": "not this time"} and got["decidedAt"]
+    assert by_id[flag["id"]]["decision"] is None
+    ctx = client.get(f"/api/contributions/context/{img}").json()
+    assert ctx["pendingNote"]["decision"]["result"] == "rejected" and ctx["pendingFlag"]["decision"] is None
+    refused = client.post(f"/api/contributions/{decided['id']}/withdraw")
+    assert refused.status_code == 409 and refused.json() == {"detail": "not_pending"}
+
+
 def test_two_users_never_see_each_others_rows(monkeypatch):
     repo, images = FakeRepo(), FakeImages()
     img = images.add()

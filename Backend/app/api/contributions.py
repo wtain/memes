@@ -3,10 +3,10 @@ Every route is CONTRIBUTOR (a contributor or an admin) on prod.
 
 - `POST /api/contributions/notes {imageId, text}` -> 201 `Contribution`; `POST /api/contributions/flags {imageId, reason, comment?,
   duplicateOf?}` -> 201; `POST /api/contributions/{id}/withdraw` -> the withdrawn `Contribution`.
-- `GET /api/contributions/mine?kind=&cursor=&limit=` -> `{items, nextCursor}`; `GET /api/contributions/context/{imageId}` ->
+- `GET /api/contributions/mine?kind=&cursor=&limit=` -> `{items, nextCursor}` (each item carries the owner's `decision` when one matches the row's payload hash); `GET /api/contributions/context/{imageId}` ->
   `{note, pendingNote, pendingFlag}` (the live note and the caller's own pending suggestions).
 Writes are POST only (the edge refuses PUT, PATCH and DELETE under /api/*). Every answer, errors included, is `Cache-Control: no-store`.
-A refusal is `{"detail": <code>}`: 404 not_found; 409 no_change, not_pending, conflict; 422 bad_reason, bad_duplicate, comment_required,
+A refusal is `{"detail": <code>}`: 404 not_found; 409 no_change, not_pending (also a withdraw of a row the owner already decided), conflict; 422 bad_reason, bad_duplicate, comment_required,
 bad_text, too_long, bad_cursor; 429 daily_cap (the per-client rate limit answers 429 with a Retry-After instead).
 On dev the three POSTs answer 409 `contributions_are_made_on_prod` (before validation), `mine` is an empty page (the synthetic admin
 has no user id; pulled rows of others are for the A5 review) and `context` answers the live note with no pendings.
@@ -26,7 +26,7 @@ from Backend.app.repositories.image_repository import ImageRepository
 from Backend.app.services import abuse
 from Backend.app.services.contribution_service import ContributionError, ContributionService
 from Backend.app.stage_policy import current_caller, make_router
-from Backend.app.types.generated.contribution import Schema as Contribution
+from Backend.app.types.generated.contribution import Decision, Schema as Contribution
 from Backend.app.types.generated.contribution_context import Schema as ContributionContext
 from Backend.app.types.generated.contribution_flag_request import Schema as ContributionFlagRequest
 from Backend.app.types.generated.contribution_note_request import Schema as ContributionNoteRequest
@@ -67,11 +67,14 @@ def _refuse(error: ContributionError) -> HTTPException:
     return HTTPException(status_code=STATUS_BY_CODE.get(error.code, 409), detail=error.code, headers=NO_STORE)
 
 
-def _contribution(row) -> Contribution:
+def _contribution(row, decision=None) -> Contribution:
+    """`decision` is the owner's decision matched to this row by the repository (id and payload hash), or None."""
     return Contribution(id=row.id, kind=row.kind, imageId=row.image_id,
                         imageUrl=f"/api/images/{row.image_id}" if row.image_id is not None else None,
                         payload=dict(row.payload), status=row.status, createdAt=row.created_at,
-                        statusChangedAt=row.status_changed_at, decision=None)
+                        statusChangedAt=row.status_changed_at,
+                        decision=None if decision is None else Decision(result=decision.decision, comment=decision.comment,
+                                                                        decidedAt=decision.decided_at))
 
 
 WRITE = dict(dependencies=[Depends(_writable), Depends(_rate_limit)], response_model=Contribution)
@@ -121,7 +124,7 @@ async def list_mine(response: Response, kind: Literal["note", "flag", "upload"] 
         page = await _service(db).list_mine(caller, _now(), kind, cursor, limit)
     except ContributionError as error:
         raise _refuse(error) from None
-    return ContributionPage(items=[_contribution(r) for r in page.items], nextCursor=page.next_cursor)
+    return ContributionPage(items=[_contribution(r, d) for r, d in page.items], nextCursor=page.next_cursor)
 
 
 @router.get("/context/{image_id}", response_model=ContributionContext)
@@ -138,5 +141,5 @@ async def context(image_id: uuid.UUID, response: Response, db: AsyncSession = De
     except ContributionError as error:
         raise _refuse(error) from None
     return ContributionContext(note=found.note,
-                               pendingNote=_contribution(found.pending_note) if found.pending_note is not None else None,
-                               pendingFlag=_contribution(found.pending_flag) if found.pending_flag is not None else None)
+                               pendingNote=_contribution(found.pending_note, found.pending_note_decision) if found.pending_note is not None else None,
+                               pendingFlag=_contribution(found.pending_flag, found.pending_flag_decision) if found.pending_flag is not None else None)

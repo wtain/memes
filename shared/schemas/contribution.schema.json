@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "contribution.schema.json",
   "title": "Contribution",
-  "description": "One suggestion of the signed-in contributor (a note replacement or a flag suggestion); never another person's. `decision` stays null until the owner review (A5)",
+  "description": "One suggestion of the signed-in contributor (a note replacement or a flag suggestion); never another person's. `decision` is null until the owner has decided this exact payload (A5)",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -71,8 +71,13 @@
         "object",
         "null"
       ],
-      "description": "Filled by the owner review (A5): the result and an optional comment",
+      "description": "The owner's decision on this row (A5), shown only when it was made on this exact payload; wins over `status`",
       "additionalProperties": false,
+      "required": [
+        "result",
+        "comment",
+        "decidedAt"
+      ],
       "properties": {
         "result": {
           "type": "string",
@@ -85,7 +90,12 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "description": "At most 300 characters, written by the owner for the contributor"
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
         }
       }
     }

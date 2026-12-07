@@ -72,6 +72,12 @@ export default function MySuggestionsPage({ memesApi }: Props) {
               <p className="text-xs uppercase text-gray-500">{item.kind === "note" ? "Note" : "Flag"}</p>
               <Proposal item={item} />
               <p className="text-sm font-medium">{stateLabel(item)}</p>
+              {item.decision?.comment != null && item.decision.comment !== "" && (
+                <div className="text-sm text-gray-700">
+                  <p className="text-xs uppercase text-gray-500">Comment from the reviewer:</p>
+                  <p className="whitespace-pre-wrap break-words">{item.decision.comment}</p>
+                </div>
+              )}
               {item.decision?.result === "accepted" && item.kind === "flag" && (
                 <p className="text-sm text-gray-700">The meme will leave the site with a later update.</p>
               )}

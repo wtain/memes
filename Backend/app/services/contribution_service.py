@@ -24,7 +24,7 @@ DEFAULT_PAGE = 50
 class ContributionError(Exception):
     """`code` is one of not_found, no_change, bad_reason, bad_duplicate, daily_cap, not_pending, bad_text, too_long (note over
     note_max_chars or flag comment over COMMENT_MAX_CHARS), comment_required (reason `other` without a comment), bad_cursor,
-    conflict (fixed, no text)."""
+    conflict (fixed, no text). `not_pending` also answers a withdraw of a row the owner already decided."""
 
     def __init__(self, code: str):
         super().__init__(code)
@@ -42,6 +42,8 @@ class ContributionContext:
     note: str | None
     pending_note: object | None
     pending_flag: object | None
+    pending_note_decision: object | None = None   # the owner's decision on that row, if it was decided before the withdraw could happen
+    pending_flag_decision: object | None = None
 
 
 def _record(kind: str, outcome: str) -> None:
@@ -168,6 +170,8 @@ class ContributionService:
                 raise ContributionError("not_found")
             if row.status != "pending":
                 raise ContributionError("not_pending")
+            if await self.repo.decision_for(row) is not None:   # decided on dev, the promote has not changed the status: the decision wins
+                raise ContributionError("not_pending")
         except ContributionError:
             _record(kind, "refused")
             raise
@@ -177,6 +181,7 @@ class ContributionService:
 
     async def list_mine(self, caller: Caller, now: datetime, kind: str | None, cursor: str | None,
                         limit: int = DEFAULT_PAGE) -> Page:
+        """Items are (row, decision or None) pairs; the cursor is built from the row."""
         user_id = self._user(caller)
         if kind is not None and kind not in KINDS:
             raise ContributionError("not_found")
@@ -184,12 +189,14 @@ class ContributionService:
         limit = max(1, min(int(limit), MAX_PAGE))
         rows = await self.repo.list_mine(user_id, kind, after, limit + 1)
         items = rows[:limit]
-        return Page(items, _encode_cursor(items[-1]) if len(rows) > limit else None)
+        return Page(items, _encode_cursor(items[-1][0]) if len(rows) > limit else None)
 
     async def context(self, caller: Caller, now: datetime, image_id: uuid.UUID) -> ContributionContext:
         user_id = self._user(caller)
         await self._require_active_image(image_id)
+        note = await self.repo.get_pending(user_id, image_id, "note")
+        flag = await self.repo.get_pending(user_id, image_id, "flag")
         return ContributionContext(
-            note=await self.images_repo.get_description_note(str(image_id)),
-            pending_note=await self.repo.get_pending(user_id, image_id, "note"),
-            pending_flag=await self.repo.get_pending(user_id, image_id, "flag"))
+            note=await self.images_repo.get_description_note(str(image_id)), pending_note=note, pending_flag=flag,
+            pending_note_decision=await self.repo.decision_for(note) if note is not None else None,
+            pending_flag_decision=await self.repo.decision_for(flag) if flag is not None else None)
