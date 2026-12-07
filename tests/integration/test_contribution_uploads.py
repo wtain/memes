@@ -7,6 +7,7 @@ random bytes, so their digests match nothing else in the database; the inbox is 
 import asyncio
 import hashlib
 import os
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -15,9 +16,10 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from Backend.app.auth.roles import Caller, Role
+from Backend.app.contributions import constants
 from Backend.app.repositories.contribution_repository import ContributionRepository
 from Backend.app.repositories.image_repository import ImageRepository
-from Backend.app.services.contribution_service import ContributionService
+from Backend.app.services.contribution_service import ContributionError, ContributionService
 from Backend.app.services.contribution_upload_service import ContributionUploadService
 from Backend.app.services.inbox_upload_service import UploadCandidate
 from Storage.models import Contribution
@@ -159,3 +161,33 @@ async def test_two_requests_with_the_same_files_in_opposite_order_do_not_deadloc
         assert len([p for p in inbox.iterdir() if p.is_file()]) == 2
     finally:
         await _cleanup(db_engine, users)
+
+
+async def test_a_request_waiting_past_the_lock_timeout_answers_duplicate_check_unavailable(db_engine, tmp_path, monkeypatch):
+    """Review fix (minor 2): another transaction holds a digest's advisory lock; the waiting request gives up after the (here short)
+    lock timeout with the fixed 503 code, stores nothing and writes no file."""
+    monkeypatch.setattr(constants, "upload_lock_timeout_ms", lambda: 200)
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    data = os.urandom(800)
+    holder, waiter = caller(), caller()
+
+    async def no_gate():
+        return None
+
+    try:
+        async with AsyncSession(db_engine) as held:
+            await ContributionRepository(held).lock_upload_digests(holder.user_id, [hashlib.sha256(data).hexdigest()])
+            try:
+                async with AsyncSession(db_engine, expire_on_commit=False) as session:
+                    started = time.monotonic()
+                    with pytest.raises(ContributionError) as refused:
+                        await asyncio.wait_for(_service(session, inbox, no_gate).store(waiter, NOW, [candidate(data)]), 10)
+                    assert refused.value.code == "duplicate_check_unavailable"
+                    assert time.monotonic() - started < 5
+                    await session.rollback()
+                assert [p for p in inbox.iterdir() if p.is_file()] == []
+            finally:
+                await held.rollback()
+    finally:
+        await _cleanup(db_engine, [holder, waiter])

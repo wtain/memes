@@ -49,6 +49,12 @@ def upload_inbox_caps() -> tuple[int, int]:
             int(float(settings.get("contributions.upload_inbox_max_total_mb", 0)) * 1024 * 1024))
 
 
+def upload_lock_timeout_ms() -> int:
+    """contributions.upload_lock_timeout_seconds in milliseconds (at least 1): how long one upload request waits for the advisory
+    locks of another before it answers 503 duplicate_check_unavailable."""
+    return max(1, int(float(settings.get("contributions.upload_lock_timeout_seconds", 30)) * 1000))
+
+
 UPLOAD_FILE_NAME_MAX_CHARS = 120   # fixed: the original file name kept in an upload payload (`fileName`), extension included
 
 

@@ -90,11 +90,13 @@
 		reverse_proxy {args[1]}:8000
 	}
 
-	# Contributor uploads (auth A6): several images per request, so the one other route with a larger body (45 MB; the backend has the
-	# same bound, contributions.upload_max_body_mb). Exact path: /api/contributions/* keeps the 64KB below.
+	# Contributor uploads (auth A6): several images per request, so the one other route with a larger body. 45MiB (47,185,920 bytes)
+	# equals the backend's bound (contributions.upload_max_body_mb 45 x 1024 x 1024), so the backend's 413 {"detail": "too_large"}
+	# answers below it; "45MB" would be SI (45,000,000 bytes) here. An edge 413 has no JSON body. Exact path: /api/contributions/*
+	# keeps the 64KB below.
 	handle /api/contributions/uploads {
 		request_body {
-			max_size 45MB
+			max_size 45MiB
 		}
 		reverse_proxy {args[1]}:8000
 	}

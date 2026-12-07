@@ -17,9 +17,9 @@ PROD = ROOT / "deploy" / "prod"
 STAGING = ROOT / "deploy" / "staging"
 
 # sha256 of the effective prod Caddyfile: before the snippets moved to snippets.caddy (commit 798d5018) it was
-# 9d0b9a500db3e34225d512c98aab67bc92771ea624f2ecf610e0dcdb7d2ed954; auth A6 added the 45MB handle of /api/contributions/uploads
+# 9d0b9a500db3e34225d512c98aab67bc92771ea624f2ecf610e0dcdb7d2ed954; auth A6 added the 45MiB handle of /api/contributions/uploads
 # (a deliberate change of the edge; re-pin only with such a change).
-PRE_SPLIT_CADDYFILE_SHA256 = "c78b62d3355e6065673388deee84af900e4d2796152e2db134a852b5ec31af32"
+EFFECTIVE_PROD_CADDYFILE_SHA256 = "9b7c1f1316e8b8582f35a2303e017bf18d506657324bd1e2971e68fe53e7ec86"
 
 
 # ------------------------------------------------------------------------------------------------ compose loading and merging
@@ -219,7 +219,7 @@ def test_staging_global_options_are_prods_minus_email():
 
 
 def test_prod_caddyfile_unchanged_in_effect():
-    assert hashlib.sha256(effective_prod_caddyfile().encode("utf-8")).hexdigest() == PRE_SPLIT_CADDYFILE_SHA256
+    assert hashlib.sha256(effective_prod_caddyfile().encode("utf-8")).hexdigest() == EFFECTIVE_PROD_CADDYFILE_SHA256
 
 
 # --------------------------------------------------------------------------------------------------------------- env example

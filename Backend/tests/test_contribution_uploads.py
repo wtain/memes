@@ -57,9 +57,10 @@ class UploadRepo(FakeRepo):
 
     def __init__(self):
         super().__init__()
-        self.locks = []
+        self.locks, self.lock_timeouts = [], []
 
-    async def lock_upload_digests(self, user_id, digests):
+    async def lock_upload_digests(self, user_id, digests, lock_timeout_ms=None):
+        self.lock_timeouts.append(lock_timeout_ms)
         self.locks.append((user_id, list(digests)))   # as passed: the real repository sorts (tests/integration/test_contribution_uploads.py)
 
     async def upload_hashes_present(self, digests):
@@ -385,6 +386,38 @@ def test_a_write_failure_answers_500_and_leaves_no_file_and_no_row(world, monkey
     assert listing(world.inbox) == [] and list((world.inbox / ".uploading").iterdir()) == [] and world.repo.rows == []
 
 
+def test_the_lock_wait_is_bounded_by_the_setting(world, monkeypatch):
+    monkeypatch.setattr(constants, "settings", SimpleNamespace(get=lambda key, default=None:
+                                                                 0.25 if key == "contributions.upload_lock_timeout_seconds" else default))
+    assert world.client.post(URL, files=[png()]).status_code == 200
+    assert world.repo.lock_timeouts == [250]
+
+
+@pytest.mark.parametrize("fail_on", [1, 2])
+async def test_a_cancelled_publish_removes_the_files_this_request_published(world, monkeypatch, fail_on):
+    import asyncio
+    from datetime import datetime, timezone
+
+    from Backend.app.services.contribution_service import ContributionService
+
+    calls = []
+    real = inbox_upload_service._publish_once
+
+    def cancelled(staged, final):
+        calls.append(final)
+        if len(calls) == fail_on:
+            raise asyncio.CancelledError()
+        real(staged, final)
+
+    monkeypatch.setattr(inbox_upload_service, "_publish_once", cancelled)
+    service = contribution_upload_service.ContributionUploadService(ContributionService(world.repo, world.images), world.repo, world.images)
+    candidates = [inbox_upload_service.UploadCandidate("a.png", ".png", RED, 0),
+                  inbox_upload_service.UploadCandidate("b.png", ".png", BLUE, 1)]
+    with pytest.raises(asyncio.CancelledError):
+        await service.store(world.who, datetime.now(timezone.utc), candidates)
+    assert listing(world.inbox) == [] and world.repo.rows == []
+
+
 def test_body_over_the_limit_answers_413_too_large(monkeypatch, setting):
     repo = UploadRepo()
     client = make_client(monkeypatch, setting, repo, UploadImages(), caller_of(Role.CONTRIBUTOR), body_limit=1024)
@@ -398,7 +431,7 @@ def test_body_over_the_limit_answers_413_too_large(monkeypatch, setting):
 
 # --- dev, roles and the rate limit -----------------------------------------------------------------------------------------------
 
-def test_dev_answers_409_before_reading_the_files_and_charges_nothing(monkeypatch, setting, inbox):
+def test_dev_answers_409_before_validation_and_before_any_write_and_charges_nothing(monkeypatch, setting, inbox):
     repo = UploadRepo()
     client = make_client(monkeypatch, setting, repo, UploadImages(), ANONYMOUS_CALLER, stage="dev")
     _refused(client.post(URL, files=[png()]), 409, "contributions_are_made_on_prod")

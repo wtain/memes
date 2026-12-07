@@ -1270,7 +1270,7 @@ export interface UploadedFile {
   size_bytes: number;
   content_type: string;
   /**
-   * "accepted": written to the ingestion inbox. "duplicate": the same content is already in the library (any status) or the inbox; nothing was written. Both mean the file is done.
+   * "accepted": written to the inbox (POST /api/uploads: the ingestion inbox; POST /api/contributions/uploads: the prod contributions inbox, with a pending upload contribution). "duplicate": the same content is already in the library (any status), in an earlier upload contribution (contributions route) or in the inbox; nothing was written. Both mean the file is done.
    */
   status: string;
   /**

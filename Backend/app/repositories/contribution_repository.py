@@ -37,11 +37,14 @@ class ContributionRepository:
             stmt = stmt.where(Contribution.kind.in_(list(kinds)))
         return (await self.session.execute(stmt)).scalar_one()
 
-    async def lock_upload_digests(self, user_id: uuid.UUID, digests: list[str]) -> None:
+    async def lock_upload_digests(self, user_id: uuid.UUID, digests: list[str], lock_timeout_ms: int | None = None) -> None:
         """Transaction-scoped advisory locks of one upload request (auth A6, D5): first the uploader's own key (so two requests of one
         person count the daily allowance one after the other), then one key per content digest IN SORTED ORDER (two multi-file
         requests never wait on each other in a cycle). Held until the request's commit or rollback, so a second worker sees the first
-        one's row (or its inbox file) once it gets the lock."""
+        one's row (or its inbox file) once it gets the lock. `lock_timeout_ms` bounds every wait of this transaction (SET LOCAL); a
+        wait past it raises the driver's lock-timeout error (SQLSTATE 55P03)."""
+        if lock_timeout_ms is not None:
+            await self.session.execute(text(f"SET LOCAL lock_timeout = '{max(1, int(lock_timeout_ms))}ms'"))
         await self.session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                                    {"key": f"contribution-upload-user:{user_id}"})
         for digest in sorted(set(digests)):

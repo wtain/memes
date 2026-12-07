@@ -416,3 +416,4 @@ contributions:
   upload_max_body_mb: 0           # request body over this many MB: 413 too_large before multipart parsing (0 = no bound)
   upload_inbox_max_files: 0       # the contributions inbox holds at most this many files; beyond: 507 inbox_full (0 = no cap)
   upload_inbox_max_total_mb: 0    # ... and at most this many MB in total (0 = no cap)
+  upload_lock_timeout_seconds: 30 # wait at most this long for another request's duplicate-check locks; then 503 duplicate_check_unavailable

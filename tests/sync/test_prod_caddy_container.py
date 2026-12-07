@@ -435,7 +435,7 @@ http.server.ThreadingHTTPServer(("", 8000), H).serve_forever()
 
 
 def test_contributor_uploads_pass_with_45mb_while_the_dev_upload_route_stays_refused():
-    # Auth A6 (plan D7): POST /api/contributions/uploads has its own 45MB body bound at the edge (the generic /api/* bound is 64KB, which
+    # Auth A6 (plan D7): POST /api/contributions/uploads has its own 45MiB body bound at the edge (the generic /api/* bound is 64KB, which
     # still applies to the other contribution routes); POST /api/uploads stays an @unmounted prefix (404 at the edge).
     suffix = uuid.uuid4().hex[:8]
     network, upstream, edge = "a6-net-" + suffix, "a6-up-" + suffix, "a6-edge-" + suffix
@@ -480,8 +480,10 @@ def test_contributor_uploads_pass_with_45mb_while_the_dev_upload_route_stays_ref
             except OSError:
                 pass
             time.sleep(0.5)
-        assert post("/api/contributions/uploads", 40 * 1000 * 1000) == (200, "backend")
-        # Caddy's 45MB is 45 MiB (47,185,920 bytes), the same as the backend's contributions.upload_max_body_mb x 1024 x 1024
+        # The edge bound is 45MiB (47,185,920 bytes), exactly the backend's contributions.upload_max_body_mb x 1024 x 1024, so a body
+        # between the SI 45 MB (45,000,000) and 45 MiB reaches the backend (whose own 413 carries {"detail": "too_large"}).
+        assert post("/api/contributions/uploads", 45 * 1000 * 1000 + 1) == (200, "backend")
+        assert post("/api/contributions/uploads", 45 * 1024 * 1024) == (200, "backend")
         assert post("/api/contributions/uploads", 45 * 1024 * 1024 + 1)[0] == 413
         assert post("/api/contributions/notes", 100 * 1024)[0] == 413          # the generic 64KB bound still applies there
         assert post("/api/contributions/uploads/x", 100 * 1024)[0] == 413     # exact path only

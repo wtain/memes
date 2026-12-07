@@ -6,12 +6,17 @@ Duplicates across the two gunicorn workers (plan D5): the request first takes tr
 per content digest in sorted order, ContributionRepository.lock_upload_digests), then a file is a duplicate when its sha256 is in prod
 `images` (any status), in any upload contribution (any user, any status: the pull may have taken the file already) or in the inbox (a
 content scan), or earlier in the same request. The locks are released at commit, so a second worker with the same picture waits and
-then sees the first one's row.
+then sees the first one's row. The waits are bounded (SET LOCAL lock_timeout, contributions.upload_lock_timeout_seconds); a wait past
+it answers 503 duplicate_check_unavailable.
 
 Refusals are fixed codes (ContributionError): daily_cap (429; the would-be-stored files exceed today's allowance, checked before any
 write), inbox_unavailable (503), duplicate_check_unavailable (503), inbox_full (507: the volume's free-space floor or the inbox caps),
-inbox_write_failed (500). A failed write removes the files this request published. A commit that fails after the publish leaves an
-orphan file without a row; the pull takes it like any other (never require a row for a file).
+inbox_write_failed (500). A failed write, or any other exception or a cancellation while the files are published or the rows
+recorded, removes the files this request published (BaseException, so a cancelled request cleans up too; a publish still running in
+its worker thread when the request is cancelled can finish after the cleanup and leave an orphan file, see below).
+The commit is NOT made here: `get_async_db` commits in its dependency teardown, after this service returned and the route built its
+answer. A commit that fails there can leave an accepted answer with no row and an orphan file in the inbox; that is benign (plan D5):
+the pull takes every inbox file like any other (it never requires a row for a file), and the owner reviews the picture on dev.
 Privacy: no file name, digest, contribution id or path of an upload in a log line or a metric label.
 Plan: docs/superpowers/plans/2026-12-06-a6-uploads-on-prod.md (Revalidation D1-D10, D21).
 """
@@ -91,7 +96,8 @@ class ContributionUploadService:
     async def _known_digests(self, user_id: uuid.UUID, digests: list[str]) -> set[str]:
         unique = sorted(set(digests))
         try:
-            await self.repo.lock_upload_digests(user_id, digests)   # the repository orders them (one place, one rule)
+            # the repository orders them (one place, one rule); a wait past the lock timeout raises and is refused below
+            await self.repo.lock_upload_digests(user_id, digests, lock_timeout_ms=constants.upload_lock_timeout_ms())
             return set(await self.images_repo.existing_content_hashes(set(unique))) | set(await self.repo.upload_hashes_present(unique))
         except Exception as exc:
             logger.error("Upload duplicate lookup failed (%s)", type(exc).__name__)
@@ -142,17 +148,19 @@ class ContributionUploadService:
             for candidate, _digest in new:
                 row_id = uuid.uuid4()
                 name = f"{row_id}{candidate.ext}"
+                published.append(inbox / name)   # before the publish: a cancellation mid-publish still removes it (missing_ok)
                 await asyncio.to_thread(inbox_io.publish_new, inbox, staging, candidate.data, name)
-                published.append(inbox / name)
                 ids[candidate.index] = row_id
-        except InboxWriteError:
-            await asyncio.to_thread(_remove, published)
-            raise _refuse("inbox_write_failed") from None
+        except BaseException as exc:   # cancel-safe, like the record phase below
+            await asyncio.shield(asyncio.to_thread(_remove, published))
+            if isinstance(exc, InboxWriteError):
+                raise _refuse("inbox_write_failed") from None
+            raise
         try:
             for candidate, digest in new:
                 await self.contributions.record_upload(caller, now, upload_payload(candidate, digest), ids[candidate.index])
         except BaseException:
-            await asyncio.to_thread(_remove, published)
+            await asyncio.shield(asyncio.to_thread(_remove, published))
             raise
 
         result = []

@@ -28,7 +28,7 @@ class ContributionError(Exception):
     note_max_chars or flag comment over COMMENT_MAX_CHARS), comment_required (reason `other` without a comment), bad_cursor,
     conflict (fixed, no text). `not_pending` also answers a withdraw of a row the owner already decided; `not_withdrawable` a withdraw
     of an upload (auth A6). The upload route's request-level codes: too_many_files, inbox_unavailable, duplicate_check_unavailable,
-    inbox_full, inbox_write_failed (contribution_upload_service.UploadRefused)."""
+    inbox_full, inbox_write_failed (raised by contribution_upload_service)."""
 
     def __init__(self, code: str):
         super().__init__(code)

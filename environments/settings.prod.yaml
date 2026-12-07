@@ -49,7 +49,7 @@ bug_reports:
   max_files: 200
   max_total_mb: 200
 
-# Contributor uploads (auth A6). The edge bounds the body at 45 MB too (deploy/prod/edge/snippets.caddy); the backend holds a request's
+# Contributor uploads (auth A6). The edge bounds the body at the same 45 MiB (max_size 45MiB in deploy/prod/edge/snippets.caddy); the backend holds a request's
 # files in memory until they are written (mem_limit 768m, /tmp tmpfs 256m for the multipart spool).
 contributions:
   upload_max_body_mb: 45

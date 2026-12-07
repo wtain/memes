@@ -355,9 +355,9 @@ def test_caddyfile_keeps_log_filter_headers_limits_and_404s():
     assert "Referrer-Policy no-referrer" in text and "X-Content-Type-Options nosniff" in text
     assert "Content-Security-Policy" in text and "sandbox" in text
     assert "max_size 11MB" in text and "max_size 64KB" in text and "max_header_size" in text
-    # auth A6: the contributor uploads have their own 45MB bound, and its handle comes before the generic /api/* one (first match wins)
+    # auth A6: the contributor uploads have their own 45MiB bound (the backend's 45 x 1024 x 1024; Caddy's MB would be SI), and its handle comes before the generic /api/* one (first match wins)
     uploads = text.index("handle /api/contributions/uploads {")
-    assert "max_size 45MB" in text[uploads:text.index("}", text.index("max_size", uploads)) + 1]
+    assert "max_size 45MiB" in text[uploads:text.index("}", text.index("max_size", uploads)) + 1]
     assert uploads < text.index("handle /api/* {")
     for prefix in ("/api/admin*", "/api/uploads*", "/api/comics*", "/api/ingestion*", "/api/recut*", "/api/trends*"):
         assert prefix in text
