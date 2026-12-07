@@ -44,6 +44,7 @@ REVISION_LABELS = {
     "e8b3c6a1d742": "ingestion Tier B text filter, tmp_duplicates.tier_b_auto_kept_run (same upgrade)",
     "b7d2e9a4c316": "ingestion bulks, ingestion_bulks table and batch_runs.bulk_id, images FK retargeted (same upgrade)",
     "c5e8a1f3d920": "auth identity tables: users, user_identities, invites, auth_sessions (same upgrade)",
+    "d3a7f2c9b814": "A2 auth_audit (same upgrade)",
 }
 
 

@@ -75,10 +75,11 @@ rows reached through a scoped parent; `global_set` no image relation. Level is t
 | `trend_sources` | skip | never |  |  | none | trends_batch stays on dev; hidden on prod |
 | `trends_run_results` | skip | never |  |  | none | trends_batch stays on dev; hidden on prod |
 
-## Class Q: prod-only, never synced (3 tables)
+## Class Q: prod-only, never synced (4 tables)
 
 | Table | Mode | Scope | Level | Digest group | Prod writer | Notes |
 |---|---|---|---|---|---|---|
+| `auth_audit` | skip | never |  |  | backend_app | who changed accounts, no emails |
 | `auth_sessions` | skip | never |  |  | backend_app | login sessions (token hashes); worthless after a restore (not in the prod backup) |
 | `invites` | skip | never |  |  | backend_app | registration invites |
 | `user_identities` | skip | never |  |  | backend_app | Google account links of prod users |
@@ -117,12 +118,12 @@ Columns left out of the per-image digest (a change of only these is not a change
 
 ## Prod write sets
 
-- `backend_app` (10): `auth_sessions`, `invites`, `meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `user_identities`, `users`
+- `backend_app` (11): `auth_audit`, `auth_sessions`, `invites`, `meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `user_identities`, `users`
 - `sync_writer` (22): `concept_image_sets`, `concept_images`, `concept_text_sets`, `concept_texts`, `concepts`, `description_lemmas`, `description_note_embeddings`, `description_note_lemmas`, `description_notes`, `embeddings`, `image_description_embeddings`, `image_description_feedback`, `image_descriptions`, `image_extras`, `images`, `meme_profile_situation_embeddings`, `meme_profile_values`, `meme_profiles`, `ocr_lemmas`, `ocr_texts`, `popularity_absorptions`, `tags`
 
 ## Prod backup (`deploy/prod/backup.tables`)
 
-`meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `users`, `invites`, `user_identities`
+`meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `users`, `auth_audit`, `invites`, `user_identities`
 
 ## Integer-keyed tables (sequence moved past max(id) after a load)
 

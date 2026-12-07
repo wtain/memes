@@ -508,13 +508,13 @@ def test_backup_tables_file_is_current_and_is_class_p():
     assert backup_tables.main(["sync.backup", "--check"]) == 0
     listed = [ln for ln in (DEPLOY / "backup.tables").read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
     assert set(registry.names(Klass.P)) <= set(listed) <= set(registry.prod_write_set("backend_app"))
-    assert len(listed) == 9
+    assert len(listed) == 10
 
 
 def test_backup_includes_q_except_sessions():
     listed = [ln for ln in (DEPLOY / "backup.tables").read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
     assert listed == backup_tables.tables()
-    assert {"user_identities", "invites"} <= set(listed) and "auth_sessions" not in listed
+    assert {"user_identities", "invites", "auth_audit"} <= set(listed) and "auth_sessions" not in listed
     assert set(listed) == set(registry.names(Klass.P)) | (set(registry.names(Klass.Q)) - {"auth_sessions"})
 
 

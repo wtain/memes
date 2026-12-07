@@ -15,7 +15,7 @@ PULLED = {
     "users",
 }
 # Class Q: prod-only, never synced (auth epic A1): written by the prod backend, never pulled, shipped or counted as class X.
-PROD_ONLY = {"user_identities", "invites", "auth_sessions"}
+PROD_ONLY = {"user_identities", "invites", "auth_sessions", "auth_audit"}
 EXPECTED_X = {
     "batch_runs", "process_events", "image_metrics", "image_processing_status", "processing_errors", "ocr_text_embeddings",
     "image_classifications", "tmp_duplicates", "tmp_clusters", "duplicate_decisions", "comics_candidates",
@@ -374,11 +374,20 @@ def test_backup_flag_is_set_on_p_and_q_only_and_sessions_are_left_out():
             assert entry.backup is (entry.name != "auth_sessions"), entry.name
         else:
             assert not entry.backup, entry.name
-    assert registry.reader_backup_tables() == ["invites", "user_identities"]
+    assert registry.reader_backup_tables() == ["auth_audit", "invites", "user_identities"]
 
 
 def test_the_rendered_page_has_a_class_q_section():
     page = render()
-    assert "## Class Q: prod-only, never synced (3 tables)" in page
+    assert "## Class Q: prod-only, never synced (4 tables)" in page
     for table in PROD_ONLY:
         assert f"| `{table}` |" in page
+
+
+def test_backup_includes_auth_audit():
+    """The audit trail is class Q, never pulled or shipped, but backed up and readable by the sync reader that runs backup.sh."""
+    entry = REG["auth_audit"]
+    assert entry.klass is Klass.Q and entry.backup
+    assert "auth_audit" in registry.backup_tables()
+    assert "auth_audit" in registry.reader_backup_tables()
+    assert "auth_audit" not in registry.pulled_tables()

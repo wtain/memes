@@ -1305,3 +1305,24 @@ class AuthSession(Base):
         Index("ix_auth_sessions_user_id", "user_id"),
         CheckConstraint("client IN ('web', 'android')", name="ck_auth_sessions_client"),
     )
+
+
+class AuthAudit(Base):
+    """One row per people action (auth epic A2). No email and no foreign keys: a row outlives its users. `actor_user_id` is
+    NULL for the bootstrap, `target_user_id` for invite actions; `detail` is a role name or a short fixed code, never free text."""
+    __tablename__ = "auth_audit"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    actor_user_id = Column(UUID(as_uuid=True), nullable=True)
+    action = Column(String(32), nullable=False)
+    target_user_id = Column(UUID(as_uuid=True), nullable=True)
+    detail = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_auth_audit_created_at", "created_at"),
+        CheckConstraint(
+            "action IN ('invite_created', 'invite_revoked', 'role_changed', 'user_disabled', 'user_enabled', 'sessions_revoked')",
+            name="ck_auth_audit_action",
+        ),
+    )

@@ -16,11 +16,20 @@ ROOT = Path(__file__).resolve().parents[2]
 VERSIONS = ROOT / "Storage" / "alembic" / "versions"
 REVISION = "c5e8a1f3d920"
 MIGRATION = VERSIONS / f"{REVISION}_auth_identity_tables.py"
+AUDIT_REVISION = "d3a7f2c9b814"
+AUDIT_MIGRATION = VERSIONS / f"{AUDIT_REVISION}_auth_audit.py"
 TABLES = ("users", "user_identities", "invites", "auth_sessions")
 
 
 def _load():
     spec = importlib.util.spec_from_file_location("migration_auth_identity", MIGRATION)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_audit():
+    spec = importlib.util.spec_from_file_location("migration_auth_audit", AUDIT_MIGRATION)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -47,12 +56,13 @@ def _shape(connection):
     return columns, tz, indexes, uniques, fks, pks, checks
 
 
-def test_auth_migration_is_the_single_head():
+def test_auth_migration_is_in_the_chain_and_audit_is_the_single_head():
     config = Config(str(ROOT / "Storage" / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "Storage" / "alembic"))
     script = ScriptDirectory.from_config(config)
     assert REVISION in {r.revision for r in script.walk_revisions()}
-    assert script.get_heads() == [REVISION]
+    assert script.get_heads() == [AUDIT_REVISION]
+    assert _load_audit().down_revision == REVISION
     assert _load().down_revision == "b7d2e9a4c316"
 
 
@@ -124,6 +134,51 @@ async def test_one_open_invite_per_email(db_engine):
             with pytest.raises(IntegrityError):
                 await connection.execute(text("INSERT INTO invites (id, email, role, expires_at) VALUES (:id, 'x@example.com', 'root', :exp)"),
                                          {"id": uuid.uuid4(), "exp": expires})
+            await savepoint.rollback()
+        finally:
+            await transaction.rollback()
+
+
+ACTIONS = ("invite_created", "invite_revoked", "role_changed", "user_disabled", "user_enabled", "sessions_revoked")
+
+
+def _audit_shape(connection):
+    inspector = inspect(connection)
+    if "auth_audit" not in inspector.get_table_names():
+        return None
+    columns = {c["name"]: (c["nullable"], getattr(c["type"], "timezone", None)) for c in inspector.get_columns("auth_audit")}
+    indexes = {i["name"]: (tuple(i["column_names"]), bool(i["unique"])) for i in inspector.get_indexes("auth_audit")}
+    return (columns, indexes, tuple(inspector.get_pk_constraint("auth_audit")["constrained_columns"]),
+            sorted(c["name"] for c in inspector.get_check_constraints("auth_audit")), inspector.get_foreign_keys("auth_audit"))
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_auth_audit_migration_round_trip_and_check(db_engine):
+    module = _load_audit()
+    async with db_engine.connect() as connection:
+        transaction = await connection.begin()
+        try:
+            model = await connection.run_sync(_audit_shape)
+            assert model is not None
+            columns, indexes, pk, checks, fks = model
+            assert set(columns) == {"id", "actor_user_id", "action", "target_user_id", "detail", "created_at"}
+            assert columns["actor_user_id"][0] is True and columns["target_user_id"][0] is True and columns["detail"][0] is True
+            assert columns["action"][0] is False and columns["created_at"] == (False, True)
+            assert pk == ("id",) and fks == []  # an audit row outlives its users
+            assert indexes["ix_auth_audit_created_at"] == (("created_at",), False)
+            assert checks == ["ck_auth_audit_action"]
+
+            await connection.run_sync(lambda sync: _run(sync, module.downgrade))
+            assert await connection.run_sync(_audit_shape) is None
+            await connection.run_sync(lambda sync: _run(sync, module.upgrade))
+            assert await connection.run_sync(_audit_shape) == model, "the migration and the models disagree"
+
+            insert = text("INSERT INTO auth_audit (id, action) VALUES (:id, :action)")
+            for action in ACTIONS:
+                await connection.execute(insert, {"id": uuid.uuid4(), "action": action})
+            savepoint = await connection.begin_nested()
+            with pytest.raises(IntegrityError):
+                await connection.execute(insert, {"id": uuid.uuid4(), "action": "made_up"})
             await savepoint.rollback()
         finally:
             await transaction.rollback()

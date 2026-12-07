@@ -28,6 +28,7 @@ between the recut ones. All seventeen add tables, columns, constraints and index
 15. `e8b3c6a1d742` ingestion Tier B text filter: `tmp_duplicates.tier_b_auto_kept_run` (nullable UUID column, metadata-only add, plus a partial index that is empty until the first apply)
 16. `b7d2e9a4c316` ingestion bulks: `ingestion_bulks` table, `batch_runs.bulk_id`, one bulk backfilled per ingestion run and per run id an image references (new rows only), and the `images.ingestion_batch_id` foreign key moved to `ingestion_bulks` (a brief lock on `images` while the constraint is validated)
 17. `c5e8a1f3d920` auth identity: `users`, `user_identities`, `invites` and `auth_sessions` (new, empty tables; written only by the prod backend, so they stay empty on dev until a pull mirrors `users`)
+18. `d3a7f2c9b814` auth audit (A2): `auth_audit` (new, empty table; written only by the prod backend, backed up, never synced)
 
 `tools/rollout_preflight.py` reads the same chain from `Storage/alembic`; a test fails when this list and the chain differ.
 Migrations 10 to 12 are the comics migrations; the comics-specific steps (what the build triggers, the smoke build, the
@@ -66,7 +67,7 @@ Replace `general` and port `5434` (metal 5432, it 5436) as needed.
 4. **Upgrade.** From `Storage/`, with that environment's variables loaded as in CLAUDE.md ("Database migrations"): `alembic upgrade head`.
    *If this fails midway:* `Storage/alembic/env.py` runs the whole upgrade in one transaction, so a failure rolls all seventeen
    back and the database stays at the starting revision; read the error and rerun the preflight to confirm. Never edit `alembic_version` by hand.
-5. **Preflight after.** Same command as step 1. Expect `READY` and `at head c5e8a1f3d920`.
+5. **Preflight after.** Same command as step 1. Expect `READY` and `at head d3a7f2c9b814`.
 6. **Restart the backend** of that environment on matching code. Where an image is used, rebuild it first: it now needs Pillow,
    `batch/utils/{__init__,recut_cut,file_hash}.py` and write access to `BASE_PATH`. Smoke test:
    `/api/diagnostics/health`, `/api/images?limit=1`, `GET /api/admin/batches/metrics?process=recut`, and `/admin/batches` showing

@@ -113,6 +113,7 @@ _ENTRIES = (
     _q("user_identities", ("provider", "subject"), "Google account links of prod users"),
     _q("invites", ("id",), "registration invites"),
     _q("auth_sessions", ("id",), "login sessions (token hashes); worthless after a restore", backup=False),
+    _q("auth_audit", ("id",), "who changed accounts, no emails"),
     # ---- class X: dev-only, never synced ----------------------------------------------------------------------------
     _x("batch_runs", "run tracking"),
     _x("ingestion_bulks", "ingestion bulk lifecycle (dev only)"),

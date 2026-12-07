@@ -42,7 +42,7 @@ CONNECTION_LIMITS = {"owner": 3, "app": 24, "sync_w": 3, "sync_r": 3, "ro": 2}
 APP_SETTINGS = (("statement_timeout", "10s"), ("idle_in_transaction_session_timeout", "30s"), ("lock_timeout", "3s"))
 # Tables `ro` must not read (interfaces.md h), plus the identity tables of the auth epic (A1 ruling R6: emails, account links,
 # invites, session hashes). The class Q tables are excluded from `ro` anyway; listing them keeps the exclusion explicit.
-RO_EXCLUDED = ("search_history", "search_history_tags", "meme_text_ratings", "users", "user_identities", "invites", "auth_sessions")
+RO_EXCLUDED = ("search_history", "search_history_tags", "meme_text_ratings", "users", "user_identities", "invites", "auth_sessions", "auth_audit")
 # The single exception to "sync_w has no privilege on any class P table" (interfaces.md h).
 WRITER_RATINGS_COLUMNS = ("image_id", "query_hash", "updated_at")
 READER_IMAGES_COLUMNS = ("id",)

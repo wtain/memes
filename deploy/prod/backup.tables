@@ -6,5 +6,6 @@ search_history
 search_history_tags
 search_not_found
 users
+auth_audit
 invites
 user_identities
