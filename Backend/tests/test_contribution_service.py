@@ -117,7 +117,7 @@ async def test_note_and_flag_pending_rows_are_independent(world):
     repo, images, svc, who = world
     img = images.add()
     n = await svc.submit_note(who, NOW, img, "text")
-    f = await svc.submit_flag(who, NOW, img, "other", None, None)
+    f = await svc.submit_flag(who, NOW, img, "other", "why", None)
     assert (n.status, f.status) == ("pending", "pending")
 
 
@@ -153,7 +153,9 @@ async def test_flag_reasons(world):
     repo, images, svc, who = world
     img = images.add()
     for reason in constants.FLAG_REASONS:
-        assert (await svc.submit_flag(who, NOW, img, reason, None, None)).payload == {"reason": reason}
+        comment = "why" if reason == "other" else None
+        expected = {"reason": reason, **({"comment": comment} if comment else {})}
+        assert (await svc.submit_flag(who, NOW, img, reason, comment, None)).payload == expected
     for bad in ("nope", "", None, "DUPLICATE"):
         assert await codes(svc.submit_flag(who, NOW, img, bad, None, None)) == "bad_reason"
 
@@ -167,19 +169,42 @@ async def test_flag_duplicate_of_rules(world):
     assert await codes(svc.submit_flag(who, NOW, img, "duplicate", None, img)) == "bad_duplicate"
     assert await codes(svc.submit_flag(who, NOW, img, "duplicate", None, uuid.uuid4())) == "not_found"
     assert await codes(svc.submit_flag(who, NOW, img, "duplicate", None, images.add("rejected"))) == "not_found"
-    assert await codes(svc.submit_flag(who, NOW, images.add("pending"), "other", None, None)) == "not_found"
+    assert await codes(svc.submit_flag(who, NOW, images.add("pending"), "other", "why", None)) == "not_found"
 
 
 async def test_flag_comment_rules_and_resubmit(world):
     repo, images, svc, who = world
     img = images.add()
     assert await codes(svc.submit_flag(who, NOW, img, "other", "a\x00", None)) == "bad_text"
-    assert await codes(svc.submit_flag(who, NOW, img, "other", "x" * (constants.note_max_chars() + 1), None)) == "too_long"
-    first = await svc.submit_flag(who, NOW, img, "other", "   ", None)
-    assert first.payload == {"reason": "other"}
-    assert await codes(svc.submit_flag(who, NOW, img, "other", None, None)) == "no_change"
-    second = await svc.submit_flag(who, NOW, img, "offensive", None, None)
+    assert await codes(svc.submit_flag(who, NOW, img, "offensive", "a" + chr(0xD800), None)) == "bad_text"
+    first = await svc.submit_flag(who, NOW, img, "offensive", "   ", None)   # whitespace-only comment is no comment
+    assert first.payload == {"reason": "offensive"}
+    assert await codes(svc.submit_flag(who, NOW, img, "offensive", None, None)) == "no_change"
+    second = await svc.submit_flag(who, NOW, img, "other", "why", None)
     assert first.status == "superseded" and first.superseded_by == second.id
+
+
+async def test_flag_comment_is_at_most_300_characters(world):
+    repo, images, svc, who = world
+    assert constants.COMMENT_MAX_CHARS == 300
+    img = images.add()
+    assert (await svc.submit_flag(who, NOW, img, "offensive", "x" * 300, None)).payload["comment"] == "x" * 300
+    assert (await svc.submit_flag(who, NOW, img, "offensive", " " + "y" * 300 + " ", None)).status == "pending"   # trimmed first
+    assert await codes(svc.submit_flag(who, NOW, img, "offensive", "x" * 301, None)) == "too_long"
+    assert await codes(svc.submit_flag(who, NOW, img, "other", "x" * 301, None)) == "too_long"
+
+
+async def test_reason_other_requires_a_comment(world):
+    repo, images, svc, who = world
+    img = images.add()
+    assert await codes(svc.submit_flag(who, NOW, img, "other", None, None)) == "comment_required"
+    assert await codes(svc.submit_flag(who, NOW, img, "other", "", None)) == "comment_required"
+    assert await codes(svc.submit_flag(who, NOW, img, "other", " \n\t ", None)) == "comment_required"
+    assert repo.rows == []
+    for reason in ("not_a_meme", "offensive", "broken_image"):
+        assert (await svc.submit_flag(who, NOW, images.add(), reason, None, None)).payload == {"reason": reason}
+    assert (await svc.submit_flag(who, NOW, images.add(), "other", "needs a look", None)).payload == \
+        {"reason": "other", "comment": "needs a look"}
 
 
 async def test_withdraw(world):
@@ -212,7 +237,7 @@ async def test_daily_cap_counts_both_kinds_and_resets_at_utc_midnight(world, mon
     img = images.add()
     late = datetime(2026, 12, 7, 23, 59, tzinfo=timezone.utc)
     await svc.submit_note(who, late, img, "a")
-    await svc.submit_flag(who, late, img, "other", None, None)
+    await svc.submit_flag(who, late, img, "other", "why", None)
     await svc.submit_note(who, late, img, "b")
     assert await codes(svc.submit_note(who, late, img, "c")) == "daily_cap"
     assert await codes(svc.submit_flag(who, late, img, "offensive", None, None)) == "daily_cap"
@@ -251,7 +276,7 @@ async def test_list_mine_newest_first_with_keyset_cursor_and_kind_filter(world):
     for i in range(5):   # i == 3 and 4 share a timestamp: the id breaks the tie
         img = images.add()
         made.append(await svc.submit_note(who, NOW + timedelta(minutes=min(i, 3)), img, f"n{i}"))
-    await svc.submit_flag(who, NOW, images.add(), "other", None, None)
+    await svc.submit_flag(who, NOW, images.add(), "other", "why", None)
     await svc.submit_note(other, NOW, images.add(), "theirs")
     seen, cursor = [], None
     while True:
@@ -279,7 +304,7 @@ async def test_context(world):
     empty = await svc.context(who, NOW, img)
     assert (empty.note, empty.pending_note, empty.pending_flag) == ("live", None, None)
     n = await svc.submit_note(who, NOW, img, "mine")
-    f = await svc.submit_flag(who, NOW, img, "other", None, None)
+    f = await svc.submit_flag(who, NOW, img, "other", "why", None)
     full = await svc.context(who, NOW, img)
     assert (full.pending_note.id, full.pending_flag.id) == (n.id, f.id)
     assert await codes(svc.context(who, NOW, uuid.uuid4())) == "not_found"
@@ -295,8 +320,10 @@ async def test_metrics_carry_only_bounded_labels(world, monkeypatch):
     await svc.submit_note(who, NOW, img, "secret two")
     await codes(svc.submit_note(who, NOW, img, "secret two"))
     await svc.submit_flag(who, NOW, img, "other", "secret comment", None)
+    await codes(svc.submit_flag(who, NOW, img, "other", None, None))   # comment_required
+    await codes(svc.submit_flag(who, NOW, img, "offensive", "secret " * 60, None))   # too_long
     await svc.withdraw(who, NOW, (await repo.get_pending(who.user_id, img, "note")).id)
-    assert calls == [("note", "created"), ("note", "superseded"), ("note", "refused"), ("flag", "created"), ("note", "withdrawn")]
+    assert calls == [("note", "created"), ("note", "superseded"), ("note", "refused"), ("flag", "created"), ("flag", "refused"), ("flag", "refused"), ("note", "withdrawn")]
     assert all("secret" not in repr(c) for c in calls)
 
 

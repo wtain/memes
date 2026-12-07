@@ -19,6 +19,9 @@ FLAG_REASON_TO_MARK_REASON = {
 }
 
 
+COMMENT_MAX_CHARS = 300   # fixed (not a setting): longest flag comment, after trimming
+
+
 def daily_cap() -> int:
     """Contributions (notes and flags together) one user may create per UTC day."""
     return int(settings.get("contributions.daily_cap", 200))

@@ -13,7 +13,7 @@ from typing import Generic, TypeVar
 
 from Backend.app import observability
 from Backend.app.auth.roles import Caller
-from Backend.app.contributions.constants import FLAG_REASONS, KINDS, daily_cap, note_max_chars, payload_sha256
+from Backend.app.contributions.constants import COMMENT_MAX_CHARS, FLAG_REASONS, KINDS, daily_cap, note_max_chars, payload_sha256
 from Backend.app.repositories.contribution_repository import ContributionRepository, SubmitConflict
 
 T = TypeVar("T")
@@ -22,7 +22,8 @@ DEFAULT_PAGE = 50
 
 
 class ContributionError(Exception):
-    """`code` is one of not_found, no_change, bad_reason, bad_duplicate, daily_cap, not_pending, bad_text, too_long, bad_cursor,
+    """`code` is one of not_found, no_change, bad_reason, bad_duplicate, daily_cap, not_pending, bad_text, too_long (note over
+    note_max_chars or flag comment over COMMENT_MAX_CHARS), comment_required (reason `other` without a comment), bad_cursor,
     conflict (fixed, no text)."""
 
     def __init__(self, code: str):
@@ -49,7 +50,7 @@ def _record(kind: str, outcome: str) -> None:
         record_contribution(kind, outcome)
 
 
-def _clean_text(raw, required: bool) -> str | None:
+def _clean_text(raw, required: bool, max_chars: int | None = None) -> str | None:
     """Trim; refuse anything that is not text, control characters other than newline and tab, and lone surrogates (jsonb would
     reject NUL and UTF-8 would reject a surrogate, a 500 instead of a 422)."""
     if not isinstance(raw, str):
@@ -63,7 +64,7 @@ def _clean_text(raw, required: bool) -> str | None:
         if required:
             raise ContributionError("bad_text")
         return None
-    if len(text) > note_max_chars():
+    if len(text) > (max_chars if max_chars is not None else note_max_chars()):
         raise ContributionError("too_long")
     return text
 
@@ -138,7 +139,9 @@ class ContributionService:
                 raise ContributionError("bad_reason")
             if duplicate_of is not None and (reason != "duplicate" or duplicate_of == image_id):
                 raise ContributionError("bad_duplicate")
-            comment = _clean_text(comment, required=False) if comment is not None else None
+            comment = _clean_text(comment, required=False, max_chars=COMMENT_MAX_CHARS) if comment is not None else None
+            if reason == "other" and comment is None:
+                raise ContributionError("comment_required")
             await self._require_active_image(image_id)
             if duplicate_of is not None:
                 await self._require_active_image(duplicate_of)
