@@ -18,13 +18,13 @@ from Backend.app.stage_policy import (
 )
 
 ROUTER_MODULES = [
-    "admin", "admin_discovery", "admin_profiles", "auth", "bug_reports", "comics", "concepts", "contributions", "diagnostics", "history",
+    "admin", "admin_contributions", "admin_discovery", "admin_profiles", "auth", "bug_reports", "comics", "concepts", "contributions", "diagnostics", "history",
     "images", "ingestion", "meme_from_text", "meme_profiles", "meme_text_ratings", "people", "recommendations", "recut", "share",
     "telemetry",
     "trends", "uploads",
 ]
 SNAPSHOT = Path(__file__).parent / "data" / "dev_route_snapshot.json"
-ADDED_BY_P5A = {   # the second one by observability O4a, the third by the shareable meme page, then ingestion bulks, then auth A1, then people A2, then contributions A4
+ADDED_BY_P5A = {   # the second one by observability O4a, the third by the shareable meme page, then ingestion bulks, then auth A1, then people A2, then contributions A4, then the A5 review
     ("GET", "/api/diagnostics/capabilities"), ("POST", "/api/telemetry/pageview"), ("GET", "/api/share/{image_id}"),
     ("GET", "/api/ingestion/bulks"), ("POST", "/api/ingestion/bulks"),
     ("GET", "/api/ingestion/bulks/{bulk_id}"), ("POST", "/api/ingestion/bulks/{bulk_id}/merge"),
@@ -37,6 +37,8 @@ ADDED_BY_P5A = {   # the second one by observability O4a, the third by the share
     ("POST", "/api/contributions/notes"), ("POST", "/api/contributions/flags"),
     ("POST", "/api/contributions/{contribution_id}/withdraw"), ("GET", "/api/contributions/mine"),
     ("GET", "/api/contributions/context/{image_id}"),
+    ("GET", "/api/admin/contributions"), ("GET", "/api/admin/contributions/contributors"),
+    ("POST", "/api/admin/contributions/{contribution_id}/decide"),
 }
 
 
@@ -76,13 +78,13 @@ def test_every_route_has_a_verdict_and_every_verdict_a_route():
     assert all(len(owners) == 1 for owners in declared.values()), "a (method, path) is declared twice"
 
 
-def test_verdict_counts_are_11_anon_19_user_5_contributor_8_admin_and_73_dev_only_of_116():
+def test_verdict_counts_are_11_anon_19_user_5_contributor_8_admin_and_76_dev_only_of_119():
     # the 24 former READER routes: 5 ANON (closed mode), 19 USER; plus the 5 ANON sign-in routes of auth A1 and the
     # Android sign-in nonce of auth A7a; plus the 8 ADMIN people routes of auth A2;
-    # plus the 5 CONTRIBUTOR contribution routes of auth A4
+    # plus the 5 CONTRIBUTOR contribution routes of auth A4; plus the 3 DEV_ONLY review routes of auth A5
     counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (ANON, USER, CONTRIBUTOR, ADMIN, DEV_ONLY)}
-    assert counts == {ANON: 11, USER: 19, CONTRIBUTOR: 5, ADMIN: 8, DEV_ONLY: 73}
-    assert len(ROUTE_POLICY) == 116
+    assert counts == {ANON: 11, USER: 19, CONTRIBUTOR: 5, ADMIN: 8, DEV_ONLY: 76}
+    assert len(ROUTE_POLICY) == 119
 
 
 def test_every_router_is_made_by_make_router_and_every_route_is_a_stage_route():
@@ -110,7 +112,7 @@ def test_fully_dev_only_routers_carry_only_dev_only_verdicts_and_mixed_ones_do_n
     for module in ("images", "history", "diagnostics", "meme_from_text"):
         assert module not in DEV_ONLY_ROUTER_MODULES
         assert set(by_module[module]) - {DEV_ONLY}, module
-    assert sum(len(by_module[m]) for m in DEV_ONLY_ROUTER_MODULES) == 55   # 51 by the P5a design plus the 4 ingestion bulk routes
+    assert sum(len(by_module[m]) for m in DEV_ONLY_ROUTER_MODULES) == 58   # 51 by the P5a design, the 4 ingestion bulk routes, the 3 A5 review routes
 
 
 def test_dev_route_set_is_exactly_what_it_was_before_the_stage_mechanism():

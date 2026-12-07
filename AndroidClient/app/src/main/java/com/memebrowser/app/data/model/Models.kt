@@ -177,6 +177,22 @@ data class Concept(
 )
 
 @Serializable
+data class ContributionContributor(
+    @SerialName("userId") val userId: String,
+    @SerialName("displayName") val displayName: String?,
+    @SerialName("disabled") val disabled: Boolean,
+    @SerialName("pending") val pending: Int
+)
+
+@Serializable
+data class ContributionDecideRequest(
+    @SerialName("decision") val decision: String,
+    @SerialName("comment") val comment: String? = null,
+    @SerialName("finalText") val finalText: String? = null,
+    @SerialName("duplicateOf") val duplicateOf: String? = null
+)
+
+@Serializable
 data class ContributionFlagRequest(
     @SerialName("imageId") val imageId: String,
     @SerialName("reason") val reason: String,
@@ -188,6 +204,27 @@ data class ContributionFlagRequest(
 data class ContributionNoteRequest(
     @SerialName("imageId") val imageId: String,
     @SerialName("text") val text: String
+)
+
+@Serializable
+data class ContributionReviewItem(
+    @SerialName("id") val id: String,
+    @SerialName("kind") val kind: String,
+    @SerialName("contributorId") val contributorId: String,
+    @SerialName("contributorName") val contributorName: String?,
+    @SerialName("contributorDisabled") val contributorDisabled: Boolean,
+    @SerialName("imageId") val imageId: String,
+    @SerialName("imageUrl") val imageUrl: String,
+    @SerialName("payload") val payload: JsonObject?,
+    @SerialName("payloadProblem") val payloadProblem: String?,
+    @SerialName("status") val status: String,
+    @SerialName("createdAt") val createdAt: String,
+    @SerialName("decision") val decision: JsonObject?,
+    @SerialName("earlierDecision") val earlierDecision: JsonObject?,
+    @SerialName("imageStatus") val imageStatus: String?,
+    @SerialName("currentNote") val currentNote: String?,
+    @SerialName("currentlyFlagged") val currentlyFlagged: Boolean,
+    @SerialName("alreadyFlagged") val alreadyFlagged: Boolean
 )
 
 @Serializable
@@ -751,6 +788,12 @@ data class ComicsPage(
 @Serializable
 data class ContributionPage(
     @SerialName("items") val items: List<Contribution>,
+    @SerialName("nextCursor") val nextCursor: String?
+)
+
+@Serializable
+data class ContributionReviewPage(
+    @SerialName("items") val items: List<ContributionReviewItem>,
     @SerialName("nextCursor") val nextCursor: String?
 )
 

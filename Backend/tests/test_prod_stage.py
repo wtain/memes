@@ -96,7 +96,10 @@ def test_stage_and_environment_are_what_the_probe_was_started_with(probe):
 def test_every_dev_only_route_answers_404_exactly_like_a_missing_path(probe):
     _, out = probe
     calls = out["dev_only_calls"]
-    assert len(calls) == 73
+    assert len(calls) == 76
+    for review in ("GET /api/admin/contributions", "GET /api/admin/contributions/contributors",
+                   "POST /api/admin/contributions/{contribution_id}/decide"):   # auth A5: the owner's review is dev only
+        assert calls[review]["status"] == 404, review
     for key, result in calls.items():
         assert result["status"] == 404 and result["body"] == NOT_FOUND, key
         assert result["allow"] is None, key

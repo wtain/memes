@@ -131,6 +131,10 @@
     "ContributionPage":               { "$ref": "contribution-page.schema.json" },
     "ContributionContext":            { "$ref": "contribution-context.schema.json" },
     "ContributionNoteRequest":        { "$ref": "contribution-note-request.schema.json" },
-    "ContributionFlagRequest":        { "$ref": "contribution-flag-request.schema.json" }
+    "ContributionFlagRequest":        { "$ref": "contribution-flag-request.schema.json" },
+    "ContributionReviewItem":         { "$ref": "contribution-review-item.schema.json" },
+    "ContributionReviewPage":         { "$ref": "contribution-review-page.schema.json" },
+    "ContributionDecideRequest":      { "$ref": "contribution-decide-request.schema.json" },
+    "ContributionContributor":        { "$ref": "contribution-contributor.schema.json" }
   }
 }

@@ -5,7 +5,6 @@ Privacy: note text and comments are stored and returned, never logged and never 
 Design: docs/superpowers/specs/2026-12-03-auth-and-roles/.
 """
 import base64
-import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -13,7 +12,8 @@ from typing import Generic, TypeVar
 
 from Backend.app import observability
 from Backend.app.auth.roles import Caller
-from Backend.app.contributions.constants import COMMENT_MAX_CHARS, FLAG_REASONS, KINDS, daily_cap, note_max_chars, payload_sha256
+from Backend.app.contributions.constants import COMMENT_MAX_CHARS, FLAG_REASONS, KINDS, daily_cap, payload_sha256
+from Backend.app.contributions.text import TextRefused, clean_text
 from Backend.app.repositories.contribution_repository import ContributionRepository, SubmitConflict
 
 T = TypeVar("T")
@@ -53,22 +53,11 @@ def _record(kind: str, outcome: str) -> None:
 
 
 def _clean_text(raw, required: bool, max_chars: int | None = None) -> str | None:
-    """Trim; refuse anything that is not text, control characters other than newline and tab, and lone surrogates (jsonb would
-    reject NUL and UTF-8 would reject a surrogate, a 500 instead of a 422)."""
-    if not isinstance(raw, str):
-        raise ContributionError("bad_text")
-    text = raw.replace("\r\n", "\n").replace("\r", "\n").strip()   # one line ending form, so a pasted CRLF text equals the stored LF one
-    for ch in text:
-        cat = unicodedata.category(ch)
-        if cat == "Cs" or (cat == "Cc" and ch not in "\n\t"):
-            raise ContributionError("bad_text")
-    if not text:
-        if required:
-            raise ContributionError("bad_text")
-        return None
-    if len(text) > (max_chars if max_chars is not None else note_max_chars()):
-        raise ContributionError("too_long")
-    return text
+    """Backend/app/contributions/text.py's clean_text, its refusal as a ContributionError with the same code."""
+    try:
+        return clean_text(raw, required, max_chars)
+    except TextRefused as refused:
+        raise ContributionError(refused.code) from None
 
 
 def _encode_cursor(row) -> str:

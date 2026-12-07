@@ -1,0 +1,171 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contribution-review-item.schema.json",
+  "title": "ContributionReviewItem",
+  "description": "One pulled contribution as the owner's dev review page shows it (A5, dev only). Display name only, never an email. `payload` and `contributorName` are untrusted text written on prod: render as text only",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "kind",
+    "contributorId",
+    "contributorName",
+    "contributorDisabled",
+    "imageId",
+    "imageUrl",
+    "payload",
+    "payloadProblem",
+    "status",
+    "createdAt",
+    "decision",
+    "earlierDecision",
+    "imageStatus",
+    "currentNote",
+    "currentlyFlagged",
+    "alreadyFlagged"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "note",
+        "flag"
+      ]
+    },
+    "contributorId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "contributorName": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The pulled display name; null when the user row is gone (shown as Unknown contributor)"
+    },
+    "contributorDisabled": {
+      "type": "boolean",
+      "description": "The contributor is disabled on prod; their suggestions can still be decided"
+    },
+    "imageId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "imageUrl": {
+      "type": "string",
+      "description": "Relative form /api/images/{id}"
+    },
+    "payload": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "note: {text}; flag: {reason, comment?, duplicateOf?}. Null when payloadProblem is too_large or invalid",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "payloadProblem": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "null, too_large (over 16 KiB), invalid (not the shape of its kind) or hash_mismatch (the stored hash does not match the payload). Such a suggestion can only be rejected (accept answers 409 bad_payload)"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "withdrawn",
+        "superseded"
+      ],
+      "description": "The status as pulled from prod; only a pending row can be decided"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "decision": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The owner's decision on this row (matched by id and payload hash), null while undecided",
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "comment",
+        "decidedAt"
+      ],
+      "properties": {
+        "result": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "rejected"
+          ]
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "earlierDecision": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The latest decision on an older suggestion of the same person, meme and kind (for example the row this one superseded)",
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "decidedAt"
+      ],
+      "properties": {
+        "result": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "rejected"
+          ]
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "imageStatus": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The image's status on dev; null when the image is gone"
+    },
+    "currentNote": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The image's description note on dev now"
+    },
+    "currentlyFlagged": {
+      "type": "boolean"
+    },
+    "alreadyFlagged": {
+      "type": "boolean",
+      "description": "Only in a decide answer: true when an accepted flag found the image already flagged and left its flag as it was"
+    }
+  }
+}

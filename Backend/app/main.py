@@ -51,6 +51,7 @@ if not is_prod():
     from Backend.app.api.meme_profiles import router as meme_profiles_router
     from Backend.app.api.admin_profiles import router as admin_profiles_router
     from Backend.app.api.admin_discovery import router as admin_discovery_router
+    from Backend.app.api.admin_contributions import router as admin_contributions_router
     from Backend.app.api.trends import router as trends_router
     from Backend.app.api.uploads import router as uploads_router
     from Backend.app.api.ingestion import router as ingestion_router
@@ -265,6 +266,7 @@ if not is_prod():
     app.include_router(meme_profiles_router, prefix="/api")
     app.include_router(admin_profiles_router, prefix="/api")
     app.include_router(admin_discovery_router, prefix="/api")
+    app.include_router(admin_contributions_router, prefix="/api")
 app.include_router(concepts_router, prefix="/api")
 app.include_router(recommendations_router, prefix="/api")
 if not is_prod():

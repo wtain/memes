@@ -45,7 +45,7 @@ def mounted_routes():
 out["mounted_routes"] = mounted_routes()
 out["dev_only_modules_imported"] = sorted(
     name for name in sys.modules
-    if re.fullmatch(r"Backend\.app\.api\.(admin|admin_discovery|admin_profiles|ingestion|recut|comics|meme_profiles"
+    if re.fullmatch(r"Backend\.app\.api\.(admin|admin_contributions|admin_discovery|admin_profiles|ingestion|recut|comics|meme_profiles"
                     r"|trends|uploads|meme_text_ratings)", name)
 )
 out["docs_urls"] = [app.docs_url, app.redoc_url, app.openapi_url]

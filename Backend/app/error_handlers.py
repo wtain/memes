@@ -6,8 +6,9 @@ from fastapi.responses import JSONResponse
 
 PRIVATE_PREFIX = "/api/meme-from-text"
 # The token exchange body is a Google ID token and a people body an email: a 422 must not echo either back (client-side error logs).
-PRIVATE_PREFIXES = (PRIVATE_PREFIX, "/api/auth", "/api/people", "/api/contributions")   # contributions: note text and comments
-NO_STORE_PREFIX = "/api/contributions"   # every answer under it is Cache-Control: no-store, a 422 included
+# contributions and the dev review of them (admin/contributions): note text, final text and comments
+PRIVATE_PREFIXES = (PRIVATE_PREFIX, "/api/auth", "/api/people", "/api/contributions", "/api/admin/contributions")
+NO_STORE_PREFIXES = ("/api/contributions", "/api/admin/contributions")   # every answer under them is Cache-Control: no-store, a 422 included
 
 
 def sanitised_errors(errors) -> list[dict]:
@@ -20,6 +21,7 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
     """422 without the rejected input for the meme-from-text and auth routes; FastAPI's default everywhere else."""
     path = request.url.path
     if any(path == prefix or path.startswith(prefix + "/") for prefix in PRIVATE_PREFIXES):
-        headers = {"Cache-Control": "no-store"} if path == NO_STORE_PREFIX or path.startswith(NO_STORE_PREFIX + "/") else None
+        no_store = any(path == prefix or path.startswith(prefix + "/") for prefix in NO_STORE_PREFIXES)
+        headers = {"Cache-Control": "no-store"} if no_store else None
         return JSONResponse(status_code=422, content={"detail": sanitised_errors(exc.errors())}, headers=headers)
     return await request_validation_exception_handler(request, exc)

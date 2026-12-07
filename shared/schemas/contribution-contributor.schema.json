@@ -1,0 +1,34 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contribution-contributor.schema.json",
+  "title": "ContributionContributor",
+  "description": "One person with pulled suggestions, for the contributor filter of the dev review page (GET /api/admin/contributions/contributors answers a list of these). Display name only, never an email",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "userId",
+    "displayName",
+    "disabled",
+    "pending"
+  ],
+  "properties": {
+    "userId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "displayName": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Null when the user row is gone (shown as Unknown contributor); untrusted text, render as text only"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "pending": {
+      "type": "integer",
+      "description": "Their suggestions pulled as pending and not decided yet"
+    }
+  }
+}

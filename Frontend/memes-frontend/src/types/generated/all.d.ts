@@ -2114,3 +2114,110 @@ export interface ContributionFlagRequest {
   comment?: string | null;
   duplicateOf?: string | null;
 }
+/**
+ * One pulled contribution as the owner's dev review page shows it (A5, dev only). Display name only, never an email. `payload` and `contributorName` are untrusted text written on prod: render as text only
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionReviewItem".
+ */
+export interface ContributionReviewItem {
+  id: string;
+  kind: "note" | "flag";
+  contributorId: string;
+  /**
+   * The pulled display name; null when the user row is gone (shown as Unknown contributor)
+   */
+  contributorName: string | null;
+  /**
+   * The contributor is disabled on prod; their suggestions can still be decided
+   */
+  contributorDisabled: boolean;
+  imageId: string;
+  /**
+   * Relative form /api/images/{id}
+   */
+  imageUrl: string;
+  /**
+   * note: {text}; flag: {reason, comment?, duplicateOf?}. Null when payloadProblem is too_large or invalid
+   */
+  payload: {
+    [k: string]: string;
+  } | null;
+  /**
+   * null, too_large (over 16 KiB), invalid (not the shape of its kind) or hash_mismatch (the stored hash does not match the payload). Such a suggestion can only be rejected (accept answers 409 bad_payload)
+   */
+  payloadProblem: string | null;
+  /**
+   * The status as pulled from prod; only a pending row can be decided
+   */
+  status: "pending" | "withdrawn" | "superseded";
+  createdAt: string;
+  /**
+   * The owner's decision on this row (matched by id and payload hash), null while undecided
+   */
+  decision: {
+    result: "accepted" | "rejected";
+    comment: string | null;
+    decidedAt: string;
+  } | null;
+  /**
+   * The latest decision on an older suggestion of the same person, meme and kind (for example the row this one superseded)
+   */
+  earlierDecision: {
+    result: "accepted" | "rejected";
+    decidedAt: string;
+  } | null;
+  /**
+   * The image's status on dev; null when the image is gone
+   */
+  imageStatus: string | null;
+  /**
+   * The image's description note on dev now
+   */
+  currentNote: string | null;
+  currentlyFlagged: boolean;
+  /**
+   * Only in a decide answer: true when an accepted flag found the image already flagged and left its flag as it was
+   */
+  alreadyFlagged: boolean;
+}
+/**
+ * GET /api/admin/contributions (dev only): undecided pending suggestions first, then the rest, oldest first, keyset paged
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionReviewPage".
+ */
+export interface ContributionReviewPage {
+  items: ContributionReviewItem[];
+  nextCursor: string | null;
+}
+/**
+ * POST /api/admin/contributions/{id}/decide (dev only). finalText: accepted notes only (default the suggested text, never empty). duplicateOf: accepted duplicate flags only, overrides the suggested keeper. Both are ignored on a reject. comment: optional, at most 300 characters, shown to the contributor
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionDecideRequest".
+ */
+export interface ContributionDecideRequest {
+  decision: "accepted" | "rejected";
+  comment?: string | null;
+  finalText?: string | null;
+  duplicateOf?: string | null;
+}
+/**
+ * One person with pulled suggestions, for the contributor filter of the dev review page (GET /api/admin/contributions/contributors answers a list of these). Display name only, never an email
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionContributor".
+ */
+export interface ContributionContributor {
+  userId: string;
+  /**
+   * Null when the user row is gone (shown as Unknown contributor); untrusted text, render as text only
+   */
+  displayName: string | null;
+  disabled: boolean;
+  /**
+   * Their suggestions pulled as pending and not decided yet
+   */
+  pending: number;
+}

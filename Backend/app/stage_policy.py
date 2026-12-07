@@ -82,6 +82,10 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/admin/batches/runs"): DEV_ONLY,
     ("GET", "/api/admin/batches/runs/{run_id}"): DEV_ONLY,
     ("POST", "/api/admin/batches/{batch_name}/run"): DEV_ONLY,
+    # admin_contributions.py (auth A5: the owner's review of pulled contributions)
+    ("GET", "/api/admin/contributions"): DEV_ONLY,
+    ("GET", "/api/admin/contributions/contributors"): DEV_ONLY,
+    ("POST", "/api/admin/contributions/{contribution_id}/decide"): DEV_ONLY,
     # admin_discovery.py
     ("GET", "/api/admin/discovery/memes"): DEV_ONLY,
     ("GET", "/api/admin/discovery/misses"): DEV_ONLY,
@@ -199,7 +203,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
 # the prod image does not carry), so their routes are 404 there because no route matches at all. Their routes also
 # carry DEV_ONLY verdicts above, as a second layer in case a module is ever mounted by mistake.
 DEV_ONLY_ROUTER_MODULES = frozenset({
-    "admin", "admin_discovery", "admin_profiles", "ingestion", "recut", "comics",
+    "admin", "admin_contributions", "admin_discovery", "admin_profiles", "ingestion", "recut", "comics",
     "meme_profiles", "trends", "uploads", "meme_text_ratings",
 })
 

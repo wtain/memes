@@ -12,8 +12,9 @@ verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`): the minimum role it n
 `USER`, `CONTRIBUTOR`, `ADMIN`) or `DEV_ONLY`. A route without a verdict fails the prod import and
 `Backend/tests/test_stage_policy.py` on dev (default deny).
 
-- **Prod** (`APP_STAGE=prod`) enforces the verdicts: 43 of 116 routes are served (11 `ANON`, 19 `USER`,
-  5 `CONTRIBUTOR`, 8 `ADMIN`; the 5 `CONTRIBUTOR` routes are `/api/contributions/*`, auth A4). An anonymous caller below a
+- **Prod** (`APP_STAGE=prod`) enforces the verdicts: 43 of 119 routes are served (11 `ANON`, 19 `USER`,
+  5 `CONTRIBUTOR`, 8 `ADMIN`; the 5 `CONTRIBUTOR` routes are `/api/contributions/*`, auth A4); the other 76 are `DEV_ONLY`, among
+  them the owner's review of pulled contributions, `/api/admin/contributions/*` (auth A5). An anonymous caller below a
   verdict gets `401`, a signed-in caller below it `404`, and every `DEV_ONLY` route is `404` for everyone
   (its router is often not even imported). Cookie writes need an own `Origin` (`403`). `auth.anonymous_access:
   browse` would lower every `USER` verdict to `ANON`; the default is `closed`. Caddy refuses the dev-only
@@ -95,6 +96,9 @@ All `DEV_ONLY` (not served on prod).
 | `GET /api/admin/discovery/memes` | Discovery report, memes view (S7): memes that keep being re-dropped, with impression and save counts. No search text, but it is admin data | `/admin/discovery` |
 | `GET /api/admin/discovery/queries` | Discovery report, queries view: normalised search text and facets of searches that found little, with times and clients. Anyone can read it | `/admin/discovery` |
 | `GET /api/admin/discovery/misses` | Discovery report, misses view: search text of sessions that ended without a save. Same data as `GET /api/history`, aggregated | `/admin/discovery` |
+| `GET /api/admin/contributions` | The owner's review queue (auth A5): pulled note and flag suggestions with their text, comments and the contributors' display names (no email) | `/admin/contributions` |
+| `GET /api/admin/contributions/contributors` | Display names, prod status and pending counts of everyone with pulled suggestions | `/admin/contributions` |
+| `POST /api/admin/contributions/{id}/decide` | Accepts (writes the description note or flags the meme) or rejects a suggestion; the decision ships to prod with the next promote | `/admin/contributions` |
 | `PUT /api/meme-from-text/ratings` | Writes a rating and the message text that goes with it | `/reply` |
 | `GET /api/meme-from-text/ratings` | Returns the stored ratings for a message | `/reply` |
 | `DELETE /api/meme-from-text/ratings` | Removes one rating | `/reply` |
