@@ -45,6 +45,14 @@ describe("SuggestNoteDialog", () => {
     expect(screen.getByText("You already suggested a note. Sending again replaces it.")).toBeInTheDocument()
   })
 
+  it("treats a reviewed pending note as settled: live note prefilled, no replace hint", () => {
+    const decided = { ...pending("old proposal"), decision: { result: "accepted" as const, comment: null, decidedAt: "2026-12-02T10:00:00Z" } }
+    setup({ note: "live after accept", pendingNote: decided, pendingFlag: null })
+    expect(screen.getByLabelText("Description note")).toHaveValue("live after accept")
+    expect(screen.queryByText(/Sending again replaces it/)).not.toBeInTheDocument()
+    expect(screen.getByText("Your last suggestion was reviewed. A new one will be reviewed separately.")).toBeInTheDocument()
+  })
+
   it("says so and blocks sending when the text is over the limit", () => {
     const { api } = setup({ note: "x".repeat(1001), pendingNote: null, pendingFlag: null })
     expect(screen.getByText("Too long: at most 1000 characters.")).toBeInTheDocument()

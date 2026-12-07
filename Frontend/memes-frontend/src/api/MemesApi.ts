@@ -13,6 +13,7 @@ import type {
   ComicsPage, ComicsDetail, ComicsAddability, ComicsByImage, ComicsBuildResult, ComicsCandidatePage,
   PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
   Contribution, ContributionContext, ContributionFlagRequest, ContributionNoteRequest, ContributionPage,
+  ContributionContributor, ContributionDecideRequest, ContributionReviewItem, ContributionReviewPage,
 } from "../types/generated/all";
 import type { Category } from "../curator/types";
 import type {
@@ -186,4 +187,9 @@ export interface MemesApi {
   suggestFlag(request: ContributionFlagRequest): Promise<Contribution>
   listMyContributions(cursor?: string): Promise<ContributionPage>
   withdrawContribution(id: string): Promise<Contribution>
+
+  /** The owner's review of pulled contributions (auth A5, dev only). A refusal throws ContributionRequestError with the status and code only. */
+  listContributionReview(params: { kind?: "note" | "flag"; user?: string; state?: "pending" | "decided" | "all"; cursor?: string }): Promise<ContributionReviewPage>
+  listContributionContributors(): Promise<ContributionContributor[]>
+  decideContribution(id: string, request: ContributionDecideRequest): Promise<ContributionReviewItem>
 }

@@ -3,7 +3,7 @@ import type { MemesApi } from "../api/MemesApi"
 import type { ContributionContext } from "../types/generated/all"
 import { Button } from "../ui"
 import { DialogShell } from "./DialogShell"
-import { messageFor, NOTE_MAX_CHARS } from "./messages"
+import { messageFor, NOTE_MAX_CHARS, REVIEWED_HINT } from "./messages"
 
 type Props = {
   memesApi: MemesApi
@@ -14,8 +14,10 @@ type Props = {
 }
 
 export default function SuggestNoteDialog({ memesApi, imageId, context, onClose, onSent }: Props) {
-  const pendingText = context.pendingNote?.payload.text
-  const [text, setText] = useState(pendingText ?? context.note ?? "")
+  // A row the owner already decided is settled (it stays "pending" on prod): it neither gets replaced nor prefilled.
+  const open = context.pendingNote !== null && context.pendingNote.decision === null ? context.pendingNote : null
+  const reviewed = context.pendingNote !== null && open === null
+  const [text, setText] = useState(open?.payload.text ?? context.note ?? "")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const boxId = useId()
@@ -35,9 +37,8 @@ export default function SuggestNoteDialog({ memesApi, imageId, context, onClose,
 
   return (
     <DialogShell title="Suggest a note" onClose={onClose}>
-      {context.pendingNote !== null && (
-        <p className="text-sm text-gray-700">You already suggested a note. Sending again replaces it.</p>
-      )}
+      {open !== null && <p className="text-sm text-gray-700">You already suggested a note. Sending again replaces it.</p>}
+      {reviewed && <p className="text-sm text-gray-700">{REVIEWED_HINT}</p>}
       <div>
         <label htmlFor={boxId} className="block text-sm font-medium">Description note</label>
         <textarea

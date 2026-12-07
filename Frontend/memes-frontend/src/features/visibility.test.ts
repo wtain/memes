@@ -76,6 +76,15 @@ describe("buildStage", () => {
   })
 })
 
+describe("the contribution review page", () => {
+  it("is hidden on a prod build and shown on dev", () => {
+    const feature = featureForPath("/admin/contributions")
+    expect(feature).not.toBeNull()
+    expect(isFeatureVisible(feature!, "prod", null)).toBe(false)
+    expect(isFeatureVisible(feature!, "dev", null)).toBe(true)
+  })
+})
+
 describe("featureForPath", () => {
   it.each([
     ["/admin", "admin"], ["/admin/comics/abc", "admin"], ["/admin/discovery", "admin"],
@@ -83,7 +92,7 @@ describe("featureForPath", () => {
     ["/statistics", "statistics"], ["/trends", "trends"], ["/trends/date/2026-01-01", "trends"],
     ["/trends/history/PERSON/x", "trends"], ["/reply", "reply"], ["/upload", "upload"],
     ["/concepts", "concepts"], ["/concepts/3", "concepts"],
-    ["/admin/people", "people"], ["/admin/people/x", "people"], ["/admin/batches", "admin"],
+    ["/admin/people", "people"], ["/admin/people/x", "people"], ["/admin/batches", "admin"], ["/admin/contributions", "admin"],
     ["/my-suggestions", "contribute"],
   ])("%s belongs to %s", (path, feature) => {
     expect(featureForPath(path)).toBe(feature)

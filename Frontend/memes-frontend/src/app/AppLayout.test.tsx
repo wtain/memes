@@ -35,7 +35,7 @@ const GROUPS: Record<string, string[]> = {
   Find: ['Search', 'Reply', 'Recommendations', 'Explore', 'Trends', 'Trending memes'],
   Library: ['Upload', 'Concepts', 'Statistics'],
   Cleanup: ['Untagged', 'No OCR', 'Flagged', 'Duplicates', 'Ingestion'],
-  Admin: ['Batches', 'Profiles', 'Recut', 'Comics', 'Discovery', 'People'],
+  Admin: ['Batches', 'Profiles', 'Recut', 'Comics', 'Discovery', 'People', 'Contributions'],
 }
 
 function open(group: string) {

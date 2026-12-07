@@ -15,6 +15,7 @@ import type {
   ComicsPage, ComicsDetail, ComicsAddability, ComicsByImage, ComicsBuildResult, ComicsCandidatePage,
   PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
   Contribution, ContributionContext, ContributionFlagRequest, ContributionNoteRequest, ContributionPage,
+  ContributionContributor, ContributionDecideRequest, ContributionReviewItem, ContributionReviewPage,
 } from "../../types/generated/all"
 import type { Category } from "../../curator/types"
 import {
@@ -1023,6 +1024,26 @@ export class HttpMemesApi implements MemesApi {
 
   async withdrawContribution(id: string): Promise<Contribution> {
     const response = await this.contributionFetch(`/api/contributions/${encodeURIComponent(id)}/withdraw`, "POST")
+    return response.json()
+  }
+
+  async listContributionReview(
+    params: { kind?: "note" | "flag"; user?: string; state?: "pending" | "decided" | "all"; cursor?: string },
+  ): Promise<ContributionReviewPage> {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(params)) if (value) query.set(key, value)
+    const text = query.toString()
+    const response = await this.contributionFetch(`/api/admin/contributions${text ? `?${text}` : ""}`)
+    return response.json()
+  }
+
+  async listContributionContributors(): Promise<ContributionContributor[]> {
+    const response = await this.contributionFetch("/api/admin/contributions/contributors")
+    return response.json()
+  }
+
+  async decideContribution(id: string, request: ContributionDecideRequest): Promise<ContributionReviewItem> {
+    const response = await this.contributionFetch(`/api/admin/contributions/${encodeURIComponent(id)}/decide`, "POST", request)
     return response.json()
   }
 

@@ -1,0 +1,188 @@
+import { render, screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { StrictMode } from "react"
+import { MemoryRouter } from "react-router-dom"
+import AdminContributionsPage from "./AdminContributionsPage"
+import { ContributionRequestError } from "../api/errors"
+import { REVIEW_CODES } from "../contributions/review/messages"
+import { makeMockApi } from "../test/mockApi"
+import type { ContributionReviewItem } from "../types/generated/all"
+
+const UUID = "123e4567-e89b-12d3-a456-426614174000"
+
+function item(over: Partial<ContributionReviewItem> = {}): ContributionReviewItem {
+  return {
+    id: "c1", kind: "note", contributorId: "u1", contributorName: "Ann", contributorDisabled: false, imageId: "m1",
+    imageUrl: "/api/images/m1", payload: { text: "the dog sat" }, payloadProblem: null, status: "pending",
+    createdAt: "2026-12-01T10:00:00Z", decision: null, earlierDecision: null, imageStatus: "active",
+    currentNote: "the cat sat", currentlyFlagged: false, alreadyFlagged: false, ...over,
+  }
+}
+
+function setup(items: ContributionReviewItem[], overrides: Parameters<typeof makeMockApi>[0] = {}) {
+  const api = makeMockApi({
+    listContributionReview: vi.fn().mockResolvedValue({ items, nextCursor: null }),
+    listContributionContributors: vi.fn().mockResolvedValue([
+      { userId: "u1", displayName: "Ann", disabled: false, pending: 2 },
+      { userId: "u2", displayName: null, disabled: true, pending: 0 },
+    ]),
+    ...overrides,
+  })
+  render(
+    <StrictMode>
+      <MemoryRouter><AdminContributionsPage memesApi={api} /></MemoryRouter>
+    </StrictMode>,
+  )
+  return api
+}
+
+describe("AdminContributionsPage", () => {
+  it("shows a note row with the contributor, current note, proposal, diff and a prefilled final text", async () => {
+    const api = setup([item()])
+    expect(await screen.findByText("Ann", { selector: "strong" })).toBeInTheDocument()
+    expect(screen.getByText("Current note")).toBeInTheDocument()
+    expect(screen.getByLabelText("Final text")).toHaveValue("the dog sat")
+    const diff = screen.getByLabelText("Changes")
+    expect(diff.querySelector("del")).toHaveTextContent("cat")
+    expect(diff.querySelector("ins")).toHaveTextContent("dog")
+    expect(api.listContributionReview).toHaveBeenCalledWith({ state: "pending" })
+  })
+
+  it("accept sends no finalText when the text is unchanged, with the comment", async () => {
+    const decided = item({ decision: { result: "accepted", comment: "thanks", decidedAt: "2026-12-02T10:00:00Z" } })
+    const api = setup([item()], { decideContribution: vi.fn().mockResolvedValue(decided) })
+    await screen.findByText("Ann", { selector: "strong" })
+    await userEvent.type(screen.getByLabelText("Comment"), "thanks")
+    await userEvent.click(screen.getByRole("button", { name: "Accept" }))
+    await waitFor(() => expect(api.decideContribution).toHaveBeenCalledWith("c1", { decision: "accepted", comment: "thanks" }))
+    expect(await screen.findByText("Accepted")).toBeInTheDocument()
+    expect(screen.getByText("thanks")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument()
+  })
+
+  it("accept sends finalText when it was edited", async () => {
+    const api = setup([item()], { decideContribution: vi.fn().mockResolvedValue(item()) })
+    await screen.findByText("Ann", { selector: "strong" })
+    const box = screen.getByLabelText("Final text")
+    await userEvent.clear(box)
+    await userEvent.type(box, "better words")
+    await userEvent.click(screen.getByRole("button", { name: "Accept" }))
+    await waitFor(() => expect(api.decideContribution).toHaveBeenCalledWith("c1", { decision: "accepted", finalText: "better words" }))
+  })
+
+  it("reject sends no finalText even after an edit", async () => {
+    const api = setup([item()], { decideContribution: vi.fn().mockResolvedValue(item()) })
+    await screen.findByText("Ann", { selector: "strong" })
+    await userEvent.type(screen.getByLabelText("Final text"), " more")
+    await userEvent.click(screen.getByRole("button", { name: "Reject" }))
+    await waitFor(() => expect(api.decideContribution).toHaveBeenCalledWith("c1", { decision: "rejected" }))
+  })
+
+  it("shows a flag row with reason, comment and a link to the other meme", async () => {
+    setup([item({ id: "f1", kind: "flag", payload: { reason: "duplicate", comment: "same one", duplicateOf: UUID } })])
+    expect(await screen.findByText(/Duplicate of another meme/)).toBeInTheDocument()
+    expect(screen.getByText("same one")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: UUID })).toHaveAttribute("href", `/memes/${UUID}`)
+    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled()
+  })
+
+  it("sends a changed duplicate address as duplicateOf", async () => {
+    const other = "223e4567-e89b-12d3-a456-426614174999"
+    const api = setup([item({ id: "f1", kind: "flag", payload: { reason: "duplicate", duplicateOf: UUID } })], {
+      decideContribution: vi.fn().mockResolvedValue(item()),
+    })
+    await screen.findByText(/Duplicate of another meme/)
+    await userEvent.type(screen.getByLabelText("Keeper meme (page address or id)"), `https://x.test/memes/${other}`)
+    await userEvent.click(screen.getByRole("button", { name: "Accept" }))
+    await waitFor(() => expect(api.decideContribution).toHaveBeenCalledWith("f1", { decision: "accepted", duplicateOf: other }))
+  })
+
+  it("greys out withdrawn and superseded rows and offers no buttons", async () => {
+    setup([item({ id: "w", status: "withdrawn" }), item({ id: "s", status: "superseded" })])
+    expect(await screen.findByText("Withdrawn")).toBeInTheDocument()
+    expect(screen.getByText("Replaced by a newer suggestion")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument()
+  })
+
+  it("shows the decision of an already decided row without buttons", async () => {
+    setup([item({ decision: { result: "rejected", comment: "not now", decidedAt: "2026-12-02T10:00:00Z" } })])
+    expect(await screen.findByText("Rejected")).toBeInTheDocument()
+    expect(screen.getByText("not now")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Accept" })).not.toBeInTheDocument()
+  })
+
+  it("shows a fixed unreadable message, disables Accept and still allows Reject", async () => {
+    const api = setup([item({ payload: null, payloadProblem: "too_large" })], { decideContribution: vi.fn().mockResolvedValue(item()) })
+    expect(await screen.findByText("Unreadable suggestion.")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled()
+    expect(screen.queryByLabelText("Final text")).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Reject" }))
+    await waitFor(() => expect(api.decideContribution).toHaveBeenCalledWith("c1", { decision: "rejected" }))
+  })
+
+  it("renders hostile text as text", async () => {
+    const hostile = '<img src=x onerror="alert(1)">'
+    const { container } = (() => {
+      setup([item({ payload: { text: hostile }, currentNote: hostile, contributorName: hostile })])
+      return { container: document.body }
+    })()
+    await screen.findByLabelText("Final text")
+    expect(container.querySelector("img[src='x']")).toBeNull()
+    expect(screen.getByLabelText("Final text")).toHaveValue(hostile)
+    expect(container.textContent).toContain(hostile)
+  })
+
+  it("maps every error code to its fixed message and never shows server text", async () => {
+    for (const code of REVIEW_CODES) {
+      const decide = vi.fn().mockRejectedValue(new ContributionRequestError(409, code))
+      const { unmount } = render(
+        <MemoryRouter>
+          <AdminContributionsPage memesApi={makeMockApi({
+            listContributionReview: vi.fn().mockResolvedValue({ items: [item()], nextCursor: null }),
+            decideContribution: decide,
+          })} />
+        </MemoryRouter>,
+      )
+      await userEvent.click(await screen.findByRole("button", { name: "Reject" }))
+      const alert = await screen.findByRole("alert")
+      expect(alert.textContent).not.toBe("Something went wrong.")
+      unmount()
+    }
+    const { unmount } = render(
+      <MemoryRouter>
+        <AdminContributionsPage memesApi={makeMockApi({
+          listContributionReview: vi.fn().mockResolvedValue({ items: [item()], nextCursor: null }),
+          decideContribution: vi.fn().mockRejectedValue(new ContributionRequestError(500, "unheard_of")),
+        })} />
+      </MemoryRouter>,
+    )
+    await userEvent.click(await screen.findByRole("button", { name: "Reject" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong.")
+    unmount()
+  })
+
+  it("filters by kind, contributor and state and reloads", async () => {
+    const api = setup([item()])
+    await screen.findByText("Ann", { selector: "strong" })
+    await userEvent.selectOptions(screen.getByLabelText("Kind"), "flag")
+    await waitFor(() => expect(api.listContributionReview).toHaveBeenLastCalledWith({ state: "pending", kind: "flag" }))
+    await userEvent.selectOptions(screen.getByLabelText("Contributor"), "u1")
+    await waitFor(() => expect(api.listContributionReview).toHaveBeenLastCalledWith({ state: "pending", kind: "flag", user: "u1" }))
+    await userEvent.selectOptions(screen.getByLabelText("State"), "all")
+    await waitFor(() => expect(api.listContributionReview).toHaveBeenLastCalledWith({ state: "all", kind: "flag", user: "u1" }))
+    const select = screen.getByLabelText("Contributor")
+    expect(within(select).getByRole("option", { name: "Unknown contributor (disabled)" })).toBeInTheDocument()
+  })
+
+  it("pages with show more", async () => {
+    // StrictMode mounts the effect twice, so the answer depends on the cursor, not on the call order.
+    const list = vi.fn().mockImplementation(async (params: { cursor?: string }) => params.cursor === undefined
+      ? { items: [item()], nextCursor: "cur" }
+      : { items: [item({ id: "c2", payload: { text: "second" } })], nextCursor: null })
+    const api = setup([], { listContributionReview: list })
+    await userEvent.click(await screen.findByRole("button", { name: "Show more" }))
+    await waitFor(() => expect(api.listContributionReview).toHaveBeenLastCalledWith({ state: "pending", cursor: "cur" }))
+    expect(await screen.findAllByLabelText("Final text")).toHaveLength(2)
+  })
+})

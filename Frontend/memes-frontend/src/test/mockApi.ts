@@ -111,6 +111,9 @@ export function makeMockApi(overrides: Partial<MemesApi> = {}): MemesApi {
     suggestFlag: vi.fn().mockResolvedValue({ id: 'c-new', kind: 'flag', imageId: 'meme-1', imageUrl: '/api/images/meme-1', payload: { reason: 'other' }, status: 'pending', createdAt: '2026-12-01T10:00:00Z', statusChangedAt: '2026-12-01T10:00:00Z', decision: null }),
     listMyContributions: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
     withdrawContribution: vi.fn().mockResolvedValue({ id: 'c1', kind: 'note', imageId: 'meme-1', imageUrl: '/api/images/meme-1', payload: { text: '' }, status: 'withdrawn', createdAt: '2026-12-01T10:00:00Z', statusChangedAt: '2026-12-01T10:00:00Z', decision: null }),
+    listContributionReview: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
+    listContributionContributors: vi.fn().mockResolvedValue([]),
+    decideContribution: vi.fn().mockRejectedValue(new Error('not stubbed')),
     ...overrides,
   } as MemesApi
 }

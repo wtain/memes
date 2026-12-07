@@ -14,7 +14,10 @@ export const FLAG_REASONS: ReadonlyArray<readonly [string, string]> = [
 
 export const GENERIC_MESSAGE = "Something went wrong."
 
-export const BAD_ADDRESS_MESSAGE = "That meme address is not valid."
+/** Shown in a suggestion dialog when the owner already decided the caller's pending row (it stays "pending" on prod). */
+export const REVIEWED_HINT = "Your last suggestion was reviewed. A new one will be reviewed separately."
+
+export const BAD_ADDRESS_MESSAGE ="That meme address is not valid."
 
 const MESSAGES: Record<string, string> = {
   no_change: "Nothing changed.",

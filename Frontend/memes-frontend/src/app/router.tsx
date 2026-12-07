@@ -28,6 +28,7 @@ import ProfileCoveragePage from "../pages/ProfileCoveragePage";
 import RecutReviewPage from "../pages/RecutReviewPage";
 import DiscoveryPage from "../pages/DiscoveryPage";
 import AdminPeoplePage from "../pages/AdminPeoplePage";
+import AdminContributionsPage from "../pages/AdminContributionsPage";
 import MySuggestionsPage from "../pages/MySuggestionsPage";
 import ComicsListPage from "../pages/ComicsListPage";
 import ComicsEditorPage from "../pages/ComicsEditorPage";
@@ -66,6 +67,7 @@ export const router = createBrowserRouter([
       { path: "/admin/recut", element: <RecutReviewPage memesApi={memesApi} /> },
       { path: "/admin/discovery", element: <DiscoveryPage memesApi={memesApi} /> },
       { path: "/admin/people", element: <AdminPeoplePage memesApi={memesApi} /> },
+      { path: "/admin/contributions", element: <AdminContributionsPage memesApi={memesApi} /> },
       { path: "/my-suggestions", element: <MySuggestionsPage memesApi={memesApi} /> },
       { path: "/admin/comics", element: <ComicsListPage memesApi={memesApi} /> },
       { path: "/admin/comics/candidates", element: <ComicsCandidatesPage memesApi={memesApi} /> },

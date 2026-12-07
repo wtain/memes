@@ -3,7 +3,7 @@ import type { MemesApi } from "../api/MemesApi"
 import type { Contribution, ContributionFlagRequest } from "../types/generated/all"
 import { Button } from "../ui"
 import { DialogShell } from "./DialogShell"
-import { BAD_ADDRESS_MESSAGE, COMMENT_MAX_CHARS, FLAG_REASONS, messageFor } from "./messages"
+import { BAD_ADDRESS_MESSAGE, COMMENT_MAX_CHARS, FLAG_REASONS, messageFor, REVIEWED_HINT } from "./messages"
 import { parseMemeId } from "./parseMemeId"
 
 type Props = {
@@ -14,7 +14,10 @@ type Props = {
   onSent: () => void
 }
 
-export default function SuggestFlagDialog({ memesApi, imageId, pendingFlag, onClose, onSent }: Props) {
+export default function SuggestFlagDialog({ memesApi, imageId, pendingFlag: row, onClose, onSent }: Props) {
+  // A row the owner already decided is settled (it stays "pending" on prod): it neither gets replaced nor prefilled.
+  const pendingFlag = row !== null && row.decision === null ? row : null
+  const reviewed = row !== null && pendingFlag === null
   const [reason, setReason] = useState<string>(pendingFlag?.payload.reason ?? "")
   const [comment, setComment] = useState(pendingFlag?.payload.comment ?? "")
   const [other, setOther] = useState(pendingFlag?.payload.duplicateOf ?? "")
@@ -55,6 +58,7 @@ export default function SuggestFlagDialog({ memesApi, imageId, pendingFlag, onCl
       {pendingFlag !== null && (
         <p className="text-sm text-gray-700">You already suggested a flag. Sending again replaces it.</p>
       )}
+      {reviewed && <p className="text-sm text-gray-700">{REVIEWED_HINT}</p>}
       <fieldset className="space-y-1">
         <legend className="text-sm font-medium">Reason</legend>
         {FLAG_REASONS.map(([value, label]) => (

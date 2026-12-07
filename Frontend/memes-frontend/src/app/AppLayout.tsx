@@ -60,6 +60,7 @@ const MENU: MenuGroup[] = [
       { to: "/admin/comics", label: "Comics", feature: "admin" },
       { to: "/admin/discovery", label: "Discovery", feature: "admin" },
       { to: "/admin/people", label: "People", feature: "people" },
+      { to: "/admin/contributions", label: "Contributions", feature: "admin" },
     ],
   },
 ]

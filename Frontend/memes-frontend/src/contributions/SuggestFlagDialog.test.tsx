@@ -91,3 +91,17 @@ describe("SuggestFlagDialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(message)
   })
 })
+
+describe("SuggestFlagDialog with a reviewed pending flag", () => {
+  it("does not prefill or offer replacement", () => {
+    const decided = {
+      id: "c1", kind: "flag" as const, imageId: "m1", imageUrl: "/api/images/m1", payload: { reason: "offensive", comment: "old" },
+      status: "pending" as const, createdAt: "2026-12-01T10:00:00Z", statusChangedAt: "2026-12-01T10:00:00Z",
+      decision: { result: "rejected" as const, comment: "no", decidedAt: "2026-12-02T10:00:00Z" },
+    }
+    render(<SuggestFlagDialog memesApi={makeMockApi()} imageId="m1" pendingFlag={decided} onClose={vi.fn()} onSent={vi.fn()} />)
+    expect(screen.queryByText(/Sending again replaces it/)).not.toBeInTheDocument()
+    expect(screen.getByRole("radio", { name: "Offensive" })).not.toBeChecked()
+    expect(screen.getByText("Your last suggestion was reviewed. A new one will be reviewed separately.")).toBeInTheDocument()
+  })
+})
