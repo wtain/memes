@@ -345,3 +345,69 @@ def test_people_routes_pass_to_the_backend_and_neither_the_request_uri_nor_autho
     finally:
         subprocess.run(["docker", "rm", "-f", edge, upstream], capture_output=True)
         subprocess.run(["docker", "network", "rm", network], capture_output=True)
+
+
+def test_contribution_routes_pass_to_the_backend_and_no_text_query_or_credential_reaches_the_logs():
+    # Auth A4: /api/contributions/* is not refused at the edge (it is no @unmounted prefix; GET and POST pass), while PUT, PATCH and
+    # DELETE under it answer 404 at the edge (the @writes rule; every contribution write is a POST). The note text, the comment, the
+    # query string, the Authorization header and the session cookie stay out of both Caddy logs; the path (with a contribution id or
+    # an image id) is logged by design, see the known accepted exception in docs/observability.md.
+    suffix = uuid.uuid4().hex[:8]
+    network, upstream, edge = "a4-net-" + suffix, "a4-up-" + suffix, "a4-edge-" + suffix
+    env = {**os.environ, "MSYS_NO_PATHCONV": "1"}
+    try:
+        if subprocess.run(["docker", "network", "create", network], capture_output=True).returncode != 0:
+            pytest.skip("cannot create a docker network here")
+        up = subprocess.run(
+            ["docker", "run", "-d", "--name", upstream, "--network", network, "--network-alias", "api-metal", IMAGE,
+             "caddy", "respond", "--listen", ":8000", "--status", "200", "--header", "X-Upstream: backend", "[]"],
+            capture_output=True, text=True, env=env)
+        if up.returncode != 0:
+            pytest.skip("cannot start the upstream container here: " + up.stderr[-200:])
+        run = subprocess.run(
+            ["docker", "run", "-d", "--name", edge, "--network", network, "-p", "127.0.0.1::8080",
+             "-e", "ACME_EMAIL=ops@example.test", "-e", "METAL_HOST=http://:8080", "-e", "GENERAL_HOST=http://:8081", "-e", "IT_HOST=http://:8082",
+             *caddy_mounts(), IMAGE],
+            capture_output=True, text=True, env=env)
+        if run.returncode != 0:
+            pytest.skip("cannot start the pinned caddy image here: " + run.stderr[-200:])
+        port = _wait_port(edge)
+        assert port
+        base = f"http://127.0.0.1:{port}"
+        headers = {"Authorization": "Bearer SECRETBEARER", "Cookie": "__Host-memes_session=SECRETCOOKIE"}
+        mine = None
+        for _ in range(20):  # the upstream may still be starting
+            try:
+                mine = urllib.request.urlopen(urllib.request.Request(base + "/api/contributions/mine?q=SECRETQUERY", headers=headers), timeout=30)
+                break
+            except OSError:
+                time.sleep(0.5)
+        assert mine is not None and mine.status == 200 and mine.headers.get("X-Upstream") == "backend"
+        zero = "00000000-0000-0000-0000-000000000000"
+        json_headers = {**headers, "Content-Type": "application/json"}
+        passed = [
+            urllib.request.Request(base + "/api/contributions/notes", data=b'{"imageId":"' + zero.encode() + b'","text":"SECRETNOTE"}',
+                                   method="POST", headers=json_headers),
+            urllib.request.Request(base + "/api/contributions/flags", data=b'{"imageId":"' + zero.encode() + b'","reason":"other","comment":"SECRETCOMMENT"}',
+                                   method="POST", headers=json_headers),
+            urllib.request.Request(base + f"/api/contributions/{zero}/withdraw?q=SECRETQUERY", data=b"", method="POST", headers=headers),
+            urllib.request.Request(base + f"/api/contributions/context/{zero}", headers=headers),
+        ]
+        for req in passed:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                assert response.status == 200 and response.headers.get("X-Upstream") == "backend", req.full_url
+        for method in ("PUT", "PATCH", "DELETE"):
+            refused = urllib.request.Request(base + f"/api/contributions/{zero}", data=b'{"text":"SECRETNOTE"}', method=method, headers=json_headers)
+            with pytest.raises(urllib.error.HTTPError) as info:
+                urllib.request.urlopen(refused, timeout=30)
+            assert info.value.code == 404 and info.value.headers.get("X-Upstream") is None, method
+        time.sleep(1)
+        file_log = subprocess.run(["docker", "exec", edge, "cat", "/var/log/caddy/access.log"], capture_output=True, text=True).stdout
+        container = subprocess.run(["docker", "logs", edge], capture_output=True, text=True)
+        assert '"path":"/api/contributions/mine"' in file_log, "the file log must hold the request (else the test proves nothing)"
+        for text in (file_log, container.stdout + container.stderr):
+            assert "SECRET" not in text
+            assert "Authorization" not in text and "memes_session" not in text
+    finally:
+        subprocess.run(["docker", "rm", "-f", edge, upstream], capture_output=True)
+        subprocess.run(["docker", "network", "rm", network], capture_output=True)

@@ -2036,3 +2036,77 @@ export interface ChangeRoleRequest {
 export interface PeopleRevokedResponse {
   revoked: number;
 }
+/**
+ * One suggestion of the signed-in contributor (a note replacement or a flag suggestion); never another person's. `decision` stays null until the owner review (A5)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "Contribution".
+ */
+export interface Contribution {
+  id: string;
+  kind: "note" | "flag" | "upload";
+  imageId: string | null;
+  /**
+   * Relative form /api/images/{id}; null for an upload row
+   */
+  imageUrl: string | null;
+  /**
+   * note: {text}; flag: {reason, comment?, duplicateOf?}. Immutable once stored
+   */
+  payload: {
+    [k: string]: string;
+  };
+  status: "pending" | "withdrawn" | "superseded";
+  createdAt: string;
+  statusChangedAt: string;
+  /**
+   * Filled by the owner review (A5): the result and an optional comment
+   */
+  decision: {
+    result?: "accepted" | "rejected";
+    comment?: string | null;
+  } | null;
+}
+/**
+ * GET /api/contributions/mine: the caller's contributions, newest first, keyset paged
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionPage".
+ */
+export interface ContributionPage {
+  items: Contribution[];
+  nextCursor: string | null;
+}
+/**
+ * GET /api/contributions/context/{imageId}: the live note of a meme and the caller's own pending suggestions for it
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionContext".
+ */
+export interface ContributionContext {
+  note: string | null;
+  pendingNote: Contribution | null;
+  pendingFlag: Contribution | null;
+}
+/**
+ * POST /api/contributions/notes: the full replacement text of a meme's description note
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionNoteRequest".
+ */
+export interface ContributionNoteRequest {
+  imageId: string;
+  text: string;
+}
+/**
+ * POST /api/contributions/flags: reason is one of duplicate, not_a_meme, offensive, broken_image, other (checked by the service: 422 bad_reason)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionFlagRequest".
+ */
+export interface ContributionFlagRequest {
+  imageId: string;
+  reason: string;
+  comment?: string | null;
+  duplicateOf?: string | null;
+}

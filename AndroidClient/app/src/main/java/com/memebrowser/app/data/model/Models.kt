@@ -177,6 +177,33 @@ data class Concept(
 )
 
 @Serializable
+data class ContributionFlagRequest(
+    @SerialName("imageId") val imageId: String,
+    @SerialName("reason") val reason: String,
+    @SerialName("comment") val comment: String? = null,
+    @SerialName("duplicateOf") val duplicateOf: String? = null
+)
+
+@Serializable
+data class ContributionNoteRequest(
+    @SerialName("imageId") val imageId: String,
+    @SerialName("text") val text: String
+)
+
+@Serializable
+data class Contribution(
+    @SerialName("id") val id: String,
+    @SerialName("kind") val kind: String,
+    @SerialName("imageId") val imageId: String?,
+    @SerialName("imageUrl") val imageUrl: String?,
+    @SerialName("payload") val payload: JsonObject,
+    @SerialName("status") val status: String,
+    @SerialName("createdAt") val createdAt: String,
+    @SerialName("statusChangedAt") val statusChangedAt: String,
+    @SerialName("decision") val decision: JsonObject?
+)
+
+@Serializable
 data class CreateInviteRequest(
     @SerialName("email") val email: String,
     @SerialName("role") val role: String
@@ -722,6 +749,12 @@ data class ComicsPage(
 )
 
 @Serializable
+data class ContributionPage(
+    @SerialName("items") val items: List<Contribution>,
+    @SerialName("nextCursor") val nextCursor: String?
+)
+
+@Serializable
 data class DuplicateDecisionListResponse(
     @SerialName("items") val items: List<DuplicateDecisionItem>,
     @SerialName("total") val total: Int
@@ -904,6 +937,13 @@ data class CapabilitiesResponse(
     @SerialName("features") val features: CapabilitiesFeatures,
     @SerialName("auth") val auth: CapabilitiesAuth? = null,
     @SerialName("role") val role: String? = null
+)
+
+@Serializable
+data class ContributionContext(
+    @SerialName("note") val note: String?,
+    @SerialName("pendingNote") val pendingNote: Contribution?,
+    @SerialName("pendingFlag") val pendingFlag: Contribution?
 )
 
 @Serializable

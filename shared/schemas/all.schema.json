@@ -126,6 +126,11 @@
     "PeopleInvitesResponse":          { "$ref": "people-invites-response.schema.json" },
     "CreateInviteRequest":            { "$ref": "create-invite-request.schema.json" },
     "ChangeRoleRequest":              { "$ref": "change-role-request.schema.json" },
-    "PeopleRevokedResponse":          { "$ref": "people-revoked-response.schema.json" }
+    "PeopleRevokedResponse":          { "$ref": "people-revoked-response.schema.json" },
+    "Contribution":                   { "$ref": "contribution.schema.json" },
+    "ContributionPage":               { "$ref": "contribution-page.schema.json" },
+    "ContributionContext":            { "$ref": "contribution-context.schema.json" },
+    "ContributionNoteRequest":        { "$ref": "contribution-note-request.schema.json" },
+    "ContributionFlagRequest":        { "$ref": "contribution-flag-request.schema.json" }
   }
 }

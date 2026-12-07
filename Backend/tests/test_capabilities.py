@@ -65,11 +65,11 @@ def test_feature_flags_follow_the_callers_role(prod, monkeypatch):
         assert (features.contribute, features.managePeople) == (contribute, manage_people), role
 
 
-def test_features_without_a_route_are_false_on_prod(prod):
-    """No verdict means not served, whoever asks: contribute (A4) has no route yet; managePeople has had one since A2."""
-    features = _call(CALLERS["admin"])[0].features
-    assert features.contribute is False and features.managePeople is True
-    assert _call(CALLERS["user"])[0].features.managePeople is False
+def test_contribute_and_manage_people_follow_the_route_verdicts_on_prod(prod):
+    """`contribute` is derived from POST /api/contributions/notes (CONTRIBUTOR, A4) and `managePeople` from the people routes (ADMIN, A2)."""
+    features = {role: _call(CALLERS[role])[0].features for role in CALLERS}
+    assert {role: (f.contribute, f.managePeople) for role, f in features.items()} == {
+        "anonymous": (False, False), "user": (False, False), "contributor": (True, False), "admin": (True, True)}
 
 
 def test_capabilities_not_cacheable(prod):

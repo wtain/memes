@@ -16,6 +16,7 @@ from Storage.db import AsyncSessionLocal, get_async_db, log_pool_bounds
 from Backend.app.error_handlers import validation_error_handler
 from Backend.app.api.auth import router as auth_router
 from Backend.app.api.people import router as people_router
+from Backend.app.api.contributions import router as contributions_router
 from Backend.app.api.diagnostics import router as diagnostics_router
 from Backend.app.api.history import router as history_router
 from Backend.app.api.images import router as images_router
@@ -253,6 +254,7 @@ uvicorn app.main:app --reload --reload-dir app --env-file ../Storage/.env.genera
 """
 app.include_router(auth_router, prefix="/api")
 app.include_router(people_router, prefix="/api")
+app.include_router(contributions_router, prefix="/api")
 app.include_router(diagnostics_router, prefix="/api")
 app.include_router(history_router, prefix="/api")
 app.include_router(images_router, prefix="/api")

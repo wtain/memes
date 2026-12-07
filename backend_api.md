@@ -131,6 +131,28 @@ Admin-only management of who may sign in (auth A2). All eight routes are `admin`
 | `POST /api/people/users/{id}/enable` | `admin` | | `200` the user (`status: active`) |
 | `POST /api/people/users/{id}/revoke-sessions` | `admin` | | `200` `{revoked: n}`, the number of open sessions ended |
 
+## Contributions
+
+Suggestions of readers on prod (auth A4; design `docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md`, section 7): a contributor proposes a new description note or a flag for a meme, follows the state of their own suggestions and can withdraw a pending one. Nothing changes the meme itself: the owner reviews the suggestions on dev (phase A5). All five routes are `contributor` (a contributor or an admin): an anonymous caller gets `401 {"detail": "Not authenticated"}`, a signed-in user gets `404 {"detail": "Not Found"}`, both before the path or body is validated. Writes are `POST` only (the edge answers `404` to `PUT`, `PATCH` and `DELETE`). Every answer, errors included, carries `Cache-Control: no-store`.
+
+**Privacy.** The caller is the actor; `mine`, `context` and `withdraw` only ever see the caller's own rows (another person's id answers `404 not_found`). No answer carries an email, a user id or another person's name. A note text or comment never reaches a log line or a metric label, and a `422` does not echo the rejected input.
+
+**Dev.** The three `POST`s answer `409 {"detail": "contributions_are_made_on_prod"}` (before validation and before the rate limit). `GET /api/contributions/mine` answers an empty page (the synthetic dev admin has no user id; pulled rows of others are for the owner review, A5). `GET /api/contributions/context/{imageId}` answers the live note with `pendingNote` and `pendingFlag` `null`, `404` for an unknown or non-active image.
+
+**Contribution.** `{id, kind, imageId, imageUrl, payload, status, createdAt, statusChangedAt, decision}`: `kind` is `note` or `flag` (`upload` arrives with A6); `imageUrl` is the relative `/api/images/{imageId}`; `payload` is `{text}` for a note and `{reason, comment?, duplicateOf?}` for a flag (absent keys omitted) and never changes once stored; `status` is `pending`, `withdrawn` or `superseded`; `decision` is `null` until the owner review fills `{result: "accepted" | "rejected", comment}`.
+
+**Rules.** A note is the full replacement text of the meme's description note, trimmed, 1 to `contributions.note_max_chars` (1000) characters, and different from the live note and from the caller's own pending note; clearing a note is not offered (the owner does that on dev). Control characters other than newline and tab, and lone surrogates, are refused. A flag `reason` is `duplicate`, `not_a_meme`, `offensive`, `broken_image` or `other`; `duplicateOf` is allowed only with `duplicate` and must be another active meme; `comment` is at most 300 characters and required for `other`. Submitting again for the same meme and kind supersedes the pending row (it stays, `status: superseded`); an unchanged payload is `409 no_change`. The image (and `duplicateOf`) must be active, otherwise `404 not_found`. A user may create `contributions.daily_cap` (200) contributions per UTC day, withdrawn ones included.
+
+**Errors.** `{"detail": "<code>"}`: `404` `not_found`; `409` `no_change`, `not_pending` (withdrawing a row that is not pending), `conflict` (a concurrent submission kept winning, retry); `422` `bad_reason`, `bad_duplicate`, `comment_required`, `bad_text`, `too_long` (note or comment over its limit), `bad_cursor`, and the usual request-validation `422` for a malformed body, id, `kind` or `limit`; `429` `daily_cap` (no `Retry-After`). The three `POST`s also share one per-client limit, `abuse.contributions_per_min` (30 per minute): over it they answer `429 {"detail": "Too many requests, try again in a minute"}` with `Retry-After: 60` (`rate_limited_total{scope="contributions"}`). `mine` and `context` are not limited.
+
+| Route | Verdict | Body / query | Response |
+|---|---|---|---|
+| `POST /api/contributions/notes` | `contributor` | `{imageId, text}` | `201` the `Contribution` |
+| `POST /api/contributions/flags` | `contributor` | `{imageId, reason, comment?, duplicateOf?}` | `201` the `Contribution` |
+| `POST /api/contributions/{id}/withdraw` | `contributor` | | `200` the `Contribution` (`status: withdrawn`); `404` for an unknown id or another person's; `409 not_pending` |
+| `GET /api/contributions/mine` | `contributor` | `kind` (`note`, `flag`, `upload`), `cursor`, `limit` (1 to 100, default 50) | `200` `{items: [Contribution], nextCursor: string \| null}`, newest first; an unknown `kind` is a `422` |
+| `GET /api/contributions/context/{imageId}` | `contributor` | | `200` `{note: string \| null, pendingNote: Contribution \| null, pendingFlag: Contribution \| null}`: the live note and the caller's own pending suggestions for that meme |
+
 ## Data Models
 
 ### Meme

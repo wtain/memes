@@ -1,0 +1,93 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contribution.schema.json",
+  "title": "Contribution",
+  "description": "One suggestion of the signed-in contributor (a note replacement or a flag suggestion); never another person's. `decision` stays null until the owner review (A5)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "kind",
+    "imageId",
+    "imageUrl",
+    "payload",
+    "status",
+    "createdAt",
+    "statusChangedAt",
+    "decision"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "note",
+        "flag",
+        "upload"
+      ]
+    },
+    "imageId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "imageUrl": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Relative form /api/images/{id}; null for an upload row"
+    },
+    "payload": {
+      "type": "object",
+      "description": "note: {text}; flag: {reason, comment?, duplicateOf?}. Immutable once stored",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "withdrawn",
+        "superseded"
+      ]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "statusChangedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "decision": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Filled by the owner review (A5): the result and an optional comment",
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "rejected"
+          ]
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

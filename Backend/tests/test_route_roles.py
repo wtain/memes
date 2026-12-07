@@ -79,9 +79,9 @@ def test_role_matrix_in_closed_mode(closed):
 
 def test_browse_mode_lowers_user_to_anon(browse):
     _assert_matrix(browse, lambda verdict: ANON if verdict == USER else verdict)
-    # browse lowers USER only: an ADMIN route (people, auth A2) still refuses an anonymous caller
+    # browse lowers USER only: an ADMIN route (people, auth A2) or a CONTRIBUTOR route (contributions, A4) still refuses an anonymous caller
     assert all(r["status"] != 401 for key, r in browse["roles"]["matrix"]["anonymous"].items()
-               if ROUTE_POLICY[tuple(key.split(" ", 1))] != ADMIN)
+               if ROUTE_POLICY[tuple(key.split(" ", 1))] not in (ADMIN, CONTRIBUTOR))
 
 
 def test_policy_has_no_reader_verdict():

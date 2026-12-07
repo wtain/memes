@@ -70,6 +70,12 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/api/people/users/{user_id}/disable"): ADMIN,
     ("POST", "/api/people/users/{user_id}/enable"): ADMIN,
     ("POST", "/api/people/users/{user_id}/revoke-sessions"): ADMIN,
+    # contributions.py (auth A4; on dev the POSTs answer 409 contributions_are_made_on_prod, mine is empty, context is the live note)
+    ("POST", "/api/contributions/notes"): CONTRIBUTOR,
+    ("POST", "/api/contributions/flags"): CONTRIBUTOR,
+    ("POST", "/api/contributions/{contribution_id}/withdraw"): CONTRIBUTOR,
+    ("GET", "/api/contributions/mine"): CONTRIBUTOR,
+    ("GET", "/api/contributions/context/{image_id}"): CONTRIBUTOR,
     # admin.py
     ("GET", "/api/admin/batches/metrics"): DEV_ONLY,
     ("GET", "/api/admin/batches/names"): DEV_ONLY,

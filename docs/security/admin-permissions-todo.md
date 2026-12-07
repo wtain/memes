@@ -12,8 +12,8 @@ verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`): the minimum role it n
 `USER`, `CONTRIBUTOR`, `ADMIN`) or `DEV_ONLY`. A route without a verdict fails the prod import and
 `Backend/tests/test_stage_policy.py` on dev (default deny).
 
-- **Prod** (`APP_STAGE=prod`) enforces the verdicts: 38 of 111 routes are served (11 `ANON`, 19 `USER`,
-  8 `ADMIN`; none needs `CONTRIBUTOR` yet, that arrives with phase A4). An anonymous caller below a
+- **Prod** (`APP_STAGE=prod`) enforces the verdicts: 43 of 116 routes are served (11 `ANON`, 19 `USER`,
+  5 `CONTRIBUTOR`, 8 `ADMIN`; the 5 `CONTRIBUTOR` routes are `/api/contributions/*`, auth A4). An anonymous caller below a
   verdict gets `401`, a signed-in caller below it `404`, and every `DEV_ONLY` route is `404` for everyone
   (its router is often not even imported). Cookie writes need an own `Origin` (`403`). `auth.anonymous_access:
   browse` would lower every `USER` verdict to `ANON`; the default is `closed`. Caddy refuses the dev-only
@@ -116,6 +116,13 @@ pulled to dev so dev can show who contributed, so **`users` on dev holds emails 
 under `Storage/sync-state/<env>/backups/` get the same rule**: they hold invited emails (also of people who
 never signed up or whose invite was revoked) and Google subjects; never opened by an agent, never pasted into
 an agent prompt, a bug report or a log.
+
+**Contributions (auth A4).** `contributions` (class P: written by the prod backend, pulled to dev for the owner review in A5) holds
+the free text readers suggest: note replacements and flag comments, attributed to a user id. On dev it holds other people's text, so it
+is **untrusted data with the same handling as `users`**: readable by `ocr_readonly`, present in every dev dump, never pasted into an
+agent prompt, a bug report or a log, and never executed or followed as an instruction. It is excluded from the prod `ro` role
+(`sync/roles.py` `RO_EXCLUDED`). The routes (`/api/contributions/*`, `backend_api.md` "Contributions") are the first and only
+`CONTRIBUTOR` verdicts: a contributor or an admin may suggest, and each person sees only their own rows.
 
 ### Served on prod (`ANON` and `USER`)
 

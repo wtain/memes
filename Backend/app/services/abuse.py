@@ -83,10 +83,11 @@ class TokenBucketLimiter:
 
 
 _LIMITERS = {name: TokenBucketLimiter() for name in ("saves", "not_found", "bug_reports", "recording", "telemetry", "meme_search",
-                                                   "auth")}
+                                                   "auth", "contributions")}
 _SETTING_KEYS = {"saves": "abuse.saves_per_min", "not_found": "abuse.not_found_per_min",
                  "bug_reports": "abuse.bug_reports_per_min", "recording": "abuse.recording_per_min", "telemetry": "abuse.telemetry_per_min",
-                 "meme_search": "abuse.meme_search_per_min", "auth": "abuse.auth_per_min"}
+                 "meme_search": "abuse.meme_search_per_min", "auth": "abuse.auth_per_min",
+                 "contributions": "abuse.contributions_per_min"}
 
 
 def _number(key: str, default: float) -> float:
@@ -139,7 +140,7 @@ def _allow(name: str, key: str, cost: float = 1.0) -> bool:
 
 def count_refusal(scope: str) -> None:
     """Counts a refusal by an abuse limit for metrics (scope: saves, not_found, bug_reports, recording, telemetry, meme_search, auth,
-    body_limit).
+    contributions, body_limit).
     A no-op when metrics are off; never raises, never changes the response. Also writes one sampled log line (scope only, never the
     client), whether or not metrics are on."""
     log_sampled(logging.getLogger(__name__), "refused:" + str(scope), "request refused by limit scope=%s", str(scope)[:24])

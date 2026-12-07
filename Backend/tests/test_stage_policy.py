@@ -14,17 +14,17 @@ import Backend.app.main as main
 import config.stage
 from Backend.app import stage_policy
 from Backend.app.stage_policy import (
-    ADMIN, ANON, API_PREFIX, DEV_ONLY, DEV_ONLY_ROUTER_MODULES, ROUTE_POLICY, USER, StageRoute, make_router,
+    ADMIN, ANON, API_PREFIX, CONTRIBUTOR, DEV_ONLY, DEV_ONLY_ROUTER_MODULES, ROUTE_POLICY, USER, StageRoute, make_router,
 )
 
 ROUTER_MODULES = [
-    "admin", "admin_discovery", "admin_profiles", "auth", "bug_reports", "comics", "concepts", "diagnostics", "history",
+    "admin", "admin_discovery", "admin_profiles", "auth", "bug_reports", "comics", "concepts", "contributions", "diagnostics", "history",
     "images", "ingestion", "meme_from_text", "meme_profiles", "meme_text_ratings", "people", "recommendations", "recut", "share",
     "telemetry",
     "trends", "uploads",
 ]
 SNAPSHOT = Path(__file__).parent / "data" / "dev_route_snapshot.json"
-ADDED_BY_P5A = {   # the second one by observability O4a, the third by the shareable meme page, then ingestion bulks, then auth A1, then people A2
+ADDED_BY_P5A = {   # the second one by observability O4a, the third by the shareable meme page, then ingestion bulks, then auth A1, then people A2, then contributions A4
     ("GET", "/api/diagnostics/capabilities"), ("POST", "/api/telemetry/pageview"), ("GET", "/api/share/{image_id}"),
     ("GET", "/api/ingestion/bulks"), ("POST", "/api/ingestion/bulks"),
     ("GET", "/api/ingestion/bulks/{bulk_id}"), ("POST", "/api/ingestion/bulks/{bulk_id}/merge"),
@@ -34,6 +34,9 @@ ADDED_BY_P5A = {   # the second one by observability O4a, the third by the share
     ("POST", "/api/people/invites/{invite_id}/revoke"), ("POST", "/api/people/users/{user_id}/role"),
     ("POST", "/api/people/users/{user_id}/disable"), ("POST", "/api/people/users/{user_id}/enable"),
     ("POST", "/api/people/users/{user_id}/revoke-sessions"),
+    ("POST", "/api/contributions/notes"), ("POST", "/api/contributions/flags"),
+    ("POST", "/api/contributions/{contribution_id}/withdraw"), ("GET", "/api/contributions/mine"),
+    ("GET", "/api/contributions/context/{image_id}"),
 }
 
 
@@ -73,12 +76,13 @@ def test_every_route_has_a_verdict_and_every_verdict_a_route():
     assert all(len(owners) == 1 for owners in declared.values()), "a (method, path) is declared twice"
 
 
-def test_verdict_counts_are_11_anon_19_user_8_admin_and_73_dev_only_of_111():
+def test_verdict_counts_are_11_anon_19_user_5_contributor_8_admin_and_73_dev_only_of_116():
     # the 24 former READER routes: 5 ANON (closed mode), 19 USER; plus the 5 ANON sign-in routes of auth A1 and the
-    # Android sign-in nonce of auth A7a; plus the 8 ADMIN people routes of auth A2
-    counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (ANON, USER, ADMIN, DEV_ONLY)}
-    assert counts == {ANON: 11, USER: 19, ADMIN: 8, DEV_ONLY: 73}
-    assert len(ROUTE_POLICY) == 111
+    # Android sign-in nonce of auth A7a; plus the 8 ADMIN people routes of auth A2;
+    # plus the 5 CONTRIBUTOR contribution routes of auth A4
+    counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (ANON, USER, CONTRIBUTOR, ADMIN, DEV_ONLY)}
+    assert counts == {ANON: 11, USER: 19, CONTRIBUTOR: 5, ADMIN: 8, DEV_ONLY: 73}
+    assert len(ROUTE_POLICY) == 116
 
 
 def test_every_router_is_made_by_make_router_and_every_route_is_a_stage_route():

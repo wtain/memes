@@ -20,7 +20,7 @@ SEARCH_KINDS = frozenset({"smart", "clip", "meme_from_text"})
 SEARCH_STAGES = frozenset({"total", "parse", "embed", "retrieve"})
 DEGRADED_REASONS = frozenset({"unavailable", "timeout", "invalid_output", "breaker_open", "embed_unavailable", "empty_input"})
 RATE_LIMITED_SCOPES = frozenset({"saves", "not_found", "bug_reports", "recording", "telemetry", "meme_search", "body_limit",
-                                 "auth"})
+                                 "auth", "contributions"})
 # Outcome of a sign-in attempt (web callback or Android token exchange; auth A1). Never an email, name, token, code or state.
 SIGNIN_OUTCOMES = frozenset({"ok", "not_invited", "disabled", "invalid_token", "unverified_email", "rate_limited", "other"})
 # People actions of the admin page (auth A2): the audit actions, a fixed set. Never an email, a name or an id.
