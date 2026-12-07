@@ -45,7 +45,9 @@ One standard-library Python file, the forced command of the verb key. The client
 Names arrive NUL-separated on stdin and are validated by the gate, never by a shell. Verbs (see `interfaces.md` g): `handshake`, `list`, `hash`,
 `receive`, `verify`, `commit`, `sweep`, `pull-list`, `pull-tar`, `delete-verified`, `fetch-backup`, `disk`, `containment`. The three pull verbs also take `inbox`
 (auth A6, gate version 2): the contributions inbox, where contributors' uploads (`<uuid>.<ext>`) are untrusted bytes like bug reports: the gate only lists, hashes,
-tars and deletes them (delete only on an equal sha256 of an unchanged regular file), never opens them as images. Protections:
+tars and deletes them (delete only on an equal sha256 of an unchanged regular file), never opens them as images. Every read open of a name in
+these two directories is non-blocking (a FIFO swapped in is refused, never waited on). When `delete-verified` exits 1 with empty stdout nothing
+can be assumed either way: the next pull sends the pairs again and the gate answers `missing` for names already gone. Protections:
 
 - A **strict tar extractor** accepts only regular files with names matching a conservative regex, no links, devices, FIFOs, directories, duplicates or oversize
   members (defaults: 200 MB per member, 5000 members, 600 MB per batch), written with `O_EXCL|O_NOFOLLOW` by name into a private batch directory.

@@ -60,6 +60,64 @@ INBOX_SHA=$(sha256sum "$R/contributions-inbox/$INBOX_NAME" | cut -d' ' -f1)
 printf '%s\0%s\0' "$INBOX_SHA" "$INBOX_NAME" | S $VERB delete-verified inbox > /tmp/delin.out 2>/tmp/delin.err; rc=$?
 check verb_delete_verified_inbox_through_gate bash -c "[ $rc -eq 0 ] && [ ! -e $R/contributions-inbox/$INBOX_NAME ] && tr '\0' '\n' < /tmp/delin.out | grep -qx \"deleted	$INBOX_NAME\""
 echo "LOG delete-verified inbox: rc=$rc out=$(tr '\0' '|' < /tmp/delin.out) err=$(cat /tmp/delin.err)"
+# A real FIFO in the inbox (the backend uid owns it and can make one): an anomaly, and delete-verified keeps it, without blocking.
+FIFO_NAME=00000000-0000-4000-8000-0000000000fe.jpg
+mkfifo "$R/contributions-inbox/$FIFO_NAME" && python3 -c "import os,time,sys; t=time.time()-7200; os.utime(sys.argv[1], (t, t))" "$R/contributions-inbox/$FIFO_NAME"
+timeout 30 bash -c "$(declare -f S); S $VERB pull-list inbox" > /tmp/fifo.out 2>&1; rc=$?
+check verb_pull_list_inbox_reports_a_fifo bash -c "[ $rc -eq 0 ] && tr '\0' '\n' < /tmp/fifo.out | grep -q \"^anomaly:not_regular:p	.*	$FIFO_NAME\$\""
+printf '%s\0%s\0' "$(printf 0%.0s $(seq 64))" "$FIFO_NAME" | timeout 30 bash -c "$(declare -f S); S $VERB delete-verified inbox" > /tmp/fifo.out 2>&1; rc=$?
+check verb_delete_verified_inbox_keeps_a_fifo bash -c "[ $rc -eq 1 ] && [ -p $R/contributions-inbox/$FIFO_NAME ] && tr '\0' '\n' < /tmp/fifo.out | grep -q \"^not_regular	$FIFO_NAME\$\""
+rm -f "$R/contributions-inbox/$FIFO_NAME"
+# The race a real FIFO cannot show from outside: swapped in right after the gate's lstat (simulated by dressing the lstat of a FIFO as an
+# old regular file). pull-list, pull-tar and delete-verified of both directories must refuse it at once (O_NONBLOCK, then fstat), never
+# block in open() (delete-verified would hold gate.lock and every later locked verb would answer lock_busy).
+cat > /tmp/gatefifo.py <<'PY'
+import importlib.util, io, os, stat, sys, tempfile, threading, time
+spec = importlib.util.spec_from_file_location("gate", sys.argv[1])
+g = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(g)
+root = tempfile.mkdtemp()
+for d in ("images", "work", "incoming", "bug", "inbox", "backups", "facts"):
+    os.mkdir(os.path.join(root, d))
+conf = os.path.join(root, "gate.conf")
+with open(conf, "w") as fh:
+    fh.write("[it]\nprobe_require_other_read = false\nlock_timeout_s = 2\n" + "".join(
+        "%s = %s\n" % (k, os.path.join(root, d)) for k, d in (("base_path", "images"), ("work_dir", "work"), ("incoming_dir", "incoming"),
+        ("bug_reports_dir", "bug"), ("contributions_inbox_dir", "inbox"), ("backups_dir", "backups"), ("facts_dir", "facts"))))
+os.chmod(conf, 0o644)
+real_lstat = g.Dir.lstat
+cases = (("inbox", "00000000-0000-4000-8000-0000000000ff.jpg", " inbox"), ("bug", "20261203T000000Z_00000000-0000-0000-0000-0000000000ff.json", ""))
+names = {c[1] for c in cases}
+class LooksRegular:
+    def __init__(self, real):
+        for f in ("st_ino", "st_dev", "st_uid", "st_gid"):
+            setattr(self, f, getattr(real, f))
+        self.st_mode, self.st_nlink, self.st_size = stat.S_IFREG | 0o644, 1, 0
+        self.st_mtime = time.time() - 3600
+        self.st_mtime_ns = int(self.st_mtime * 1e9)
+g.Dir.lstat = lambda self, n: LooksRegular(real_lstat(self, n)) if n in names else real_lstat(self, n)
+def run(command, stdin=b""):
+    out, err, box = io.BytesIO(), io.StringIO(), {}
+    t = threading.Thread(target=lambda: box.update(code=g.main(["gate", "it"], {"SSH_ORIGINAL_COMMAND": command, "MEMESYNC_GATE_CONF": conf},
+                                                               io.BytesIO(stdin), out, err)), daemon=True)
+    t.start()
+    t.join(10)
+    return ("HANG", b"", "") if t.is_alive() else (box["code"], out.getvalue(), err.getvalue())
+bad = []
+for d, name, suffix in cases:
+    os.mkfifo(os.path.join(root, d, name))
+    for verb, stdin, ok in (("pull-list", b"", lambda c, o, e: c == 0 and o.startswith(b"anomaly:unreadable")),
+                            ("pull-tar", (name + "\0").encode(), lambda c, o, e: c == 1 and "not_regular" in e),
+                            ("delete-verified", ("0" * 64 + "\0" + name + "\0").encode(), lambda c, o, e: c == 1 and o.startswith(b"not_regular"))):
+        code, out, err = run(verb + suffix, stdin)
+        print(d, verb, code, out[:60], err.strip())
+        if code == "HANG" or not ok(code, out, err):
+            bad.append(d + ":" + verb)
+print("BAD" if bad else "ALL_OK", bad)
+sys.stdout.flush()
+os._exit(1 if bad else 0)
+PY
+check gate_fifo_swap_never_blocks timeout 120 python3 /tmp/gatefifo.py /opt/memes/memesync-gate.py
 out=$(S $VERB 'sh -c id' 2>&1); rc=$?
 check verb_shell_refused bash -c "[ $rc -eq 2 ] && echo '$out' | grep -q unknown_verb && ! echo '$out' | grep -q uid="
 

@@ -48,6 +48,9 @@ _O_DIR = getattr(os, "O_DIRECTORY", 0)
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _BIN = getattr(os, "O_BINARY", 0)
 _CLOEXEC = getattr(os, "O_CLOEXEC", 0)
+# Every read open of a name another account can replace: a FIFO swapped in after the lstat must not block open() (with the work
+# lock held); with O_NONBLOCK open returns at once and the fstat S_ISREG check refuses it. No effect on regular files; 0 on Windows.
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 CHUNK = 1 << 20
 MIB = 1 << 20
 
@@ -253,7 +256,7 @@ def hash_fd(fd: int):
 
 
 def hash_file(d: Dir, name: str):
-    fd = d.open(name, os.O_RDONLY)
+    fd = d.open(name, os.O_RDONLY | _NONBLOCK)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise GateError(EXIT_FAIL, "not_regular", printable(name))
@@ -1048,7 +1051,7 @@ def verb_pull_tar(ctx: Context, args):
         raise GateError(EXIT_PRECONDITION, "pull_too_big", str(total))
     tar = tarfile.open(fileobj=ctx.stdout, mode="w|", format=tarfile.PAX_FORMAT)
     for name in names:
-        fd = d.open(name, os.O_RDONLY)
+        fd = d.open(name, os.O_RDONLY | _NONBLOCK)
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
@@ -1071,7 +1074,7 @@ def _identity(st):
 
 def _hash_open(d: Dir, name: str):
     """(sha256, fstat before, fstat after) of the file the descriptor opened by `name` (O_NOFOLLOW) really is."""
-    fd = d.open(name, os.O_RDONLY)
+    fd = d.open(name, os.O_RDONLY | _NONBLOCK)
     try:
         first = os.fstat(fd)
         if not stat.S_ISREG(first.st_mode):
@@ -1130,7 +1133,7 @@ def verb_delete_verified(ctx: Context, args):
 
 
 def _read_small(d: Dir, name: str, cap: int) -> bytes:
-    fd = d.open(name, os.O_RDONLY)
+    fd = d.open(name, os.O_RDONLY | _NONBLOCK)
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_size > cap:

@@ -8,7 +8,9 @@ now equals the one dev sent, unchanged while it was hashed. Everything here runs
 import configparser
 import io
 import os
+import stat as stat_mod
 import tarfile
+import threading
 import time
 
 import pytest
@@ -401,3 +403,42 @@ def test_the_local_transport_runs_the_inbox_cycle_against_the_real_gate(tree, tm
     assert done.ok and done.out == ("deleted\t%s\x00" % NAME).encode()
     assert t.calls == ["pull-list inbox", "pull-tar inbox", "delete-verified inbox"]
     assert t.handshake()["version"] == "2"
+
+
+# ------------------------------------------------------------ a FIFO swapped in under a listed name (review of Task 2, Important 1)
+
+
+class _LooksRegular:
+    """The lstat of a FIFO dressed as an old regular file: what the gate sees when the swap happens right after its lstat."""
+
+    def __init__(self, real):
+        for field in ("st_ino", "st_dev", "st_uid", "st_gid", "st_atime", "st_ctime", "st_atime_ns", "st_ctime_ns"):
+            setattr(self, field, getattr(real, field))
+        self.st_mode, self.st_nlink, self.st_size = stat_mod.S_IFREG | 0o644, 1, 0
+        self.st_mtime = time.time() - 3600
+        self.st_mtime_ns = int(self.st_mtime * 1e9)
+
+
+def _without_hanging(func, seconds=10):
+    box = {}
+    worker = threading.Thread(target=lambda: box.update(result=func()), daemon=True)
+    worker.start()
+    worker.join(seconds)
+    assert not worker.is_alive(), "the gate blocked opening a FIFO"
+    return box["result"]
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs need a POSIX system (the staging host container checks this on Linux)")
+@pytest.mark.parametrize("directory, name, suffix", [("inbox", NAME, " inbox"), ("bug", BUG, "")])
+def test_a_fifo_swapped_in_after_the_lstat_never_blocks_a_verb(tree, monkeypatch, directory, name, suffix):
+    fifo = getattr(tree, directory) / name
+    os.mkfifo(fifo)
+    real_lstat = gate.Dir.lstat
+    monkeypatch.setattr(gate.Dir, "lstat", lambda self, n: _LooksRegular(real_lstat(self, n)) if n == name else real_lstat(self, n))
+    listed = _without_hanging(lambda: tree.run("pull-list" + suffix))
+    assert listed.code == 0 and listed.records() == [["anomaly:unreadable", "0", "", name]]
+    tarred = _without_hanging(lambda: tree.run("pull-tar" + suffix, (name + "\x00").encode()))
+    assert tarred.code == 1 and "not_regular" in tarred.err
+    deleted = _without_hanging(lambda: tree.run("delete-verified" + suffix, pairs((sha(b""), name))))
+    assert deleted.code == 1 and deleted.records() == [["not_regular", name]]
+    assert stat_mod.S_ISFIFO(os.lstat(fifo).st_mode)  # kept
