@@ -98,6 +98,14 @@ export function makeMockApi(overrides: Partial<MemesApi> = {}): MemesApi {
     acceptComicsCandidate: vi.fn().mockResolvedValue({ id: '', name: '', state: 'draft', builtImageId: null, builtAt: null, panels: [] }),
     dismissComicsCandidate: vi.fn().mockResolvedValue(undefined),
     comicsPreviewUrl: vi.fn().mockReturnValue('http://example.com/api/comics/c/preview'),
+    listPeopleUsers: vi.fn().mockResolvedValue({ users: [] }),
+    listPeopleInvites: vi.fn().mockResolvedValue({ invites: [] }),
+    createPeopleInvite: vi.fn().mockResolvedValue({ id: 'i-new', email: '', role: 'user', state: 'open', createdAt: null, expiresAt: '2026-12-09T00:00:00Z' }),
+    revokePeopleInvite: vi.fn().mockResolvedValue(undefined),
+    changePersonRole: vi.fn().mockResolvedValue({ id: 'u', displayName: '', email: '', role: 'user', status: 'active', lastLoginAt: null }),
+    disablePerson: vi.fn().mockResolvedValue({ id: 'u', displayName: '', email: '', role: 'user', status: 'disabled', lastLoginAt: null }),
+    enablePerson: vi.fn().mockResolvedValue({ id: 'u', displayName: '', email: '', role: 'user', status: 'active', lastLoginAt: null }),
+    revokePersonSessions: vi.fn().mockResolvedValue({ revoked: 0 }),
     ...overrides,
   } as MemesApi
 }

@@ -51,13 +51,14 @@ const MENU: MenuGroup[] = [
   },
   {
     label: "Admin",
-    feature: "admin",
+    // No group-level feature: People is shown on prod while the rest of the group is dev-only, and a group with no visible entry is dropped.
     entries: [
-      { to: "/admin", label: "Batches", end: true },
-      { to: "/admin/profiles", label: "Profiles" },
-      { to: "/admin/recut", label: "Recut" },
-      { to: "/admin/comics", label: "Comics" },
-      { to: "/admin/discovery", label: "Discovery" },
+      { to: "/admin", label: "Batches", end: true, feature: "admin" },
+      { to: "/admin/profiles", label: "Profiles", feature: "admin" },
+      { to: "/admin/recut", label: "Recut", feature: "admin" },
+      { to: "/admin/comics", label: "Comics", feature: "admin" },
+      { to: "/admin/discovery", label: "Discovery", feature: "admin" },
+      { to: "/admin/people", label: "People", feature: "people" },
     ],
   },
 ]

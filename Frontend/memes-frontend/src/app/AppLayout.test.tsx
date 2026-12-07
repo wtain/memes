@@ -35,7 +35,7 @@ const GROUPS: Record<string, string[]> = {
   Find: ['Search', 'Reply', 'Recommendations', 'Explore', 'Trends', 'Trending memes'],
   Library: ['Upload', 'Concepts', 'Statistics'],
   Cleanup: ['Untagged', 'No OCR', 'Flagged', 'Duplicates', 'Ingestion'],
-  Admin: ['Batches', 'Profiles', 'Recut', 'Comics', 'Discovery'],
+  Admin: ['Batches', 'Profiles', 'Recut', 'Comics', 'Discovery', 'People'],
 }
 
 function open(group: string) {
@@ -181,5 +181,28 @@ describe('AppLayout menu', () => {
     )
     const nav = screen.getByRole('navigation', { name: 'Main' })
     expect(within(nav).getByRole('button', { name: /Ada/ })).toHaveTextContent('Admin')
+  })
+  describe('People entry on a prod build', () => {
+    function renderProd(capabilities: Record<string, boolean>) {
+      render(
+        <FeaturesContext.Provider value={{ stage: 'prod', capabilities: capabilities as never, role: 'admin', auth: null, status: 'ready', reload: () => undefined }}>
+          <MemoryRouter initialEntries={['/']}>
+            <Routes><Route element={<AppLayout />}><Route path="/" element={<div>home-content</div>} /></Route></Routes>
+          </MemoryRouter>
+        </FeaturesContext.Provider>
+      )
+    }
+
+    it('shows Admin with only People when managePeople is true', () => {
+      renderProd({ managePeople: true, admin: false })
+      open('Admin')
+      expect(screen.getByRole('menuitem', { name: 'People' })).toHaveAttribute('href', '/admin/people')
+      expect(screen.queryByRole('menuitem', { name: 'Batches' })).toBeNull()
+    })
+
+    it('hides the Admin group when managePeople is not true', () => {
+      renderProd({ managePeople: false })
+      expect(screen.queryByRole('button', { name: /^Admin/ })).toBeNull()
+    })
   })
 })

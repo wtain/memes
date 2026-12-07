@@ -70,7 +70,7 @@ describe("menu on a prod build", () => {
   })
 
   it("lets a capability take Concepts away, and the Library group with it", async () => {
-    renderApp("/explore", "prod", () => Promise.resolve(snap({ ...ALL_ON, concepts: false })))
+    renderApp("/explore", "prod", () => Promise.resolve(snap({ ...ALL_ON, concepts: false, managePeople: false })))
     await waitFor(() => expect(groupButtons()).toEqual(["Find"]))
   })
 
@@ -123,7 +123,7 @@ describe("route redirects", () => {
   })
 
   it("redirects /concepts once a capability turns it off", async () => {
-    renderApp("/concepts", "prod", () => Promise.resolve(snap({ ...ALL_ON, concepts: false })))
+    renderApp("/concepts", "prod", () => Promise.resolve(snap({ ...ALL_ON, concepts: false, managePeople: false })))
     await waitFor(() => expect(screen.getByText("home-content")).toBeInTheDocument())
   })
 })

@@ -11,6 +11,7 @@ import type {
   CuratedProfile, CuratedProfileSaveRequest, ProfileCoverage, ProfileCoverageImages,
   RecutAdjustRequest, RecutDecision, RecutProposalDetail, RecutProposalPage, RecutStats, MemePopularity, MemeSaves, MemeImpressions, TrendingMemesResponse,
   ComicsPage, ComicsDetail, ComicsAddability, ComicsByImage, ComicsBuildResult, ComicsCandidatePage,
+  PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
 } from "../types/generated/all";
 import type { Category } from "../curator/types";
 import type {
@@ -167,4 +168,14 @@ export interface MemesApi {
   acceptComicsCandidate(id: string, imageIds?: string[]): Promise<ComicsDetail>
   dismissComicsCandidate(id: string): Promise<void>
   comicsPreviewUrl(id: string, maxWidth: number, version: string): string
+
+  /** Admin people management (auth A2). A refusal throws PeopleRequestError with the reason code. */
+  listPeopleUsers(): Promise<PeopleUsersResponse>
+  listPeopleInvites(): Promise<PeopleInvitesResponse>
+  createPeopleInvite(request: CreateInviteRequest): Promise<PeopleInvite>
+  revokePeopleInvite(id: string): Promise<void>
+  changePersonRole(id: string, role: ChangeRoleRequest["role"]): Promise<PeopleUser>
+  disablePerson(id: string): Promise<PeopleUser>
+  enablePerson(id: string): Promise<PeopleUser>
+  revokePersonSessions(id: string): Promise<PeopleRevokedResponse>
 }

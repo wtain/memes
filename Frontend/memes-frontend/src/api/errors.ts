@@ -55,6 +55,18 @@ export class ComicsRequestError extends Error {
   }
 }
 
+/** A people-management call failed. `code` is the server's reason code (a string `detail`); the message is fixed text and never carries an email. */
+export class PeopleRequestError extends Error {
+  readonly status: number
+  readonly code?: string
+  constructor(status: number, code?: string) {
+    super(`People request failed (HTTP ${status})`)
+    this.name = "PeopleRequestError"
+    this.status = status
+    this.code = code
+  }
+}
+
 export function isAbortError(error: unknown): boolean {
   if (error instanceof DOMException && error.name === "AbortError") return true
   if (error && typeof error === "object") {

@@ -13,6 +13,7 @@ import type {
   CuratedProfile, CuratedProfileSaveRequest, ProfileCoverage, ProfileCoverageImages,
   RecutAdjustRequest, RecutDecision, RecutProposalDetail, RecutProposalPage, RecutStats, MemePopularity, MemePopularityUpdate, MemeSaves, MemeImpressions, TrendingMemesResponse,
   ComicsPage, ComicsDetail, ComicsAddability, ComicsByImage, ComicsBuildResult, ComicsCandidatePage,
+  PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
 } from "../../types/generated/all"
 import type { Category } from "../../curator/types"
 import {
@@ -20,7 +21,7 @@ import {
   type DiscoveryMemes, type DiscoveryMisses, type DiscoveryQueries,
   type MemesParams, type MissesParams, type QueriesParams,
 } from "../../discovery/types"
-import { MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError } from "../errors"
+import { MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, PeopleRequestError } from "../errors"
 
 const bulkQuery = (bulkId?: string) => (bulkId ? `?bulk_id=${encodeURIComponent(bulkId)}` : "")
 
@@ -946,6 +947,56 @@ export class HttpMemesApi implements MemesApi {
 
   comicsPreviewUrl(id: string, maxWidth: number, version: string): string {
     return `${this.baseUrl}/api/comics/${encodeURIComponent(id)}/preview?maxWidth=${maxWidth}&v=${encodeURIComponent(version)}`
+  }
+
+  async listPeopleUsers(): Promise<PeopleUsersResponse> {
+    const response = await this.peopleFetch("/api/people/users")
+    return response.json()
+  }
+
+  async listPeopleInvites(): Promise<PeopleInvitesResponse> {
+    const response = await this.peopleFetch("/api/people/invites")
+    return response.json()
+  }
+
+  async createPeopleInvite(request: CreateInviteRequest): Promise<PeopleInvite> {
+    const response = await this.peopleFetch("/api/people/invites", "POST", request)
+    return response.json()
+  }
+
+  async revokePeopleInvite(id: string): Promise<void> {
+    await this.peopleFetch(`/api/people/invites/${encodeURIComponent(id)}/revoke`, "POST")
+  }
+
+  async changePersonRole(id: string, role: ChangeRoleRequest["role"]): Promise<PeopleUser> {
+    const response = await this.peopleFetch(`/api/people/users/${encodeURIComponent(id)}/role`, "POST", { role })
+    return response.json()
+  }
+
+  async disablePerson(id: string): Promise<PeopleUser> {
+    const response = await this.peopleFetch(`/api/people/users/${encodeURIComponent(id)}/disable`, "POST")
+    return response.json()
+  }
+
+  async enablePerson(id: string): Promise<PeopleUser> {
+    const response = await this.peopleFetch(`/api/people/users/${encodeURIComponent(id)}/enable`, "POST")
+    return response.json()
+  }
+
+  async revokePersonSessions(id: string): Promise<PeopleRevokedResponse> {
+    const response = await this.peopleFetch(`/api/people/users/${encodeURIComponent(id)}/revoke-sessions`, "POST")
+    return response.json()
+  }
+
+  /** Same-origin call of an admin people route; the session cookie is the only credential. A refusal carries the reason code, never the server text. */
+  private async peopleFetch(path: string, method = "GET", body?: unknown): Promise<Response> {
+    const headers: Record<string, string> = { "Accept": "application/json" }
+    if (body !== undefined) headers["Content-Type"] = "application/json"
+    const response = await authFetch(`${this.baseUrl}${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    if (!response.ok) throw new PeopleRequestError(response.status, await readDetailCode(response))
+    return response
   }
 
   private async comicsFetch(path: string, method = "GET", body?: unknown): Promise<Response> {
