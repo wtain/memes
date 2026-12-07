@@ -61,7 +61,7 @@ async def test_concurrent_demotion_keeps_one_admin(db_engine):
         # some do (a leftover from a killed run) instead of deleting rows that are not ours.
         others = (await setup.execute(select(User.id).where(User.role == "admin", User.status == "active"))).scalars().all()
         assert others == [], "the test database holds other active admins; clean them up by hand"
-        a =User(email=f"{uuid.uuid4().hex}@example.invalid", display_name="A", role="admin", status="active")
+        a = User(email=f"{uuid.uuid4().hex}@example.invalid", display_name="A", role="admin", status="active")
         b = User(email=f"{uuid.uuid4().hex}@example.invalid", display_name="B", role="admin", status="active")
         setup.add_all([a, b])
         await setup.commit()

@@ -153,6 +153,11 @@ class AuthRepository:
         stmt = select(Invite).where(Invite.id == invite_id).execution_options(populate_existing=True)
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
+    async def get_invite_for_update(self, invite_id: uuid.UUID) -> Invite | None:
+        """The invite row, locked until the transaction ends and re-read, so a claim that committed first is seen."""
+        stmt = select(Invite).where(Invite.id == invite_id).with_for_update().execution_options(populate_existing=True)
+        return (await self.session.execute(stmt)).scalar_one_or_none()
+
     async def lock_active_admins(self) -> list[User]:
         """The active admins, row-locked until the transaction ends, always in id order so two transactions that lock
         the same rows cannot deadlock; a waiting transaction re-reads the rows once the other one commits."""

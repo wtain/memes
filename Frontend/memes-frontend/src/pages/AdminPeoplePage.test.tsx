@@ -118,7 +118,8 @@ describe("AdminPeoplePage", () => {
     [409, "last_admin", "At least one admin must stay active."],
     [409, "invite_exists", "This email already has an open invite."],
     [409, "user_exists", "This email already has an account."],
-    [404, "not_found", "Something went wrong."],
+    [404, "not_found", "It was already changed; the list has been reloaded."],
+    [422, "bad_email", "This email is not valid."],
     [422, undefined, "Something went wrong."],
     [500, "secret server text", "Something went wrong."],
   ])("maps %s %s to a fixed message", async (status, code, message) => {

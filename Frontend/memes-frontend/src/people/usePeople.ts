@@ -13,6 +13,8 @@ const MESSAGES: Record<string, string> = {
   last_admin: "At least one admin must stay active.",
   invite_exists: "This email already has an open invite.",
   user_exists: "This email already has an account.",
+  bad_email: "This email is not valid.",
+  not_found: "It was already changed; the list has been reloaded.",
 }
 
 /** A fixed message per reason code. The server's own text never reaches the page. */

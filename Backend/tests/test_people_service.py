@@ -33,10 +33,14 @@ class FakeRepo:
     async def get_user(self, user_id):
         return next((u for u in self.users if u.id == user_id), None)
 
+    async def get_invite_for_update(self, invite_id):
+        return next((i for i in self.invites if i.id == invite_id), None)
+
     async def get_invite(self, invite_id):
         return next((i for i in self.invites if i.id == invite_id), None)
 
     async def lock_active_admins(self):
+        self.lock_calls = getattr(self, 'lock_calls', 0) + 1
         return sorted((u for u in self.users if u.role == "admin" and u.status == "active"), key=lambda u: u.id)
 
     async def set_role(self, user, role):
@@ -196,3 +200,52 @@ async def test_bad_email_refused(world):
         with pytest.raises(PeopleError) as e:
             await svc.create_invite(caller(admin), NOW, bad, "user")
         assert e.value.code == "bad_email"
+
+
+async def test_claimed_invite_is_not_revoked_or_audited(world):
+    repo, svc, admin = world
+    inv = await svc.create_invite(caller(admin), NOW, "late@example.invalid", "user")
+    next(i for i in repo.invites if i.id == inv.id).claimed_at = NOW  # a claim committed first
+    before = len(repo.audit)
+    with pytest.raises(PeopleError) as e:
+        await svc.revoke_invite(caller(admin), NOW, inv.id)
+    assert e.value.code == "not_found"
+    assert next(i for i in repo.invites if i.id == inv.id).revoked_at is None
+    assert len(repo.audit) == before
+
+
+async def test_disable_of_a_disabled_user_is_a_no_op(world):
+    repo, svc, admin = world
+    target = repo.add_user("user", status="disabled")
+    await svc.disable(caller(admin), NOW, target.id)
+    assert repo.audit == [] and getattr(repo, "lock_calls", 0) == 0
+    assert repo.sessions[target.id] == 2  # nothing revoked either
+
+
+async def test_disable_of_self_is_refused_even_when_already_disabled(world):
+    repo, svc, admin = world
+    admin.status = "disabled"
+    with pytest.raises(PeopleError) as e:
+        await svc.disable(caller(admin), NOW, admin.id)
+    assert e.value.code == "self"
+
+
+async def test_enable_of_an_active_user_is_a_no_op(world):
+    repo, svc, admin = world
+    target = repo.add_user("user")
+    await svc.enable(caller(admin), NOW, target.id)
+    assert repo.audit == []
+
+
+async def test_no_op_disable_and_enable_do_not_count_a_metric(world, monkeypatch):
+    from Backend.app import observability
+    calls = []
+    monkeypatch.setattr(observability, "enabled", lambda: True)
+    import Backend.app.observability.metrics as metrics
+    monkeypatch.setattr(metrics, "record_people_action", lambda action: calls.append(action))
+    repo, svc, admin = world
+    off = repo.add_user("user", status="disabled")
+    on = repo.add_user("user")
+    await svc.disable(caller(admin), NOW, off.id)
+    await svc.enable(caller(admin), NOW, on.id)
+    assert calls == []

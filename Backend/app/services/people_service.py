@@ -101,7 +101,7 @@ class PeopleService:
         return _to_row(invite, now)
 
     async def revoke_invite(self, actor: Caller, now: datetime, invite_id: uuid.UUID) -> None:
-        invite = await self.repo.get_invite(invite_id)
+        invite = await self.repo.get_invite_for_update(invite_id)  # a claim that commits first is seen, not overwritten
         if invite is None or invite.claimed_at is not None or invite.revoked_at is not None:
             raise PeopleError("not_found")
         await self.repo.revoke_invite(invite, now)
@@ -138,6 +138,9 @@ class PeopleService:
         return target
 
     async def disable(self, actor: Caller, now: datetime, user_id: uuid.UUID):
+        target = await self._target(actor, user_id)  # not found, then self (checked first, also for a no-op)
+        if target.status == "disabled":
+            return target  # already disabled: no admin locks, no audit row, no metric
         target = await self._demotable_target(actor, user_id)
         await self.repo.set_status(target, "disabled")
         await self.repo.revoke_all_for_user(target.id, now)
@@ -148,6 +151,8 @@ class PeopleService:
         target = await self.repo.get_user(user_id)
         if target is None:
             raise PeopleError("not_found")
+        if target.status == "active":
+            return target  # already active: no audit row, no metric
         await self.repo.set_status(target, "active")
         await self._audit(actor, "user_enabled", target.id)
         return target
