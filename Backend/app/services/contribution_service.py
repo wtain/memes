@@ -137,7 +137,8 @@ class ContributionService:
             self._user(caller)
             if not isinstance(reason, str) or reason not in FLAG_REASONS:
                 raise ContributionError("bad_reason")
-            if (duplicate_of is not None and (reason != "duplicate" or duplicate_of == image_id))                     or (reason == "duplicate" and duplicate_of is None):
+            if (duplicate_of is not None and (reason != "duplicate" or duplicate_of == image_id)) or (
+                    reason == "duplicate" and duplicate_of is None):
                 raise ContributionError("bad_duplicate")
             comment = _clean_text(comment, required=False, max_chars=COMMENT_MAX_CHARS) if comment is not None else None
             if reason == "other" and comment is None:
