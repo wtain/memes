@@ -45,6 +45,7 @@ REVISION_LABELS = {
     "b7d2e9a4c316": "ingestion bulks, ingestion_bulks table and batch_runs.bulk_id, images FK retargeted (same upgrade)",
     "c5e8a1f3d920": "auth identity tables: users, user_identities, invites, auth_sessions (same upgrade)",
     "d3a7f2c9b814": "A2 auth_audit (same upgrade)",
+    "e4b9c2d7a135": "A4 contributions (same upgrade)",
 }
 
 

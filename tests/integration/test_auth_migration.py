@@ -18,6 +18,7 @@ REVISION = "c5e8a1f3d920"
 MIGRATION = VERSIONS / f"{REVISION}_auth_identity_tables.py"
 AUDIT_REVISION = "d3a7f2c9b814"
 AUDIT_MIGRATION = VERSIONS / f"{AUDIT_REVISION}_auth_audit.py"
+CONTRIBUTIONS_REVISION = "e4b9c2d7a135"
 TABLES = ("users", "user_identities", "invites", "auth_sessions")
 
 
@@ -56,12 +57,12 @@ def _shape(connection):
     return columns, tz, indexes, uniques, fks, pks, checks
 
 
-def test_auth_migration_is_in_the_chain_and_audit_is_the_single_head():
+def test_auth_migration_is_in_the_chain_and_contributions_is_the_single_head():
     config = Config(str(ROOT / "Storage" / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "Storage" / "alembic"))
     script = ScriptDirectory.from_config(config)
     assert REVISION in {r.revision for r in script.walk_revisions()}
-    assert script.get_heads() == [AUDIT_REVISION]
+    assert script.get_heads() == [CONTRIBUTIONS_REVISION]
     assert _load_audit().down_revision == REVISION
     assert _load().down_revision == "b7d2e9a4c316"
 

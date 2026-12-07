@@ -12,7 +12,7 @@ REG = registry.REGISTRY
 # The class boundaries are pinned here on purpose, so moving a table across them is a visible, reviewed change.
 PULLED = {
     "meme_saves", "meme_impressions", "search_history", "search_history_tags", "search_not_found", "meme_text_ratings",
-    "users",
+    "users", "contributions",
 }
 # Class Q: prod-only, never synced (auth epic A1): written by the prod backend, never pulled, shipped or counted as class X.
 PROD_ONLY = {"user_identities", "invites", "auth_sessions", "auth_audit"}

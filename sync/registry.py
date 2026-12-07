@@ -109,6 +109,7 @@ _ENTRIES = (
     _p("meme_text_ratings", ("id",), 0, pull_first=True,
        notes="FK to images with CASCADE: pull before any promote retires an image; skip ratings of images missing on dev"),
     _p("users", ("id",), 0, notes="prod-origin accounts; pulled so dev can show who contributed"),
+    _p("contributions", ("id",), 0, notes="prod-origin; pulled for owner review"),
     # ---- class Q: prod-only, never pulled or promoted (auth epic A1); backed-up ones reach dev in the fetched dump ----
     _q("user_identities", ("provider", "subject"), "Google account links of prod users"),
     _q("invites", ("id",), "registration invites"),

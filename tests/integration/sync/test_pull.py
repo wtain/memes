@@ -241,7 +241,7 @@ def test_first_pull_into_an_empty_dev_mirror_makes_dev_equal_prod_and_writes_bot
     doc = report_of(folder)
     assert doc["dry"] is False and not (folder / "dry").exists()
     assert doc["result"]["pull"]["meme_saves"]["added"] == 4
-    assert "applied: 16 rows written to dev in 7 tables" in out  # the seven class P tables, users included (empty here)
+    assert "applied: 16 rows written to dev in 8 tables" in out  # the eight class P tables, users and contributions included (empty here)
 
 
 def test_a_repeated_pull_is_idempotent(world, command, tmp_path):

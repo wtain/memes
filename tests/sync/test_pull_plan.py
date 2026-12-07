@@ -41,7 +41,7 @@ def previous(**counts) -> dict:
 def test_registry_and_constants_agree():
     assert pl.check_registry() == []
     assert pl.mirror_tables().index("search_history") < pl.mirror_tables().index("search_history_tags")
-    assert pl.RATINGS not in pl.mirror_tables() and len(pl.mirror_tables()) == 6
+    assert pl.RATINGS not in pl.mirror_tables() and len(pl.mirror_tables()) == 7
 
 
 def test_every_unbounded_text_column_of_the_six_tables_is_capped():

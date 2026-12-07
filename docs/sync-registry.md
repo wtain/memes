@@ -39,10 +39,11 @@ rows reached through a scoped parent; `global_set` no image relation. Level is t
 | `meme_profile_situation_embeddings` | replace_per_image | via(meme_profiles.image_id) | 2 | profile | sync_writer | 1024-d, bound to a model name and digest |
 | `meme_profile_values` | replace_per_image | via(meme_profiles.image_id) | 2 | profile | sync_writer |  |
 
-## Class P: prod-origin, pulled to dev (7 tables)
+## Class P: prod-origin, pulled to dev (8 tables)
 
 | Table | Mode | Scope | Level | Digest group | Prod writer | Notes |
 |---|---|---|---|---|---|---|
+| `contributions` | mirror_replace | prod_all | 0 |  | backend_app | prod-origin; pulled for owner review |
 | `meme_impressions` | mirror_replace | prod_all | 0 |  | backend_app | bigint id: the dev sequence moves past max(id) after a pull |
 | `meme_saves` | mirror_replace | prod_all | 0 |  | backend_app |  |
 | `meme_text_ratings` | mirror_replace | prod_all | 0 |  | backend_app | FK to images with CASCADE: pull before any promote retires an image; skip ratings of images missing on dev (pull before any promote) |
@@ -118,12 +119,12 @@ Columns left out of the per-image digest (a change of only these is not a change
 
 ## Prod write sets
 
-- `backend_app` (11): `auth_audit`, `auth_sessions`, `invites`, `meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `user_identities`, `users`
+- `backend_app` (12): `auth_audit`, `auth_sessions`, `contributions`, `invites`, `meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `user_identities`, `users`
 - `sync_writer` (22): `concept_image_sets`, `concept_images`, `concept_text_sets`, `concept_texts`, `concepts`, `description_lemmas`, `description_note_embeddings`, `description_note_lemmas`, `description_notes`, `embeddings`, `image_description_embeddings`, `image_description_feedback`, `image_descriptions`, `image_extras`, `images`, `meme_profile_situation_embeddings`, `meme_profile_values`, `meme_profiles`, `ocr_lemmas`, `ocr_texts`, `popularity_absorptions`, `tags`
 
 ## Prod backup (`deploy/prod/backup.tables`)
 
-`meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `users`, `auth_audit`, `invites`, `user_identities`
+`contributions`, `meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `users`, `auth_audit`, `invites`, `user_identities`
 
 ## Integer-keyed tables (sequence moved past max(id) after a load)
 

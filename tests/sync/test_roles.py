@@ -18,7 +18,7 @@ from sync.model import Klass, Mode
 ENVS = roles.ENVS
 RW = {"SELECT", "INSERT", "UPDATE", "DELETE"}
 ROOT = Path(__file__).resolve().parents[2]
-RO_EXCLUDED = {"search_history", "search_history_tags", "meme_text_ratings", "users", "user_identities", "invites", "auth_sessions", "auth_audit"}
+RO_EXCLUDED = {"search_history", "search_history_tags", "meme_text_ratings", "users", "user_identities", "invites", "auth_sessions", "auth_audit", "contributions"}
 READER_Q = {"user_identities", "invites", "auth_audit"}  # the backed-up class Q tables: backup.sh dumps them as the sync reader (A1 ruling R4)
 
 
@@ -95,7 +95,7 @@ def test_the_app_write_set_is_exactly_the_class_p_and_q_tables_and_the_writer_wr
     app_rw = {t for t, p in table_privs[n.app].items() if p & {"INSERT", "UPDATE", "DELETE"}}
     w_rw = {t for t, p in table_privs[n.sync_w].items() if p & {"INSERT", "UPDATE", "DELETE"}}
     assert app_rw == set(registry.prod_write_set("backend_app")) == set(registry.names(Klass.P)) | set(registry.prod_only_tables())
-    assert len(registry.names(Klass.P)) == 7 and len(app_rw) == 11
+    assert len(registry.names(Klass.P)) == 8 and len(app_rw) == 12
     assert w_rw == set(registry.prod_write_set("sync_writer")) == set(registry.names(Klass.D)) and len(w_rw) == 22
     # DELETE only where the promote replaces rows per image: never images, an upsert table or a global set (review finding H1)
     w_del = {t for t, p in table_privs[n.sync_w].items() if "DELETE" in p}
@@ -307,5 +307,5 @@ def test_q_written_by_backend_app_only(env):
 def test_ro_reads_none_of_the_identity_tables(env):
     n = names_of(env)
     table_privs, _, _ = parse(roles.render(n))
-    for table in ("users", "user_identities", "invites", "auth_sessions", "auth_audit", "search_history", "search_history_tags", "meme_text_ratings"):
+    for table in ("users", "user_identities", "invites", "auth_sessions", "auth_audit", "contributions", "search_history", "search_history_tags", "meme_text_ratings"):
         assert table not in table_privs[n.ro], table

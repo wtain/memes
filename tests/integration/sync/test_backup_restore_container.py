@@ -141,6 +141,10 @@ insert into user_identities (provider, subject, user_id) select 'google', 'sub-'
 insert into invites (id, email, role, created_by, expires_at)
   select gen_random_uuid(), 'i' || g || '@example.com', 'user', (select id from users order by email limit 1), now() + interval '14 days'
   from generate_series(1, 3) g;
+insert into contributions (id, user_id, kind, image_id, status, payload, payload_sha256)
+  select gen_random_uuid(), (select id from users order by email limit 1), 'note', i.id, case when g = 1 then 'pending' else 'withdrawn' end,
+         '{"text": "x"}'::jsonb, repeat('0', 64)
+  from generate_series(1, 2) g, (select id from images order by filename limit 1) i;
 """
 # Not backed up (class Q, backup=False): restore --truncate must empty it with the restored tables.
 SESSIONS = """
@@ -190,8 +194,8 @@ def sh(bash, script, args, env, stdin=""):
 
 def test_backup_restore_roundtrip(pg, env, bash):
     before = counts_and_digests(pg)
-    # meme_impressions, meme_saves, ratings, history, tags, not_found, users, invites, user_identities
-    assert [before[t][0] for t in _tables()] == [5, 3, 2, 4, 6, 2, 2, 3, 2]
+    # contributions, meme_impressions, meme_saves, ratings, history, tags, not_found, users, auth_audit (empty), invites, user_identities
+    assert [before[t][0] for t in _tables()] == [2, 5, 3, 2, 4, 6, 2, 2, 0, 3, 2]
 
     # --- backup as the SELECT-only role, password only through --env-file
     b = sh(bash, "backup.sh", [ENV], env["env"])

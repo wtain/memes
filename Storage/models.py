@@ -1326,3 +1326,32 @@ class AuthAudit(Base):
             name="ck_auth_audit_action",
         ),
     )
+
+
+class Contribution(Base):
+    """A reader's suggestion made on prod (auth epic A4): a note replacement, a flag suggestion or (A6) an upload. Class P: written by
+    the prod backend, pulled to dev for owner review. No foreign keys (the mirror replace must never cascade). The payload is
+    immutable; a new submission supersedes the pending one. `payload_sha256` is defined in Backend/app/contributions/constants.py."""
+    __tablename__ = "contributions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), nullable=False)
+    kind = Column(String(16), nullable=False)
+    image_id = Column(UUID(as_uuid=True), nullable=True)
+    status = Column(String(16), nullable=False, server_default="pending", default="pending")
+    payload = Column(JSONB, nullable=False)
+    payload_sha256 = Column(String(64), nullable=False)
+    superseded_by = Column(UUID(as_uuid=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    status_changed_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_contributions_user_created", "user_id", "created_at", "id"),
+        Index("uq_contributions_one_pending_note", "user_id", "image_id", unique=True,
+              postgresql_where=text("kind = 'note' AND status = 'pending'")),
+        Index("uq_contributions_one_pending_flag", "user_id", "image_id", unique=True,
+              postgresql_where=text("kind = 'flag' AND status = 'pending'")),
+        CheckConstraint("kind IN ('note', 'flag', 'upload')", name="ck_contributions_kind"),
+        CheckConstraint("status IN ('pending', 'withdrawn', 'superseded')", name="ck_contributions_status"),
+        CheckConstraint("kind = 'upload' OR image_id IS NOT NULL", name="ck_contributions_image_for_kind"),
+    )

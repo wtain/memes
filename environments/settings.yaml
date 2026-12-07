@@ -404,3 +404,8 @@ auth:
   session_renew_after_hours: 24   # sliding renewal of the cookie once the session is older than this
   last_seen_write_minutes: 60     # auth_sessions.last_seen_at written at most this often
   invite_days: 14                 # default invite lifetime
+
+# Contributions made on prod (auth A4): suggestions of readers with the contributor role.
+contributions:
+  daily_cap: 200                  # notes and flags together, per user and UTC day; over it: 429 daily_cap
+  note_max_chars: 1000            # longest note text (after trimming); over it: 422 too_long

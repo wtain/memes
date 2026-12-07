@@ -508,7 +508,7 @@ def test_backup_tables_file_is_current_and_is_class_p():
     assert backup_tables.main(["sync.backup", "--check"]) == 0
     listed = [ln for ln in (DEPLOY / "backup.tables").read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
     assert set(registry.names(Klass.P)) <= set(listed) <= set(registry.prod_write_set("backend_app"))
-    assert len(listed) == 10
+    assert len(listed) == 11
 
 
 def test_backup_includes_q_except_sessions():
