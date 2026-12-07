@@ -24,7 +24,7 @@ EXPECTED_X = {
 }
 EXPECTED_D = set(TABLES) - PULLED - EXPECTED_X - PROD_ONLY
 # D tables outside the image scope that are append-only or a single row: upsert is enough, nothing to prune.
-NO_PRUNE = {"popularity_absorptions"}
+NO_PRUNE = {"popularity_absorptions", "contribution_decisions"}
 # D tables of an image scope that are not replaced whole per image: the core rows themselves.
 NOT_REPLACED_PER_IMAGE = {"images"}
 
@@ -391,3 +391,12 @@ def test_backup_includes_auth_audit():
     assert "auth_audit" in registry.backup_tables()
     assert "auth_audit" in registry.reader_backup_tables()
     assert "auth_audit" not in registry.pulled_tables()
+
+
+def test_contribution_decisions_is_a_class_d_upsert_global_set_written_by_sync_writer():
+    entry = registry.get("contribution_decisions")
+    assert entry.klass is Klass.D and entry.mode is Mode.UPSERT_BY_KEY
+    assert entry.scope.kind is ScopeKind.GLOBAL_SET and entry.key == ("contribution_id",)
+    assert entry.prod_writer == "sync_writer" and entry.level == 0
+    assert entry.prune is False and entry.digest_group is None  # never pruned (decision 27); a global set has no per-image digest group
+    assert "contribution_decisions" not in registry.backup_tables()  # a class D table is not part of the prod backup

@@ -46,6 +46,7 @@ REVISION_LABELS = {
     "c5e8a1f3d920": "auth identity tables: users, user_identities, invites, auth_sessions (same upgrade)",
     "d3a7f2c9b814": "A2 auth_audit (same upgrade)",
     "e4b9c2d7a135": "A4 contributions (same upgrade)",
+    "f5c8a2d9e316": "A5 contribution_decisions (same upgrade)",
 }
 
 

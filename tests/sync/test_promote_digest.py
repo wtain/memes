@@ -101,7 +101,7 @@ def test_global_and_class_checks():
     sql = dg.global_digest_sql("popularity_absorptions")
     assert "(t.\"reversed_by_id\" IS NOT NULL) AS closed" in sql and "md5(r.row_text)" in sql
     assert "closed" not in dg.global_digest_sql("concepts")
-    assert dg.global_tables() == ["concepts", "popularity_absorptions", "concept_image_sets", "concept_text_sets", "concept_images",
+    assert dg.global_tables() == ["concepts", "contribution_decisions", "popularity_absorptions", "concept_image_sets", "concept_text_sets", "concept_images",
                                   "concept_texts"]
 
 

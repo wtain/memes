@@ -1328,6 +1328,25 @@ class AuthAudit(Base):
     )
 
 
+class ContributionDecision(Base):
+    """The owner's accept/reject of a pulled contribution (auth epic A5). Sync class D: written on dev, shipped to prod by promote
+    (upsert by `contribution_id`, never pruned). No foreign key to `contributions` (different origins: the mirror replace of that
+    table must never cascade, and a decision may outlive its row). `payload_sha256` is the hash of the row that was decided; prod
+    ignores the decision when the row's own hash differs."""
+    __tablename__ = "contribution_decisions"
+
+    contribution_id = Column(UUID(as_uuid=True), primary_key=True)
+    decision = Column(String(16), nullable=False)
+    payload_sha256 = Column(String(64), nullable=False)
+    comment = Column(Text, nullable=True)
+    decided_at = Column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("decision IN ('accepted', 'rejected')", name="ck_contribution_decisions_decision"),
+        CheckConstraint("comment IS NULL OR char_length(comment) <= 300", name="ck_contribution_decisions_comment_len"),
+    )
+
+
 class Contribution(Base):
     """A reader's suggestion made on prod (auth epic A4): a note replacement, a flag suggestion or (A6) an upload. Class P: written by
     the prod backend, pulled to dev for owner review. No foreign keys (the mirror replace must never cascade). The payload is

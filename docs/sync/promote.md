@@ -18,7 +18,7 @@ X table, never deletes an image row, and never deletes a global-set member. The 
 4. **Report** in `Storage/sync-state/<env>/runs/<run id>/`; the dry run stops here.
 5. **Apply:** after the typed confirmation (`<env> <prod database>`), per batch of `sync.promote.batch_size` images (default 500): one dev `REPEATABLE READ READ ONLY` snapshot read, one prod
    transaction (changed images: children deleted first, then re-inserted; `images` upserted; the rest by binary `COPY`); the batch's digests are appended atomically to `committed.json`. Then the global sets in separate
-   transactions: concepts upserted by id (nothing deleted, `setval` afterwards); popularity absorptions by insert-or-close per loser, in the order that keeps its shape checks valid. Last `setval` and `ANALYZE`.
+   transactions: concepts upserted by id (nothing deleted, `setval` afterwards); contribution decisions (the owner's accept/reject of pulled contributions) upserted by contribution id, never deleted, so a decision reaches the contributor on prod; popularity absorptions by insert-or-close per loser, in the order that keeps its shape checks valid. Last `setval` and `ANALYZE`.
 6. **Verify phase:** digests of the committed images are recomputed on both sides and compared with what the apply promised (exit 4 on a difference); `left_behind`, images dev changed since, and "prod drift" are informational.
    `--verify-only` re-runs just this phase.
 
@@ -26,7 +26,7 @@ X table, never deletes an image row, and never deletes a global-set member. The 
 
 The prod writer role holds `SELECT, INSERT, UPDATE` on every class D table and `DELETE` only on the tables this command really deletes from: the derived tables
 of an image that is replaced (registry `TableSync.delete_ok`: class D, mode `replace_per_image`). It has no `DELETE` on `images`, on the upsert tables or on the global sets
-(`concepts*`, `popularity_absorptions`); the grant list in `deploy/prod/sql/roles.<env>.sql`, `sync.release verify-grants` and the role tests all derive from that one rule.
+(`concepts*`, `contribution_decisions`, `popularity_absorptions`); the grant list in `deploy/prod/sql/roles.<env>.sql`, `sync.release verify-grants` and the role tests all derive from that one rule.
 
 ## Failure and resume
 

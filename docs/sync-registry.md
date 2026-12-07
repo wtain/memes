@@ -12,11 +12,12 @@ Scope: `images` is the promotable set (status `active`, not flagged); `image_fk(
 rows reached through a scoped parent; `global_set` no image relation. Level is the load order (parents first).
 
 
-## Class D: dev-origin, shipped to prod (22 tables)
+## Class D: dev-origin, shipped to prod (23 tables)
 
 | Table | Mode | Scope | Level | Digest group | Prod writer | Notes |
 |---|---|---|---|---|---|---|
 | `concepts` | upsert_by_key | global_set | 0 |  | sync_writer | integer ids: one origin, replaced as a set (prunes rows deleted on dev) |
+| `contribution_decisions` | upsert_by_key | global_set | 0 |  | sync_writer | owner decisions on pulled contributions; never pruned (decision 27); no FK to contributions (other origin) |
 | `images` | upsert_by_key | images | 0 | core | sync_writer | active and unflagged only; popularity promoted as a value; ingestion_batch_id blanked (blank on missing target: ingestion_batch_id) |
 | `popularity_absorptions` | upsert_by_key | global_set | 0 |  | sync_writer | insert-or-close, no FK to images (an existing absorb row may later gain reversed_by_id when a reverse row closes it); load in created_at order (absorb row, then its reverse row, then UPDATE the absorb row's reversed_by_id): the shape check and the open-loser unique index forbid a NULL-first load (blank on missing target: batch_run_id) |
 | `concept_image_sets` | upsert_by_key | global_set | 1 |  | sync_writer |  (prunes rows deleted on dev) |
@@ -120,7 +121,7 @@ Columns left out of the per-image digest (a change of only these is not a change
 ## Prod write sets
 
 - `backend_app` (12): `auth_audit`, `auth_sessions`, `contributions`, `invites`, `meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `user_identities`, `users`
-- `sync_writer` (22): `concept_image_sets`, `concept_images`, `concept_text_sets`, `concept_texts`, `concepts`, `description_lemmas`, `description_note_embeddings`, `description_note_lemmas`, `description_notes`, `embeddings`, `image_description_embeddings`, `image_description_feedback`, `image_descriptions`, `image_extras`, `images`, `meme_profile_situation_embeddings`, `meme_profile_values`, `meme_profiles`, `ocr_lemmas`, `ocr_texts`, `popularity_absorptions`, `tags`
+- `sync_writer` (23): `concept_image_sets`, `concept_images`, `concept_text_sets`, `concept_texts`, `concepts`, `contribution_decisions`, `description_lemmas`, `description_note_embeddings`, `description_note_lemmas`, `description_notes`, `embeddings`, `image_description_embeddings`, `image_description_feedback`, `image_descriptions`, `image_extras`, `images`, `meme_profile_situation_embeddings`, `meme_profile_values`, `meme_profiles`, `ocr_lemmas`, `ocr_texts`, `popularity_absorptions`, `tags`
 
 ## Prod backup (`deploy/prod/backup.tables`)
 

@@ -100,6 +100,8 @@ _ENTRIES = (
        notes="insert-or-close, no FK to images (an existing absorb row may later gain reversed_by_id when a reverse row closes it); "
              "load in created_at order (absorb row, then its reverse row, then UPDATE the absorb "
              "row's reversed_by_id): the shape check and the open-loser unique index forbid a NULL-first load"),
+    _d("contribution_decisions", UPSERT, GLOBAL_SET, ("contribution_id",), 0, prune=False,
+       notes="owner decisions on pulled contributions; never pruned (decision 27); no FK to contributions (other origin)"),
     # ---- class P: prod-origin reader activity, pulled ---------------------------------------------------------------
     _p("meme_saves", ("id",), 0),
     _p("meme_impressions", ("id",), 0, setval=True, notes="bigint id: the dev sequence moves past max(id) after a pull"),

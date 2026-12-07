@@ -63,7 +63,8 @@ def test_contributions_migration_is_the_single_head_on_top_of_audit():
     config = Config(str(ROOT / "Storage" / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "Storage" / "alembic"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == [REVISION]
+    assert REVISION in {r.revision for r in script.walk_revisions()}
+    assert script.get_heads() == ["f5c8a2d9e316"]
     assert _load().down_revision == "d3a7f2c9b814"
 
 
