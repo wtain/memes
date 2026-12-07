@@ -46,7 +46,7 @@ def _service(db: AsyncSession) -> PeopleService:
 
 
 def _writable() -> None:
-    """Dev refuses every write: people live on prod."""
+    """Dev refuses every write: people live on prod. A route dependency, so it answers before the path and body are validated."""
     if not is_prod():
         raise HTTPException(status_code=409, detail="people_are_managed_on_prod")
 
@@ -77,10 +77,9 @@ async def list_invites(db: AsyncSession = Depends(get_async_db)):
     return PeopleInvitesResponse(invites=[_invite(r) for r in rows])
 
 
-@router.post("/invites", status_code=201, response_model=PeopleInvite)
+@router.post("/invites", dependencies=[Depends(_writable)], status_code=201, response_model=PeopleInvite)
 async def create_invite(body: CreateInviteRequest, db: AsyncSession = Depends(get_async_db),
                         caller: Caller = Depends(current_caller)):
-    _writable()
     try:
         row = await _service(db).create_invite(caller, _now(), body.email, body.role.value)
     except PeopleError as error:
@@ -88,10 +87,9 @@ async def create_invite(body: CreateInviteRequest, db: AsyncSession = Depends(ge
     return _invite(row)
 
 
-@router.post("/invites/{invite_id}/revoke", status_code=204)
+@router.post("/invites/{invite_id}/revoke", dependencies=[Depends(_writable)], status_code=204)
 async def revoke_invite(invite_id: uuid.UUID, db: AsyncSession = Depends(get_async_db),
                         caller: Caller = Depends(current_caller)):
-    _writable()
     try:
         await _service(db).revoke_invite(caller, _now(), invite_id)
     except PeopleError as error:
@@ -99,10 +97,9 @@ async def revoke_invite(invite_id: uuid.UUID, db: AsyncSession = Depends(get_asy
     return Response(status_code=204)
 
 
-@router.post("/users/{user_id}/role", response_model=PeopleUser)
+@router.post("/users/{user_id}/role", dependencies=[Depends(_writable)], response_model=PeopleUser)
 async def change_role(user_id: uuid.UUID, body: ChangeRoleRequest, db: AsyncSession = Depends(get_async_db),
                       caller: Caller = Depends(current_caller)):
-    _writable()
     try:
         user = await _service(db).change_role(caller, _now(), user_id, body.role.value)
     except PeopleError as error:
@@ -110,10 +107,9 @@ async def change_role(user_id: uuid.UUID, body: ChangeRoleRequest, db: AsyncSess
     return _user(user)
 
 
-@router.post("/users/{user_id}/disable", response_model=PeopleUser)
+@router.post("/users/{user_id}/disable", dependencies=[Depends(_writable)], response_model=PeopleUser)
 async def disable_user(user_id: uuid.UUID, db: AsyncSession = Depends(get_async_db),
                        caller: Caller = Depends(current_caller)):
-    _writable()
     try:
         user = await _service(db).disable(caller, _now(), user_id)
     except PeopleError as error:
@@ -121,10 +117,9 @@ async def disable_user(user_id: uuid.UUID, db: AsyncSession = Depends(get_async_
     return _user(user)
 
 
-@router.post("/users/{user_id}/enable", response_model=PeopleUser)
+@router.post("/users/{user_id}/enable", dependencies=[Depends(_writable)], response_model=PeopleUser)
 async def enable_user(user_id: uuid.UUID, db: AsyncSession = Depends(get_async_db),
                       caller: Caller = Depends(current_caller)):
-    _writable()
     try:
         user = await _service(db).enable(caller, _now(), user_id)
     except PeopleError as error:
@@ -132,10 +127,9 @@ async def enable_user(user_id: uuid.UUID, db: AsyncSession = Depends(get_async_d
     return _user(user)
 
 
-@router.post("/users/{user_id}/revoke-sessions", response_model=PeopleRevokedResponse)
+@router.post("/users/{user_id}/revoke-sessions", dependencies=[Depends(_writable)], response_model=PeopleRevokedResponse)
 async def revoke_sessions(user_id: uuid.UUID, db: AsyncSession = Depends(get_async_db),
                           caller: Caller = Depends(current_caller)):
-    _writable()
     try:
         count = await _service(db).revoke_sessions(caller, _now(), user_id)
     except PeopleError as error:

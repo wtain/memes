@@ -8,6 +8,7 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -35,6 +36,12 @@ SECRET_KEYS = {"token_hash", "tokenHash", "session_id", "sessionId", "sessionTok
 
 
 class FakeDb:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
     async def commit(self):
         pass
 
@@ -283,3 +290,95 @@ def test_an_invite_email_never_reaches_logs_or_metrics(world, monkeypatch, caplo
         assert secret not in logs, secret
         assert secret not in exposition, secret
     assert all("@" not in repr(vars(row)) for row in repo.audit)
+
+
+# --- the old cookie of a disabled person (real resolver path) -------------------------------------------------------------------
+
+class SessionRepo(FakeRepo):
+    """FakeRepo plus the session methods the real caller resolver (Backend/app/auth/caller.py) and the service use."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+
+    def sign_in(self, user):
+        from Backend.app.auth.tokens import hash_token, new_token
+
+        token = new_token()
+        now = datetime.now(timezone.utc)
+        self.rows.append(SimpleNamespace(id=uuid.uuid4(), token_hash=hash_token(token), user_id=user.id, client="web",
+                                         expires_at=now + timedelta(days=30), last_seen_at=now, revoked_at=None))
+        return token
+
+    async def find_active_session(self, token_hash, now):
+        for row in self.rows:
+            user = next(u for u in self.users if u.id == row.user_id)
+            if row.token_hash == token_hash and row.revoked_at is None and row.expires_at > now and user.status == "active":
+                return row, user
+        return None
+
+    async def touch_session(self, session_id, now, new_expires_at=None):
+        pass
+
+    async def revoke_all_for_user(self, user_id, now):
+        open_rows = [r for r in self.rows if r.user_id == user_id and r.revoked_at is None]
+        for row in open_rows:
+            row.revoked_at = now
+        return len(open_rows)
+
+
+def test_a_disabled_persons_old_cookie_is_anonymous_and_stays_dead_after_enable(monkeypatch):
+    from Backend.app.api import auth as auth_api
+    from Backend.app.auth import caller as caller_module
+    from Backend.app.auth.sessions import SESSION_COOKIE
+
+    repo = SessionRepo()
+    admin = repo.add_user("admin", email="boss@example.invalid")
+    person = repo.add_user("user", email="friend@example.invalid")
+    admin_token, person_token = repo.sign_in(admin), repo.sign_in(person)
+    monkeypatch.setattr(config.stage, "STAGE", "prod")
+    monkeypatch.setattr(caller_module, "AsyncSessionLocal", lambda: FakeDb())
+    monkeypatch.setattr(caller_module, "AuthRepository", lambda _db: repo)
+    monkeypatch.setattr(people_api, "AuthRepository", lambda _db: repo)
+    clear_policy_cache()
+    app = FastAPI()
+    app.include_router(auth_api.router, prefix="/api")
+    app.include_router(people_api.router, prefix="/api")
+    db = FakeDb()
+    app.dependency_overrides[get_async_db] = lambda: db
+    admin_client = TestClient(app, base_url="https://testserver", headers={"Authorization": "Bearer " + admin_token})
+    person_client = TestClient(app, base_url="https://testserver", cookies={SESSION_COOKIE: person_token})
+
+    assert person_client.get("/api/auth/me").json() == {"user": {"displayName": "Someone", "role": "user"}}
+    disabled = admin_client.post(f"/api/people/users/{person.id}/disable")
+    assert disabled.status_code == 200, disabled.text
+    assert person_client.get("/api/auth/me").json() == {"user": None}
+    assert person_client.get("/api/people/users").status_code == 401
+    assert admin_client.post(f"/api/people/users/{person.id}/enable").status_code == 200
+    assert person_client.get("/api/auth/me").json() == {"user": None}            # the old cookie stays dead
+    assert person_client.get("/api/people/users").status_code == 401
+    assert admin_client.get("/api/auth/me").json()["user"]["role"] == "admin"    # the admin's own session is untouched
+
+
+# --- no advertising of the routes on malformed ids ------------------------------------------------------------------------------
+
+MALFORMED = [("POST", "/api/people/users/not-a-uuid/disable"), ("POST", "/api/people/users/not-a-uuid/role"),
+             ("POST", "/api/people/invites/not-a-uuid/revoke")]
+
+
+@pytest.mark.parametrize("role,status", [("anonymous", 401), ("user", 404), ("contributor", 404)])
+def test_non_admins_get_the_gate_answer_not_422_on_malformed_ids_and_bodies(monkeypatch, role, status):
+    caller = ANONYMOUS_CALLER if role == "anonymous" else Caller(
+        user_id=uuid.uuid4(), role=Role[role.upper()], display_name="x", session_id=uuid.uuid4(), via="cookie")
+    client = make_client(monkeypatch, FakeRepo(), caller)
+    for method, path in MALFORMED:
+        assert client.request(method, path, json={"role": 5}).status_code == status, path
+    assert client.post("/api/people/invites", json={"nope": 1}).status_code == status
+
+
+def test_dev_refusal_comes_before_validation(monkeypatch):
+    client = make_client(monkeypatch, FakeRepo(), ANONYMOUS_CALLER, stage="dev")
+    for method, path in MALFORMED:
+        response = client.request(method, path, json={"role": 5})
+        assert response.status_code == 409 and response.json() == {"detail": "people_are_managed_on_prod"}, path
+    assert client.post("/api/people/invites", json={"nope": 1}).status_code == 409
