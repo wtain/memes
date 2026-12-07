@@ -32,7 +32,7 @@ class ReviewRow:
     status: str
     payload: object                # the stored jsonb when small and flat, else None; otherwise unvalidated
     payload_too_large: bool
-    payload_flat: bool             # False: not an object of scalars (unreadable, never decoded); True when payload_too_large
+    payload_flat: bool             # False: not an object of strings (unreadable, never decoded); True when payload_too_large
     payload_sha256: str
     created_at: datetime
     contributor_name: str | None   # None: the users row is gone
@@ -67,12 +67,13 @@ def _rank(c, any_d):
 
 
 def _flat_object(payload):
-    """True when the jsonb is an object whose top-level values are all scalars (both valid payload shapes are flat). Decided in SQL so a
-    hostile value (deep nesting, a top-level array or scalar) is never sent to the client driver, whose json decoder could raise
-    RecursionError on it. The CASE keeps jsonb_each away from a non-object."""
+    """True when the jsonb is an object whose top-level values are all strings (both valid payload shapes are; check_payload accepts
+    nothing else, not even null). Decided in SQL so a hostile value is never sent to the client driver, whose json decoder raises on
+    some of them: RecursionError on deep nesting, ValueError on a number of more than 4300 digits (jsonb prints 1e10000 in full). The
+    CASE keeps jsonb_each away from a non-object."""
     entry = func.jsonb_each(payload).table_valued("value").alias("entry")
-    nested = exists(select(1).select_from(entry).where(func.jsonb_typeof(entry.c.value).in_(("object", "array"))))
-    return case((func.jsonb_typeof(payload) == "object", ~nested), else_=False)
+    not_string = exists(select(1).select_from(entry).where(func.jsonb_typeof(entry.c.value) != "string"))
+    return case((func.jsonb_typeof(payload) == "object", ~not_string), else_=False)
 
 
 def _review_select():

@@ -101,7 +101,7 @@ class FakeRepo:
     def _view(self, row) -> ReviewRow:
         any_d = self.decisions.get(row.id)
         d = any_d if any_d is not None and any_d.payload_sha256 == row.payload_sha256 else None
-        flat = row.payload_too_large or (isinstance(row.payload, dict) and not any(isinstance(v, (dict, list)) for v in row.payload.values()))
+        flat = row.payload_too_large or (isinstance(row.payload, dict) and all(isinstance(v, str) for v in row.payload.values()))
         earlier = sorted((self.decisions[o.id] for o in self.rows
                           if o.id in self.decisions and (o.user_id, o.image_id, o.kind) == (row.user_id, row.image_id, row.kind)
                           and (o.created_at, o.id) < (row.created_at, row.id)), key=lambda x: x.decided_at)

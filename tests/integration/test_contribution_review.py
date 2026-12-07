@@ -245,21 +245,30 @@ HOSTILE = {   # name -> jsonb text; all below 16 KiB as jsonb prints them ('{"":
     "top_number": '42',
     "top_null": 'null',
     "top_bool": 'true',
+    # flat objects whose values are not strings: a big number must never reach the driver (Python refuses >4300-digit ints)
+    "flat_huge_int": '{"text": ' + '9' * 5000 + '}',
+    # jsonb prints a number expanded: 1e10000 becomes 10,001 digits (under the cap; the driver would parse an int). 1e100000 would print
+    # 100,001 digits and is already caught by the size cap (too_large).
+    "flat_huge_exponent": '{"text": 1e10000}',
+    "flat_bool": '{"text": true}',
+    "flat_null": '{"reason": "offensive", "comment": null}',
 }
 
 
-async def test_hostile_payloads_are_unreadable_and_never_decoded(db_session):
-    """A pulled jsonb nested thousands of levels deep (PostgreSQL accepts it) would make the driver's json decoder raise RecursionError:
-    the queue must still answer, mark those rows unreadable, show the others, and let the owner reject them."""
+@pytest.mark.parametrize("case", sorted(HOSTILE))
+async def test_hostile_payloads_are_unreadable_and_never_decoded(db_session, case):
+    """A pulled jsonb nested thousands of levels deep (PostgreSQL accepts it) would make the driver's json decoder raise RecursionError,
+    a flat number of more than 4300 digits a ValueError: the queue must still answer, mark the row unreadable, show the others, and let
+    the owner reject it. Only objects of strings ever reach the driver."""
     svc = review_service_for(db_session)
     user = uuid.uuid4()
     hostile = {}
-    for i, (name, raw) in enumerate(HOSTILE.items()):
+    for i, (name, raw) in enumerate([(case, HOSTILE[case])]):
         row_id = uuid.uuid4()
         await db_session.execute(text(
             "INSERT INTO contributions (id, user_id, kind, image_id, status, payload, payload_sha256, created_at, status_changed_at) "
             "VALUES (:id, :user, :kind, :image, 'pending', CAST(:payload AS jsonb), :sha, :at, :at)"),
-            {"id": row_id, "user": user, "kind": "flag" if "flat" in name else "note", "image": await make_image(db_session),
+            {"id": row_id, "user": user, "kind": "flag" if '"reason"' in raw else "note", "image": await make_image(db_session),
              "payload": raw, "sha": "0" * 64, "at": NOW + timedelta(seconds=i)})
         hostile[row_id] = name
     fine = await make_row(db_session, await make_image(db_session), user_id=user, at=NOW + timedelta(minutes=5))

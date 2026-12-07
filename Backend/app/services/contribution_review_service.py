@@ -88,7 +88,7 @@ def check_payload(kind: str, payload, image_id: uuid.UUID) -> str | None:
 def _entry(row: ReviewRow) -> ReviewEntry:
     if row.payload_too_large:
         return ReviewEntry(row, None, "too_large")
-    if not row.payload_flat:   # nested or not an object: the repository never decoded it
+    if not row.payload_flat:   # not an object of strings: the repository never let the driver decode it
         return ReviewEntry(row, None, "invalid")
     if check_payload(row.kind, row.payload, row.image_id) is not None:
         return ReviewEntry(row, None, "invalid")
