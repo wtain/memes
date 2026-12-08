@@ -19,6 +19,8 @@ Shared edge project `memes-edge` (Caddy, the only public ports 80 and 443). Cana
 
 ## Bring-up order for a new VPS
 
+A single owner-facing walk-through of this order, with the secrets inventory, the Google clients and the sign-in checks, is [vps-first-rollout.md](vps-first-rollout.md).
+
 Do these in order; each step names where its detail lives. `<env>` is one environment; steps 3 to 11 repeat per environment, `it` first.
 
 1. **Host.** A Linux VPS (the design assumes 4 GB RAM as the floor, 8 GB recommended, a systemd Linux with Docker and Docker Compose and Python 3.9+ for the gate; the design names no distribution; the Postgres image is Debian based). Firewall: only 22, 80, 443 open; note that Docker publishes bypass `ufw`, which is why

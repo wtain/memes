@@ -1,6 +1,6 @@
 # deploy/prod: the production VPS stacks
 
-Design: `docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md`, section P5d. Nothing here holds a secret; filled env files and passwords live on the VPS only.
+New host? Start with `docs/sync/vps-first-rollout.md` (the whole path in order). Design: `docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md`, section P5d. Nothing here holds a secret; filled env files and passwords live on the VPS only.
 
 ## Stack map
 
