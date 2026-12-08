@@ -5,15 +5,24 @@ import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.memebrowser.app.data.contributions.ContributionContextView
+import com.memebrowser.app.data.contributions.ContributionsRepository
+import com.memebrowser.app.data.contributions.Outcome
+import com.memebrowser.app.data.contributions.parseMemeId
 import com.memebrowser.app.data.model.Meme
 import com.memebrowser.app.data.model.ImageDescription
 import com.memebrowser.app.data.repository.EnvironmentRepository
 import com.memebrowser.app.data.repository.MemeRepository
+import com.memebrowser.app.ui.suggestions.SuggestionTexts
+import com.memebrowser.app.ui.suggestions.messageFor
 import com.memebrowser.app.util.detectMimeType
 import com.memebrowser.app.util.saveImageToGallery
 import com.memebrowser.app.util.shareImage
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,14 +41,46 @@ data class DetailUiState(
     val similarMemes: List<Meme> = emptyList(),
     val isLoadingSimilar: Boolean = false,
     val similarSource: String = "image",
-    val descriptions: List<ImageDescription> = emptyList()
+    val descriptions: List<ImageDescription> = emptyList(),
+    val contribute: ContributeState = ContributeState(),
 )
+
+/** Which hint a suggestion sheet shows above the form (D12). */
+enum class SheetHint {
+    /** The caller's undecided pending row: sending again replaces it. */
+    REPLACES,
+
+    /** The caller's pending row was decided: a new one is reviewed separately. */
+    REVIEWED,
+}
+
+/** The open suggestion sheet: [NoteSheetState] or [FlagSheetState]. */
+sealed interface SuggestSheet
+
+/**
+ * The contributor actions of the meme screen (A7b D12, D18). [active] mirrors `FeatureVisibility.contribute`; the
+ * [context] is fetched only while active. [hidden] hides the actions for this meme (the meme is gone, or the caller is
+ * no longer a contributor: D4). [message] is a one-shot text for the snackbar.
+ */
+data class ContributeState(
+    val active: Boolean = false,
+    val hidden: Boolean = false,
+    val context: ContributionContextView? = null,
+    val sheet: SuggestSheet? = null,
+    val message: String? = null,
+) {
+    val showActions: Boolean get() = active && !hidden
+
+    /** The buttons work once the context is known (which row a send would replace). */
+    val actionsEnabled: Boolean get() = showActions && context != null
+}
 
 @HiltViewModel
 class MemeDetailViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val repo: MemeRepository,
-    private val envRepo: EnvironmentRepository
+    private val envRepo: EnvironmentRepository,
+    private val contributions: ContributionsRepository,
 ) : ViewModel() {
     companion object {
         private const val TAG = "MemeDetailViewModel"
@@ -181,4 +222,130 @@ class MemeDetailViewModel @Inject constructor(
 
     fun dismissError() = _state.update { it.copy(error = null) }
     fun dismissSaveSuccess() = _state.update { it.copy(saveSuccess = false) }
+
+    // --- Contributor actions (A7b Task 4). Nothing below logs: no note text, comment or id in a log line (D19). ---
+
+    /** Bumped whenever [ContributeState.active] changes; a result of an older generation is ignored. */
+    private var contributeGeneration = 0
+    private var contributeJobs: Job = SupervisorJob(viewModelScope.coroutineContext[Job])
+
+    /**
+     * The screen passes `FeatureVisibility.contribute`. Turning on fetches the context (only then: on dev nothing is
+     * fetched, D18); turning off (sign-out, demotion, environment switch) closes any sheet and forgets the context.
+     */
+    fun setContributeVisible(visible: Boolean) {
+        if (_state.value.contribute.active == visible) return
+        contributeGeneration++
+        contributeJobs.cancel()
+        contributeJobs = SupervisorJob(viewModelScope.coroutineContext[Job])
+        _state.update { it.copy(contribute = ContributeState(active = visible)) }
+        if (visible) loadContributionContext()
+    }
+
+    private fun loadContributionContext() {
+        launchContribute { gen ->
+            val outcome = contributions.context(memeId)
+            if (gen != contributeGeneration) return@launchContribute
+            when (outcome) {
+                is Outcome.Ok -> updateContribute { it.copy(context = outcome.value) }
+                // The meme is gone, or the caller lost the role (the repository reloaded the capabilities).
+                Outcome.NotAllowed -> updateContribute { it.copy(hidden = true, context = null, sheet = null) }
+                is Outcome.Refused ->
+                    if (outcome.code == Outcome.NOT_FOUND) updateContribute { it.copy(hidden = true, context = null, sheet = null) }
+                // Otherwise the buttons stay disabled until the context is known.
+                else -> Unit
+            }
+        }
+    }
+
+    fun openNoteSheet() {
+        val c = _state.value.contribute
+        val context = c.context ?: return
+        if (!c.actionsEnabled) return
+        updateContribute { it.copy(sheet = NoteSheetState.from(context), message = null) }
+    }
+
+    fun openFlagSheet() {
+        val c = _state.value.contribute
+        val context = c.context ?: return
+        if (!c.actionsEnabled) return
+        updateContribute { it.copy(sheet = FlagSheetState.from(context), message = null) }
+    }
+
+    fun closeSheet() = updateContribute { it.copy(sheet = null) }
+
+    fun dismissContributeMessage() = updateContribute { it.copy(message = null) }
+
+    fun onNoteTextChange(text: String) = updateNote { it.copy(text = text, error = null) }
+
+    fun onFlagReasonChange(reason: String) = updateFlag { it.copy(reason = reason, error = null) }
+
+    fun onFlagCommentChange(comment: String) = updateFlag { it.copy(comment = comment, error = null) }
+
+    fun onFlagOtherChange(other: String) = updateFlag { it.copy(otherMeme = other, error = null) }
+
+    fun sendNote() {
+        val sheet = _state.value.contribute.sheet as? NoteSheetState ?: return
+        if (!sheet.canSend) return
+        updateNote { it.copy(sending = true, error = null) }
+        launchContribute { gen ->
+            val outcome = contributions.suggestNote(memeId, sheet.text)
+            if (gen != contributeGeneration) return@launchContribute
+            onSent(outcome) { message -> updateNote { it.copy(sending = false, error = message) } }
+        }
+    }
+
+    fun sendFlag() {
+        val sheet = _state.value.contribute.sheet as? FlagSheetState ?: return
+        if (!sheet.canSend) return
+        val reason = sheet.reason ?: return
+        val duplicateOf = if (reason == SuggestionTexts.REASON_DUPLICATE) {
+            // D15: an address or id that does not read as a meme id is refused here; nothing is sent.
+            parseMemeId(sheet.otherMeme) ?: run {
+                updateFlag { it.copy(error = SuggestionTexts.BAD_ADDRESS) }
+                return
+            }
+        } else {
+            null
+        }
+        val comment = sheet.comment.trim().takeIf { it.isNotEmpty() }
+        updateFlag { it.copy(sending = true, error = null) }
+        launchContribute { gen ->
+            val outcome = contributions.suggestFlag(memeId, reason, comment, duplicateOf)
+            if (gen != contributeGeneration) return@launchContribute
+            onSent(outcome) { message -> updateFlag { it.copy(sending = false, error = message) } }
+        }
+    }
+
+    /** What a send came to; [keepSheet] shows a refusal or a network error in the sheet, which keeps the draft. */
+    private fun onSent(outcome: Outcome<*>, keepSheet: (String) -> Unit) {
+        when (outcome) {
+            is Outcome.Ok -> {
+                updateContribute { it.copy(sheet = null, message = SuggestionTexts.SENT) }
+                loadContributionContext()
+            }
+            // D4: below contributor. The repository reloaded the capabilities; the actions go away now.
+            Outcome.NotAllowed ->
+                updateContribute { it.copy(sheet = null, hidden = true, context = null, message = messageFor(outcome)) }
+            // The token is gone (the interceptor cleared it); the capabilities follow and turn the actions off.
+            Outcome.SignedOut -> updateContribute { it.copy(sheet = null, message = messageFor(outcome)) }
+            else -> keepSheet(messageFor(outcome))
+        }
+    }
+
+    private fun updateContribute(change: (ContributeState) -> ContributeState) =
+        _state.update { it.copy(contribute = change(it.contribute)) }
+
+    private fun updateNote(change: (NoteSheetState) -> NoteSheetState) = updateContribute { c ->
+        (c.sheet as? NoteSheetState)?.let { c.copy(sheet = change(it)) } ?: c
+    }
+
+    private fun updateFlag(change: (FlagSheetState) -> FlagSheetState) = updateContribute { c ->
+        (c.sheet as? FlagSheetState)?.let { c.copy(sheet = change(it)) } ?: c
+    }
+
+    private fun launchContribute(block: suspend (generation: Int) -> Unit) {
+        val gen = contributeGeneration
+        CoroutineScope(viewModelScope.coroutineContext + contributeJobs).launch { block(gen) }
+    }
 }

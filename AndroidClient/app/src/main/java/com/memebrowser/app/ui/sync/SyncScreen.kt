@@ -296,6 +296,7 @@ fun SyncScreen(
                     onTrendsClick = { goTo("trends") },
                     onRecommendationsClick = { goTo("recommendations") },
                     onStatisticsClick = { goTo("statistics") },
+                    onMySuggestionsClick = { goTo("suggestions") },
                 )
             }
         },

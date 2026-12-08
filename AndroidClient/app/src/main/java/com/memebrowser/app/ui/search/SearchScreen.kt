@@ -111,6 +111,7 @@ fun SearchScreen(
     account: AccountRow = AccountRow.Hidden,
     onSignIn: () -> Unit = {},
     onSignOut: () -> Unit = {},
+    onMySuggestionsClick: () -> Unit = {},
     viewModel: SearchViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -178,7 +179,11 @@ fun SearchScreen(
                     onStatisticsClick = {
                         scope.launch { drawerState.close() }
                         onStatisticsClick()
-                    }
+                    },
+                    onMySuggestionsClick = {
+                        scope.launch { drawerState.close() }
+                        onMySuggestionsClick()
+                    },
                 )
             }
         }

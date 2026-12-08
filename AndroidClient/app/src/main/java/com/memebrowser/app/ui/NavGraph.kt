@@ -40,6 +40,7 @@ import com.memebrowser.app.ui.settings.SettingsScreen
 import com.memebrowser.app.ui.settings.accountRow
 import com.memebrowser.app.ui.update.StartupUpdateDialogHost
 import com.memebrowser.app.ui.statistics.StatisticsScreen
+import com.memebrowser.app.ui.suggestions.MySuggestionsScreen
 import com.memebrowser.app.ui.sync.SyncScreen
 import com.memebrowser.app.ui.trends.TrendsScreen
 import com.memebrowser.app.ui.upload.UploadScreen
@@ -129,6 +130,15 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
                     account = account,
                     onSignIn = openSignIn,
                     onSignOut = signIn::signOut,
+                    onMySuggestionsClick = { navController.safeNavigate("suggestions") },
+                )
+            }
+            // Not in EXTERNAL_ROUTES: only the drawer opens it. The screen shows nothing once the entry is hidden.
+            composable("suggestions") {
+                MySuggestionsScreen(
+                    available = visibility.showMySuggestions,
+                    onBack = { navController.safePopBackStack() },
+                    onMemeClick = { memeId -> navController.safeNavigate("detail/$memeId") },
                 )
             }
             composable(

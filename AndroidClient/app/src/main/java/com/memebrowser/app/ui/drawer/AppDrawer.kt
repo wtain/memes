@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Recommend
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Upload
@@ -54,6 +55,7 @@ fun DrawerContent(
     account: AccountRow = AccountRow.Hidden,
     onSignIn: () -> Unit = {},
     onSignOut: () -> Unit = {},
+    onMySuggestionsClick: () -> Unit = {},
 ) {
     Spacer(Modifier.height(16.dp))
     Text(
@@ -74,6 +76,15 @@ fun DrawerContent(
             label = { Text("Album sync") },
             selected = albumSyncSelected,
             onClick = onUploadClick,
+            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+        )
+    }
+    if (visibility.showMySuggestions) {
+        NavigationDrawerItem(
+            icon = { Icon(Icons.Default.RateReview, contentDescription = null) },
+            label = { Text("My suggestions") },
+            selected = false,
+            onClick = onMySuggestionsClick,
             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
         )
     }
