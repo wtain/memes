@@ -4,12 +4,12 @@ import type { ContributionContributor, ContributionReviewItem } from "../../type
 import { GENERIC_MESSAGE } from "../messages"
 import { reviewMessageFor } from "./messages"
 
-export type Filters = { kind: "" | "note" | "flag"; user: string; state: "pending" | "decided" | "all" }
+export type Filters = { kind: "" | "note" | "flag" | "upload"; user: string; state: "pending" | "decided" | "all" }
 
 type Loaded = { key: string; items: ContributionReviewItem[]; nextCursor: string | null; failed: boolean }
 
 function paramsOf(filters: Filters, cursor?: string) {
-  const params: { kind?: "note" | "flag"; user?: string; state: Filters["state"]; cursor?: string } = { state: filters.state }
+  const params: { kind?: "note" | "flag" | "upload"; user?: string; state: Filters["state"]; cursor?: string } = { state: filters.state }
   if (filters.kind !== "") params.kind = filters.kind
   if (filters.user !== "") params.user = filters.user
   if (cursor !== undefined) params.cursor = cursor

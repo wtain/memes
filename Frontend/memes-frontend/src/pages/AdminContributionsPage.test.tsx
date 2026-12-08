@@ -222,6 +222,60 @@ describe("AdminContributionsPage", () => {
     expect(screen.getByText("That meme address is not valid.")).toBeInTheDocument()
   })
 
+  describe("upload rows (A6)", () => {
+    const SHA = "ab".repeat(32)
+    const upload = (over: Partial<ContributionReviewItem> = {}) => item({
+      id: "up1", kind: "upload", imageId: null, imageUrl: null, payload: { fileName: "cat picture.jpg", sha256: SHA, size: "3145728" },
+      imageStatus: null, currentNote: null, ...over,
+    })
+    const INBOX_NOTE = "Uploaded file: cat picture.jpg, 3.0 MB. The file comes to the ingestion inbox with a pull; it is ingested like any other file."
+
+    it("shows the file name, size, sha256 and the inbox note, with no image, no link and no edit fields", async () => {
+      setup([upload()])
+      expect(await screen.findByText(INBOX_NOTE)).toBeInTheDocument()
+      expect(screen.getByText(/^Upload from/)).toBeInTheDocument()
+      expect(screen.getByText(`sha256 ${SHA}`)).toBeInTheDocument()
+      expect(document.querySelector("img")).toBeNull()
+      expect(screen.queryByRole("link")).not.toBeInTheDocument()
+      expect(screen.queryByLabelText("Final text")).not.toBeInTheDocument()
+      expect(screen.queryByLabelText("Keeper meme (page address or id)")).not.toBeInTheDocument()
+      expect(screen.queryByText(/Flag:/)).not.toBeInTheDocument()
+      expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled()
+      expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled()
+    })
+
+    it("accept and reject send only the decision and the comment", async () => {
+      const decide = vi.fn().mockImplementation(async (id: string, request: { decision: "accepted" | "rejected" }) =>
+        upload({ id, decision: { result: request.decision, comment: null, decidedAt: "2026-12-02T10:00:00Z" } }))
+      const api = setup([upload(), upload({ id: "up2" })], { decideContribution: decide })
+      await screen.findAllByText(INBOX_NOTE)
+      await userEvent.type(screen.getAllByLabelText("Comment")[1], "no thanks")
+      await userEvent.click(screen.getAllByRole("button", { name: "Reject" })[1])
+      await waitFor(() => expect(api.decideContribution).toHaveBeenCalledWith("up2", { decision: "rejected", comment: "no thanks" }))
+      expect(await screen.findByText("Rejected")).toBeInTheDocument()
+      await userEvent.click(screen.getByRole("button", { name: "Accept" }))
+      await waitFor(() => expect(api.decideContribution).toHaveBeenCalledWith("up1", { decision: "accepted" }))
+      expect(await screen.findByText("Accepted")).toBeInTheDocument()
+    })
+
+    it("renders a hostile file name as text and an unreadable upload as unreadable", async () => {
+      const hostile = '<img src=x onerror="alert(1)">.jpg'
+      setup([upload({ payload: { fileName: hostile, sha256: SHA, size: "1" } }), upload({ id: "bad", payload: null, payloadProblem: "invalid" })])
+      expect(await screen.findByText(/onerror/)).toHaveTextContent(`Uploaded file: ${hostile}, less than 0.1 MB.`)
+      expect(document.querySelector("img")).toBeNull()
+      expect(screen.getByText("Unreadable suggestion.")).toBeInTheDocument()
+      expect(screen.getAllByRole("button", { name: "Accept" })[1]).toBeDisabled()
+    })
+
+    it("filters by the upload kind", async () => {
+      const api = setup([upload()])
+      await screen.findByText(INBOX_NOTE)
+      await userEvent.selectOptions(screen.getByLabelText("Kind"), "upload")
+      await waitFor(() => expect(api.listContributionReview).toHaveBeenLastCalledWith({ state: "pending", kind: "upload" }))
+      expect(within(screen.getByLabelText("Kind")).getByRole("option", { name: "Uploads" })).toBeInTheDocument()
+    })
+  })
+
   it("shows the payload of a hash mismatch read-only, Accept disabled, Reject allowed", async () => {
     setup([item({ payloadProblem: "hash_mismatch" })])
     expect(await screen.findByText(/does not match its stored hash/)).toBeInTheDocument()

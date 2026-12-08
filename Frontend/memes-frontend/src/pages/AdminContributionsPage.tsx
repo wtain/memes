@@ -26,6 +26,7 @@ export default function AdminContributionsPage({ memesApi }: Props) {
             <option value="">All</option>
             <option value="note">Notes</option>
             <option value="flag">Flags</option>
+            <option value="upload">Uploads</option>
           </select>
         </div>
         <div>

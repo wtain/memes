@@ -19,6 +19,15 @@ export const REVIEWED_HINT = "Your last suggestion was reviewed. A new one will 
 
 export const BAD_ADDRESS_MESSAGE = "That meme address is not valid."
 
+const BYTES_PER_MB = 1024 * 1024
+
+/** The `size` of an upload payload (bytes as a decimal string, A6) as text in MB. Anything that is not plain digits is "unknown size". */
+export function uploadSizeText(size: string | undefined): string {
+  if (size === undefined || !/^[0-9]{1,12}$/.test(size)) return "unknown size"
+  const mb = Number(size) / BYTES_PER_MB
+  return mb < 0.1 ? "less than 0.1 MB" : `${mb.toFixed(1)} MB`
+}
+
 const MESSAGES: Record<string, string> = {
   no_change: "Nothing changed.",
   daily_cap: "Daily limit reached.",
@@ -27,6 +36,7 @@ const MESSAGES: Record<string, string> = {
   comment_required: "Please add a short comment.",
   bad_duplicate: BAD_ADDRESS_MESSAGE,
   not_pending: "It was already settled.",
+  not_withdrawable: "An uploaded file cannot be withdrawn.",
 }
 
 /** A fixed message per reason code. The server's own text (and the user's text) never reaches the page. */

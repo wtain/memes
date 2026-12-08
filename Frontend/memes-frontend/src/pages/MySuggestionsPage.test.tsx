@@ -133,6 +133,44 @@ describe("MySuggestionsPage", () => {
     expect(document.querySelector("b")).toBeNull()
   })
 
+  it("shows an upload row with its file name and size, its state, and no Withdraw (A6)", async () => {
+    const upload = (over: Partial<Contribution>) => row({
+      kind: "upload", imageId: null, imageUrl: null, payload: { fileName: "cat picture.jpg", sha256: "ab".repeat(32), size: "3145728" }, ...over,
+    })
+    setup({
+      listMyContributions: vi.fn().mockResolvedValue({
+        items: [
+          upload({ id: "u1" }),
+          upload({ id: "u2", payload: { fileName: "<b>dog</b>.png", sha256: "cd".repeat(32), size: "1000" },
+            decision: { result: "accepted", comment: null, decidedAt: "2026-12-02T10:00:00Z" } }),
+        ],
+        nextCursor: null,
+      }),
+    })
+    expect(await screen.findByText("cat picture.jpg")).toBeInTheDocument()
+    expect(screen.getAllByText("Upload")).toHaveLength(2)
+    expect(screen.getByText("3.0 MB")).toBeInTheDocument()
+    expect(screen.getByText("<b>dog</b>.png")).toBeInTheDocument()
+    expect(screen.getByText("less than 0.1 MB")).toBeInTheDocument()
+    expect(document.querySelector("b")).toBeNull()
+    expect(screen.getByText("Waiting")).toBeInTheDocument()
+    expect(screen.getByText("Accepted")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Withdraw" })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Flag:/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/undefined/)).not.toBeInTheDocument()
+    expect(screen.queryByText("The meme will leave the site with a later update.")).not.toBeInTheDocument()
+    expect(document.querySelector("img")).toBeNull()
+  })
+
+  it("maps not_withdrawable to a fixed message", async () => {
+    setup({
+      listMyContributions: vi.fn().mockResolvedValue({ items: [row()], nextCursor: null }),
+      withdrawContribution: vi.fn().mockRejectedValue(new ContributionRequestError(409, "not_withdrawable")),
+    })
+    await userEvent.click(await screen.findByRole("button", { name: "Withdraw" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("An uploaded file cannot be withdrawn.")
+  })
+
   it("says suggestions are made on prod when shown on a dev build", async () => {
     const api = setup({}, "dev")
     expect(await screen.findByText("Suggestions are made on the prod site")).toBeInTheDocument()

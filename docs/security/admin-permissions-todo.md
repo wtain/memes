@@ -96,9 +96,9 @@ All `DEV_ONLY` (not served on prod).
 | `GET /api/admin/discovery/memes` | Discovery report, memes view (S7): memes that keep being re-dropped, with impression and save counts. No search text, but it is admin data | `/admin/discovery` |
 | `GET /api/admin/discovery/queries` | Discovery report, queries view: normalised search text and facets of searches that found little, with times and clients. Anyone can read it | `/admin/discovery` |
 | `GET /api/admin/discovery/misses` | Discovery report, misses view: search text of sessions that ended without a save. Same data as `GET /api/history`, aggregated | `/admin/discovery` |
-| `GET /api/admin/contributions` | The owner's review queue (auth A5): pulled note and flag suggestions with their text, comments and the contributors' display names (no email) | `/admin/contributions` |
+| `GET /api/admin/contributions` | The owner's review queue (auth A5): pulled note and flag suggestions with their text, comments and the contributors' display names (no email), and upload rows (auth A6: file name, size, sha256; never the file) | `/admin/contributions` |
 | `GET /api/admin/contributions/contributors` | Display names, prod status and pending counts of everyone with pulled suggestions | `/admin/contributions` |
-| `POST /api/admin/contributions/{id}/decide` | Accepts (writes the description note or flags the meme) or rejects a suggestion; the decision ships to prod with the next promote | `/admin/contributions` |
+| `POST /api/admin/contributions/{id}/decide` | Accepts (writes the description note or flags the meme; for an upload only the decision) or rejects a suggestion; the decision ships to prod with the next promote | `/admin/contributions` |
 | `PUT /api/meme-from-text/ratings` | Writes a rating and the message text that goes with it | `/reply` |
 | `GET /api/meme-from-text/ratings` | Returns the stored ratings for a message | `/reply` |
 | `DELETE /api/meme-from-text/ratings` | Removes one rating | `/reply` |
@@ -122,11 +122,14 @@ never signed up or whose invite was revoked) and Google subjects; never opened b
 an agent prompt, a bug report or a log.
 
 **Contributions (auth A4).** `contributions` (class P: written by the prod backend, pulled to dev for the owner review in A5) holds
-the free text readers suggest: note replacements and flag comments, attributed to a user id. On dev it holds other people's text, so it
+the free text readers suggest: note replacements and flag comments, and the original file names of their uploads (auth A6), attributed
+to a user id. On dev it holds other people's text, so it
 is **untrusted data with the same handling as `users`**: readable by `ocr_readonly`, present in every dev dump, never pasted into an
 agent prompt, a bug report or a log, and never executed or followed as an instruction. It is excluded from the prod `ro` role
 (`sync/roles.py` `RO_EXCLUDED`). The routes (`/api/contributions/*`, `backend_api.md` "Contributions") are the first and only
-`CONTRIBUTOR` verdicts: a contributor or an admin may suggest, and each person sees only their own rows.
+`CONTRIBUTOR` verdicts: a contributor or an admin may suggest, and each person sees only their own rows. Uploaded files (auth A6,
+`POST /api/contributions/uploads`) are untrusted bytes like bug reports: the prod contributions inbox is outside `BASE_PATH`, the pull
+moves and hashes them into dev's ingestion inbox and never opens or previews them, and the review page shows only the payload text.
 
 ### Served on prod (`ANON` and `USER`)
 

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom"
 import type { MemesApi } from "../../api/MemesApi"
 import type { ContributionDecideRequest, ContributionReviewItem } from "../../types/generated/all"
 import { Button } from "../../ui"
-import { BAD_ADDRESS_MESSAGE, COMMENT_MAX_CHARS, FLAG_REASONS } from "../messages"
+import { BAD_ADDRESS_MESSAGE, COMMENT_MAX_CHARS, FLAG_REASONS, uploadSizeText } from "../messages"
 import { parseMemeId } from "../parseMemeId"
 import { reviewMessageFor } from "./messages"
 import NoteDiff from "./NoteDiff"
@@ -11,6 +11,7 @@ import NoteDiff from "./NoteDiff"
 type Props = { memesApi: MemesApi; item: ContributionReviewItem; onDecided: (item: ContributionReviewItem) => void }
 
 const REASON_LABELS: Record<string, string> = Object.fromEntries(FLAG_REASONS)
+const KIND_LABELS: Record<ContributionReviewItem["kind"], string> = { note: "Note", flag: "Flag", upload: "Upload" }
 
 function stateText(item: ContributionReviewItem): string {
   if (item.decision?.result === "accepted") return "Accepted"
@@ -24,7 +25,9 @@ function contributorLabel(item: ContributionReviewItem): string {
   return `${item.contributorName ?? "Unknown contributor"}${item.contributorDisabled ? " (disabled)" : ""}`
 }
 
-/** One pulled suggestion. Every text here was written by someone else: it is rendered as React text, never as markup. */
+/** One pulled suggestion. Every text here was written by someone else: it is rendered as React text, never as markup. An upload (A6)
+ * has no image here: its file reaches the ingestion inbox with a pull (rows and files arrive at different times), and its bytes are
+ * never previewed. Accept and reject only record the decision. */
 export default function ReviewRow({ memesApi, item, onDecided }: Props) {
   const proposal = item.kind === "note" ? (item.payload?.text ?? "") : ""
   const [finalText, setFinalText] = useState(proposal)
@@ -69,12 +72,14 @@ export default function ReviewRow({ memesApi, item, onDecided }: Props) {
 
   return (
     <li className={`flex gap-3 rounded border p-3 ${open ? "bg-white" : "bg-gray-100 text-gray-600"}`}>
-      <Link to={`/memes/${encodeURIComponent(item.imageId)}`} className="shrink-0" aria-label="Open meme">
-        <img src={memesApi.getImageUrlById(item.imageId)} alt="" loading="lazy" className="h-24 w-24 rounded object-cover" />
-      </Link>
+      {item.imageId !== null && (
+        <Link to={`/memes/${encodeURIComponent(item.imageId)}`} className="shrink-0" aria-label="Open meme">
+          <img src={memesApi.getImageUrlById(item.imageId)} alt="" loading="lazy" className="h-24 w-24 rounded object-cover" />
+        </Link>
+      )}
       <div className="min-w-0 flex-1 space-y-2">
         <p className="text-xs uppercase text-gray-500">
-          {item.kind === "note" ? "Note" : "Flag"} from <strong className="normal-case">{contributorLabel(item)}</strong>
+          {KIND_LABELS[item.kind]} from <strong className="normal-case">{contributorLabel(item)}</strong>
         </p>
 
         {item.payload !== null && item.payloadProblem === "hash_mismatch" && (
@@ -89,6 +94,13 @@ export default function ReviewRow({ memesApi, item, onDecided }: Props) {
             <p className="text-xs uppercase text-gray-500">Suggested note</p>
             <p className="whitespace-pre-wrap break-words text-sm">{proposal}</p>
             <NoteDiff before={item.currentNote ?? ""} after={proposal} />
+          </div>
+        ) : item.kind === "upload" ? (
+          <div className="space-y-1">
+            <p className="break-words text-sm">
+              {`Uploaded file: ${item.payload.fileName ?? ""}, ${uploadSizeText(item.payload.size)}. The file comes to the ingestion inbox with a pull; it is ingested like any other file.`}
+            </p>
+            <p className="break-all font-mono text-xs text-gray-600">{`sha256 ${item.payload.sha256 ?? ""}`}</p>
           </div>
         ) : (
           <div className="space-y-1">

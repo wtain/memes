@@ -1,7 +1,7 @@
 import { useContext } from "react"
 import { Link } from "react-router-dom"
 import type { MemesApi } from "../api/MemesApi"
-import { FLAG_REASONS } from "../contributions/messages"
+import { FLAG_REASONS, uploadSizeText } from "../contributions/messages"
 import { useContributions } from "../contributions/useContributions"
 import { FeaturesContext } from "../features/useFeature"
 import type { Contribution } from "../types/generated/all"
@@ -10,6 +10,7 @@ import { Button } from "../ui"
 type Props = { memesApi: MemesApi }
 
 const REASON_LABELS: Record<string, string> = Object.fromEntries(FLAG_REASONS)
+const KIND_LABELS: Record<Contribution["kind"], string> = { note: "Note", flag: "Flag", upload: "Upload" }
 
 function stateLabel(item: Contribution): string {
   if (item.decision?.result === "accepted") return "Accepted"
@@ -22,6 +23,14 @@ function stateLabel(item: Contribution): string {
 /** What was proposed, as plain text (React escapes it; nothing here is HTML). */
 function Proposal({ item }: { item: Contribution }) {
   if (item.kind === "note") return <p className="whitespace-pre-wrap break-words">{item.payload.text}</p>
+  if (item.kind === "upload") {
+    return (
+      <div className="space-y-1">
+        <p className="break-words">{item.payload.fileName}</p>
+        <p className="text-sm text-gray-700">{uploadSizeText(item.payload.size)}</p>
+      </div>
+    )
+  }
   const reason = item.payload.reason
   return (
     <div className="space-y-1">
@@ -69,7 +78,7 @@ export default function MySuggestionsPage({ memesApi }: Props) {
               </Link>
             )}
             <div className="min-w-0 flex-1 space-y-1">
-              <p className="text-xs uppercase text-gray-500">{item.kind === "note" ? "Note" : "Flag"}</p>
+              <p className="text-xs uppercase text-gray-500">{KIND_LABELS[item.kind]}</p>
               <Proposal item={item} />
               <p className="text-sm font-medium">{stateLabel(item)}</p>
               {item.decision?.comment != null && item.decision.comment !== "" && (
@@ -81,7 +90,8 @@ export default function MySuggestionsPage({ memesApi }: Props) {
               {item.decision?.result === "accepted" && item.kind === "flag" && (
                 <p className="text-sm text-gray-700">The meme will leave the site with a later update.</p>
               )}
-              {item.status === "pending" && item.decision === null && (
+              {/* an upload cannot be withdrawn: the file reaches the library inbox with the next pull whatever the row says (A6 D4) */}
+              {item.status === "pending" && item.decision === null && item.kind !== "upload" && (
                 <div className="flex items-center gap-2">
                   <Button variant="ghost" onClick={() => void list.withdraw(item.id)} disabled={list.busy}>Withdraw</Button>
                   <span className="text-xs text-gray-500">It may already be under review.</span>

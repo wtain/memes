@@ -68,7 +68,8 @@ report lists such images and files as "left behind on prod (removals deferred)".
 
 - **Prod receives only `active`, unflagged images** and their derived rows. `pending`, `rejected` and `cut_proposed` rows and files
   never leave dev.
-- **Prod never registers images itself.** (Uploads are disabled on prod, decision 9.)
+- **Prod never registers images itself.** Contributors' uploads on prod land in a prod inbox outside the library and reach dev's
+  ingestion inbox with the pull; only dev ingests them (decision 9, superseded 2026-12-07 by [the A6 plan](../../plans/2026-12-06-a6-uploads-on-prod.md)).
 - **`images.popularity` is dev-origin and promoted as a value, together with `popularity_absorptions`** (decision 1).
 - **Dev-only scratch is never shipped** (duplicate candidates and clusters, run tracking, processing markers, ingestion inbox,
   `excluded/`, `rejected/`, `pre-cuts/`, `converted_originals/`, backups, evaluation scratch).
@@ -89,7 +90,7 @@ report lists such images and files as "left behind on prod (removals deferred)".
 | 6 | Exposure | **Public internet**, no app login. Consequences: the history route and uploads are disabled on prod (below), reader write routes need rate limits, proxy logs must drop query strings |
 | 7 | Postgres layout | (**superseded by decision 17**) originally one Postgres for all environments; now one stack and one Postgres per environment |
 | 8 | Index rebuild | **Owner step run locally on the VPS** for drop and rebuild; the promote tool (`sync_writer`) only inserts into existing indexes and may `REINDEX` |
-| 9 | Uploads on prod | **`POST /api/uploads` disabled on prod**; phone and web upload to dev. No prod inbox, so P4 pulls no inbox files |
+| 9 | Uploads on prod | (**superseded 2026-12-07** by the auth epic A6, [the A6 plan](../../plans/2026-12-06-a6-uploads-on-prod.md)) originally: `POST /api/uploads` disabled on prod, phone and web upload to dev, no prod inbox. Now: `POST /api/uploads` stays dev-only; contributors upload on prod through `POST /api/contributions/uploads` into a prod contributions inbox (outside `BASE_PATH`, not backed up); the pull fetches those files into dev's ingestion inbox (`pull-list`/`pull-tar`/`delete-verified inbox`, prod copy deleted only after dev verified the sha256) and the owner reviews the `upload` contributions on dev |
 | 10 | `GET /api/history` | **Disabled on prod**; prod still records history and impressions for the pull |
 | 11 | Retention on prod | **Keep everything**; prod is the system of record for reader data, no pruning |
 | 12 | Android | **Add `GET /api/diagnostics/capabilities`**; web and Android read it to hide blocked screens (one app release) |

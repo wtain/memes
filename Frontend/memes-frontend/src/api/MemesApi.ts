@@ -189,7 +189,7 @@ export interface MemesApi {
   withdrawContribution(id: string): Promise<Contribution>
 
   /** The owner's review of pulled contributions (auth A5, dev only). A refusal throws ContributionRequestError with the status and code only. */
-  listContributionReview(params: { kind?: "note" | "flag"; user?: string; state?: "pending" | "decided" | "all"; cursor?: string }): Promise<ContributionReviewPage>
+  listContributionReview(params: { kind?: "note" | "flag" | "upload"; user?: string; state?: "pending" | "decided" | "all"; cursor?: string }): Promise<ContributionReviewPage>
   listContributionContributors(): Promise<ContributionContributor[]>
   decideContribution(id: string, request: ContributionDecideRequest): Promise<ContributionReviewItem>
 }
