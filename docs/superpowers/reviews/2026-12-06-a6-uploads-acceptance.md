@@ -59,5 +59,5 @@ directory exists, set `CONTRIBUTIONS_INBOX_DIR`, then deploy the compose); until
   duplicate lookup maps every failure to `duplicate_check_unavailable`; the bug-report edge limit `11MB` is SI (11,000,000 bytes) while its backend bound is MiB.
 - Task 2: `delete-verified` has no limit on the number of pairs (the 64 MiB stdin cap only); `receive` opens the incoming tar without O_NONBLOCK.
 - Task 3: `plan_report` lists the gate before loading the ledger; the ledger has no version field.
-- Task 4: stale "written twice" in `docs/sync/troubleshooting.md:93`, the `sync/pull/cli.py:10` comment and the P4 design spec; the "every name prod writes passes" test is hand-picked names; integration counts are whole-table.
-- Task 5: `resultsOf` drops a file whose index is in neither list; remove/Clear all/drag-drop stay active while uploading; no `role=status` on the success summary; the "File too large" prefix match is not tied to the real reason string by a test; the dev page's failure text lost the status.
+- Task 4: the "every name prod writes passes" test is hand-picked names; integration counts are whole-table (the stale "written twice" docs were fixed in the final wave).
+- Task 5: the "File too large" prefix match stays string-based (now pinned by a test); the dev page's failure text lost the status. (The dropped-file, disabled-controls and `role=status` items were fixed in the final wave.)
