@@ -10,7 +10,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from Backend.app.contributions.constants import payload_sha256
@@ -342,6 +342,11 @@ UPLOAD_HOSTILE = {   # name -> (jsonb text, expected problem); every one is refu
     "size_out_of_range": ('{"fileName": "a.jpg", "sha256": "' + _HASH + '", "size": "20971521"}', "invalid"),
     "upper_hex": ('{"fileName": "a.jpg", "sha256": "' + "AB" * 32 + '", "size": "5"}', "invalid"),
     "hash_mismatch": ('{"fileName": "a.jpg", "sha256": "' + _HASH + '", "size": "5"}', "hash_mismatch"),
+    # names prod's sanitiser can never write (jsonb itself refuses \u0000 and lone surrogates, so those cannot arrive)
+    "bidi_override_name": ('{"fileName": "cat\\u202egpj.exe", "sha256": "' + _HASH + '", "size": "5"}', "invalid"),
+    "newline_name": ('{"fileName": "cat\\npicture.jpg", "sha256": "' + _HASH + '", "size": "5"}', "invalid"),
+    "tab_name": ('{"fileName": "cat\\tpicture.jpg", "sha256": "' + _HASH + '", "size": "5"}', "invalid"),
+    "name_121_chars": ('{"fileName": "' + "n" * 117 + '.jpg", "sha256": "' + _HASH + '", "size": "5"}', "invalid"),
 }
 
 
@@ -361,6 +366,30 @@ async def test_hostile_upload_payloads_can_only_be_rejected(db_session, case):
     assert await code_of(svc.decide(row_id, "accepted", None, None, None, NOW)) == "bad_payload"
     result = await svc.decide(row_id, "rejected", None, None, None, NOW)
     assert result.item.row.decision == "rejected" and (await decision_of(db_session, row_id)).payload_sha256 == "0" * 64
+
+
+async def _counts(session) -> tuple[int, int, int]:
+    return tuple([(await session.execute(select(func.count()).select_from(model))).scalar_one()
+                  for model in (Image, DescriptionNote, ImageExtras)])
+
+
+async def test_upload_decisions_change_no_image_note_or_flag_and_write_one_decision_each(db_session):
+    """Accept and reject of an upload: the decision row is the whole effect (D18). The counts are of whole tables inside this test's
+    transaction (nothing else writes to the test database meanwhile), so any image, note or flag write would show."""
+    await make_image(db_session, flagged=False)
+    svc = review_service_for(db_session)
+    user = uuid.uuid4()
+    accepted = await make_row(db_session, None, "upload", dict(UPLOAD), user_id=user)
+    rejected = await make_row(db_session, None, "upload", {**UPLOAD, "sha256": "cd" * 32}, user_id=user, at=NOW + timedelta(seconds=1))
+    before = await _counts(db_session)
+    await svc.decide(accepted.id, "accepted", "thanks", None, None, NOW)
+    await svc.decide(rejected.id, "rejected", None, None, None, NOW)
+    await db_session.flush()
+    assert await _counts(db_session) == before
+    for row, result in ((accepted, "accepted"), (rejected, "rejected")):
+        decisions = (await db_session.execute(select(ContributionDecision)
+                                              .where(ContributionDecision.contribution_id == row.id))).scalars().all()
+        assert [(d.decision, d.payload_sha256) for d in decisions] == [(result, row.payload_sha256)]
 
 
 # --- Review Focus 2: two tabs decide the same row ---------------------------------------------------------------------------------
@@ -412,4 +441,37 @@ async def test_two_concurrent_decides_one_decision_one_note_write(db_engine):
             await cleanup.execute(delete(ContributionDecision).where(ContributionDecision.contribution_id == contribution_id))
             await cleanup.execute(delete(Contribution).where(Contribution.image_id == image_id))
             await cleanup.execute(delete(Image).where(Image.id == image_id))   # cascades its note and lemma rows
+            await cleanup.commit()
+
+
+async def test_two_concurrent_decides_of_an_upload_one_decision(db_engine):
+    """The A5 race for an upload: tab two waits on tab one's decision row and then answers already_decided; one decision row."""
+    async with AsyncSession(db_engine, expire_on_commit=False) as session:
+        row = await make_row(session, None, "upload", {**UPLOAD, "sha256": os.urandom(32).hex()})
+        contribution_id = row.id
+        await session.commit()
+    try:
+        first = AsyncSession(db_engine, expire_on_commit=False)
+        second = AsyncSession(db_engine, expire_on_commit=False)
+        try:
+            await review_service_for(first).decide(contribution_id, "accepted", None, None, None, NOW)
+            second_tab = asyncio.create_task(review_service_for(second).decide(contribution_id, "rejected", None, None, None, NOW))
+            await asyncio.sleep(0.5)
+            assert not second_tab.done(), "the second tab should be waiting on the first tab's decision row"
+            await first.commit()
+            with pytest.raises(ContributionReviewError) as raised:
+                await second_tab
+            assert raised.value.code == "already_decided"
+            await second.rollback()
+        finally:
+            await first.close()
+            await second.close()
+        async with AsyncSession(db_engine) as check:
+            decisions = (await check.execute(select(ContributionDecision)
+                                             .where(ContributionDecision.contribution_id == contribution_id))).scalars().all()
+            assert [d.decision for d in decisions] == ["accepted"]
+    finally:
+        async with AsyncSession(db_engine) as cleanup:
+            await cleanup.execute(delete(ContributionDecision).where(ContributionDecision.contribution_id == contribution_id))
+            await cleanup.execute(delete(Contribution).where(Contribution.id == contribution_id))
             await cleanup.commit()

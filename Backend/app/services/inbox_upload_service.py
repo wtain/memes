@@ -90,8 +90,10 @@ class StoredFile:
 _FORBIDDEN_CHARS = re.compile(r'[<>:"/\\|?*]')
 _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL",
                    *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
-# Control, format (RTL override, zero width), surrogate, private use, line and paragraph separators.
-_DROPPED_CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Zl", "Zp"}
+# Control, format (RTL override, zero width), surrogate, private use, line and paragraph separators. Public: the dev review of
+# upload contributions refuses a pulled `fileName` holding any of them (contribution_review_service._is_upload_name).
+DROPPED_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Zl", "Zp"})
+_DROPPED_CATEGORIES = DROPPED_CATEGORIES
 MAX_STEM_BYTES = 200
 
 

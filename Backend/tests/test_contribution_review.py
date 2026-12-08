@@ -213,9 +213,27 @@ def test_check_payload_accepts_the_upload_shapes_the_prod_route_writes():
     {**UPLOAD, "sha256": 5}, {**UPLOAD, "fileName": ""}, {**UPLOAD, "fileName": "   "}, {**UPLOAD, "fileName": "a\x00b.jpg"},
     {**UPLOAD, "fileName": "n" * 117 + ".jpg"}, {**UPLOAD, "fileName": "x" * 100_000}, {**UPLOAD, "fileName": ["a.jpg"]},
     {**UPLOAD, "fileName": {"nested": "a.jpg"}}, "just a string", None, ["fileName"],
+    # characters prod's sanitize_filename drops (Cc, Cf, Cs, Co, Zl, Zp): a pulled name holding one was not written by prod
+    {**UPLOAD, "fileName": "cat\u202egpj.exe"}, {**UPLOAD, "fileName": "cat\npicture.jpg"}, {**UPLOAD, "fileName": "cat\tpicture.jpg"},
+    {**UPLOAD, "fileName": "cat\x00.jpg"}, {**UPLOAD, "fileName": "cat\ud800.jpg"}, {**UPLOAD, "fileName": "cat\u200b.jpg"},
+    {**UPLOAD, "fileName": "cat\ue000.jpg"}, {**UPLOAD, "fileName": "cat\u2028.jpg"}, {**UPLOAD, "fileName": "cat\u2029.jpg"},
+    {**UPLOAD, "fileName": "cat\x7f.jpg"}, {**UPLOAD, "fileName": " cat.jpg"}, {**UPLOAD, "fileName": "cat.jpg "},
+    {**UPLOAD, "fileName": "n" * 121}, {**UPLOAD, "fileName": " " + "n" * 116 + ".jpg"}, {**UPLOAD, "fileName": ".hidden.jpg"},
 ])
 def test_check_payload_refuses_any_other_upload_shape(payload):
     assert check_payload("upload", payload, None) == "invalid"
+
+
+@pytest.mark.parametrize("original", [
+    "cat picture.jpg", "  spaced  .jpg", "cat\u202egpj.exe", "a\nb\tc.png", "x\x00y.jpg", "\u200bzero.jpg", "line\u2028sep.jpg",
+    "../../etc/passwd", "CON.jpg", "...", "", None, "n" * 500 + ".jpg", "\u043a\u043e\u0442" * 100 + ".png", "a<b>c:d.jpg",
+    "\u3000ideographic.jpg", "nbsp\u00a0.jpg", " .. dots ..jpg", "n" * 116 + " .jpg",
+])
+def test_every_name_the_prod_route_writes_passes_the_review_check(original):
+    """The dev check equals what prod writes: upload_file_name's output is always readable, whatever the client sent."""
+    from Backend.app.services.contribution_upload_service import upload_file_name
+    ext = ".png" if original and original.endswith(".png") else ".jpg"
+    assert check_payload("upload", {**UPLOAD, "fileName": upload_file_name(original, ext)}, None) is None, repr(original)
 
 
 def test_check_payload_refuses_an_unknown_kind():

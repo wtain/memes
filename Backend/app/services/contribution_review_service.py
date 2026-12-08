@@ -14,6 +14,7 @@ docs/superpowers/plans/2026-12-06-a6-uploads-on-prod.md (Revalidation D17, D18).
 """
 import base64
 import re
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,6 +28,7 @@ from Backend.app.contributions.text import TextRefused, clean_text
 from Backend.app.repositories.contribution_review_repository import (
     REVIEW_KINDS, STATES, ContributionReviewRepository, ContributorRow, ReviewRow,
 )
+from Backend.app.services.inbox_upload_service import DROPPED_CATEGORIES
 from Backend.app.services.upload_validation import MAX_FILE_SIZE
 
 MAX_PAGE = 100
@@ -73,11 +75,21 @@ def _is_text(value, max_chars: int | None) -> bool:
         return False
 
 
+def _is_upload_name(name) -> bool:
+    """What prod's upload_file_name can write: 1..120 characters counted on the stored value as it is (prod cuts the final name, nothing
+    is trimmed here), not starting with a space or a dot and not ending with a space (sanitize_filename strips ". " around the stem and
+    appends the extension), and no character of the categories sanitize_filename drops (control, newline and tab included, format such
+    as U+202E, surrogate, private use, line and paragraph separators). Other Unicode spaces (U+3000) may survive on prod, so they pass."""
+    return (isinstance(name, str) and 1 <= len(name) <= UPLOAD_FILE_NAME_MAX_CHARS
+            and name[0] not in " ." and name[-1] != " "
+            and not any(unicodedata.category(ch) in DROPPED_CATEGORIES for ch in name))
+
+
 def _is_upload(payload: dict) -> bool:
-    """The A6 upload payload: fileName (clean text, at most 120 characters), sha256 (64 lowercase hex), size (bytes, ASCII digits,
-    1..20 MiB). All strings, as the prod route writes them (A6 D2)."""
+    """The A6 upload payload: fileName (see _is_upload_name), sha256 (64 lowercase hex), size (bytes, ASCII digits, 1..20 MiB). All
+    strings, as the prod route writes them (A6 D2)."""
     name, digest, size = payload.get("fileName"), payload.get("sha256"), payload.get("size")
-    return (set(payload) == UPLOAD_KEYS and _is_text(name, UPLOAD_FILE_NAME_MAX_CHARS)
+    return (set(payload) == UPLOAD_KEYS and _is_upload_name(name)
             and isinstance(digest, str) and _SHA256.fullmatch(digest) is not None
             and isinstance(size, str) and _SIZE.fullmatch(size) is not None and 1 <= int(size) <= MAX_FILE_SIZE)
 
