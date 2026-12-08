@@ -13,6 +13,8 @@ import com.memebrowser.app.di.AuthModule
 import com.memebrowser.app.di.NetworkModule
 import io.mockk.coEvery
 import io.mockk.mockk
+import io.mockk.spyk
+import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -54,6 +56,7 @@ class AuthRepositoryTest {
     private lateinit var dataStore: FailingDataStore
     private lateinit var sessions: SessionStore
     private lateinit var repo: AuthRepository
+    private lateinit var capabilities: CapabilitiesRepository
     private lateinit var baseUrl: String
     private lateinit var origin: String
     private lateinit var otherHost: String
@@ -64,7 +67,8 @@ class AuthRepositoryTest {
     private fun caps(stage: String) = CapabilitiesResponse(
         stage, "general",
         CapabilitiesFeatures(false, true, false, false, false, false, false, false, false, false, false),
-        CapabilitiesAuth("web-client.apps.example", "closed"), "anonymous"
+        // No role (an older backend's answer): the stored record's role is shown and M-2 never clears a session here.
+        CapabilitiesAuth("web-client.apps.example", "closed"), null
     )
 
     @Before
@@ -101,7 +105,8 @@ class AuthRepositoryTest {
             .build()
         val api = AuthModule.authApi(retrofit, client)
         coEvery { capsApi.getCapabilities() } returns caps("prod")
-        repo = AuthRepository(api, sessions, urls, CapabilitiesRepository(capsApi, urls))
+        capabilities = spyk(CapabilitiesRepository(capsApi, urls, sessions))
+        repo = AuthRepository(api, sessions, urls, capabilities)
     }
 
     @After
@@ -134,6 +139,17 @@ class AuthRepositoryTest {
             assertEquals(AuthState.SignedIn("Friend Person", "contributor"), item)
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    /** D1: the capabilities are per caller, so they are reloaded after a sign-in and after a sign-out. */
+    @Test
+    fun signInAndSignOutRefreshTheCapabilities() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody(tokenBody))
+        assertEquals(SignInResult.Ok, repo.exchange("google-id-token"))
+        verify(exactly = 1) { capabilities.refresh(baseUrl) }
+        server.enqueue(MockResponse().setResponseCode(204))
+        repo.signOut()
+        verify(exactly = 2) { capabilities.refresh(baseUrl) }
     }
 
     @Test

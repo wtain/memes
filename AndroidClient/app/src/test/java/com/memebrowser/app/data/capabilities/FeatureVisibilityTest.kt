@@ -37,7 +37,18 @@ class FeatureVisibilityTest {
     fun `dev with all flags shows everything`() = assertAll(FeatureVisibility(caps("dev", features())), true)
 
     @Test
-    fun `prod hides everything even if flags are true`() = assertAll(FeatureVisibility(caps("prod", features())), false)
+    fun `prod hides everything even if flags are true`() {
+        // D2: on prod album sync follows the per-caller `uploads` flag; every other dev entry stays hidden.
+        val v = FeatureVisibility(caps("prod", features()))
+        assertFalse(v.showFlagged)
+        assertFalse(v.showFlagToggle)
+        assertFalse(v.showDescriptionFeedback)
+        assertFalse(v.showHistory)
+        assertFalse(v.showTrends)
+        assertFalse(v.showStatistics)
+        assertFalse(v.showComics)
+        assertTrue(v.showAlbumSync)
+    }
 
     @Test
     fun `prod with all flags false hides everything`() = assertAll(FeatureVisibility(caps("prod", features(false))), false)
@@ -65,4 +76,64 @@ class FeatureVisibilityTest {
 
     @Test
     fun `unknown stage is treated as not prod`() = assertAll(FeatureVisibility(caps("staging", features())), true)
+
+    // ---- A7b D2: role-aware entries fail closed ----
+
+    private fun prodAs(role: String, contribute: Boolean?, uploads: Boolean) = FeatureVisibility(
+        CapabilitiesResponse(
+            "prod", "general",
+            features(false) { it.copy(contribute = contribute, uploads = uploads) },
+            CapabilitiesAuth("client", "browse"), role,
+        )
+    )
+
+    @Test
+    fun `prod user sees no contributor entry and no album sync`() {
+        val v = prodAs("user", contribute = false, uploads = false)
+        assertFalse(v.contribute)
+        assertFalse(v.showMySuggestions)
+        assertFalse(v.showAlbumSync)
+        assertFalse(v.showUploadFiles)
+    }
+
+    @Test
+    fun `prod contributor sees contribute, my suggestions and album sync but not the dev upload screen`() {
+        val v = prodAs("contributor", contribute = true, uploads = true)
+        assertTrue(v.contribute)
+        assertTrue(v.showMySuggestions)
+        assertTrue(v.showAlbumSync)
+        assertFalse(v.showUploadFiles)
+    }
+
+    @Test
+    fun `a missing contribute flag hides the contributor entries`() {
+        val v = prodAs("contributor", contribute = null, uploads = true)
+        assertFalse(v.contribute)
+        assertFalse(v.showMySuggestions)
+    }
+
+    @Test
+    fun `dev never shows contributor entries even when the flag is true`() {
+        val v = FeatureVisibility(caps("dev", features()))
+        assertFalse(v.contribute)
+        assertFalse(v.showMySuggestions)
+        assertTrue(v.showUploadFiles)
+    }
+
+    @Test
+    fun `no capabilities keeps the dev entries and no contributor entry`() {
+        for (v in listOf(FeatureVisibility(null), FeatureVisibility.ALL)) {
+            assertFalse(v.contribute)
+            assertFalse(v.showMySuggestions)
+            assertTrue(v.showAlbumSync)
+            assertTrue(v.showUploadFiles)
+        }
+    }
+
+    @Test
+    fun `dev with uploads false hides album sync and the upload screen`() {
+        val v = FeatureVisibility(caps("dev", features { it.copy(uploads = false) }))
+        assertFalse(v.showAlbumSync)
+        assertFalse(v.showUploadFiles)
+    }
 }

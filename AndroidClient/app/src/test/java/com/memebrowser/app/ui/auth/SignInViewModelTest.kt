@@ -50,6 +50,15 @@ class SignInViewModelTest {
 
     private fun viewModel() = SignInViewModel(repository, provider, pageviews, urlProvider)
 
+    /** D17: the drawer's account row signs out through this ViewModel; a failure never crashes. */
+    @Test
+    fun signOutCallsTheRepositoryAndSwallowsFailures() = runTest {
+        coEvery { repository.signOut() } throws java.io.IOException("disk full")
+        val vm = viewModel()
+        vm.signOut()
+        coVerify(exactly = 1) { repository.signOut() }
+    }
+
     @Test
     fun signInSuccessMovesToSignedIn() = runTest {
         provider.result = IdTokenResult.Token("id-token")

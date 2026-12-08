@@ -28,13 +28,16 @@ import com.memebrowser.app.data.auth.AuthState
 import com.memebrowser.app.ui.about.AboutScreen
 import com.memebrowser.app.ui.auth.SignInScreen
 import com.memebrowser.app.ui.auth.SignInViewModel
+import com.memebrowser.app.ui.capabilities.UnreachableScreen
 import com.memebrowser.app.ui.capabilities.VisibilityViewModel
+import com.memebrowser.app.ui.capabilities.showUnreachable
 import com.memebrowser.app.ui.detail.MemeDetailScreen
 import com.memebrowser.app.ui.environment.EnvironmentManagerScreen
 import com.memebrowser.app.ui.flagged.FlaggedScreen
 import com.memebrowser.app.ui.recommendations.RecommendationsScreen
 import com.memebrowser.app.ui.search.SearchScreen
 import com.memebrowser.app.ui.settings.SettingsScreen
+import com.memebrowser.app.ui.settings.accountRow
 import com.memebrowser.app.ui.update.StartupUpdateDialogHost
 import com.memebrowser.app.ui.statistics.StatisticsScreen
 import com.memebrowser.app.ui.sync.SyncScreen
@@ -63,6 +66,8 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
     }
     val visibilityViewModel: VisibilityViewModel = hiltViewModel()
     val visibility by visibilityViewModel.visibility.collectAsState()
+    val capabilitiesStatus by visibilityViewModel.status.collectAsState()
+    val selectedEnvironmentId by visibilityViewModel.environmentId.collectAsState()
     val pageviews: PageviewViewModel = hiltViewModel()
     // Page-visit beacon: best effort, reports the destination route with its arguments stripped.
     DisposableEffect(navController) {
@@ -83,7 +88,11 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
     // The gate covers every screen except the server list, so a user stuck on a closed server can switch.
     val showGate = signInState.gateVisible && currentRoute != "environments"
-    val signInShown = showGate || signInRequested
+    // A custom server whose capabilities could not be read: nothing about it is known, so no screen of it is shown (D3).
+    val unreachableShown = showUnreachable(capabilitiesStatus, selectedEnvironmentId, currentRoute)
+    val signInShown = !unreachableShown && (showGate || signInRequested)
+    val account = accountRow(signInState.authState)
+    val openSignIn = { signInRequested = true }
     val closeSignIn = {
         signInRequested = false
         signIn.dismissMessage()
@@ -91,7 +100,7 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             // While sign-in covers it, the screen below must not be reachable by TalkBack either.
-            modifier = if (signInShown) Modifier.clearAndSetSemantics {} else Modifier,
+            modifier = if (signInShown || unreachableShown) Modifier.clearAndSetSemantics {} else Modifier,
             navController = navController,
             startDestination = "search",
             // Short fades: the default 700 ms leaves the leaving screen (and its Back button) on top of the next
@@ -116,7 +125,10 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
                     onTrendsClick = { navController.safeNavigate("trends") },
                     onRecommendationsClick = { navController.safeNavigate("recommendations") },
                     onStatisticsClick = { navController.safeNavigate("statistics") },
-                    visibility = visibility
+                    visibility = visibility,
+                    account = account,
+                    onSignIn = openSignIn,
+                    onSignOut = signIn::signOut,
                 )
             }
             composable(
@@ -162,6 +174,9 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
                     // The menu opens a screen on top of Search, so Back goes to Search, not back to Album sync.
                     onNavigate = { route -> navController.safeNavigate(route) { popUpTo("search") } },
                     visibility = visibility,
+                    account = account,
+                    onSignIn = openSignIn,
+                    onSignOut = signIn::signOut,
                 )
             }
             composable("upload") {
@@ -170,7 +185,7 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
             composable("settings") {
                 SettingsScreen(
                     onBack = { navController.safePopBackStack() },
-                    onSignIn = { signInRequested = true },
+                    onSignIn = openSignIn,
                 )
             }
             composable("about") {
@@ -203,6 +218,14 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
             }
         }
         // On top of the NavHost (which must stay composed so navigation works); an opaque Surface blocks the screen below.
+        if (unreachableShown) {
+            Surface(modifier = Modifier.fillMaxSize()) {
+                UnreachableScreen(
+                    onRetry = visibilityViewModel::retry,
+                    onChangeServer = { navController.safeNavigate("environments") },
+                )
+            }
+        }
         if (signInShown) {
             Surface(modifier = Modifier.fillMaxSize()) {
                 SignInScreen(

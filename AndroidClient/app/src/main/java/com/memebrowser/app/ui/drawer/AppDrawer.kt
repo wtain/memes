@@ -31,10 +31,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.memebrowser.app.data.capabilities.FeatureVisibility
 import com.memebrowser.app.ui.search.HealthStatus
+import com.memebrowser.app.ui.settings.AccountRow
 
 /**
  * The app menu shared by the Search and Album sync screens. A screen that does not check the server passes a null
  * [healthStatus] and the status row is left out. [albumSyncSelected] marks the Album sync item as the current screen.
+ * [account] is the account row at the top (hidden on built-in dev environments).
  */
 @Composable
 fun DrawerContent(
@@ -49,6 +51,9 @@ fun DrawerContent(
     onRecommendationsClick: () -> Unit,
     onStatisticsClick: () -> Unit,
     albumSyncSelected: Boolean = false,
+    account: AccountRow = AccountRow.Hidden,
+    onSignIn: () -> Unit = {},
+    onSignOut: () -> Unit = {},
 ) {
     Spacer(Modifier.height(16.dp))
     Text(
@@ -56,6 +61,8 @@ fun DrawerContent(
         style = MaterialTheme.typography.titleLarge,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
     )
+
+    DrawerAccountRow(account = account, onSignIn = onSignIn, onSignOut = onSignOut)
 
     if (healthStatus != null) HealthRow(healthStatus)
 

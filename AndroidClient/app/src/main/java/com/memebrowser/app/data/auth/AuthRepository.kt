@@ -57,20 +57,23 @@ class AuthRepository @Inject constructor(
     private val api: AuthApi,
     private val sessions: SessionStore,
     private val urlProvider: UrlProvider,
-    capabilities: CapabilitiesRepository,
+    private val capabilities: CapabilitiesRepository,
 ) {
     private data class Selection(
         val environmentId: String?,
         val origin: String?,
         val prod: Boolean,
         val auth: CapabilitiesAuth?,
+        /** The caller's role in the capabilities answer (fresh, D17); null when unknown. */
+        val role: String?,
     )
 
     /**
      * The sign-in state of the SELECTED environment together with the capabilities `auth` block it was derived from, in
      * ONE emission (M5): a consumer never combines two flows of the same answer, so it can never see a new state next to
      * a stale block. A stored record counts only while its origin is the selected base URL's origin: after a base-URL
-     * edit the old session reads as [AuthState.SignedOut] (a fresh sign-in overwrites it).
+     * edit the old session reads as [AuthState.SignedOut] (a fresh sign-in overwrites it). The role of
+     * [AuthState.SignedIn] is the capabilities answer's when it names a signed-in role, else the one stored at sign-in.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     val snapshot: Flow<AuthSnapshot> =
@@ -78,15 +81,18 @@ class AuthRepository @Inject constructor(
             urlProvider.environmentId,
             urlProvider.baseUrl,
             capabilities.capabilities,
-        ) { id, baseUrl, caps -> Selection(id, originOf(baseUrl), caps?.stage == PROD, caps?.auth) }
+        ) { id, baseUrl, caps -> Selection(id, originOf(baseUrl), caps?.stage == PROD, caps?.auth, caps?.role) }
             .distinctUntilChanged()
-            .flatMapLatest { (id, origin, prod, auth) ->
+            .flatMapLatest { (id, origin, prod, auth, role) ->
                 when {
                     !prod -> flowOf(AuthSnapshot(AuthState.NotRequired, auth))
                     id == null -> flowOf(AuthSnapshot(AuthState.SignedOut, auth))
                     else -> sessions.session(id).map { record ->
                         if (record == null || record.origin != origin) AuthSnapshot(AuthState.SignedOut, auth)
-                        else AuthSnapshot(AuthState.SignedIn(record.displayName, record.role), auth)
+                        else AuthSnapshot(
+                            AuthState.SignedIn(record.displayName, role?.takeIf { it in SIGNED_IN_ROLES } ?: record.role),
+                            auth,
+                        )
                     }
                 }
             }
@@ -152,6 +158,8 @@ class AuthRepository @Inject constructor(
             // Keystore or disk failure: not signed in; the server session expires on its own. Nothing is logged.
             return SignInResult.Unavailable
         }
+        // The capabilities answer for the new caller (role, contributor flags), D1.
+        capabilities.refresh(urlProvider.current())
         return SignInResult.Ok
     }
 
@@ -179,6 +187,7 @@ class AuthRepository @Inject constructor(
             // Ignored on purpose: the local session goes away anyway; the server one expires.
         }
         clearQuietly(environmentId, record.token)
+        capabilities.refresh(urlProvider.current())
     }
 
     private suspend fun clearQuietly(environmentId: String, token: String) {
@@ -205,6 +214,7 @@ class AuthRepository @Inject constructor(
 
     companion object {
         private const val PROD = "prod"
+        private val SIGNED_IN_ROLES = setOf("user", "contributor", "admin")
 
         /** `scheme://host:port` of [baseUrl] (port always explicit), or null for an invalid URL. */
         fun originOf(baseUrl: String): String? = try {

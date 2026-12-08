@@ -265,7 +265,7 @@ class AuthInterceptorTest {
     @Test
     fun unauthorizedTriggersCapabilitiesReload() = runTest {
         val api = mockk<MemeApiService>()
-        val capabilities = CapabilitiesRepository(api, urls)
+        val capabilities = CapabilitiesRepository(api, urls, sessions)
         onUnauthorized = capabilities::invalidate
         coEvery { api.getCapabilities() } throws IOException("offline")
         capabilities.capabilities.test {

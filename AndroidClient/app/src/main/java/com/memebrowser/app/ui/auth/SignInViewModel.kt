@@ -123,6 +123,19 @@ class SignInViewModel @Inject constructor(
 
     private fun isHttps(baseUrl: String): Boolean = baseUrl.startsWith("https://", ignoreCase = true)
 
+    /** Sign out from the drawer's account row. Never crashes: a storage failure is swallowed (memory is already cleared). */
+    fun signOut() {
+        viewModelScope.launch {
+            try {
+                auth.signOut()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Nothing to show: the account row follows the session state.
+            }
+        }
+    }
+
     fun dismissMessage() {
         local.update { it.copy(message = null) }
     }

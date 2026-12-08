@@ -54,6 +54,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.rememberCoroutineScope
 import com.memebrowser.app.data.capabilities.FeatureVisibility
+import com.memebrowser.app.ui.settings.AccountRow
 import com.memebrowser.app.ui.drawer.DrawerContent
 import kotlinx.coroutines.launch
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -149,6 +150,9 @@ fun SyncScreen(
     /** Opens another screen from the app menu; the route is one of the NavGraph routes. */
     onNavigate: (route: String) -> Unit = {},
     visibility: FeatureVisibility = FeatureVisibility.ALL,
+    account: AccountRow = AccountRow.Hidden,
+    onSignIn: () -> Unit = {},
+    onSignOut: () -> Unit = {},
     viewModel: SyncViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -275,6 +279,15 @@ fun SyncScreen(
                     healthStatus = null,
                     visibility = visibility,
                     albumSyncSelected = true,
+                    account = account,
+                    onSignIn = {
+                        scope.launch { drawerState.close() }
+                        onSignIn()
+                    },
+                    onSignOut = {
+                        scope.launch { drawerState.close() }
+                        onSignOut()
+                    },
                     onUploadClick = { scope.launch { drawerState.close() } },
                     onFlaggedClick = { goTo("flagged") },
                     onEnvironmentsClick = { goTo("environments") },

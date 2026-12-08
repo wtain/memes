@@ -56,4 +56,33 @@ class AuthSnapshotTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
+
+    /** D17: the role shown for a signed-in caller is the fresh one of the capabilities answer, not the sign-in-time one. */
+    @Test
+    fun signedInRoleComesFromTheCapabilitiesAnswer() = runTest {
+        val capabilities = mockk<CapabilitiesRepository>()
+        val answer = MutableStateFlow<CapabilitiesResponse?>(caps(browse).copy(role = "contributor"))
+        every { capabilities.capabilities } returns answer
+        val urls = UrlProvider().also {
+            it.setEnvironmentId("env-prod")
+            it.setBaseUrl("https://prod.example/")
+        }
+        val clock = MutableClock(Instant.parse("2026-12-04T10:00:00Z"))
+        val sessions = SessionStore(
+            PreferenceDataStoreFactory.create(produceFile = { File(tmp.root, "r.preferences_pb") }),
+            FakeTokenCipher(), clock,
+        )
+        sessions.save(
+            SessionRecord("env-prod", "https://prod.example:443", "tok", clock.now.plusSeconds(3600), "Ann Lee", "user")
+        )
+        val repo = AuthRepository(mockk(), sessions, urls, capabilities)
+
+        repo.state.test {
+            assertEquals(AuthState.SignedIn("Ann Lee", "contributor"), awaitItem())
+            // A stale anonymous answer (just signed in, the new one not loaded yet) falls back to the stored role.
+            answer.value = caps(browse).copy(role = "anonymous")
+            assertEquals(AuthState.SignedIn("Ann Lee", "user"), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
 }
