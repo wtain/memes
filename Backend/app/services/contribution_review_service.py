@@ -1,31 +1,41 @@
 """The owner's review of pulled contributions on dev (auth epic A5): the queue, the contributor list and the decide step.
 
 Accepting a note writes it through ImageService.set_description_note (the same path as an owner edit); accepting a flag runs
-ImageService.mark_flagged with the A4 reason mapping, which records the popularity edge for a duplicate. The decision row is inserted
+ImageService.mark_flagged with the A4 reason mapping, which records the popularity edge for a duplicate. An upload (auth A6) is only
+recorded: its file reaches the ingestion inbox with a pull whatever the decision says, so the decision row is the whole effect and
+decide never looks for the file or an image. The decision row is inserted
 FIRST (ON CONFLICT DO NOTHING) and only then is the effect applied, both inside one savepoint, so of two tabs deciding the same row one
 wins and the other gets `already_decided` without writing anything. Runs in the request's transaction; never commits.
 
 Pulled payloads and names are untrusted data from prod: payloads are shape-checked per kind before use; nothing here logs, and every
 refusal is a fixed code (an ImageService HTTPException becomes `apply_failed`, its free-text detail dropped).
-Design: docs/superpowers/plans/2026-12-06-a5-review-on-dev-and-sync.md (Revalidation D4, D5, D7, D11-D14, D16).
+Design: docs/superpowers/plans/2026-12-06-a5-review-on-dev-and-sync.md (Revalidation D4, D5, D7, D11-D14, D16) and, for uploads,
+docs/superpowers/plans/2026-12-06-a6-uploads-on-prod.md (Revalidation D17, D18).
 """
 import base64
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
 from fastapi import HTTPException
 
-from Backend.app.contributions.constants import COMMENT_MAX_CHARS, FLAG_REASON_TO_MARK_REASON, FLAG_REASONS, payload_sha256
+from Backend.app.contributions.constants import (
+    COMMENT_MAX_CHARS, FLAG_REASON_TO_MARK_REASON, FLAG_REASONS, UPLOAD_FILE_NAME_MAX_CHARS, payload_sha256,
+)
 from Backend.app.contributions.text import TextRefused, clean_text
 from Backend.app.repositories.contribution_review_repository import (
     REVIEW_KINDS, STATES, ContributionReviewRepository, ContributorRow, ReviewRow,
 )
+from Backend.app.services.upload_validation import MAX_FILE_SIZE
 
 MAX_PAGE = 100
 DEFAULT_PAGE = 50
 DECISIONS = ("accepted", "rejected")
 FLAG_KEYS = frozenset({"reason", "comment", "duplicateOf"})
+UPLOAD_KEYS = frozenset({"fileName", "sha256", "size"})
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_SIZE = re.compile(r"[0-9]{1,8}")          # ASCII digits only (str.isdigit would take other scripts' digits); 8 covers 20971520
 
 
 class ContributionReviewError(Exception):
@@ -63,12 +73,23 @@ def _is_text(value, max_chars: int | None) -> bool:
         return False
 
 
-def check_payload(kind: str, payload, image_id: uuid.UUID) -> str | None:
+def _is_upload(payload: dict) -> bool:
+    """The A6 upload payload: fileName (clean text, at most 120 characters), sha256 (64 lowercase hex), size (bytes, ASCII digits,
+    1..20 MiB). All strings, as the prod route writes them (A6 D2)."""
+    name, digest, size = payload.get("fileName"), payload.get("sha256"), payload.get("size")
+    return (set(payload) == UPLOAD_KEYS and _is_text(name, UPLOAD_FILE_NAME_MAX_CHARS)
+            and isinstance(digest, str) and _SHA256.fullmatch(digest) is not None
+            and isinstance(size, str) and _SIZE.fullmatch(size) is not None and 1 <= int(size) <= MAX_FILE_SIZE)
+
+
+def check_payload(kind: str, payload, image_id: uuid.UUID | None) -> str | None:
     """None when `payload` has exactly the shape the prod service writes for `kind`, else "invalid" (D5)."""
     if not isinstance(payload, dict):
         return "invalid"
     if kind == "note":
         return None if set(payload) == {"text"} and _is_text(payload["text"], None) else "invalid"
+    if kind == "upload":
+        return None if _is_upload(payload) else "invalid"
     if kind != "flag" or not set(payload) <= FLAG_KEYS or payload.get("reason") not in FLAG_REASONS:
         return "invalid"
     if "comment" in payload and not _is_text(payload["comment"], COMMENT_MAX_CHARS):
@@ -172,6 +193,12 @@ class ContributionReviewService:
 
     async def _prepare_accept(self, row: ReviewRow, payload: dict, final_text, duplicate_of):
         """Validate an accept and return (the effect to run after the decision insert, or None; already_flagged)."""
+        if row.kind == "upload":   # the decision row is the whole effect (A6 D18): no image, no file lookup
+            if final_text is not None:
+                raise ContributionReviewError("bad_final_text")
+            if duplicate_of is not None:
+                raise ContributionReviewError("bad_duplicate")
+            return None, False
         image = str(row.image_id)
         if row.kind == "note":
             if duplicate_of is not None:

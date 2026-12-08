@@ -2041,7 +2041,7 @@ export interface PeopleRevokedResponse {
   revoked: number;
 }
 /**
- * One suggestion of the signed-in contributor (a note replacement or a flag suggestion); never another person's. `decision` is null until the owner has decided this exact payload (A5)
+ * One suggestion of the signed-in contributor (a note replacement, a flag suggestion or an uploaded file); never another person's. `decision` is null until the owner has decided this exact payload (A5)
  *
  * This interface was referenced by `AllSchema`'s JSON-Schema
  * via the `definition` "Contribution".
@@ -2055,7 +2055,7 @@ export interface Contribution {
    */
   imageUrl: string | null;
   /**
-   * note: {text}; flag: {reason, comment?, duplicateOf?}. Immutable once stored
+   * note: {text}; flag: {reason, comment?, duplicateOf?}; upload: {fileName, sha256, size} (size: bytes as a decimal string). Immutable once stored
    */
   payload: {
     [k: string]: string;
@@ -2126,7 +2126,7 @@ export interface ContributionFlagRequest {
  */
 export interface ContributionReviewItem {
   id: string;
-  kind: "note" | "flag";
+  kind: "note" | "flag" | "upload";
   contributorId: string;
   /**
    * The pulled display name; null when the user row is gone (shown as Unknown contributor)
@@ -2136,13 +2136,16 @@ export interface ContributionReviewItem {
    * The contributor is disabled on prod; their suggestions can still be decided
    */
   contributorDisabled: boolean;
-  imageId: string;
   /**
-   * Relative form /api/images/{id}
+   * Null for an upload (an upload has no image)
    */
-  imageUrl: string;
+  imageId: string | null;
   /**
-   * note: {text}; flag: {reason, comment?, duplicateOf?}. Null when payloadProblem is too_large or invalid
+   * Relative form /api/images/{id}; null for an upload
+   */
+  imageUrl: string | null;
+  /**
+   * note: {text}; flag: {reason, comment?, duplicateOf?}; upload: {fileName, sha256, size} (size: bytes as a decimal string). Null when payloadProblem is too_large or invalid
    */
   payload: {
     [k: string]: string;

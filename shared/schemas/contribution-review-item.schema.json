@@ -33,7 +33,8 @@
       "type": "string",
       "enum": [
         "note",
-        "flag"
+        "flag",
+        "upload"
       ]
     },
     "contributorId": {
@@ -52,19 +53,26 @@
       "description": "The contributor is disabled on prod; their suggestions can still be decided"
     },
     "imageId": {
-      "type": "string",
-      "format": "uuid"
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid",
+      "description": "Null for an upload (an upload has no image)"
     },
     "imageUrl": {
-      "type": "string",
-      "description": "Relative form /api/images/{id}"
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Relative form /api/images/{id}; null for an upload"
     },
     "payload": {
       "type": [
         "object",
         "null"
       ],
-      "description": "note: {text}; flag: {reason, comment?, duplicateOf?}. Null when payloadProblem is too_large or invalid",
+      "description": "note: {text}; flag: {reason, comment?, duplicateOf?}; upload: {fileName, sha256, size} (size: bytes as a decimal string). Null when payloadProblem is too_large or invalid",
       "additionalProperties": {
         "type": "string"
       }

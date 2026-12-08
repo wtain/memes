@@ -3,7 +3,8 @@
 `contributions` and `users` are class P (pulled from prod by mirror replace): their text is untrusted data written by other people. The
 payload is returned only when its JSON text is at most PAYLOAD_MAX_BYTES (the pull caps text columns but not the jsonb payload), and the
 display name is cut at NAME_MAX_CHARS; the email is never selected. A decision belongs to a row only when its id AND payload hash match
-(as on prod). Upload rows (A6) are not reviewed here.
+(as on prod). Upload rows (auth A6) have no image: their image columns come back null, and the earlier-decision join (which compares
+image_id) never matches one.
 """
 import uuid
 from contextlib import AbstractAsyncContextManager
@@ -17,7 +18,7 @@ from sqlalchemy.orm import aliased
 
 from Storage.models import Contribution, ContributionDecision, DescriptionNote, Image, ImageExtras, User
 
-REVIEW_KINDS = ("note", "flag")
+REVIEW_KINDS = ("note", "flag", "upload")
 STATES = ("pending", "decided", "all")
 PAYLOAD_MAX_BYTES = 16384
 NAME_MAX_CHARS = 2000
@@ -28,7 +29,7 @@ class ReviewRow:
     id: uuid.UUID
     user_id: uuid.UUID
     kind: str
-    image_id: uuid.UUID
+    image_id: uuid.UUID | None     # None for an upload (A6)
     status: str
     payload: object                # the stored jsonb when small and flat, else None; otherwise unvalidated
     payload_too_large: bool

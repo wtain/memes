@@ -1,8 +1,8 @@
 """The owner's review of pulled contributions (auth A5). Dev only: main.py neither imports nor mounts this router on prod, and its
 three routes carry DEV_ONLY verdicts. The caller is the synthetic dev admin.
 
-- `GET /api/admin/contributions?kind=&user=&state=pending|decided|all&cursor=&limit=` -> `ContributionReviewPage` (undecided pending
-  rows first, then the rest, oldest first).
+- `GET /api/admin/contributions?kind=note|flag|upload&user=&state=pending|decided|all&cursor=&limit=` -> `ContributionReviewPage`
+  (undecided pending rows first, then the rest, oldest first). An upload item (auth A6) has `imageId` and `imageUrl` null.
 - `GET /api/admin/contributions/contributors` -> `ContributionContributor[]` (display names from the pulled users, never emails).
 - `POST /api/admin/contributions/{contribution_id}/decide {decision, comment?, finalText?, duplicateOf?}` -> `ContributionReviewItem`.
 A refusal is `{"detail": <code>}`: 404 not_found; 409 not_pending, already_decided, image_gone, bad_payload, duplicate_gone,
@@ -47,7 +47,8 @@ def _item(entry: ReviewEntry, already_flagged: bool = False) -> ContributionRevi
     row = entry.row
     return ContributionReviewItem(
         id=row.id, kind=row.kind, contributorId=row.user_id, contributorName=row.contributor_name,
-        contributorDisabled=row.contributor_status == "disabled", imageId=row.image_id, imageUrl=f"/api/images/{row.image_id}",
+        contributorDisabled=row.contributor_status == "disabled", imageId=row.image_id,
+        imageUrl=None if row.image_id is None else f"/api/images/{row.image_id}",
         payload=dict(entry.payload) if entry.payload is not None else None, payloadProblem=entry.payload_problem, status=row.status,
         createdAt=row.created_at,
         decision=None if row.decision is None else Decision(result=row.decision, comment=row.decision_comment, decidedAt=row.decided_at),
@@ -58,7 +59,7 @@ def _item(entry: ReviewEntry, already_flagged: bool = False) -> ContributionRevi
 
 
 @router.get("", response_model=ContributionReviewPage)
-async def list_contributions(response: Response, kind: Literal["note", "flag"] | None = None, user: uuid.UUID | None = None,
+async def list_contributions(response: Response, kind: Literal["note", "flag", "upload"] | None = None, user: uuid.UUID | None = None,
                              state: Literal["pending", "decided", "all"] = "pending", cursor: str | None = None,
                              limit: int = Query(50, ge=1, le=100),
                              service: ContributionReviewService = Depends(get_review_service)):

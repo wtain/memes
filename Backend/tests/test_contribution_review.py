@@ -23,7 +23,7 @@ from Backend.app import stage_policy
 from Backend.app.api import admin_contributions as review_api
 from Backend.app.contributions.constants import COMMENT_MAX_CHARS, note_max_chars, payload_sha256
 from Backend.app.error_handlers import validation_error_handler
-from Backend.app.repositories.contribution_review_repository import ReviewRow
+from Backend.app.repositories.contribution_review_repository import REVIEW_KINDS, ReviewRow
 from Backend.app.services.contribution_review_service import (
     ContributionReviewError, ContributionReviewService, check_payload,
 )
@@ -34,6 +34,7 @@ from .test_people_endpoints import FakeDb
 
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
 SCHEMAS = Path(__file__).resolve().parents[2] / "shared" / "schemas"
+UPLOAD = {"fileName": "cat picture.jpg", "sha256": "ab" * 32, "size": "204800"}   # the payload the prod upload route writes (A6 D2)
 ROUTES = {("GET", "/api/admin/contributions"), ("GET", "/api/admin/contributions/contributors"),
           ("POST", "/api/admin/contributions/{contribution_id}/decide")}
 
@@ -91,8 +92,10 @@ class FakeRepo:
         return user_id
 
     def add(self, kind="note", payload=None, user_id=None, image_id=None, status="pending", at=NOW, sha=None, too_large=False):
-        payload = payload if payload is not None else {"text": "a better note"}
-        row = SimpleNamespace(id=uuid.uuid4(), user_id=user_id or self.user(), kind=kind, image_id=image_id or self.images.add(),
+        payload = payload if payload is not None else ({"text": "a better note"} if kind != "upload" else dict(UPLOAD))
+        if image_id is None and kind != "upload":   # an upload row has no image (A6)
+            image_id = self.images.add()
+        row = SimpleNamespace(id=uuid.uuid4(), user_id=user_id or self.user(), kind=kind, image_id=image_id,
                               status=status, payload=None if too_large else payload, payload_too_large=too_large,
                               payload_sha256=sha or payload_sha256(payload), created_at=at)
         self.rows.append(row)
@@ -103,10 +106,11 @@ class FakeRepo:
         d = any_d if any_d is not None and any_d.payload_sha256 == row.payload_sha256 else None
         flat = row.payload_too_large or (isinstance(row.payload, dict) and all(isinstance(v, str) for v in row.payload.values()))
         earlier = sorted((self.decisions[o.id] for o in self.rows
-                          if o.id in self.decisions and (o.user_id, o.image_id, o.kind) == (row.user_id, row.image_id, row.kind)
+                          if o.id in self.decisions and row.image_id is not None   # SQL: a null image_id equals nothing
+                          and (o.user_id, o.image_id, o.kind) == (row.user_id, row.image_id, row.kind)
                           and (o.created_at, o.id) < (row.created_at, row.id)), key=lambda x: x.decided_at)
         user = self.users.get(row.user_id)
-        image = str(row.image_id)
+        image = str(row.image_id) if row.image_id is not None else None
         return ReviewRow(id=row.id, user_id=row.user_id, kind=row.kind, image_id=row.image_id, status=row.status,
                          payload=row.payload if flat else None,
                          payload_too_large=row.payload_too_large, payload_flat=flat,
@@ -121,7 +125,7 @@ class FakeRepo:
                          rank=0 if row.status == "pending" and any_d is None else 1)
 
     async def get(self, contribution_id):
-        row = next((r for r in self.rows if r.id == contribution_id and r.kind in ("note", "flag")), None)
+        row = next((r for r in self.rows if r.id == contribution_id and r.kind in REVIEW_KINDS), None)
         return None if row is None else self._view(row)
 
     async def has_decision(self, contribution_id):
@@ -147,7 +151,7 @@ class FakeRepo:
         self.savepoints.append("committed")
 
     async def queue(self, kind, user_id, state, after, limit):
-        views = [self._view(r) for r in self.rows if r.kind in ("note", "flag")]
+        views = [self._view(r) for r in self.rows if r.kind in REVIEW_KINDS]
         views = [v for v in views if (kind is None or v.kind == kind) and (user_id is None or v.user_id == user_id)]
         if state == "pending":
             views = [v for v in views if v.rank == 0]
@@ -193,6 +197,31 @@ def test_check_payload_accepts_the_shapes_the_prod_service_writes():
         assert check_payload(kind, payload, img) is None, payload
 
 
+def test_check_payload_accepts_the_upload_shapes_the_prod_route_writes():
+    """A6 D18: keys exactly fileName, sha256, size; all strings; size 1..20 MiB in ASCII digits; an upload has no image."""
+    for payload in (UPLOAD, {**UPLOAD, "size": "1"}, {**UPLOAD, "size": "20971520"}, {**UPLOAD, "fileName": "n" * 116 + ".jpg"},
+                    {**UPLOAD, "fileName": "кот на крыше.png"}, {**UPLOAD, "sha256": "0123456789abcdef" * 4}):
+        assert check_payload("upload", payload, None) is None, payload
+
+
+@pytest.mark.parametrize("payload", [
+    {}, {"fileName": "a.jpg", "sha256": "ab" * 32}, {**UPLOAD, "extra": "x"}, {**UPLOAD, "text": "x"},
+    {**UPLOAD, "size": 204800}, {**UPLOAD, "size": "0"}, {**UPLOAD, "size": "20971521"}, {**UPLOAD, "size": "-5"},
+    {**UPLOAD, "size": "1e5"}, {**UPLOAD, "size": " 5"}, {**UPLOAD, "size": "5.0"}, {**UPLOAD, "size": ""},
+    {**UPLOAD, "size": "\u0665"}, {**UPLOAD, "size": "9" * 5000}, {**UPLOAD, "size": None}, {**UPLOAD, "size": {"n": "1"}},
+    {**UPLOAD, "sha256": "AB" * 32}, {**UPLOAD, "sha256": "ab" * 31}, {**UPLOAD, "sha256": "ab" * 33}, {**UPLOAD, "sha256": "zz" * 32},
+    {**UPLOAD, "sha256": 5}, {**UPLOAD, "fileName": ""}, {**UPLOAD, "fileName": "   "}, {**UPLOAD, "fileName": "a\x00b.jpg"},
+    {**UPLOAD, "fileName": "n" * 117 + ".jpg"}, {**UPLOAD, "fileName": "x" * 100_000}, {**UPLOAD, "fileName": ["a.jpg"]},
+    {**UPLOAD, "fileName": {"nested": "a.jpg"}}, "just a string", None, ["fileName"],
+])
+def test_check_payload_refuses_any_other_upload_shape(payload):
+    assert check_payload("upload", payload, None) == "invalid"
+
+
+def test_check_payload_refuses_an_unknown_kind():
+    assert check_payload("bogus", {"text": "x"}, uuid.uuid4()) == "invalid"
+
+
 @pytest.mark.parametrize("kind,payload", [
     ("note", {}), ("note", {"text": ""}), ("note", {"text": "   "}), ("note", {"text": 5}), ("note", {"text": ["x"]}),
     ("note", {"text": {"nested": "x"}}), ("note", {"text": "x", "extra": "y"}), ("note", {"text": "a\x00b"}),
@@ -201,7 +230,7 @@ def test_check_payload_accepts_the_shapes_the_prod_service_writes():
     ("flag", {"reason": "offensive", "comment": "c" * 301}), ("flag", {"reason": "offensive", "extra": "x"}),
     ("flag", {"reason": "duplicate"}), ("flag", {"reason": "offensive", "duplicateOf": "SAME_AS_OTHER"}),
     ("flag", {"reason": "duplicate", "duplicateOf": "not-a-uuid"}), ("flag", {"reason": "duplicate", "duplicateOf": "SELF"}),
-    ("upload", {"anything": "x"}),
+    ("upload", {"anything": "x"}), ("note", UPLOAD), ("flag", UPLOAD),
 ])
 def test_check_payload_refuses_anything_else(kind, payload):
     img, other = uuid.uuid4(), uuid.uuid4()
@@ -273,11 +302,66 @@ async def test_accepting_a_flag_on_an_already_flagged_image_is_idempotent(world)
 
 # --- refusals ---------------------------------------------------------------------------------------------------------------------
 
-async def test_not_found_for_a_missing_row_and_for_an_upload_row(world):
+async def test_not_found_for_a_missing_row(world):
     repo, images, service_images, svc = world
-    upload = repo.add("upload", {"anything": "x"})
     assert await code_of(svc.decide(uuid.uuid4(), "accepted", None, None, None, NOW)) == "not_found"
-    assert await code_of(svc.decide(upload.id, "rejected", None, None, None, NOW)) == "not_found"
+
+
+# --- uploads (A6 D18) -------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("decision", ["accepted", "rejected"])
+async def test_an_upload_decision_is_the_whole_effect(world, decision):
+    """The file reaches the ingestion inbox with a pull whatever the decision says: decide never looks for it or for an image."""
+    repo, images, service_images, svc = world
+    row = repo.add("upload")
+    assert row.image_id is None
+    result = await svc.decide(row.id, decision, "  fine  ", None, None, NOW)
+    assert service_images.calls == [] and images.status == {}
+    stored = repo.decisions[row.id]
+    assert (stored.decision, stored.payload_sha256, stored.comment) == (decision, row.payload_sha256, "fine")
+    assert result.item.row.decision == decision and result.item.payload == UPLOAD and result.already_flagged is False
+    assert repo.savepoints == ["committed"]
+    assert await code_of(svc.decide(row.id, decision, None, None, None, NOW)) == "already_decided"
+
+
+async def test_an_upload_accept_takes_no_final_text_and_no_keeper(world):
+    repo, images, service_images, svc = world
+    row = repo.add("upload")
+    assert await code_of(svc.decide(row.id, "accepted", None, "a text", None, NOW)) == "bad_final_text"
+    assert await code_of(svc.decide(row.id, "accepted", None, None, uuid.uuid4(), NOW)) == "bad_duplicate"
+    assert repo.decisions == {}
+    await svc.decide(row.id, "rejected", None, "ignored on a reject", uuid.uuid4(), NOW)
+    assert repo.decisions[row.id].decision == "rejected"
+
+
+async def test_an_unreadable_upload_payload_can_only_be_rejected(world):
+    """Hostile pulled payloads: a numeric size, a nested value, a huge string, a hash that does not match. Refused like a note."""
+    repo, images, service_images, svc = world
+    rows = [repo.add("upload", {**UPLOAD, "size": 204800}), repo.add("upload", {**UPLOAD, "fileName": {"x": "y"}}),
+            repo.add("upload", too_large=True), repo.add("upload", {**UPLOAD, "fileName": "x" * 5000}),
+            repo.add("upload", dict(UPLOAD), sha="0" * 64)]
+    problems = {e.row.id: e.payload_problem for e in (await svc.queue("upload", None, "pending", None, 50)).items}
+    assert [problems[r.id] for r in rows] == ["invalid", "invalid", "too_large", "invalid", "hash_mismatch"]
+    for row in rows:
+        assert await code_of(svc.decide(row.id, "accepted", None, None, None, NOW)) == "bad_payload"
+    for row in rows:
+        await svc.decide(row.id, "rejected", None, None, None, NOW)
+        assert repo.decisions[row.id].payload_sha256 == row.payload_sha256
+    assert service_images.calls == []
+
+
+async def test_uploads_join_the_queue_and_the_kind_filter_and_never_carry_an_earlier_decision(world):
+    repo, images, service_images, svc = world
+    user = repo.user("Uploader")
+    first = repo.add("upload", user_id=user, at=NOW - timedelta(hours=2))
+    second = repo.add("upload", {**UPLOAD, "sha256": "cd" * 32}, user_id=user, at=NOW - timedelta(hours=1))
+    note = repo.add(at=NOW)
+    await svc.decide(first.id, "accepted", None, None, None, NOW)
+    pending = await svc.queue(None, None, "pending", None, 50)
+    assert [e.row.id for e in pending.items] == [second.id, note.id]
+    assert [e.row.id for e in (await svc.queue("upload", None, "all", None, 50)).items] == [second.id, first.id]
+    assert (await svc.repo.get(second.id)).earlier_result is None   # D18: uploads have no image, the earlier join never matches
+    assert {p.user_id: p.pending for p in await svc.contributors()}[user] == 1
 
 
 @pytest.mark.parametrize("status", ["withdrawn", "superseded"])
@@ -419,7 +503,7 @@ async def test_queue_validates_its_inputs(world):
     for cursor in ("###", "bm90IGEgY3Vyc29y", "Mnwyb2RheXx4"):   # garbage, "not a cursor", a rank outside 0..1
         assert await code_of(svc.queue(None, None, "all", cursor, 10)) == "bad_cursor"
     with pytest.raises(ValueError):
-        await svc.queue("upload", None, "all", None, 10)
+        await svc.queue("bogus", None, "all", None, 10)
     with pytest.raises(ValueError):
         await svc.queue(None, None, "everything", None, 10)
 
@@ -498,7 +582,7 @@ def test_list_filters_and_validates(monkeypatch, world):
     rest = client.get("/api/admin/contributions", params={"limit": 2, "cursor": first["nextCursor"]}).json()
     assert len(rest["items"]) == 1 and rest["nextCursor"] is None
     assert client.get("/api/admin/contributions", params={"kind": "flag"}).json()["items"] == []
-    for query in ({"limit": 0}, {"limit": 101}, {"kind": "upload"}, {"state": "bogus"}, {"user": "not-a-uuid"}):
+    for query in ({"limit": 0}, {"limit": 101}, {"kind": "bogus"}, {"state": "bogus"}, {"user": "not-a-uuid"}):
         assert client.get("/api/admin/contributions", params=query).status_code == 422, query
     bad = client.get("/api/admin/contributions", params={"cursor": "###"})
     assert bad.status_code == 422 and bad.json() == {"detail": "bad_cursor"}
@@ -537,6 +621,39 @@ def test_decide_answers_the_item_and_maps_every_refusal_to_a_fixed_code(monkeypa
     assert client.post(f"/api/admin/contributions/{other.id}/decide", json={"decision": "rejected", "extra": 1}).status_code == 422
 
 
+def test_an_upload_item_has_no_image_and_matches_the_schema(monkeypatch, world):
+    repo, images, service_images, svc = world
+    user = repo.user("Uploader")
+    first = repo.add("upload", user_id=user, at=NOW - timedelta(minutes=2))
+    second = repo.add("upload", {**UPLOAD, "sha256": "cd" * 32}, user_id=user, at=NOW - timedelta(minutes=1))
+    repo.add()
+    client = make_client(monkeypatch, world)
+    decided = client.post(f"/api/admin/contributions/{first.id}/decide", json={"decision": "accepted"})
+    assert decided.status_code == 200, decided.text
+    check_schema(decided.json(), "contribution-review-item.schema.json")
+    assert (decided.json()["kind"], decided.json()["imageId"], decided.json()["imageUrl"]) == ("upload", None, None)
+    assert decided.json()["decision"]["result"] == "accepted" and decided.json()["payload"] == UPLOAD
+    page = client.get("/api/admin/contributions", params={"kind": "upload", "state": "all"})
+    assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
+    items = page.json()["items"]
+    assert [i["id"] for i in items] == [str(second.id), str(first.id)]
+    for item in items:
+        check_schema(item, "contribution-review-item.schema.json")
+        assert (item["imageId"], item["imageUrl"], item["earlierDecision"], item["imageStatus"]) == (None, None, None, None)
+    people = {p["displayName"]: p["pending"] for p in client.get("/api/admin/contributions/contributors").json()}
+    assert people["Uploader"] == 1
+    for body, code in (({"decision": "accepted", "finalText": "x"}, "bad_final_text"),
+                       ({"decision": "accepted", "duplicateOf": str(uuid.uuid4())}, "bad_duplicate")):
+        refused = client.post(f"/api/admin/contributions/{second.id}/decide", json=body)
+        assert (refused.status_code, refused.json()) == (422, {"detail": code})
+
+
+def test_the_review_item_schema_allows_uploads():
+    schema = json.loads((SCHEMAS / "contribution-review-item.schema.json").read_text(encoding="utf-8"))
+    assert schema["properties"]["kind"]["enum"] == ["note", "flag", "upload"]
+    assert "null" in schema["properties"]["imageId"]["type"] and "null" in schema["properties"]["imageUrl"]["type"]
+
+
 def test_apply_failed_is_a_fixed_409(monkeypatch, world):
     repo, images, service_images, svc = world
     failing = (repo, images, service_images, ContributionReviewService(repo, FakeImageService(images, fail=True), images))
@@ -563,7 +680,9 @@ def test_no_text_name_or_id_in_the_logs(monkeypatch, world, caplog):
     secret_user = repo.user("zq-Private-Name")
     note = repo.add(payload={"text": "zq-private-note"}, user_id=secret_user)
     flag = repo.add("flag", {"reason": "other", "comment": "zq-private-flag-comment"}, user_id=secret_user)
+    upload = repo.add("upload", {**UPLOAD, "fileName": "zq-private-file.jpg"}, user_id=secret_user)
     client = make_client(monkeypatch, world)
+    client.post(f"/api/admin/contributions/{upload.id}/decide", json={"decision": "accepted", "comment": "zq-private-c3"})
     client.get("/api/admin/contributions")
     client.get("/api/admin/contributions/contributors")
     client.post(f"/api/admin/contributions/{note.id}/decide", json={"decision": "accepted", "finalText": "zq-private-final", "comment": "zq-private-c"})
@@ -571,7 +690,7 @@ def test_no_text_name_or_id_in_the_logs(monkeypatch, world, caplog):
     client.post(f"/api/admin/contributions/{flag.id}/decide", json={"decision": "nope", "finalText": "zq-private-422"})
     logs = "\n".join(record.getMessage() + " " + repr(record.args) for record in caplog.records
                      if not record.name.startswith(("httpx", "httpcore")))
-    for secret in ("zq-", str(note.id), str(flag.id), str(secret_user), str(note.image_id)):
+    for secret in ("zq-", str(note.id), str(flag.id), str(upload.id), UPLOAD["sha256"], str(secret_user), str(note.image_id)):
         assert secret not in logs, secret
 
 

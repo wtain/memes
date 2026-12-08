@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "contribution.schema.json",
   "title": "Contribution",
-  "description": "One suggestion of the signed-in contributor (a note replacement or a flag suggestion); never another person's. `decision` is null until the owner has decided this exact payload (A5)",
+  "description": "One suggestion of the signed-in contributor (a note replacement, a flag suggestion or an uploaded file); never another person's. `decision` is null until the owner has decided this exact payload (A5)",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -45,7 +45,7 @@
     },
     "payload": {
       "type": "object",
-      "description": "note: {text}; flag: {reason, comment?, duplicateOf?}. Immutable once stored",
+      "description": "note: {text}; flag: {reason, comment?, duplicateOf?}; upload: {fileName, sha256, size} (size: bytes as a decimal string). Immutable once stored",
       "additionalProperties": {
         "type": "string"
       }

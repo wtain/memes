@@ -303,6 +303,66 @@ async def test_contributors_lists_display_names_counts_and_never_emails(db_sessi
     assert not any("example.invalid" in repr(vars(p)) for p in people.values())
 
 
+# --- uploads (auth A6, D18) -------------------------------------------------------------------------------------------------------
+
+UPLOAD = {"fileName": "cat picture.jpg", "sha256": "ab" * 32, "size": "204800"}
+
+
+async def test_upload_rows_are_reviewed_without_an_image_and_without_an_earlier_decision(db_session):
+    svc = review_service_for(db_session)
+    user = await make_user(db_session, "Uploader")
+    first = await make_row(db_session, None, "upload", dict(UPLOAD), user_id=user, at=NOW - timedelta(hours=2))
+    second = await make_row(db_session, None, "upload", {**UPLOAD, "sha256": "cd" * 32}, user_id=user, at=NOW - timedelta(hours=1))
+    note = await make_row(db_session, await make_image(db_session), user_id=user, at=NOW)
+    result = await svc.decide(first.id, "accepted", "thanks", None, None, NOW)
+    assert result.item.row.decision == "accepted" and result.item.payload == UPLOAD and result.already_flagged is False
+    assert (await decision_of(db_session, first.id)).payload_sha256 == first.payload_sha256
+    pending = (await svc.queue(None, user, "pending", None, 100)).items
+    assert [e.row.id for e in pending] == [second.id, note.id]
+    upload = pending[0]
+    assert (upload.row.image_id, upload.row.image_status, upload.row.current_note, upload.row.currently_flagged) == (None, None, None, False)
+    assert (upload.row.earlier_result, upload.row.earlier_decided_at) == (None, None)   # the earlier join compares image_id
+    assert upload.payload == {**UPLOAD, "sha256": "cd" * 32} and upload.payload_problem is None
+    assert [e.row.id for e in (await svc.queue("upload", user, "all", None, 100)).items] == [second.id, first.id]
+    assert [e.row.id for e in (await svc.queue("note", user, "all", None, 100)).items] == [note.id]
+    people = {p.user_id: p for p in await svc.contributors()}
+    assert people[user].pending == 2
+    await svc.decide(second.id, "rejected", None, None, None, NOW)
+    assert (await decision_of(db_session, second.id)).decision == "rejected"
+    assert {p.user_id: p for p in await svc.contributors()}[user].pending == 1
+
+
+_HASH = "ab" * 32
+UPLOAD_HOSTILE = {   # name -> (jsonb text, expected problem); every one is refused on accept and can be rejected
+    "numeric_size": ('{"fileName": "a.jpg", "sha256": "' + _HASH + '", "size": 204800}', "invalid"),
+    "nested_name": ('{"fileName": {"x": ["y"]}, "sha256": "' + _HASH + '", "size": "5"}', "invalid"),
+    "deep_size": ('{"fileName": "a.jpg", "sha256": "' + _HASH + '", "size": ' + "[" * 3000 + "]" * 3000 + '}', "invalid"),
+    "huge_name": ('{"fileName": "' + "x" * 20000 + '", "sha256": "' + _HASH + '", "size": "5"}', "too_large"),
+    "long_name": ('{"fileName": "' + "x" * 500 + '.jpg", "sha256": "' + _HASH + '", "size": "5"}', "invalid"),
+    "size_out_of_range": ('{"fileName": "a.jpg", "sha256": "' + _HASH + '", "size": "20971521"}', "invalid"),
+    "upper_hex": ('{"fileName": "a.jpg", "sha256": "' + "AB" * 32 + '", "size": "5"}', "invalid"),
+    "hash_mismatch": ('{"fileName": "a.jpg", "sha256": "' + _HASH + '", "size": "5"}', "hash_mismatch"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(UPLOAD_HOSTILE))
+async def test_hostile_upload_payloads_can_only_be_rejected(db_session, case):
+    """Pulled upload rows are untrusted: the SQL gate and check_payload treat them exactly like notes and flags."""
+    svc = review_service_for(db_session)
+    user, row_id = uuid.uuid4(), uuid.uuid4()
+    raw, problem = UPLOAD_HOSTILE[case]
+    await db_session.execute(text(
+        "INSERT INTO contributions (id, user_id, kind, image_id, status, payload, payload_sha256, created_at, status_changed_at) "
+        "VALUES (:id, :user, 'upload', NULL, 'pending', CAST(:payload AS jsonb), :sha, :at, :at)"),
+        {"id": row_id, "user": user, "payload": raw, "sha": "0" * 64, "at": NOW})
+    fine = await make_row(db_session, None, "upload", dict(UPLOAD), user_id=user, at=NOW + timedelta(minutes=1))
+    got = {e.row.id: (e.payload is None, e.payload_problem) for e in (await svc.queue("upload", user, "pending", None, 100)).items}
+    assert got == {row_id: (problem != "hash_mismatch", problem), fine.id: (False, None)}
+    assert await code_of(svc.decide(row_id, "accepted", None, None, None, NOW)) == "bad_payload"
+    result = await svc.decide(row_id, "rejected", None, None, None, NOW)
+    assert result.item.row.decision == "rejected" and (await decision_of(db_session, row_id)).payload_sha256 == "0" * 64
+
+
 # --- Review Focus 2: two tabs decide the same row ---------------------------------------------------------------------------------
 
 async def test_two_concurrent_decides_one_decision_one_note_write(db_engine):
