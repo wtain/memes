@@ -45,6 +45,11 @@ and may be replaced by the mirror.
    report carries the check `contribution_inbox_ledger_unreadable` (exit 1 after the tables are committed). The owner then restores the file
    from a copy, or, after checking which listed uploads are already on dev, moves it aside (`Storage/sync-state/<env>/contribution_inbox_ledger.json`)
    and accepts the refetch of the open entries.
+   In short: a run killed between the publish and the ledger write, or a deleted ledger, can fetch a file again, and the ingestion's
+   dedup (`ingest_hash_dedup`) then adds one popularity absorption for that copy.
+   A failed `pull-list inbox` (for instance a v2 gate whose inbox directory is missing on the VPS) does not stop the dry run: its report
+   carries the attention check `contribution_inbox_listing_failed` (fixed detail, no path) and the other steps are planned as usual; the
+   apply's inbox step then ends `partial` with nothing fetched or deleted (fix the directory with `setup-host.sh`).
    The report lists contribution ids (`contribution_inbox_to_fetch`, `contribution_inbox_to_delete_on_prod_after_verified_pull`), counts and
    byte totals, never file names, hashes or bodies; the plan flag `contribution_inbox` (on/off) is part of the plan hash. `--skip-files` skips
    this step too. The pulled bytes are never opened by the pull; the ingestion treats them as untrusted input.

@@ -50,6 +50,7 @@ MIN_GATE_VERSION = 2
 CHECK_ID = "contribution_inbox_listing"
 GATE_OLD_CHECK = "contribution_inbox_gate_old"
 LEDGER_CHECK = "contribution_inbox_ledger_unreadable"
+LISTING_FAILED_CHECK = "contribution_inbox_listing_failed"
 TMP_RE = re.compile(r"\.bugpull-[0-9a-f]{12}\.tmp")  # the member temp files of bugreports._store_member (fullmatch); nothing else is swept
 MAX_DETAIL = 80
 
@@ -58,6 +59,13 @@ class LedgerUnreadable(PreconditionError):
     """The ledger exists but is not a valid `{name: sha256}` document: the step stops and never overwrites it (fixed code, no content)."""
 
     code = LEDGER_CHECK
+
+
+class ListingFailed(PreconditionError):
+    """`pull-list inbox` failed (e.g. a v2 gate whose inbox directory is missing). The dry run reports it as an attention check with a
+    fixed code (no name, path or gate text); the apply's step fails closed (partial, nothing fetched or deleted)."""
+
+    code = LISTING_FAILED_CHECK
 
 
 @dataclass
@@ -221,7 +229,7 @@ def gate_supports_inbox(transport: Any) -> bool:
 def make_plan(settings: Any, transport: Any, directory: Path) -> InboxPlan:
     reply = transport.pull_list(target=TARGET)
     if not reply.ok:
-        raise PreconditionError(f"contribution inbox listing failed: {reply.reason or reply.code}")
+        raise ListingFailed(f"contribution inbox listing failed: {reply.reason or reply.code}")
     files, anomalies = parse_listing(reply.out)
     return select(files, anomalies, load_ledger(directory), caps_from(settings))
 
@@ -246,6 +254,8 @@ def plan_report(settings: Any, transport: Any = None, gate_ok: bool | None = Non
         plan = make_plan(settings, transport, Path(settings.state_dir))
     except LedgerUnreadable:
         return {}, [{"id": LEDGER_CHECK, "status": "attention", "severity": "info", "detail": "step_stopped_restore_or_remove_the_ledger"}]
+    except ListingFailed:  # the rest of the pull dry run goes on; the apply's inbox step would end partial
+        return {}, [{"id": LISTING_FAILED_CHECK, "status": "attention", "severity": "info", "detail": "gate_pull_list_inbox_failed"}]
     if plan.fetch:
         dev_dir(settings)  # fail before any write (exit 2) when the destination cannot be named or is refused
     lists = {"contribution_inbox_to_fetch": sorted({contribution_id(f.name) for f in plan.fetch}),
@@ -302,7 +312,7 @@ def run(settings: Any, transport: Any, state_dir: Any, run_id: str, gate_ok: boo
         ledger = load_ledger(directory)  # first: a bad ledger stops the step before any gate verb of the inbox
         plan = make_plan(settings, transport, directory)
         target = dev_dir(settings) if plan.fetch else None
-    except PreconditionError:  # LedgerUnreadable included (the report's check contribution_inbox_ledger_unreadable names it)
+    except PreconditionError:  # LedgerUnreadable and ListingFailed included (the dry run's checks of those names say why)
         return _result("partial", failed=1)
     if plan.adopt:
         for f in plan.adopt:

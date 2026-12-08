@@ -454,6 +454,35 @@ def test_a_known_gate_version_is_not_asked_again(world):
     assert inbox.run(world.settings, world.transport, world.state, RUN, gate_ok=False)["status"] == "skipped"
 
 
+class BrokenInboxListing(LocalTransport):
+    """A v2 gate whose `pull-list inbox` fails (e.g. the inbox directory is missing on the VPS)."""
+
+    def pull_list(self, target: str = "bug") -> GateReply:
+        if target == "inbox":
+            self.calls.append("pull-list inbox")
+            return GateReply(code=2, err="inbox_dir_missing /srv/memes/general/contributions-inbox")
+        return super().pull_list(target)
+
+
+def test_a_failed_inbox_listing_is_an_attention_check_in_the_dry_run_not_a_stop(world):
+    """Final review: the rest of the pull dry run goes on; the check carries a fixed code (no path, no gate text)."""
+    seed(world)
+    world.transport = BrokenInboxListing(ENV_NAME, world.tree.conf_path, world.tree.incoming)
+    lists, checks = inbox.plan_report(world.settings, world.transport, gate_ok=True)
+    assert lists == {} and checks == [{"id": "contribution_inbox_listing_failed", "status": "attention", "severity": "info",
+                                       "detail": "gate_pull_list_inbox_failed"}]
+    assert "srv" not in json.dumps(checks)
+
+
+def test_a_failed_inbox_listing_fails_the_apply_step_closed(world):
+    files = seed(world)
+    world.transport = BrokenInboxListing(ENV_NAME, world.tree.conf_path, world.tree.incoming)
+    assert inbox.run(world.settings, world.transport, world.state, RUN, gate_ok=True) == {
+        "status": "partial", "pulled": 0, "deleted_on_prod": 0, "failed": 1}
+    assert sorted(world.prod_names()) == sorted(files) and world.dev_files() == {}
+    assert not [c for c in world.transport.calls if c.startswith(("pull-tar", "delete-verified"))]
+
+
 def test_no_transport_is_skipped():
     assert inbox.run(None, None, None, RUN) == {"status": "skipped", "pulled": 0, "deleted_on_prod": 0, "failed": 0}
     assert inbox.plan_report(None, None) == ({}, [])
