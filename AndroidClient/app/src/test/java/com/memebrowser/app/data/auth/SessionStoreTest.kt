@@ -7,6 +7,14 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.memebrowser.app.di.AuthModule
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -156,5 +164,41 @@ class SessionStoreTest {
         assertEquals(1, values.size)
         values.forEach { assertFalse(it.contains(token)) }
         assertFalse(values.single().contains("Friend Person"))
+    }
+
+    @Test
+    fun t2_sessionFlowReEmitsNullWhenTheRecordExpiresWhileCollected() = runTest {
+        val s = store()
+        val saved = record()
+        s.save(saved)
+        val seen = mutableListOf<SessionRecord?>()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            s.session("builtin-general").collect { seen += it }
+        }
+        runCurrent()
+        assertEquals(listOf(saved), seen)
+
+        clock.now = clock.now.plus(Duration.ofDays(30))
+        advanceTimeBy(Duration.ofDays(30).toMillis() + 1)
+        runCurrent()
+        // Clearing the record writes on the real IO dispatcher: wait for it in real time.
+        withContext(Dispatchers.Default) { withTimeout(10_000) { while (seen.size < 2) delay(10) } }
+
+        assertEquals(listOf(saved, null), seen)
+        assertTrue(dataStore.data.first().asMap().isEmpty())
+        job.cancel()
+    }
+
+    @Test
+    fun sessionAndCurrentReadAsNullWhenClearingAnExpiredRecordFailsOnDisk() = runTest {
+        val failing = FailingDataStore(dataStore)
+        val s = SessionStore(failing, cipher, clock)
+        s.save(record("env-a", "token-a"))
+        s.save(record("env-b", "token-b"))
+        clock.now = clock.now.plus(Duration.ofDays(31))
+        failing.failWrites = true
+
+        assertNull(s.current("env-a"))
+        assertNull(s.session("env-b").first())
     }
 }

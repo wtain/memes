@@ -9,6 +9,7 @@ import com.memebrowser.app.data.capabilities.CapabilitiesRepository
 import com.memebrowser.app.data.model.CapabilitiesAuth
 import com.memebrowser.app.data.model.CapabilitiesFeatures
 import com.memebrowser.app.data.model.CapabilitiesResponse
+import com.memebrowser.app.di.AuthModule
 import com.memebrowser.app.di.NetworkModule
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -93,12 +94,12 @@ class AuthRepositoryTest {
             .addInterceptor(NetworkModule.baseUrlInterceptor(urls))
             .addInterceptor(AuthInterceptor(sessions, urls, clock) {})
             .build()
-        val api = Retrofit.Builder()
+        val retrofit = Retrofit.Builder()
             .baseUrl("http://localhost/")
             .client(client)
             .addConverterFactory(NetworkModule.json.asConverterFactory("application/json".toMediaType()))
             .build()
-            .create(AuthApi::class.java)
+        val api = AuthModule.authApi(retrofit, client)
         coEvery { capsApi.getCapabilities() } returns caps("prod")
         repo = AuthRepository(api, sessions, urls, CapabilitiesRepository(capsApi, urls))
     }
@@ -240,6 +241,21 @@ class AuthRepositoryTest {
                 }
         }
         assertEquals(SignInResult.Unavailable, repo.exchange("google-id-token"))
+        assertNull(sessions.current("env-prod"))
+    }
+
+    @Test
+    fun p11_tokenExchangeRejectsASameOriginRedirect() = runTest {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (server.requestCount == 1) {
+                    MockResponse().setResponseCode(307).addHeader("Location", "${baseUrl}api/auth/token/google")
+                } else {
+                    MockResponse().setResponseCode(200).setBody(tokenBody)
+                }
+        }
+        assertEquals(SignInResult.Unavailable, repo.exchange("google-id-token"))
+        assertEquals(1, server.requestCount)
         assertNull(sessions.current("env-prod"))
     }
 

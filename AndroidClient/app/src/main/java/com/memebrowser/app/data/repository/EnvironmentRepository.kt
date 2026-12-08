@@ -77,18 +77,25 @@ open class EnvironmentRepository @Inject constructor(
             if (env.id == id) env.copy(name = name, baseUrl = baseUrl) else env
         })
         if (oldOrigin != null && oldOrigin != AuthRepository.originOf(baseUrl)) {
-            try {
-                sessions.clear(id)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Storage failure: the record stays on disk but reads as signed out (origin mismatch) and expires.
-            }
+            clearSession(id)
         }
     }
 
     suspend fun deleteEnvironment(id: String) {
         val current = store.environments.first()
+        val removed = current.any { it.id == id && !it.isBuiltIn }
         store.saveEnvironments(current.filter { it.id != id || it.isBuiltIn })
+        if (removed) clearSession(id)
+    }
+
+    /** Deletes the environment's session record; a storage failure is swallowed (the record expires, nothing reads it). */
+    private suspend fun clearSession(id: String) {
+        try {
+            sessions.clear(id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Storage failure: the record is already forgotten in memory and expires on disk.
+        }
     }
 }

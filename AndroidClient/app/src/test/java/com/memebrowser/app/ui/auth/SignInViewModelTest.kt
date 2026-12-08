@@ -3,11 +3,11 @@ package com.memebrowser.app.ui.auth
 import android.app.Activity
 import com.memebrowser.app.data.api.UrlProvider
 import com.memebrowser.app.data.auth.AuthRepository
+import com.memebrowser.app.data.auth.AuthSnapshot
 import com.memebrowser.app.data.auth.AuthState
 import com.memebrowser.app.data.auth.GoogleIdTokenProvider
 import com.memebrowser.app.data.auth.IdTokenResult
 import com.memebrowser.app.data.auth.SignInResult
-import com.memebrowser.app.data.capabilities.CapabilitiesRepository
 import com.memebrowser.app.data.model.CapabilitiesAuth
 import com.memebrowser.app.data.telemetry.PageviewReporter
 import com.memebrowser.app.util.MainDispatcherRule
@@ -18,6 +18,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,9 +37,9 @@ class SignInViewModelTest {
     private val capsAuth = MutableStateFlow<CapabilitiesAuth?>(CapabilitiesAuth(CLIENT_ID, "closed"))
     private val repository = mockk<AuthRepository>(relaxed = true).also {
         every { it.state } returns authState
+        every { it.snapshot } returns combine(authState, capsAuth) { state, auth -> AuthSnapshot(state, auth) }
         coEvery { it.nonce() } returns NONCE
     }
-    private val capabilities = mockk<CapabilitiesRepository>().also { every { it.auth } returns capsAuth }
     private val provider = FakeIdTokenProvider()
     private val pageviews = mockk<PageviewReporter>(relaxed = true)
     private val activity = mockk<Activity>()
@@ -47,7 +48,7 @@ class SignInViewModelTest {
         it.setBaseUrl("https://prod-a.example/")
     }
 
-    private fun viewModel() = SignInViewModel(repository, capabilities, provider, pageviews, urlProvider)
+    private fun viewModel() = SignInViewModel(repository, provider, pageviews, urlProvider)
 
     @Test
     fun signInSuccessMovesToSignedIn() = runTest {
@@ -67,6 +68,16 @@ class SignInViewModelTest {
         assertNull(vm.state.value.message)
         assertEquals(listOf(Triple(CLIENT_ID, NONCE, activity)), provider.calls)
         verify(exactly = 1) { pageviews.resume() }
+    }
+
+    @Test
+    fun m6_invitedOnlyTextShowsOnlyWhenAnonymousAccessIsClosed() = runTest {
+        val vm = viewModel()
+        assertTrue(vm.state.value.invitedOnly)
+
+        capsAuth.value = CapabilitiesAuth(CLIENT_ID, "browse")
+
+        assertFalse(vm.state.value.invitedOnly)
     }
 
     @Test

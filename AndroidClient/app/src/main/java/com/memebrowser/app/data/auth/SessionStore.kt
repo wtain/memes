@@ -5,6 +5,8 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -19,6 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 
@@ -70,31 +74,55 @@ class SessionStore(
         }
     }
 
+    /**
+     * The record of [environmentId] while it is valid: emits null when it is absent and again when the stored `expiresAt`
+     * passes while collected (a timer on the record's expiry, not only on snapshot changes).
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun session(environmentId: String): Flow<SessionRecord?> = flow {
         ensureLoaded()
         emitAll(
             _snapshot.map { it[environmentId] }
                 .distinctUntilChanged()
-                .map { record ->
-                    if (record != null && isExpired(record)) {
-                        clearIfToken(environmentId, record.token)
-                        null
-                    } else {
-                        record
-                    }
-                }
+                .flatMapLatest { record -> validity(environmentId, record) }
                 .distinctUntilChanged()
         )
+    }
+
+    private fun validity(environmentId: String, record: SessionRecord?): Flow<SessionRecord?> = flow {
+        if (record == null) {
+            emit(null)
+            return@flow
+        }
+        if (!isExpired(record)) {
+            emit(record)
+            while (!isExpired(record)) {
+                delay(Duration.between(clock.instant(), record.expiresAt).toMillis().coerceAtLeast(1L))
+            }
+        }
+        expire(environmentId, record.token)
+        emit(null)
     }
 
     suspend fun current(environmentId: String): SessionRecord? {
         ensureLoaded()
         val record = _snapshot.value[environmentId] ?: return null
         if (isExpired(record)) {
-            clearIfToken(environmentId, record.token)
+            expire(environmentId, record.token)
             return null
         }
         return record
+    }
+
+    /** Drops an expired record; a disk failure is swallowed (memory is already forgotten, the record reads as null). */
+    private suspend fun expire(environmentId: String, token: String) {
+        try {
+            clearIfToken(environmentId, token)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The disk record stays but is expired; the next load deletes it.
+        }
     }
 
     suspend fun save(record: SessionRecord) {

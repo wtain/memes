@@ -5,12 +5,12 @@ import com.memebrowser.app.data.api.UrlProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.memebrowser.app.data.auth.AuthRepository
+import com.memebrowser.app.data.auth.AuthSnapshot
 import com.memebrowser.app.data.auth.AuthState
 import com.memebrowser.app.data.auth.GoogleIdTokenProvider
 import com.memebrowser.app.data.auth.IdTokenResult
 import com.memebrowser.app.data.auth.InsecureServerException
 import com.memebrowser.app.data.auth.SignInResult
-import com.memebrowser.app.data.capabilities.CapabilitiesRepository
 import com.memebrowser.app.data.model.CapabilitiesAuth
 import com.memebrowser.app.data.telemetry.PageviewReporter
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -44,6 +44,8 @@ data class SignInUiState(
     val signInAvailable: Boolean = false,
     /** The selected base URL is not https: sign-in is refused ([SignInMessages.INSECURE_SERVER], no button). */
     val insecureServer: Boolean = false,
+    /** Anonymous access is `closed` (or unknown): the screen says the server is for invited users. */
+    val invitedOnly: Boolean = true,
     val inProgress: Boolean = false,
     val message: String? = null,
 )
@@ -55,12 +57,14 @@ internal fun clientIdOf(auth: CapabilitiesAuth?): String? = auth?.googleWebClien
 internal fun gateVisible(state: AuthState, auth: CapabilitiesAuth?): Boolean =
     state == AuthState.SignedOut && (auth?.anonymousAccess ?: CLOSED) == CLOSED
 
+/** M6: the "for invited users" text is true only while anonymous access is `closed` (unknown counts as closed). */
+internal fun invitedOnly(auth: CapabilitiesAuth?): Boolean = (auth?.anonymousAccess ?: CLOSED) == CLOSED
+
 private const val CLOSED = "closed"
 
 @HiltViewModel
 class SignInViewModel @Inject constructor(
     private val auth: AuthRepository,
-    capabilities: CapabilitiesRepository,
     private val provider: GoogleIdTokenProvider,
     private val pageviews: PageviewReporter,
     private val urlProvider: UrlProvider,
@@ -70,9 +74,9 @@ class SignInViewModel @Inject constructor(
 
     private val local = MutableStateFlow(Local())
 
-    /** The selected backend's capabilities `auth` block; null when unknown or an older backend. */
-    private val capsAuth: StateFlow<CapabilitiesAuth?> =
-        capabilities.auth.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    /** Auth state and the capabilities `auth` block of the selected backend, from ONE emission (M5, no flash of the gate). */
+    private val snapshot: StateFlow<AuthSnapshot> =
+        auth.snapshot.stateIn(viewModelScope, SharingStarted.Eagerly, AuthSnapshot(AuthState.NotRequired, null))
 
     init {
         // A message is about the backend it came from: drop it when another environment is selected.
@@ -82,10 +86,11 @@ class SignInViewModel @Inject constructor(
     }
 
     val state: StateFlow<SignInUiState> =
-        combine(auth.state, capsAuth, local, urlProvider.baseUrl) { authState, caps, local, baseUrl ->
+        combine(snapshot, local, urlProvider.baseUrl) { (authState, caps), local, baseUrl ->
             SignInUiState(
                 authState = authState,
                 gateVisible = gateVisible(authState, caps),
+                invitedOnly = invitedOnly(caps),
                 signInAvailable = clientIdOf(caps) != null,
                 insecureServer = !isHttps(baseUrl),
                 inProgress = local.inProgress,
@@ -95,7 +100,7 @@ class SignInViewModel @Inject constructor(
 
     /** Runs the Google account picker on [activity] (used for this call only, never stored), then the exchange. */
     fun signIn(activity: Activity) {
-        val clientId = clientIdOf(capsAuth.value) ?: return
+        val clientId = clientIdOf(snapshot.value.auth) ?: return
         if (!isHttps(urlProvider.current())) return
         if (local.value.inProgress) return
         local.value = Local(inProgress = true)

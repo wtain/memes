@@ -17,6 +17,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import java.time.Clock
 import javax.inject.Singleton
@@ -35,10 +36,19 @@ object AuthModule {
     internal fun sessionsCorruptionHandler(): ReplaceFileCorruptionHandler<Preferences> =
         ReplaceFileCorruptionHandler { emptyPreferences() }
 
-    /** Uses the app-wide Retrofit, whose interceptor sends every call to the selected environment. */
+    /**
+     * Uses the app-wide Retrofit, whose interceptor sends every call to the selected environment, over a client that
+     * never follows a redirect: the ID token must not be replayed anywhere else, a 3xx is a failure (P11).
+     */
     @Provides
     @Singleton
-    fun provideAuthApi(retrofit: Retrofit): AuthApi = retrofit.create(AuthApi::class.java)
+    fun provideAuthApi(retrofit: Retrofit, client: OkHttpClient): AuthApi = authApi(retrofit, client)
+
+    internal fun authApi(retrofit: Retrofit, client: OkHttpClient): AuthApi =
+        retrofit.newBuilder()
+            .client(client.newBuilder().followRedirects(false).followSslRedirects(false).build())
+            .build()
+            .create(AuthApi::class.java)
 
     @Provides
     @Singleton

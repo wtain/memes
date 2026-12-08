@@ -3,6 +3,7 @@ package com.memebrowser.app.data.auth
 import com.memebrowser.app.data.api.UrlProvider
 import com.memebrowser.app.data.capabilities.CapabilitiesRepository
 import com.memebrowser.app.data.model.AuthTokenRequest
+import com.memebrowser.app.data.model.CapabilitiesAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +26,9 @@ sealed interface AuthState {
     object SignedOut : AuthState
     data class SignedIn(val displayName: String, val role: String) : AuthState
 }
+
+/** The sign-in [state] and the capabilities `auth` block (null when unknown) it was derived from. */
+data class AuthSnapshot(val state: AuthState, val auth: CapabilitiesAuth?)
 
 sealed interface SignInResult {
     object Ok : SignInResult
@@ -55,31 +59,40 @@ class AuthRepository @Inject constructor(
     private val urlProvider: UrlProvider,
     capabilities: CapabilitiesRepository,
 ) {
-    private data class Selection(val environmentId: String?, val origin: String?, val prod: Boolean)
+    private data class Selection(
+        val environmentId: String?,
+        val origin: String?,
+        val prod: Boolean,
+        val auth: CapabilitiesAuth?,
+    )
 
     /**
-     * A stored record counts only while its origin is the selected base URL's origin: after a base-URL edit the old
-     * session reads as [AuthState.SignedOut] (a fresh sign-in overwrites it).
+     * The sign-in state of the SELECTED environment together with the capabilities `auth` block it was derived from, in
+     * ONE emission (M5): a consumer never combines two flows of the same answer, so it can never see a new state next to
+     * a stale block. A stored record counts only while its origin is the selected base URL's origin: after a base-URL
+     * edit the old session reads as [AuthState.SignedOut] (a fresh sign-in overwrites it).
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val state: Flow<AuthState> =
+    val snapshot: Flow<AuthSnapshot> =
         combine(
             urlProvider.environmentId,
             urlProvider.baseUrl,
-            capabilities.capabilities.map { it?.stage == PROD },
-        ) { id, baseUrl, prod -> Selection(id, originOf(baseUrl), prod) }
+            capabilities.capabilities,
+        ) { id, baseUrl, caps -> Selection(id, originOf(baseUrl), caps?.stage == PROD, caps?.auth) }
             .distinctUntilChanged()
-            .flatMapLatest { (id, origin, prod) ->
+            .flatMapLatest { (id, origin, prod, auth) ->
                 when {
-                    !prod -> flowOf(AuthState.NotRequired)
-                    id == null -> flowOf(AuthState.SignedOut)
+                    !prod -> flowOf(AuthSnapshot(AuthState.NotRequired, auth))
+                    id == null -> flowOf(AuthSnapshot(AuthState.SignedOut, auth))
                     else -> sessions.session(id).map { record ->
-                        if (record == null || record.origin != origin) AuthState.SignedOut
-                        else AuthState.SignedIn(record.displayName, record.role)
+                        if (record == null || record.origin != origin) AuthSnapshot(AuthState.SignedOut, auth)
+                        else AuthSnapshot(AuthState.SignedIn(record.displayName, record.role), auth)
                     }
                 }
             }
             .distinctUntilChanged()
+
+    val state: Flow<AuthState> = snapshot.map { it.state }.distinctUntilChanged()
 
     /**
      * A fresh sign-in nonce from the selected backend. Throws [InsecureServerException] for a non-https base URL (nothing

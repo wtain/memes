@@ -101,4 +101,35 @@ class EnvironmentRepositoryTest {
 
         coVerify(exactly = 1) { store.saveEnvironments(any()) }
     }
+
+    @Test
+    fun `m3_deleteEnvironment deletes the session record of the environment`() = runTest {
+        val env = BackendEnvironment("env-x", "X", "https://x.example", false)
+        every { store.environments } returns flowOf(listOf(env))
+
+        repository.deleteEnvironment("env-x")
+
+        coVerify(exactly = 1) { store.saveEnvironments(emptyList()) }
+        coVerify(exactly = 1) { sessions.clear("env-x") }
+    }
+
+    @Test
+    fun `deleteEnvironment keeps the session of a built-in environment, which is not deleted`() = runTest {
+        every { store.environments } returns flowOf(DEFAULT_ENVIRONMENTS)
+
+        repository.deleteEnvironment(DEFAULT_ENVIRONMENTS.first().id)
+
+        coVerify(exactly = 0) { sessions.clear(any()) }
+    }
+
+    @Test
+    fun `deleteEnvironment survives a session store failure`() = runTest {
+        val env = BackendEnvironment("env-x", "X", "https://x.example", false)
+        every { store.environments } returns flowOf(listOf(env))
+        io.mockk.coEvery { sessions.clear(any()) } throws java.io.IOException("disk full")
+
+        repository.deleteEnvironment("env-x")
+
+        coVerify(exactly = 1) { store.saveEnvironments(emptyList()) }
+    }
 }

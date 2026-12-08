@@ -39,7 +39,8 @@ fun SignInScreen(
     onClose: (() -> Unit)? = null,
 ) {
     val activity = LocalActivity.current
-    if (onClose != null) BackHandler(onBack = onClose)
+    // Gate: Back leaves the app (the hidden screens below must never be popped); optional sign-in: Back closes it.
+    BackHandler(onBack = signInBackAction(onClose) { activity?.finish() })
     Scaffold(
         topBar = {
             TopAppBar(
@@ -63,7 +64,8 @@ fun SignInScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                "This server is for invited users. Sign in with your Google account.",
+                if (state.invitedOnly) "This server is for invited users. Sign in with your Google account."
+                else "Sign in with your Google account.",
                 style = MaterialTheme.typography.bodyLarge,
                 textAlign = TextAlign.Center,
             )
@@ -105,3 +107,6 @@ fun SignInScreen(
         }
     }
 }
+
+/** The Back action of [SignInScreen]: [onClose] when the sign-in is optional, else (the gate) [finishApp]. */
+internal fun signInBackAction(onClose: (() -> Unit)?, finishApp: () -> Unit): () -> Unit = onClose ?: finishApp
