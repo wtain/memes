@@ -39,7 +39,11 @@ sealed interface Outcome<out T> {
         override fun toString(): String = "SignedOut"
     }
 
-    /** No answer, a 5xx, an unreadable answer, or the destination changed: nothing is known to have been stored. */
+    /**
+     * No usable answer: a dropped connection, a 5xx, an unreadable answer or a changed destination. The write may
+     * still have been stored (a 5xx on a POST can come after the commit), so a blind retry may answer `no_change`,
+     * `conflict` or 409. Texts say "Try again", never "not saved".
+     */
     object NetworkError : Outcome<Nothing> {
         override fun toString(): String = "NetworkError"
     }
@@ -137,10 +141,11 @@ class ContributionsRepository @Inject constructor(
         if (body == null) return null
         return try {
             val source = body.source()
+            // Genuinely bounded: at most MAX_ERROR_BYTES are buffered and read, whatever the body size.
             source.request(MAX_ERROR_BYTES)
-            val text = source.buffer.readUtf8()
+            val text = source.buffer.readUtf8(minOf(source.buffer.size, MAX_ERROR_BYTES))
             val detail = (Json.parseToJsonElement(text) as? JsonObject)?.get("detail")
-            (detail as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { CODE.matches(it) }
+            (detail as? JsonPrimitive)?.takeIf { it.isString }?.content?.let(::normalise)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -163,6 +168,16 @@ class ContributionsRepository @Inject constructor(
     private companion object {
         const val PAGE_LIMIT = 50
         const val MAX_ERROR_BYTES = 8192L
-        val CODE = Regex("[a-z][a-z_]{0,39}")
+
+        /** The backend's refusal codes (contributions.py STATUS_BY_CODE, the dev write guard, the body limit). */
+        val KNOWN_CODES = setOf(
+            "not_found", "no_change", "not_pending", "conflict", "already_decided", "contributions_are_made_on_prod",
+            "not_withdrawable", "bad_reason", "bad_duplicate", "comment_required", "bad_text", "too_long", "bad_cursor",
+            "daily_cap", "too_large", "too_many_files", "inbox_unavailable", "duplicate_check_unavailable", "inbox_full",
+            "inbox_write_failed",
+        )
+
+        /** A code outside the closed set is [Outcome.GENERIC]: server text never travels further. */
+        fun normalise(code: String): String = if (code in KNOWN_CODES) code else Outcome.GENERIC
     }
 }

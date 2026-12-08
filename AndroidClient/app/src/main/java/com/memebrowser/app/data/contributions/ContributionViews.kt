@@ -19,7 +19,8 @@ enum class ContributionKind(val wire: String) {
     }
 }
 
-enum class DecisionResult { ACCEPTED, REJECTED }
+/** [UNKNOWN]: a decision object whose result this app does not know; the row is settled all the same. */
+enum class DecisionResult { ACCEPTED, REJECTED, UNKNOWN }
 
 /** The owner's decision on a row. [comment] is untrusted text written by the owner: render it as plain text. */
 data class Decision(val result: DecisionResult, val comment: String?, val decidedAt: String?) {
@@ -88,21 +89,50 @@ object ContributionMapper {
     fun context(dto: ContributionContext): ContributionContextView =
         ContributionContextView(dto.note, dto.pendingNote?.let(::view), dto.pendingFlag?.let(::view))
 
-    /** Only the string values; a number, object or null value is dropped. */
+    /** Only the string values, each cut to its field's bound (untrusted JSON); a number, object or null is dropped. */
     fun payload(json: JsonObject): Map<String, String> = buildMap {
-        for ((key, value) in json) stringOf(value)?.let { put(key, it) }
+        for ((key, value) in json) stringOf(value)?.let { put(key, it.take(payloadLimit(key))) }
     }
 
-    /** An absent object or an unknown `result` reads as no decision. */
-    fun decision(json: JsonObject?): Decision? {
-        if (json == null) return null
+    /**
+     * A JSON object is a decision (A5: a non-null decision settles the row), whatever its `result`: an unknown or
+     * missing one reads as [DecisionResult.UNKNOWN]. Null, an array, a string or any other element is no decision.
+     */
+    fun decision(json: JsonElement?): Decision? {
+        if (json !is JsonObject) return null
         val result = when (stringOf(json["result"])) {
             "accepted" -> DecisionResult.ACCEPTED
             "rejected" -> DecisionResult.REJECTED
-            else -> return null
+            else -> DecisionResult.UNKNOWN
         }
-        return Decision(result, stringOf(json["comment"]), stringOf(json["decidedAt"]))
+        return Decision(
+            result,
+            stringOf(json["comment"])?.take(MAX_DECISION_COMMENT),
+            stringOf(json["decidedAt"])?.take(MAX_TIMESTAMP),
+        )
     }
+
+    private fun payloadLimit(key: String): Int = when (key) {
+        "text" -> MAX_NOTE_TEXT
+        "comment" -> MAX_COMMENT
+        "fileName" -> MAX_FILE_NAME
+        "sha256" -> MAX_SHA256
+        "size" -> MAX_SIZE_DIGITS
+        "reason" -> MAX_REASON
+        "duplicateOf" -> MAX_ID
+        else -> MAX_OTHER
+    }
+
+    private const val MAX_NOTE_TEXT = 1000
+    private const val MAX_COMMENT = 300
+    private const val MAX_DECISION_COMMENT = 300
+    private const val MAX_FILE_NAME = 120
+    private const val MAX_SHA256 = 64
+    private const val MAX_SIZE_DIGITS = 8
+    private const val MAX_REASON = 40
+    private const val MAX_ID = 64
+    private const val MAX_TIMESTAMP = 40
+    private const val MAX_OTHER = 300
 
     private fun stringOf(element: JsonElement?): String? =
         (element as? JsonPrimitive)?.takeIf { it !is JsonNull && it.isString }?.content

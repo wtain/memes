@@ -366,8 +366,85 @@ class ContributionsRepositoryTest {
         )
         val view = ContributionMapper.view(dto)!!
         assertEquals(mapOf("fileName" to "a.jpg", "size" to "1234"), view.payload)
-        assertNull(view.decision)
-        assertFalse(view.isDecided)
+        // A5: any decision object settles the row, an unknown result is UNKNOWN, not "no decision".
+        assertEquals(DecisionResult.UNKNOWN, view.decision!!.result)
+        assertTrue(view.isDecided)
+    }
+
+    private fun json(text: String) = NetworkModule.json.parseToJsonElement(text)
+
+    @Test
+    fun anyDecisionObjectIsDecidedAndAnythingElseIsNot() {
+        assertEquals(DecisionResult.ACCEPTED, ContributionMapper.decision(json("""{"result":"accepted","comment":null,"decidedAt":"t"}"""))!!.result)
+        assertEquals(DecisionResult.UNKNOWN, ContributionMapper.decision(json("""{"result":"withdrawn","comment":"c","decidedAt":"t"}"""))!!.result)
+        assertEquals(DecisionResult.UNKNOWN, ContributionMapper.decision(json("""{"comment":"c"}"""))!!.result)
+        assertEquals(DecisionResult.UNKNOWN, ContributionMapper.decision(json("""{}"""))!!.result)
+        assertEquals(DecisionResult.UNKNOWN, ContributionMapper.decision(json("""{"result":5}"""))!!.result)
+        assertNull(ContributionMapper.decision(null))
+        assertNull(ContributionMapper.decision(json("null")))
+        assertNull(ContributionMapper.decision(json("[]")))
+        assertNull(ContributionMapper.decision(json("\"accepted\"")))
+        assertNull(ContributionMapper.decision(json("7")))
+    }
+
+    @Test
+    fun untrustedTextIsCutToItsBounds() {
+        val long = "x".repeat(5000)
+        val payload = ContributionMapper.payload(
+            json("""{"text":"$long","comment":"$long","fileName":"$long","sha256":"$long","size":"123456789012","other":"$long"}""")
+                as kotlinx.serialization.json.JsonObject
+        )
+        assertEquals(1000, payload["text"]!!.length)
+        assertEquals(300, payload["comment"]!!.length)
+        assertEquals(120, payload["fileName"]!!.length)
+        assertEquals(64, payload["sha256"]!!.length)
+        assertEquals(8, payload["size"]!!.length)
+        assertEquals(300, payload["other"]!!.length)
+        val d = ContributionMapper.decision(json("""{"result":"rejected","comment":"$long","decidedAt":"$long"}"""))!!
+        assertEquals(300, d.comment!!.length)
+        assertEquals(40, d.decidedAt!!.length)
+    }
+
+    @Test
+    fun unknownServerCodesBecomeGeneric() = runTest {
+        for (code in listOf("oops", "forbidden", "Not_Found", "")) {
+            enqueue(409, """{"detail":"$code"}""")
+            assertEquals(code, Outcome.Refused(Outcome.GENERIC), repo.suggestNote(imageId, secretText))
+        }
+        enqueue(404, """{"detail":"oops"}""")
+        assertEquals(Outcome.NotAllowed, repo.suggestNote(imageId, secretText))
+    }
+
+    @Test
+    fun errorDetailThatIsNotAStringIsGenericAndAnOversizedBodyIsBounded() = runTest {
+        for (detail in listOf("5", """{"a":1}""", "[\"no_change\"]", "null", "true")) {
+            enqueue(409, """{"detail":$detail}""")
+            assertEquals(detail, Outcome.Refused(Outcome.GENERIC), repo.suggestNote(imageId, secretText))
+        }
+        // 1 MB of padding after the code: the first 8 KiB are unparseable JSON -> generic, and nothing crashes.
+        enqueue(409, """{"detail":"no_change","pad":"${"y".repeat(1_000_000)}"}""")
+        assertEquals(Outcome.Refused(Outcome.GENERIC), repo.suggestNote(imageId, secretText))
+        // A code inside the first 8 KiB of a short body still reads.
+        enqueue(409, """{"detail":"no_change"}""")
+        assertEquals(Outcome.Refused("no_change"), repo.suggestNote(imageId, secretText))
+    }
+
+    @Test
+    fun parseMemeIdMoreHostileInputs() {
+        assertNull(parseMemeId(uuid.replace('0', '٠'))) // Arabic-Indic digits
+        assertNull(parseMemeId("‏$uuid‏")) // RTL marks are not whitespace
+        assertNull(parseMemeId("0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0".replaceRange(8, 9, " -")))
+        assertNull(parseMemeId("0b1c2d3e -4f50-6172-8394-a5b6c7d8e9f0"))
+        assertEquals(uuid, parseMemeId(uuid.uppercase()))
+        // Several /memes/ segments: the first one decides.
+        assertNull(parseMemeId("https://x/memes/abc/memes/$uuid"))
+        assertEquals(uuid, parseMemeId("https://x/memes/$uuid/memes/abc"))
+        // userinfo: the host part cannot smuggle an id
+        assertNull(parseMemeId("https://$uuid@evil.example/"))
+        assertEquals(uuid, parseMemeId("https://user:pw@x.example/memes/$uuid"))
+        // a fragment before the path ends the address: no /memes/ segment follows the '#'
+        assertNull(parseMemeId("https://x/#/memes/abc"))
+        assertEquals(uuid, parseMemeId("https://x/#/memes/$uuid"))
     }
 
     // ---- duplicate id parser (D15) ----
