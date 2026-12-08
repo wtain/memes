@@ -13,6 +13,9 @@ the scheduler off and the safety lines: the dev backend is for `/admin/contribut
 files in a scratch folder (not in the repo): two small different JPEGs (A, B), and one text file renamed `photo.jpg` (T). To see the limits work,
 lower nothing: prod settings are 10 files and 45 MiB per request, 200 uploads per user and day, inbox caps 2000 files / 2048 MB.
 
+Accept and Reject on an upload record a decision only: the file reaches the dev ingestion inbox with the pull whatever is decided, so a
+rejected upload must also be rejected in the ingestion review (or removed from the inbox before ingestion).
+
 | # | Check | Result |
 |---|-------|--------|
 | 1 | As contributor on the staging web, the menu shows "Upload"; as a plain **user** (or signed out) it does not, and typing `/upload` shows nothing like a form | open |
@@ -31,6 +34,7 @@ lower nothing: prod settings are 10 files and 45 MiB per request, 200 uploads pe
 | 14 | Hostile bytes are never opened: check the tool reports and the two backends' logs and `/metrics` for any file name, digest, contribution id or email: none present (only counts and fixed codes; the outcome labels are `created`, `duplicate`, `refused`) | open |
 | 15 | The edge limit: from the contributor's session send a body over 45 MiB to `/api/contributions/uploads` (for example `curl -F` with a 46 MiB file): the answer is a bare 413 with no JSON; and `/api/uploads` is still refused by the edge | open |
 | 16 | On the dev side (not staging) `POST /api/contributions/uploads` answers `409 contributions_are_made_on_prod` and `/api/uploads` still works as before (the Android sync depends on it) | open |
+| 17 | Memory under concurrent uploads (plan D7): prepare three distinct JPEGs of about 14.9 MiB each (one request just under the 45 MiB bound; the same three files in every request are fine, a duplicate is read into memory too), then from the contributor's session fire **two**, then **four**, such requests at the same time at the staging backend (`curl` in parallel with the session cookie, each `-F files=@...` three times). Meanwhile watch `docker stats` for the staging backend container and note the peak memory (limit `mem_limit 768m`, `/tmp` tmpfs 256m counts against it) and whether the container restarted or was OOM-killed (`docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}'`). If it does: lower `contributions.upload_max_body_mb` and the edge's `max_size` together (they must stay equal), or ask for a per-worker concurrency limit | open |
 
 After the checks: empty `deploy/staging/state/dev-contributions-inbox/` by hand, restore any settings override and stop the dev backend on the
 clone. Real-prod rollout order is in `deploy/prod/README.md` (re-run `setup-host.sh` on the VPS so the gate is at version 2 and the inbox
@@ -45,6 +49,9 @@ directory exists, set `CONTRIBUTIONS_INBOX_DIR`, then deploy the compose); until
   gate version 2, inbox verbs through the ssh verb key) and the Docker smoke test pass.
 - Race tests with two real sessions (duplicate digest across workers: fails without the sorted per-digest locks; decide race for an upload).
 - Web: `tsc -b` clean, `eslint src/ --max-warnings 0` clean, `vitest run` 153 files / 1829 tests pass. Android unit tests pass.
+- Final whole-branch review: added item 17 (memory under concurrent 45 MiB uploads, plan D7) and the note above that a decision on an
+  upload does not stop the file reaching the ingestion inbox; its fixes (upload page edge cases, a failed inbox listing as a dry-run check,
+  docs) are in the commit after `5b99469a`.
 
 ## Deferred minors (for the final review)
 

@@ -159,6 +159,19 @@ curl -fsS https://<host>/api/diagnostics/capabilities     # "environment" must e
 
 **4. Dev: sync.** `python -m sync.run --env <env>` (dry run), then with `--apply --plan-hash <hash>`, from a working tree at the released commit (H10 compares `memes.revision` with `git rev-parse HEAD` and the two `alembic_version` values). A taxonomy or settings change is a code deploy (steps 1 to 3), not a promote.
 
+### Releasing contributor uploads (auth A6) on an existing host
+
+Per environment (`metal`, `general`, `it`), in this order: (1) re-run `host/setup-host.sh <env> --admin-user NAME ...` (creates
+`/srv/memes/<env>/contributions-inbox` and installs gate version 2); (2) set `CONTRIBUTIONS_INBOX_DIR=/srv/memes/<env>/contributions-inbox`
+in `env/<env>.prod.env`; (3) deploy the compose (steps 1 to 3 above). Until step 1 has run for an environment, its gate is still version 1:
+`sync.verify` check S4 reports `gate_version_differs`, the pull's inbox step is skipped (`contribution_inbox_gate_old`), and
+`sync.run --apply` ends with exit 4 **after** its pull, files and data steps ran (the verify step fails). Nothing is lost; the fix is to
+re-run `setup-host.sh` for that environment and run the sync again.
+
+The contributions inbox is not in the prod backup (`backup.sh` covers class P tables and bug reports): uploads not yet pulled are lost with
+the VPS while their `contributions` rows are restored from the backup (the owner then sees rows whose file never arrives). Pull often and
+watch `du -sh /srv/memes/<env>/contributions-inbox`.
+
 ### First seed of an empty environment
 
 State after provisioning is `memes.state = 'seeding'` (set by `provision.sh`; the only seeding marker). Order:

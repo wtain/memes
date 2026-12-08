@@ -90,7 +90,7 @@ Run the same command again.
   `--verify-only` still finds it (it scans run folders newest first). The plain re-run is safe either way: the next plan sees committed images as unchanged.
   A resume with different `--only` tables than the first run is refused (`committed_json_tables_differ`).
 - **Pull:** one dev transaction, so a failure leaves dev unchanged; a lock timeout on dev (`lock_timeout` 10 s, a dev writer holds a class P
-  table) is exit 1 "retry". `pull_state.json` is written after the commit and again after the bug-report step.
+  table) is exit 1 "retry". `pull_state.json` is written three times: after the commit, after the bug-report step and after the contribution-inbox step.
 - **`sync.run`:** stops at the first failing step, prints the completed and not-run steps; run again.
 - **First seed:** the same command resumes it; there is no wipe mode.
 
@@ -128,6 +128,12 @@ file, not the log. Do not open a tunnel by hand: the tool owns it (decision 18).
   read by kind in [deploy/prod/README.md](../../deploy/prod/README.md), section "When verify-grants fails" (`missing`: run `grants`; `extra`: run `grants`
   then find who granted; `unclassified table`: add it to `sync/registry.py`, `python -m sync.render --write`, `python -m sync.roles --env <env>`, release
   again; `missing table`: the migration did not create it; `missing role`: `provision.sh apply`). Never grant by hand.
+- **S4 `gate_version_differs`** right after the A6 (contributor uploads) release: the VPS still runs gate version 1. `sync.run --apply` then
+  ends with exit 4 **after** its pull, files and data steps ran (only the verify step failed; the pull's inbox step was skipped with
+  `contribution_inbox_gate_old`). Not data loss. Fix: re-run `host/setup-host.sh <env>` on the VPS for each environment that reports it
+  (`metal`, `general`, `it` separately), then run the sync again; see [deploy/prod/README.md](../../deploy/prod/README.md), "Releasing
+  contributor uploads". A pull dry run whose report shows `contribution_inbox_listing_failed` has a v2 gate without its inbox directory:
+  the same `setup-host.sh` run fixes it.
 - **S5**: indexes missing or invalid after a first seed that has not been rebuilt yet (relaxed while `memes.state` is `seeding`).
 - **S6 / A1 / A3 / S3 / S7 / S8 / A4**: backup age, growth alarm, disk, HTTP and containment checks. A check that cannot run is `skipped` with
   a reason code (`facts_unusable`, `gate_facts_missing`, `no_backup`, `account_probe_unavailable`), never an error.

@@ -27,7 +27,7 @@ lock_timeout_s   = 60      # how long a locked verb waits for work/gate.lock bef
 pull_min_age_s   = 60      # pull-list (both directories) ignores files modified within this many seconds
 bug_max_file_mb  = 10      # pull-list/pull-tar: one bug report
 bug_max_total_mb = 100     # pull-tar: bytes per call
-inbox_max_file_mb  = 20    # pull-list inbox/pull-tar inbox: one contributor upload (the backend refuses more than 20 MB)
+inbox_max_file_mb  = 20    # pull-list inbox/pull-tar inbox: one contributor upload (the backend refuses more than 20 MiB)
 inbox_max_total_mb = 200   # pull-tar inbox: bytes per call
 probe_require_other_read = true   # handshake exits 3 when the images directory is not readable by "other" (any backend uid)
 

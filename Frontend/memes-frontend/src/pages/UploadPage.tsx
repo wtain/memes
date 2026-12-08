@@ -7,6 +7,9 @@ import {
   type FileResult,
 } from "../upload/messages"
 
+/** Files the answer did not mention: kept in the list so they can be sent again. */
+const unconfirmedOf = (results: readonly FileResult[]) => results.filter(r => r.outcome === "unconfirmed").map(r => r.file)
+
 const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp", "image/tiff"]
 
 function formatBytes(bytes: number): string {
@@ -59,11 +62,12 @@ export default function UploadPage({ memesApi }: Props) {
     clearOutcome()
   }
 
-  const onDrop = useCallback((e: React.DragEvent) => {
+  // While a request is out, the selection is frozen: files added now would be lost when the upload settles the list.
+  const onDrop = (e: React.DragEvent) => {
     e.preventDefault()
     setDragOver(false)
-    addFiles(e.dataTransfer.files)
-  }, [addFiles])
+    if (!uploading) addFiles(e.dataTransfer.files)
+  }
 
   const onFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) addFiles(e.target.files)
@@ -93,12 +97,12 @@ export default function UploadPage({ memesApi }: Props) {
         done.push(...resultsOf(batch, response))
         for (const file of batch) sent.add(file)
       }
-      setFiles([])
+      setFiles(unconfirmedOf(done))
     } catch (e) {
       const remaining = validFiles.filter(f => !sent.has(f))
       setError(requestMessageFor(e))
       setUnsent(remaining.length)
-      setFiles(remaining)
+      setFiles([...unconfirmedOf(done), ...remaining])
     } finally {
       setResults(done.length > 0 ? done : null)
       setUploading(false)
@@ -107,6 +111,7 @@ export default function UploadPage({ memesApi }: Props) {
 
   const count = (outcome: FileResult["outcome"]) => results?.filter(r => r.outcome === outcome).length ?? 0
   const notAccepted = count("invalid") + count("too_large")
+  const unconfirmed = count("unconfirmed")
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
@@ -117,10 +122,11 @@ export default function UploadPage({ memesApi }: Props) {
         className={`border-2 border-dashed rounded-lg p-10 text-center cursor-pointer transition-colors ${
           dragOver ? "border-blue-500 bg-blue-50" : "border-gray-300 bg-white hover:border-gray-400"
         }`}
-        onDragOver={e => { e.preventDefault(); setDragOver(true) }}
+        aria-disabled={uploading}
+        onDragOver={e => { e.preventDefault(); if (!uploading) setDragOver(true) }}
         onDragLeave={() => setDragOver(false)}
         onDrop={onDrop}
-        onClick={() => inputRef.current?.click()}
+        onClick={() => { if (!uploading) inputRef.current?.click() }}
       >
         <p className="text-gray-500">
           Drag &amp; drop images here, or <span className="text-blue-600 underline">browse</span>
@@ -134,6 +140,7 @@ export default function UploadPage({ memesApi }: Props) {
           multiple
           accept={ACCEPTED_TYPES.join(",")}
           className="hidden"
+          disabled={uploading}
           onChange={onFileInput}
         />
       </div>
@@ -149,7 +156,8 @@ export default function UploadPage({ memesApi }: Props) {
                   <span className="text-gray-400">{formatBytes(f.size)}</span>
                   <button
                     onClick={() => removeFile(i)}
-                    className="text-gray-400 hover:text-red-500"
+                    disabled={uploading}
+                    className="text-gray-400 hover:text-red-500 disabled:opacity-50 disabled:cursor-not-allowed"
                     aria-label="Remove"
                   >
                     ✕
@@ -178,7 +186,8 @@ export default function UploadPage({ memesApi }: Props) {
           </button>
           <button
             onClick={() => { setFiles([]); clearOutcome() }}
-            className="text-sm text-gray-500 hover:text-gray-700"
+            disabled={uploading}
+            className="text-sm text-gray-500 hover:text-gray-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Clear all
           </button>
@@ -194,10 +203,11 @@ export default function UploadPage({ memesApi }: Props) {
 
       {results && (
         <div className="space-y-4">
-          <div className="flex gap-6 text-sm font-medium">
+          <div role="status" className="flex gap-6 text-sm font-medium">
             <span className="text-green-700">{count("accepted")} {outcomeText("accepted", stage).toLowerCase()}</span>
             {count("duplicate") > 0 && <span className="text-gray-600">{count("duplicate")} already on the site</span>}
             {notAccepted > 0 && <span className="text-red-600">{notAccepted} not accepted</span>}
+            {unconfirmed > 0 && <span className="text-amber-700">{unconfirmed} not confirmed, still in the list</span>}
           </div>
 
           <ul aria-label="Upload results" className="bg-white border rounded-lg divide-y">

@@ -48,7 +48,7 @@ function setup(stage: "dev" | "prod", overrides: Parameters<typeof makeMockApi>[
   )
   const input = container.querySelector('input[type="file"]') as HTMLInputElement
   const pick = (files: File[]) => fireEvent.change(input, { target: { files } })
-  return { api, pick }
+  return { api, pick, container }
 }
 
 async function send() {
@@ -164,6 +164,51 @@ describe("UploadPage on prod (a contributor)", () => {
     expect(within(results).getAllByRole("listitem")).toHaveLength(10)
     expect(screen.getByText("5 files were not sent. They are still in the list.")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Upload 5 files" })).toBeInTheDocument()
+  })
+})
+
+describe("UploadPage edge cases (final review)", () => {
+  it("keeps a file the answer does not mention as 'not confirmed' and in the list", async () => {
+    const uploadContributions = vi.fn().mockResolvedValue(answer({
+      uploaded: [{ index: 0, original_filename: "a.png", saved_as: "x.png", size_bytes: 1, content_type: "image/png", status: "accepted" }],
+      total_accepted: 1,
+    }))
+    const { pick } = setup("prod", { uploadContributions })
+    pick([image("a.png"), image("b.png")])
+    await send()
+    const results = await screen.findByRole("list", { name: "Upload results" })
+    expect(within(results).getByText("a.png").closest("li")).toHaveTextContent("Sent for review")
+    expect(within(results).getByText("b.png").closest("li")).toHaveTextContent("Not confirmed, try again")
+    expect(screen.getByRole("button", { name: "Upload 1 file" })).toBeInTheDocument()
+    expect(screen.getByRole("status")).toHaveTextContent("1 not confirmed, still in the list")
+  })
+
+  it("announces the summary in a polite live region", async () => {
+    const { pick } = setup("prod")
+    pick([image("a.png")])
+    await send()
+    expect(await screen.findByRole("status")).toHaveTextContent("1 sent for review")
+  })
+
+  it("freezes the selection while a request is out: Remove, Clear all and drops do nothing", async () => {
+    let finish: () => void = () => undefined
+    const uploadContributions = vi.fn().mockImplementation((files: File[]) => new Promise<UploadResponse>(resolve => {
+      finish = () => void acceptAll(files).then(resolve)
+    }))
+    const { pick, container } = setup("prod", { uploadContributions })
+    pick([image("a.png"), image("b.png")])
+    await send()
+    await waitFor(() => expect(uploadContributions).toHaveBeenCalledTimes(1))
+    for (const remove of screen.getAllByRole("button", { name: "Remove" })) expect(remove).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Clear all" })).toBeDisabled()
+    const zone = container.querySelector('[aria-disabled="true"]') as HTMLElement
+    expect(zone).not.toBeNull()
+    fireEvent.drop(zone, { dataTransfer: { files: [image("late.png")] } })
+    expect(screen.queryByText("late.png")).not.toBeInTheDocument()
+    finish()
+    const results = await screen.findByRole("list", { name: "Upload results" })
+    expect(within(results).getAllByRole("listitem")).toHaveLength(2)
+    expect(screen.queryByRole("button", { name: /^Upload \d+ files?$/ })).not.toBeInTheDocument()
   })
 })
 

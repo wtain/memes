@@ -10,7 +10,8 @@ import type { UploadResponse } from "../types/generated/all"
 /** Shown on prod above the drop zone: a contributor's upload is a suggestion. */
 export const REVIEW_NOTICE = "Your upload goes to the owner for review."
 
-export type FileOutcome = "accepted" | "duplicate" | "invalid" | "too_large"
+/** `unconfirmed`: the answer named the file in neither `uploaded[]` nor `failed[]`; it stays in the list to be sent again. */
+export type FileOutcome = "accepted" | "duplicate" | "invalid" | "too_large" | "unconfirmed"
 
 export function outcomeText(outcome: FileOutcome, stage: Stage): string {
   switch (outcome) {
@@ -18,8 +19,15 @@ export function outcomeText(outcome: FileOutcome, stage: Stage): string {
     case "duplicate": return "Already on the site"
     case "too_large": return "Larger than 20 MB"
     case "invalid": return "Not a supported image"
+    case "unconfirmed": return "Not confirmed, try again"
   }
 }
+
+/**
+ * The start of the per-file reason `Backend/app/services/upload_validation.py` `check_files` gives a file over the size bound
+ * ("File too large: more than ... bytes"). Backend/tests/test_upload_reason_prefix.py ties the two, so a wording change fails a test.
+ */
+export const TOO_LARGE_REASON_PREFIX = "File too large"
 
 export const clientTooLargeText = (name: string) => `${name}: larger than 20 MB, it will not be sent.`
 export const clientBadTypeText = (name: string) => `${name}: not a supported image type, it will not be sent.`
@@ -67,14 +75,11 @@ export function resultsOf(batch: readonly File[], response: UploadResponse): Fil
   for (const item of response.uploaded) {
     if (item.index !== undefined) byIndex.set(item.index, item.status === "duplicate" ? "duplicate" : "accepted")
   }
-  // The only per-file failure the page tells apart is the size bound; every other reason is "not a supported image".
+  // The only per-file failure the page tells apart is the size bound (reason produced by upload_validation.check_files, see
+  // TOO_LARGE_REASON_PREFIX); every other reason is "not a supported image".
   for (const item of response.failed) {
-    if (item.index !== undefined) byIndex.set(item.index, item.reason.startsWith("File too large") ? "too_large" : "invalid")
+    if (item.index !== undefined) byIndex.set(item.index, item.reason.startsWith(TOO_LARGE_REASON_PREFIX) ? "too_large" : "invalid")
   }
-  const results: FileResult[] = []
-  batch.forEach((file, index) => {
-    const outcome = byIndex.get(index)
-    if (outcome !== undefined) results.push({ file, outcome })
-  })
-  return results
+  // A file the answer does not mention is never dropped silently: it is "unconfirmed" and stays to be sent again.
+  return batch.map((file, index) => ({ file, outcome: byIndex.get(index) ?? "unconfirmed" }))
 }
