@@ -115,7 +115,7 @@ fun SettingsScreen(
                 value = state.uploadBatchSize,
                 range = TrackerSettingsStore.MIN_BATCH_SIZE..TrackerSettingsStore.MAX_BATCH_SIZE,
                 step = 1,
-                hint = "A change applies from the next batch.",
+                hint = "A change applies from the next batch. At most 10 per request on a public server.",
                 onChangeFinished = viewModel::setUploadBatchSize,
             )
         }

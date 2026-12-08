@@ -109,4 +109,23 @@ class SyncNotificationMapperTest {
         assertEquals(syncErrorMessage(SyncError.DISK_LOW, "x"), m.text)
         assertTerminal(m)
     }
+
+    @Test
+    fun prodRouteFailures_showTheirFixedTexts() {
+        val expected = listOf(
+            SyncState.Failed(SyncError.SIGNED_OUT, "HTTP 401", summary, 0) to "Please sign in again.",
+            SyncState.Failed(SyncError.NOT_ALLOWED, "HTTP 404", summary, 0) to "Uploads are not available for your account.",
+            SyncState.Failed(SyncError.DAILY_CAP, "daily_cap", summary, 0) to "Daily upload limit reached. Try again tomorrow.",
+            SyncState.Failed(SyncError.INBOX_FULL, "inbox_full", summary, 0) to "The upload inbox is full. Try again later.",
+            SyncState.Failed(SyncError.UPLOADS_UNAVAILABLE, "inbox_unavailable", summary, 0) to
+                "Uploads are not available right now. Try again later.",
+            SyncState.Failed(SyncError.SERVER, SyncEngine.PROD_SERVER_MESSAGE, summary, 0) to "The files could not be stored. Try again later.",
+        )
+        for ((state, text) in expected) {
+            val m = map(state)!!
+            assertEquals("General: sync failed", m.title)
+            assertEquals(text, m.text)
+            assertTerminal(m)
+        }
+    }
 }

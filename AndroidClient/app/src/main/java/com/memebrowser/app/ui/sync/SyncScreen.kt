@@ -301,7 +301,7 @@ fun SyncScreen(
             }
         },
     ) {
-        SyncContent(state, actions)
+        SyncContent(state, actions, showUploadFiles = visibility.showUploadFiles)
     }
 }
 
@@ -321,10 +321,13 @@ private fun Context.openAppSettings() {
     }
 }
 
-/** Stateless: renders [state] and reports intents through [actions]. */
+/**
+ * Stateless: renders [state] and reports intents through [actions]. [showUploadFiles]: the "Upload individual files..."
+ * link to the dev-only `/api/uploads` screen (false on prod, A7b plan D11; the web Upload page covers it there).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SyncContent(state: SyncUiState, actions: SyncActions) {
+fun SyncContent(state: SyncUiState, actions: SyncActions, showUploadFiles: Boolean = true) {
     val snackbarHostState = remember { SnackbarHostState() }
     val onMessageShown by rememberUpdatedState(actions.onMessageShown)
     LaunchedEffect(state.message) {
@@ -374,10 +377,12 @@ fun SyncContent(state: SyncUiState, actions: SyncActions) {
                 ) {
                     Header(state)
                     if (state.album == null) EmptyState(state, actions) else AlbumSections(state, actions)
-                    OutlinedButton(
-                        onClick = actions.onUploadFiles,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text("Upload individual files...") }
+                    if (showUploadFiles) {
+                        OutlinedButton(
+                            onClick = actions.onUploadFiles,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) { Text("Upload individual files...") }
+                    }
                 }
             }
         }

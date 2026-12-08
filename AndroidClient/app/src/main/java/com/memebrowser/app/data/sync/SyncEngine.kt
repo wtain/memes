@@ -5,8 +5,10 @@ import com.memebrowser.app.data.album.SyncGate
 import com.memebrowser.app.data.model.UploadResponse
 import com.memebrowser.app.data.repository.AlbumFileSource
 import com.memebrowser.app.data.repository.BatchUploader
+import com.memebrowser.app.data.repository.RouteResolution
 import com.memebrowser.app.data.repository.UploadAttempt
 import com.memebrowser.app.data.repository.UploadFile
+import com.memebrowser.app.data.repository.UploadRoute
 import com.memebrowser.app.data.tracker.AlbumSelection
 import com.memebrowser.app.data.tracker.TrackedFileEntity
 import com.memebrowser.app.data.tracker.TrackerRepository
@@ -226,6 +228,9 @@ class SyncEngine internal constructor(
         var rateLimited = 0
         var stalls = 0
 
+        /** The upload route of this attempt, checked once before its first batch (plan D5); a new attempt checks again. */
+        var route: UploadRoute? = null
+
         /** Set by [retryable] right before a transient failure is returned; a fresh [Run] per attempt starts false. */
         var retryable = false
         fun retryable(f: SyncState.Failed): SyncState.Failed = f.also { retryable = true }
@@ -290,14 +295,21 @@ class SyncEngine internal constructor(
         val p = run.p
         val startedAt = run.startedAt
         while (true) {
-            val size = settings.batchSize()
+            val route = run.route
+            val size = if (route == UploadRoute.PROD) minOf(settings.batchSize(), PROD_MAX_FILES) else settings.batchSize()
             val pending = tracker.nextPending(env, size)
             if (pending.isEmpty()) return SyncState.Finished(p.summary(), clock())
             // Wait first and then look at the pending files again, so a long wait never sends a stale batch.
             if (pace(run)) continue
             if (awaitNetwork(run)) continue
+            if (route == null) {
+                // Once per attempt, right before the first batch: the route decides the batch size, so read the files again.
+                resolveRoute(run)?.let { return it }
+                continue
+            }
 
-            val check = withContext(io) { precheck(pending) }
+            val batch = if (route == UploadRoute.PROD) prodBatch(pending) else pending
+            val check = withContext(io) { precheck(batch) }
             check.unreadable?.let { (file, e) -> return unreadable(run, file, e) }
             if (check.gone.isNotEmpty()) {
                 if (!access.isGranted(album.treeUri)) return permissionLost(p)
@@ -312,17 +324,104 @@ class SyncEngine internal constructor(
             run.batchNumber++
             publish(env, SyncState.Running(startedAt, run.batchNumber, sendable.size, p.summary()))
             run.pacer.record()
-            val terminal = when (val attempt = uploader.upload(env, sendable.map(::toUpload))) {
-                is UploadAttempt.Response -> applyBatch(run, sendable, attempt.body)
-                is UploadAttempt.HttpError -> when (attempt.code) {
-                    429 -> rateLimitWait(run, attempt).also { run.batchNumber-- } // the same files come back from nextPending
-                    500 -> if (sendable.size == 1) rejectPoison(run, sendable[0]) else isolate(run, sendable)
+            val terminal = when (route) {
+                UploadRoute.DEV -> when (val attempt = uploader.upload(env, sendable.map(::toUpload), UploadRoute.DEV)) {
+                    is UploadAttempt.Response -> applyBatch(run, sendable, attempt.body)
+                    is UploadAttempt.HttpError -> when (attempt.code) {
+                        429 -> rateLimitWait(run, attempt).also { run.batchNumber-- } // the same files come back from nextPending
+                        500 -> if (sendable.size == 1) rejectPoison(run, sendable[0]) else isolate(run, sendable)
+                        else -> terminalFor(run, attempt)
+                    }
                     else -> terminalFor(run, attempt)
                 }
-                else -> terminalFor(run, attempt)
+                UploadRoute.PROD -> when (val attempt = uploader.upload(env, sendable.map(::toUpload), UploadRoute.PROD)) {
+                    is UploadAttempt.Response -> applyBatch(run, sendable, attempt.body)
+                    is UploadAttempt.HttpError -> when {
+                        attempt.isRateLimit() -> rateLimitWait(run, attempt).also { run.batchNumber-- }
+                        attempt.code == 413 -> if (sendable.size == 1) tooLarge(run) else oneByOne(run, sendable)
+                        else -> prodTerminal(run, attempt)
+                    }
+                    else -> terminalFor(run, attempt)
+                }
             }
             if (terminal != null) return terminal
         }
+    }
+
+    /**
+     * Asks the synced environment which route applies (plan D5) and stores it on [run]. Null = go on; otherwise the
+     * attempt ends: no file is sent when prod refuses uploads to this caller, and a failed check is a retryable NETWORK.
+     */
+    private suspend fun resolveRoute(run: Run): SyncState.Failed? = when (val r = uploader.route(run.env)) {
+        is RouteResolution.Route -> {
+            run.route = r.route
+            null
+        }
+        is RouteResolution.NotAllowed ->
+            if (r.anonymous) failed(SyncError.SIGNED_OUT, "The server sees no signed-in account", run.p)
+            else failed(SyncError.NOT_ALLOWED, "This account may not upload to this server", run.p)
+        is RouteResolution.Unavailable ->
+            run.retryable(failed(SyncError.NETWORK, "Could not read the server's capabilities", run.p))
+        is RouteResolution.Unexpected -> failed(SyncError.UNEXPECTED, r.message ?: "Unexpected server answer", run.p)
+    }
+
+    /** A 429 that is the per-client rate limit (waited out), not the daily cap (terminal). Prod route only. */
+    private fun UploadAttempt.HttpError.isRateLimit() = code == 429 && detail != CODE_DAILY_CAP
+
+    /** A single file the prod route still refuses as too large: nothing is rejected, the file stays pending (plan D7). */
+    private fun tooLarge(run: Run) = failed(SyncError.UNEXPECTED, "HTTP 413 for a single file", run.p)
+
+    /**
+     * Prod route: a batch got 413 (too large for the server or the edge). Send its files one at a time, each once, without
+     * rejecting anything; every answer follows the prod answer table. Null = the pass is over, the run goes on.
+     */
+    private suspend fun oneByOne(run: Run, batch: List<TrackedFileEntity>): SyncState? {
+        for (file in batch) {
+            while (true) {
+                if (pace(run)) continue
+                if (awaitNetwork(run)) continue // same file again after the wait
+                publish(run.env, SyncState.Running(run.startedAt, run.batchNumber, 1, run.p.summary()))
+                run.pacer.record()
+                val terminal = when (val attempt = uploader.upload(run.env, listOf(toUpload(file)), UploadRoute.PROD)) {
+                    is UploadAttempt.Response -> applyBatch(run, listOf(file), attempt.body)
+                    is UploadAttempt.HttpError -> when {
+                        attempt.isRateLimit() -> {
+                            rateLimitWait(run, attempt)?.let { return it }
+                            continue // same file again
+                        }
+                        attempt.code == 413 -> tooLarge(run)
+                        else -> prodTerminal(run, attempt)
+                    }
+                    else -> terminalFor(run, attempt)
+                }
+                if (terminal != null) return terminal
+                break
+            }
+        }
+        return null
+    }
+
+    /**
+     * The request-level answers of the prod route (plan D8). Never isolates or rejects a file: every file stays pending.
+     * [UploadAttempt.HttpError.detail] is a code only when the server sent it as the JSON `detail` string. Not retried:
+     * SIGNED_OUT, NOT_ALLOWED, DAILY_CAP, INBOX_FULL, UPLOADS_UNAVAILABLE for `inbox_unavailable`, and UNEXPECTED.
+     */
+    private fun prodTerminal(run: Run, a: UploadAttempt.HttpError): SyncState.Failed = when (a.code) {
+        401 -> failed(SyncError.SIGNED_OUT, "HTTP 401", run.p)
+        404 -> failed(SyncError.NOT_ALLOWED, "HTTP 404", run.p)
+        429 -> if (a.detail == CODE_DAILY_CAP) failed(SyncError.DAILY_CAP, CODE_DAILY_CAP, run.p)
+        else run.retryable(failed(SyncError.RATE_LIMITED, "The server keeps answering 'too many requests'", run.p))
+        503 -> when (a.detail) {
+            CODE_INBOX_UNAVAILABLE -> failed(SyncError.UPLOADS_UNAVAILABLE, CODE_INBOX_UNAVAILABLE, run.p)
+            CODE_DUPLICATE_CHECK_UNAVAILABLE ->
+                run.retryable(failed(SyncError.UPLOADS_UNAVAILABLE, CODE_DUPLICATE_CHECK_UNAVAILABLE, run.p))
+            else -> run.retryable(failed(SyncError.SERVER, PROD_SERVER_MESSAGE, run.p))
+        }
+        507 -> failed(SyncError.INBOX_FULL, "HTTP 507", run.p)
+        in 500..599 -> run.retryable(failed(SyncError.SERVER, PROD_SERVER_MESSAGE, run.p))
+        // 409 (contributions_are_made_on_prod: a dev server answered as prod), 413 alone, 422 (too_many_files: a client
+        // bug), any other 4xx: the status only, never the server's text.
+        else -> failed(SyncError.UNEXPECTED, "HTTP ${a.code}", run.p)
     }
 
     /** Waits when the pacer says the server's request budget is used up. True = it waited (callers re-check). */
@@ -514,6 +613,14 @@ class SyncEngine internal constructor(
         const val REASON_FILE_UNAVAILABLE = "file_unavailable"
         const val REASON_SERVER_ERROR = "server_error"
         const val BACKEND_TOO_OLD_MESSAGE = "backend too old: update the backend before syncing"
+
+        /** The message of a prod-route [SyncError.SERVER]; the UI shows the prod text for it (plan D10). */
+        const val PROD_SERVER_MESSAGE = "prod: the files could not be stored"
+
+        /** Request-level codes of `POST /api/contributions/uploads` (Backend/app/api/contributions.py STATUS_BY_CODE). */
+        const val CODE_DAILY_CAP = "daily_cap"
+        const val CODE_INBOX_UNAVAILABLE = "inbox_unavailable"
+        const val CODE_DUPLICATE_CHECK_UNAVAILABLE = "duplicate_check_unavailable"
         const val DEFAULT_WAIT_SECONDS = 60L
         const val MAX_RETRY_AFTER_SECONDS = 300L
         const val MAX_CONSECUTIVE_429 = 10

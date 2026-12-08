@@ -4,6 +4,8 @@ import android.content.Context
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import com.memebrowser.app.BuildConfig
 import com.memebrowser.app.data.api.MemeApiService
+import com.memebrowser.app.data.auth.SessionStore
+import com.memebrowser.app.data.sync.SyncAuthInterceptor
 import com.memebrowser.app.data.repository.AlbumFileSource
 import com.memebrowser.app.data.repository.BatchUploader
 import com.memebrowser.app.data.repository.RetrofitBatchUploader
@@ -31,9 +33,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
+import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
@@ -76,44 +80,71 @@ object SyncModule {
      * Upload log: request line and status in debug builds, nothing in release. BASIC prints no headers; the credential
      * headers are redacted anyway in case the level is ever raised.
      */
-    internal fun uploadLoggingInterceptor(debug: Boolean = BuildConfig.DEBUG): HttpLoggingInterceptor =
-        HttpLoggingInterceptor().apply {
+    internal fun uploadLoggingInterceptor(
+        debug: Boolean = BuildConfig.DEBUG,
+        logger: HttpLoggingInterceptor.Logger = HttpLoggingInterceptor.Logger.DEFAULT,
+    ): HttpLoggingInterceptor =
+        HttpLoggingInterceptor(logger).apply {
             level = if (debug) HttpLoggingInterceptor.Level.BASIC else HttpLoggingInterceptor.Level.NONE
             redactHeader("Authorization")
             redactHeader("Cookie")
             redactHeader("Set-Cookie")
         }
 
+    private val uploadJson = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+
     /**
-     * Uploads use their own client and one Retrofit per environment base URL, not the app-wide client: that one
-     * rewrites every request to the CURRENTLY selected environment (wrong for a sync of another environment) and has
-     * a 30 s read timeout, too short while the server checks up to 50 files of 20 MB. Here: 10 s connect, 2 min per
-     * write, 5 min to wait for the answer, no overall call limit (a batch can legitimately take minutes).
+     * The upload client of ONE synced environment (A7b plan D6): [base] (timeouts, connection pool) plus that
+     * environment's [SyncAuthInterceptor], then the logging interceptor, so the log line is of the request as sent and
+     * still shows no header (BASIC) and no file name.
+     */
+    internal fun uploadClient(
+        base: OkHttpClient,
+        environmentId: String,
+        sessions: SessionStore,
+        clock: Clock,
+        logging: Interceptor = uploadLoggingInterceptor(),
+    ): OkHttpClient = base.newBuilder()
+        .addInterceptor(SyncAuthInterceptor(environmentId, sessions, clock))
+        .addInterceptor(logging)
+        .build()
+
+    /** The Retrofit service of [baseUrl] (already normalised with a trailing slash) over [client]. */
+    internal fun uploadService(baseUrl: String, client: OkHttpClient): MemeApiService =
+        Retrofit.Builder()
+            .baseUrl(baseUrl)
+            .client(client)
+            .addConverterFactory(uploadJson.asConverterFactory("application/json".toMediaType()))
+            .build()
+            .create(MemeApiService::class.java)
+
+    /**
+     * Uploads use their own client and one Retrofit per environment, not the app-wide client: that one rewrites every
+     * request to the CURRENTLY selected environment (wrong for a sync of another environment), sends the selected
+     * environment's bearer, and has a 30 s read timeout, too short while the server checks up to 50 files of 20 MB.
+     * Here: 10 s connect, 2 min per write, 5 min to wait for the answer, no overall call limit (a batch can legitimately
+     * take minutes). The cache key is the environment id AND its base URL, so a base-URL edit builds a new client and
+     * each environment's client carries only its own session (plan D6).
      */
     @Provides
     @Singleton
-    fun provideBatchUploader(source: AlbumFileSource, store: EnvironmentStore): BatchUploader {
-        val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
-        val client = OkHttpClient.Builder()
+    fun provideBatchUploader(source: AlbumFileSource, store: EnvironmentStore, sessions: SessionStore): BatchUploader {
+        val base = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(2, TimeUnit.MINUTES)
             .readTimeout(5, TimeUnit.MINUTES)
             .callTimeout(0, TimeUnit.MILLISECONDS)
-            .addInterceptor(uploadLoggingInterceptor())
             .build()
-        val apis = ConcurrentHashMap<String, MemeApiService>()
+        val logging = uploadLoggingInterceptor()
+        val clock = Clock.systemUTC()
+        val apis = ConcurrentHashMap<Pair<String, String>, MemeApiService>()
         return RetrofitBatchUploader(source) { environmentId ->
             val baseUrl = store.environments.first().find { it.id == environmentId }?.baseUrl
                 ?: return@RetrofitBatchUploader null
             val normalized = baseUrl.trim().trimEnd('/') + "/"
             normalized.toHttpUrl() // throws IllegalArgumentException for an invalid URL (becomes Unexpected)
-            apis.getOrPut(normalized) {
-                Retrofit.Builder()
-                    .baseUrl(normalized)
-                    .client(client)
-                    .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-                    .build()
-                    .create(MemeApiService::class.java)
+            apis.getOrPut(environmentId to normalized) {
+                uploadService(normalized, uploadClient(base, environmentId, sessions, clock, logging))
             }
         }
     }

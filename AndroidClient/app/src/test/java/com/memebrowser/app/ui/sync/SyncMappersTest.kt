@@ -143,6 +143,20 @@ class SyncMappersTest {
     }
 
     @Test
+    fun `prod route errors use the texts of the web upload page`() {
+        assertEquals("Please sign in again.", syncErrorMessage(SyncError.SIGNED_OUT))
+        assertEquals("Uploads are not available for your account.", syncErrorMessage(SyncError.NOT_ALLOWED))
+        assertEquals("Daily upload limit reached. Try again tomorrow.", syncErrorMessage(SyncError.DAILY_CAP))
+        assertEquals("The upload inbox is full. Try again later.", syncErrorMessage(SyncError.INBOX_FULL))
+        assertEquals("Uploads are not available right now. Try again later.", syncErrorMessage(SyncError.UPLOADS_UNAVAILABLE))
+        assertEquals("The files could not be stored. Try again later.", syncErrorMessage(SyncError.SERVER, SyncEngine.PROD_SERVER_MESSAGE))
+        // The dev route keeps its owner-facing texts.
+        assertTrue(syncErrorMessage(SyncError.SERVER, "HTTP 500").contains("unsent files stay pending"))
+        assertTrue(syncErrorMessage(SyncError.DISK_LOW).contains("Free some space on the server"))
+        assertFalse(syncErrorNeedsRepick(SyncError.SIGNED_OUT))
+    }
+
+    @Test
     fun `only a lost album asks to pick again`() {
         assertTrue(syncErrorNeedsRepick(SyncError.PERMISSION_LOST))
         assertTrue(syncErrorNeedsRepick(SyncError.NO_ALBUM))

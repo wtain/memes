@@ -127,12 +127,11 @@ fun accessLostHelp(album: AlbumSelection?): String = if (repickUsesGallery(album
 /** Actionable text for every [SyncError]. [engineMessage] is the engine's own text, used only to recognise "backend too old". */
 fun syncErrorMessage(error: SyncError, engineMessage: String = ""): String = when (error) {
     SyncError.NETWORK -> "No answer from the server. Check the connection and the server address, then sync again. Unsent files stay pending."
-    SyncError.SERVER ->
-        if (engineMessage == SyncEngine.BACKEND_TOO_OLD_MESSAGE) {
-            "The server is too old for album sync. Update the backend, then sync again."
-        } else {
-            "The server failed while receiving files. Try again later; unsent files stay pending."
-        }
+    SyncError.SERVER -> when (engineMessage) {
+        SyncEngine.BACKEND_TOO_OLD_MESSAGE -> "The server is too old for album sync. Update the backend, then sync again."
+        SyncEngine.PROD_SERVER_MESSAGE -> "The files could not be stored. Try again later."
+        else -> "The server failed while receiving files. Try again later; unsent files stay pending."
+    }
     SyncError.INBOX_FULL_OR_UNWRITABLE -> "The server inbox is full or not writable - run ingestion or check the server, then sync again."
     SyncError.DISK_LOW -> "The server is almost out of disk space. Free some space on the server, then sync again."
     SyncError.RATE_LIMITED -> "The server keeps asking us to slow down. Wait a few minutes, then sync again."
@@ -142,6 +141,12 @@ fun syncErrorMessage(error: SyncError, engineMessage: String = ""): String = whe
     SyncError.PERMISSION_LOST -> "Access to the album was lost. Choose the album again."
     SyncError.FILE_READ_ERROR ->
         "A file in the album could not be read (it may be on a removed card or not downloaded yet). Nothing was rejected; sync again later."
+    // The prod route (A7b plan D10): the texts of the web upload page (upload/messages.ts).
+    SyncError.SIGNED_OUT -> "Please sign in again."
+    SyncError.NOT_ALLOWED -> "Uploads are not available for your account."
+    SyncError.DAILY_CAP -> "Daily upload limit reached. Try again tomorrow."
+    SyncError.INBOX_FULL -> "The upload inbox is full. Try again later."
+    SyncError.UPLOADS_UNAVAILABLE -> "Uploads are not available right now. Try again later."
 }
 
 /** Errors where the fix is to pick the album again (shows the same action as the lost-access state). */

@@ -189,8 +189,13 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
                     onSignOut = signIn::signOut,
                 )
             }
+            // Dev only (A7b plan D11): it posts to /api/uploads, which prod refuses; on prod the web Upload page covers it.
             composable("upload") {
-                UploadScreen(onBack = { navController.safePopBackStack() })
+                if (visibility.showUploadFiles) {
+                    UploadScreen(onBack = { navController.safePopBackStack() })
+                } else {
+                    LaunchedEffect(Unit) { navController.safePopBackStack() }
+                }
             }
             composable("settings") {
                 SettingsScreen(
