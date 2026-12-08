@@ -30,6 +30,8 @@ import contextlib
 import json
 import os
 import re
+import stat
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -47,7 +49,15 @@ TMP_DIR_NAME = ".contribpull"  # temp files of the step, inside dev_dir: a direc
 MIN_GATE_VERSION = 2
 CHECK_ID = "contribution_inbox_listing"
 GATE_OLD_CHECK = "contribution_inbox_gate_old"
+LEDGER_CHECK = "contribution_inbox_ledger_unreadable"
+TMP_RE = re.compile(r"\.bugpull-[0-9a-f]{12}\.tmp")  # the member temp files of bugreports._store_member (fullmatch); nothing else is swept
 MAX_DETAIL = 80
+
+
+class LedgerUnreadable(PreconditionError):
+    """The ledger exists but is not a valid `{name: sha256}` document: the step stops and never overwrites it (fixed code, no content)."""
+
+    code = LEDGER_CHECK
 
 
 @dataclass
@@ -104,9 +114,11 @@ def dev_dir(settings: Any) -> Path:
     `PATH_INGESTION_SOURCE` (dev's ingestion inbox), else a precondition error (never a guess). The image library itself (`BASE_PATH`) or a
     directory containing it is refused; `BASE_PATH/inbox` is allowed (the backend's rule for the ingestion inbox).
 
-    With a profile (`--profile staging`) only the tracked key counts, resolved against the repo root: the shell's `PATH_INGESTION_SOURCE` is the
-    live library's inbox and is never the target. A directory that is, contains or lies under the shell's `PATH_INGESTION_SOURCE` or `BASE_PATH`
-    is refused."""
+    With a profile (`--profile staging`) only the tracked key counts, resolved against the repo root; the shell is never asked for a target.
+    The real guard against the live inbox is `sync.config.check_profile_targets`, which runs before anything is opened and reads the env files
+    themselves: the key must not overlap the `BASE_PATH` or `PATH_INGESTION_SOURCE` of `environments/.env.<env>.<profile>` or of any live
+    `.env.<env>`. (By the time this runs, `connect.load_dev_urls` has removed the shell's `PATH_INGESTION_SOURCE` and `BASE_PATH` and loaded
+    the profile's dev file, so the process environment holds the staging values at most; the overlap check below is a second line only.)"""
     raw = settings.get(SETTING + "dev_dir") if settings is not None else None
     root = getattr(settings, "root", None) or Path.cwd()
     base = os.environ.get("BASE_PATH")
@@ -137,13 +149,26 @@ def dev_dir(settings: Any) -> Path:
 # ledger {name: sha256}
 
 def load_ledger(directory: Path) -> dict:
+    """The open entries: files received on dev whose prod delete is not confirmed yet. A missing file is an empty ledger (a first run; a
+    ledger lost outright cannot be told from one). Anything else that is not a valid `{name: sha256}` object (unreadable, not JSON, not an
+    object, a single invalid entry) raises LedgerUnreadable: guessing would refetch those files and publish second copies, and the next write
+    would destroy the evidence. The caller stops the step and never writes the file."""
+    path = Path(directory) / state.CONTRIBUTION_LEDGER_FILE
     try:
-        doc = json.loads((Path(directory) / state.CONTRIBUTION_LEDGER_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}  # lost or unreadable: costs a re-download (the no-clobber publish of the same bytes under the same dev name is a no-op)
-    if not isinstance(doc, dict):
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return {}
-    return {k: v for k, v in doc.items() if isinstance(k, str) and NAME_RE.fullmatch(k) and isinstance(v, str) and SHA_RE.fullmatch(v)}
+    except (OSError, ValueError):
+        raise LedgerUnreadable(LEDGER_CHECK) from None
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        raise LedgerUnreadable(LEDGER_CHECK) from None
+    valid = isinstance(doc, dict) and all(isinstance(k, str) and NAME_RE.fullmatch(k) and isinstance(v, str) and SHA_RE.fullmatch(v)
+                                          for k, v in doc.items())
+    if not valid:
+        raise LedgerUnreadable(LEDGER_CHECK)
+    return dict(doc)
 
 
 def write_ledger(directory: Path, ledger: dict) -> None:
@@ -217,7 +242,10 @@ def plan_report(settings: Any, transport: Any = None, gate_ok: bool | None = Non
         gate_ok = gate_supports_inbox(transport)
     if not gate_ok:
         return {}, [{"id": GATE_OLD_CHECK, "status": "attention", "severity": "info", "detail": f"gate_version_below_{MIN_GATE_VERSION}"}]
-    plan = make_plan(settings, transport, Path(settings.state_dir))
+    try:
+        plan = make_plan(settings, transport, Path(settings.state_dir))
+    except LedgerUnreadable:
+        return {}, [{"id": LEDGER_CHECK, "status": "attention", "severity": "info", "detail": "step_stopped_restore_or_remove_the_ledger"}]
     if plan.fetch:
         dev_dir(settings)  # fail before any write (exit 2) when the destination cannot be named or is refused
     lists = {"contribution_inbox_to_fetch": sorted({contribution_id(f.name) for f in plan.fetch}),
@@ -233,21 +261,49 @@ def _result(status: str, pulled: int = 0, deleted: int = 0, failed: int = 0) -> 
     return {"status": status, "pulled": pulled, "deleted_on_prod": deleted, "failed": failed}
 
 
+def _sweep(tmp_dir: Path, started: float) -> None:
+    """Remove the step's own stale member temp files (a hard kill between the temp write and the publish leaves one): only regular files whose
+    name is the temp pattern and that are older than this run's start. A link is never followed (lstat), nothing else is touched."""
+    try:
+        names = os.listdir(tmp_dir)
+    except OSError:
+        return
+    for name in names:
+        if not TMP_RE.fullmatch(name):
+            continue
+        path = tmp_dir / name
+        with contextlib.suppress(OSError):
+            st = os.lstat(path)
+            if stat.S_ISREG(st.st_mode) and st.st_mtime < started:
+                os.unlink(path)
+
+
+def _real_dir(path: Path) -> bool:
+    """`path` is a directory and not a link or junction (lstat), so temp files are never written through one."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and not getattr(st, "st_reparse_tag", 0)
+
+
 def run(settings: Any, transport: Any, state_dir: Any, run_id: str, gate_ok: bool | None = None) -> dict:
-    """The inbox step of an apply: `{status: done|partial|skipped, pulled, deleted_on_prod, failed}` (state `contribution_inbox`)."""
+    """The inbox step of an apply: `{status: done|partial|skipped, pulled, deleted_on_prod, failed}` (state `contribution_inbox`).
+    An unreadable ledger stops the step: partial, nothing fetched, nothing deleted, the file left exactly as it is."""
     if transport is None:
         return state.skipped_bug_reports()
+    started = time.time()
     directory = Path(state_dir)
     try:
         if gate_ok is None:
             gate_ok = gate_supports_inbox(transport)
         if not gate_ok:
             return state.skipped_bug_reports()  # the dry run's check contribution_inbox_gate_old says why
+        ledger = load_ledger(directory)  # first: a bad ledger stops the step before any gate verb of the inbox
         plan = make_plan(settings, transport, directory)
         target = dev_dir(settings) if plan.fetch else None
-    except PreconditionError:
+    except PreconditionError:  # LedgerUnreadable included (the report's check contribution_inbox_ledger_unreadable names it)
         return _result("partial", failed=1)
-    ledger = load_ledger(directory)
     if plan.adopt:
         for f in plan.adopt:
             ledger[f.name] = f.sha  # the bytes are on dev already (under the name the ledger holds): only the prod delete is left
@@ -262,6 +318,9 @@ def run(settings: Any, transport: Any, state_dir: Any, run_id: str, gate_ok: boo
             tmp_dir.mkdir(parents=True, exist_ok=True)
         except OSError:
             return _result("partial", failed=len(plan.fetch))
+        if not _real_dir(tmp_dir):
+            return _result("partial", failed=len(plan.fetch))  # a link or a file in its place: never written through
+        _sweep(tmp_dir, started)
         for n, batch in enumerate(bugreports._batches(plan.fetch)):
             try:
                 verified, bad = bugreports._fetch_batch(transport, batch, target, directory, ledger, run_id, n, target=TARGET, tmp_dir=tmp_dir,

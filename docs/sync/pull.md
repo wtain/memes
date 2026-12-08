@@ -30,9 +30,21 @@ and may be replaced by the mirror.
    For the inbox the ledger entry alone authorises the prod delete (dev's ingestion moves files out of the inbox), a listed file whose sha256
    is in the ledger under any name is never fetched again, and an entry is dropped when the gate answers `deleted` or `missing`. A file that
    changed after the listing is kept on prod (`mismatch`) and pulled again as new bytes; with no answer at all (exit 1 and an empty stdout)
-   the next pull sends the pairs again. Target (`dev_dir`): tracked `sync.pull.contribution_inbox.dev_dir`, else the shell's
-   `PATH_INGESTION_SOURCE` (dev's ingestion inbox), never `BASE_PATH` or a directory containing it; with `--profile staging` only the overlay's
-   key (`deploy/staging/state/dev-contributions-inbox`), refused when it overlaps the shell's `PATH_INGESTION_SOURCE` or `BASE_PATH`.
+   the next pull sends the pairs again. Accepted window (D13): a pull killed after publishing a file but before its ledger entry was
+   written, with an ingestion run before the rerun, fetches that file again (at worst its popularity is absorbed once more by
+   `ingest_hash_dedup`). Stale temp files of the step (`.bugpull-*.tmp` in `.contribpull/`, left by a hard kill) are removed at the start of
+   the next fetch; only regular files older than the run, never through a link.
+   Target (`dev_dir`): tracked `sync.pull.contribution_inbox.dev_dir`, else the shell's `PATH_INGESTION_SOURCE` (dev's ingestion inbox), never
+   `BASE_PATH` or a directory containing it. With `--profile staging` only the overlay's key (`deploy/staging/state/dev-contributions-inbox`);
+   the guard against the live inbox is `check_profile_targets`, which reads the env files before anything is opened and refuses a key that
+   overlaps the `BASE_PATH` or `PATH_INGESTION_SOURCE` of `environments/.env.it.staging` or of any live `.env.<env>` (the shell's values are
+   dropped by then: a profiled run loads the staging dev file instead).
+   The ledger: a missing file is an empty ledger, so a ledger lost outright cannot be told from a first run (known cost: the files whose prod
+   delete was still open are fetched and published again). A ledger that exists but is unreadable (not JSON, not an object, or any entry that
+   is not `<contribution id>.<ext>: <sha256>`) stops the step: `partial`, nothing fetched, nothing deleted, the file left untouched, and the
+   report carries the check `contribution_inbox_ledger_unreadable` (exit 1 after the tables are committed). The owner then restores the file
+   from a copy, or, after checking which listed uploads are already on dev, moves it aside (`Storage/sync-state/<env>/contribution_inbox_ledger.json`)
+   and accepts the refetch of the open entries.
    The report lists contribution ids (`contribution_inbox_to_fetch`, `contribution_inbox_to_delete_on_prod_after_verified_pull`), counts and
    byte totals, never file names, hashes or bodies; the plan flag `contribution_inbox` (on/off) is part of the plan hash. `--skip-files` skips
    this step too. The pulled bytes are never opened by the pull; the ingestion treats them as untrusted input.

@@ -57,7 +57,8 @@ class Tree:
 
     def write_conf(self, **conf):
         values = {"base_path": self.base, "work_dir": self.work, "incoming_dir": self.incoming, "bug_reports_dir": self.bug,
-                  "contributions_inbox_dir": self.inbox, "backups_dir": self.backups, "facts_dir": self.facts, "probe_require_other_read": "false", "lock_timeout_s": "5"}
+                  "contributions_inbox_dir": self.inbox, "backups_dir": self.backups, "facts_dir": self.facts, "probe_require_other_read": "false",
+                  "lock_timeout_s": "30"}  # generous: a cold first start on Windows must not trip it (tests of the busy lock set their own)
         values.update(conf)
         lines = ["[%s]  # a comment after the header" % ENV_NAME] + ["%s = %s   # inline comment" % (k, v) for k, v in values.items()]
         self.conf_path.write_text("\n".join(lines) + "\n", encoding="utf-8")

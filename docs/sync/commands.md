@@ -64,8 +64,10 @@ opened (exit 2, one line naming the problem):
   file's `BASE_PATH` is the live `it` library, which the sync tools only read); `BUG_REPORTS_PATH` and `PATH_INGESTION_SOURCE` are removed from the
   process environment with `DATABASE_URL`, `DATABASE_URL_READONLY`, `BASE_PATH` and `APP_ENV`;
 - `sync.pull.contribution_inbox.dev_dir` (`deploy/staging/state/dev-contributions-inbox`) overlaps no `BASE_PATH` or `PATH_INGESTION_SOURCE` of
-  `environments/.env.it.staging` or a live env file (in either direction). With a profile the upload pull takes that key only, never the
-  shell's `PATH_INGESTION_SOURCE` (the live library's ingestion inbox), and refuses a target that overlaps the shell's `PATH_INGESTION_SOURCE` or `BASE_PATH`.
+  `environments/.env.it.staging` or a live env file (in either direction). This check reads the env files themselves and is the real guard:
+  by the time the pull runs, the shell's `PATH_INGESTION_SOURCE` and `BASE_PATH` have been removed (above) and the staging dev file loaded,
+  so the upload pull takes the overlay key only and never the live library's ingestion inbox; its own overlap check against the process
+  environment is a second line.
 
 `sync.verify --profile staging` reports A3 and S8 as `skipped` (`staging_no_container_facts`): the staging host container has no docker and no
 systemd timer for `memes-facts.py`, so it never has the facts those two judge. Live runs are unchanged. Its FIX commands carry the profile tokens.

@@ -225,6 +225,99 @@ def test_two_listed_files_with_the_same_bytes_are_fetched_once(world):
     assert list(world.dev_files().values()) == [data] and world.prod_names() == []
 
 
+# --- the ledger fails closed (review Important 1) ------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("content", [
+    b"{not json",  # corrupt JSON
+    b"\xff\xfe\x00garbage",  # not even text
+    b'["00000001-0000-0000-0000-000000000000.jpg"]',  # not an object
+    None,  # one invalid entry among valid ones (filled in below)
+])
+def test_an_unreadable_ledger_stops_the_step_fetches_and_deletes_nothing_and_is_never_overwritten(world, content):
+    files = seed(world)
+    if content is None:
+        good = {inbox_name(5): sha(b"x"), inbox_name(6): sha(b"y")}
+        content = json.dumps({**good, "../evil.jpg": sha(b"z")}).encode()
+    path = world.state / state.CONTRIBUTION_LEDGER_FILE
+    path.write_bytes(content)
+    lists, checks = inbox.plan_report(world.settings, world.transport)
+    assert lists == {} and checks == [{"id": "contribution_inbox_ledger_unreadable", "status": "attention", "severity": "info",
+                                       "detail": "step_stopped_restore_or_remove_the_ledger"}]
+    assert world.run() == {"status": "partial", "pulled": 0, "deleted_on_prod": 0, "failed": 1}
+    assert path.read_bytes() == content  # the evidence is kept as it was
+    assert sorted(world.prod_names()) == sorted(files) and world.dev_files() == {}
+    assert not [c for c in world.transport.calls if c.startswith(("pull-tar", "delete-verified"))]
+    from sync import report as R
+    sec = R.Section(name="pull", tool="sync.pull", checks=checks)
+    assert ".jpg" not in R.render_json(R.Document(env="general", run_id=RUN, tool="sync.pull", dry=True, sections=[sec]))
+
+
+def test_a_missing_ledger_is_a_clean_first_run(world):
+    seed(world)
+    assert not (world.state / state.CONTRIBUTION_LEDGER_FILE).exists()
+    assert world.run() == {"status": "done", "pulled": 2, "deleted_on_prod": 2, "failed": 0}
+
+
+# --- stale temps and hostile tars (review minors 3, 4) -------------------------------------------------------------------------------
+
+def test_a_kill_between_the_temp_write_and_the_publish_leaves_a_temp_the_next_run_sweeps(world, monkeypatch):
+    files = seed(world, 1)
+    real_unlink, real_publish = os.unlink, bugreports._no_clobber
+    monkeypatch.setattr(os, "unlink", lambda *a, **k: None)  # a hard kill: no `finally` cleanup either
+    monkeypatch.setattr(bugreports, "_no_clobber", lambda tmp, final: (_ for _ in ()).throw(Killed()))
+    with pytest.raises(Killed):
+        world.run()
+    monkeypatch.setattr(os, "unlink", real_unlink)
+    monkeypatch.setattr(bugreports, "_no_clobber", real_publish)
+    for p in world.state.glob(".bugpull-*.tar"):
+        p.unlink()  # the tar temp the "kill" left in the state directory (not this test's subject)
+    tmp_dir = world.dev / inbox.TMP_DIR_NAME
+    stale = [p for p in tmp_dir.iterdir()]
+    assert len(stale) == 1 and inbox.TMP_RE.fullmatch(stale[0].name) and world.dev_files() == {}
+    old = stale[0].stat().st_mtime - 60
+    os.utime(stale[0], (old, old))
+    other = tmp_dir / "keep-me.tmp"
+    other.write_bytes(b"not ours")
+    assert world.run() == {"status": "done", "pulled": 1, "deleted_on_prod": 1, "failed": 0}
+    assert sorted(p.name for p in tmp_dir.iterdir()) == ["keep-me.tmp"]  # only the step's own stale temp was swept
+    assert list(world.dev_files().values()) == list(files.values())
+
+
+def test_a_temp_of_the_current_run_is_never_swept(world, tmp_path):
+    tmp_dir = tmp_path / "t"
+    tmp_dir.mkdir()
+    young = tmp_dir / ".bugpull-0123456789ab.tmp"
+    young.write_bytes(b"x")
+    import time
+    inbox._sweep(tmp_dir, time.time() - 3600)
+    assert young.exists()
+
+
+def test_a_hostile_tar_through_the_inbox_step_lands_nothing_and_deletes_nothing(world):
+    from tests.sync.gate_helpers import make_tar, special
+    import tarfile
+
+    files = seed(world, 2)
+    names = sorted(files)
+
+    class Evil(LocalTransport):
+        def _run_to_file(self, line, stdin, dest, timeout):
+            self.calls.append(line)
+            members = [(special("../" + names[0], tarfile.REGTYPE), b"x" * len(files[names[0]])),
+                       (special(names[0], tarfile.SYMTYPE, "/etc/passwd"), None),
+                       (special(inbox_name(9), tarfile.REGTYPE), files[names[1]]),
+                       (special(names[1], tarfile.LNKTYPE, names[0]), None)]
+            Path(dest).write_bytes(make_tar(members))
+            return GateReply(0, b"", "")
+
+    world.transport = Evil(ENV_NAME, world.tree.conf_path, world.tree.incoming)
+    assert world.run() == {"status": "partial", "pulled": 0, "deleted_on_prod": 0, "failed": 2}
+    assert "pull-tar inbox" in world.transport.calls and not [c for c in world.transport.calls if c.startswith("delete-verified")]
+    assert world.dev_files() == {} and not [p for p in world.dev.rglob("*") if p.is_file()]
+    assert not [p for p in world.dev.parent.rglob("*") if "passwd" in p.name or p.name == names[0] and p.parent != world.tree.inbox]
+    assert world.ledger() is None and sorted(world.prod_names()) == names
+
+
 # --- tamper (Review Focus 3) --------------------------------------------------------------------------------------------------------
 
 def test_a_listing_sha_that_differs_from_the_fetched_bytes_is_refused_and_not_deleted(world):
@@ -276,11 +369,15 @@ def test_a_silent_delete_failure_keeps_the_ledger_and_the_next_pull_resends_the_
     t.act = really_deleted
     world.transport = t
     res = world.run()
-    assert res["status"] == "partial" and res["deleted_on_prod"] == 0 and res["failed"] == 2
+    assert res["status"] == "partial" and res["deleted_on_prod"] == 0 and res["failed"] == 2, (res, t.calls)
     assert world.ledger() == {n: sha(d) for n, d in files.items()}
     world.transport = LocalTransport(ENV_NAME, world.tree.conf_path, world.tree.incoming)
     expected_deleted = 0 if really_deleted else 2  # gone already: the gate answers `missing`, which closes the entry
-    assert world.run() == {"status": "done", "pulled": 0, "deleted_on_prod": expected_deleted, "failed": 0}
+    pairs = [(s, n) for n, s in world.ledger().items()]
+    res = world.run()
+    # on failure, show what the gate itself answers for the same pairs now (lock busy, mismatch, ...)
+    assert res == {"status": "done", "pulled": 0, "deleted_on_prod": expected_deleted, "failed": 0}, (
+        res, world.transport.calls, world.transport.delete_verified(pairs, target="inbox"))
     assert "pull-tar inbox" not in world.transport.calls and world.ledger() == {} and world.prod_names() == []
     assert len(world.dev_files()) == 2
 
