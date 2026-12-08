@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
@@ -161,7 +162,11 @@ private fun SuggestionList(state: MySuggestionsUiState, actions: MySuggestionsAc
                     if (state.loadingMore) {
                         CircularProgressIndicator(modifier = Modifier.size(24.dp))
                     } else {
-                        OutlinedButton(onClick = actions.onShowMore, modifier = Modifier.testTag("suggestions_more")) {
+                        OutlinedButton(
+                            onClick = actions.onShowMore,
+                            enabled = !state.busy,
+                            modifier = Modifier.testTag("suggestions_more"),
+                        ) {
                             Text(SuggestionTexts.SHOW_MORE)
                         }
                     }
@@ -183,7 +188,7 @@ private fun SuggestionCard(row: SuggestionRow, busy: Boolean, actions: MySuggest
                     modifier = Modifier
                         .size(72.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .clickable { actions.onMemeClick(imageId) },
+                        .clickable(onClickLabel = "Open meme", role = Role.Button) { actions.onMemeClick(imageId) },
                 )
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

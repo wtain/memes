@@ -91,7 +91,20 @@ object SyncModule {
             redactHeader("Set-Cookie")
         }
 
-    private val uploadJson = Json { ignoreUnknownKeys = true; coerceInputValues = true }
+    /**
+     * Timeouts of the upload client (see [provideBatchUploader]) and no redirects (like AuthModule's auth client, P11):
+     * a redirect would re-send the multipart body or the bearer elsewhere; a 3xx is a request-level answer instead
+     * (prod upload: UNEXPECTED, nothing rejected; capabilities GET: Unavailable).
+     */
+    internal fun uploadBaseClient(): OkHttpClient.Builder = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(2, TimeUnit.MINUTES)
+        .readTimeout(5, TimeUnit.MINUTES)
+        .callTimeout(0, TimeUnit.MILLISECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+
+    private val uploadJson =Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
     /**
      * The upload client of ONE synced environment (A7b plan D6): [base] (timeouts, connection pool) plus that
@@ -129,12 +142,7 @@ object SyncModule {
     @Provides
     @Singleton
     fun provideBatchUploader(source: AlbumFileSource, store: EnvironmentStore, sessions: SessionStore): BatchUploader {
-        val base = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .writeTimeout(2, TimeUnit.MINUTES)
-            .readTimeout(5, TimeUnit.MINUTES)
-            .callTimeout(0, TimeUnit.MILLISECONDS)
-            .build()
+        val base = uploadBaseClient().build()
         val logging = uploadLoggingInterceptor()
         val clock = Clock.systemUTC()
         val apis = ConcurrentHashMap<Pair<String, String>, MemeApiService>()

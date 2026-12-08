@@ -390,4 +390,59 @@ class MemeDetailContributeTest {
         assertTrue(logged.none { it.contains(secretText) || it.contains(secretComment) })
         assertFalse(vm.state.value.contribute.toString().contains(secretText))
     }
+
+    // --- final review fixes: a send in flight, and a failed reload after a send ---
+
+    @Test
+    fun `dismissing the sheet while sending keeps it, and the late failure is shown`() = runTest {
+        val answer = kotlinx.coroutines.CompletableDeferred<Outcome<ContributionView>>()
+        coEvery { contributions.suggestNote(memeId, "New note") } coAnswers { answer.await() }
+        val vm = active()
+        vm.openNoteSheet()
+        vm.onNoteTextChange("New note")
+        vm.sendNote()
+        assertTrue(vm.noteSheet().sending)
+        vm.closeSheet()
+        assertTrue(vm.contribute().sheet is NoteSheetState) // ignored while sending
+        answer.complete(Outcome.NetworkError)
+        assertEquals("Couldn't send. Try again.", vm.noteSheet().error)
+        assertFalse(vm.noteSheet().sending)
+        vm.closeSheet()
+        assertNull(vm.contribute().sheet)
+    }
+
+    @Test
+    fun `reopening a sheet while sending is refused, so no second send`() = runTest {
+        val answer = kotlinx.coroutines.CompletableDeferred<Outcome<ContributionView>>()
+        coEvery { contributions.suggestNote(memeId, any()) } coAnswers { answer.await() }
+        val vm = active()
+        vm.openNoteSheet()
+        vm.onNoteTextChange("New note")
+        vm.sendNote()
+        vm.openNoteSheet()
+        assertTrue(vm.noteSheet().sending)
+        vm.openFlagSheet()
+        assertTrue(vm.contribute().sheet is NoteSheetState)
+        vm.sendNote()
+        coVerify(exactly = 1) { contributions.suggestNote(any(), any()) }
+        answer.complete(Outcome.NetworkError)
+    }
+
+    @Test
+    fun `a failed context reload after a send clears the context and disables the actions`() = runTest {
+        var calls = 0
+        coEvery { contributions.context(memeId) } answers {
+            calls++
+            if (calls == 1) Outcome.Ok(ContributionContextView("Live note", null, null)) else Outcome.NetworkError
+        }
+        coEvery { contributions.suggestNote(memeId, "New note") } returns Outcome.Ok(row(ContributionKind.NOTE, mapOf("text" to "New note")))
+        val vm = active()
+        vm.openNoteSheet()
+        vm.onNoteTextChange("New note")
+        vm.sendNote()
+        assertEquals(2, calls)
+        assertNull(vm.contribute().context)
+        assertFalse(vm.contribute().actionsEnabled)
+        assertTrue(vm.contribute().showActions)
+    }
 }

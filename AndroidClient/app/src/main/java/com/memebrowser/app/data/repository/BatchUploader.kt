@@ -92,7 +92,7 @@ interface BatchUploader {
      * On [UploadRoute.PROD] an [UploadAttempt.HttpError.detail] is only ever the `detail` string of a JSON object (a fixed
      * code), never raw body text; on [UploadRoute.DEV] it falls back to the start of the raw body as before.
      */
-    suspend fun upload(environmentId: String, files: List<UploadFile>, route: UploadRoute = UploadRoute.DEV): UploadAttempt
+    suspend fun upload(environmentId: String, files: List<UploadFile>, route: UploadRoute): UploadAttempt
 }
 
 private const val MAX_RETRY_AFTER_PARSE_SECONDS = Long.MAX_VALUE / 2000

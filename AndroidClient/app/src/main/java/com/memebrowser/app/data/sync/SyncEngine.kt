@@ -409,8 +409,8 @@ class SyncEngine internal constructor(
     private fun prodTerminal(run: Run, a: UploadAttempt.HttpError): SyncState.Failed = when (a.code) {
         401 -> failed(SyncError.SIGNED_OUT, "HTTP 401", run.p)
         404 -> failed(SyncError.NOT_ALLOWED, "HTTP 404", run.p)
-        429 -> if (a.detail == CODE_DAILY_CAP) failed(SyncError.DAILY_CAP, CODE_DAILY_CAP, run.p)
-        else run.retryable(failed(SyncError.RATE_LIMITED, "The server keeps answering 'too many requests'", run.p))
+        // Only `daily_cap` reaches here: every other 429 is the rate-limit wait (isRateLimit) before this is called.
+        429 -> failed(SyncError.DAILY_CAP, CODE_DAILY_CAP, run.p)
         503 -> when (a.detail) {
             CODE_INBOX_UNAVAILABLE -> failed(SyncError.UPLOADS_UNAVAILABLE, CODE_INBOX_UNAVAILABLE, run.p)
             CODE_DUPLICATE_CHECK_UNAVAILABLE ->
@@ -480,7 +480,7 @@ class SyncEngine internal constructor(
                 if (awaitNetwork(run)) continue // same file again after the wait
                 publish(run.env, SyncState.Running(run.startedAt, run.batchNumber, 1, run.p.summary()))
                 run.pacer.record()
-                val terminal = when (val attempt = uploader.upload(run.env, listOf(toUpload(file)))) {
+                val terminal = when (val attempt = uploader.upload(run.env, listOf(toUpload(file)), UploadRoute.DEV)) {
                     is UploadAttempt.Response -> applyBatch(run, listOf(file), attempt.body)
                     is UploadAttempt.HttpError -> when (attempt.code) {
                         429 -> {

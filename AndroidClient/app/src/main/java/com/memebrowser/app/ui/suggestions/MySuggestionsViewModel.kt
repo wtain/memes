@@ -86,13 +86,19 @@ class MySuggestionsViewModel @Inject constructor(
         loadFirstPage()
     }
 
+    /** Never while a withdraw or another load runs; the flag is set before the request starts, so a second tap is a no-op. */
     fun showMore() {
-        val s = _state.value
-        val cursor = s.nextCursor ?: return
-        if (!s.signedIn || s.loading || s.loadingMore) return
+        var cursor: String? = null
+        _state.update { s ->
+            cursor = null // the update may run more than once: only its last run counts
+            val c = s.nextCursor
+            if (c == null || !s.signedIn || s.busy || s.loading || s.loadingMore) return@update s
+            cursor = c
+            s.copy(loadingMore = true, error = null)
+        }
+        val from = cursor ?: return
         launchForCaller { gen ->
-            _state.update { it.copy(loadingMore = true, error = null) }
-            val outcome = repo.mine(null, cursor)
+            val outcome = repo.mine(null, from)
             if (gen != generation) return@launchForCaller
             when (outcome) {
                 is Outcome.Ok -> _state.update {
@@ -107,11 +113,17 @@ class MySuggestionsViewModel @Inject constructor(
         }
     }
 
+    /** Never while "Show more" or another withdraw runs; `busy` is set before the request starts. */
     fun withdraw(id: String) {
-        val s = _state.value
-        if (!s.signedIn || s.busy) return
+        var start = false
+        _state.update { s ->
+            start = false // the update may run more than once: only its last run counts
+            if (!s.signedIn || s.busy || s.loadingMore) return@update s
+            start = true
+            s.copy(busy = true, error = null)
+        }
+        if (!start) return
         launchForCaller { gen ->
-            _state.update { it.copy(busy = true, error = null) }
             val outcome = repo.withdraw(id)
             if (gen != generation) return@launchForCaller
             when (outcome) {

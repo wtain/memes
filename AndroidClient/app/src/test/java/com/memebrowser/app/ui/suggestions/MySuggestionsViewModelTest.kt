@@ -237,4 +237,52 @@ class MySuggestionsViewModelTest {
 
         assertTrue(logged.none { it.contains(secretText) || it.contains(secretComment) || it.contains("cur-1") })
     }
+
+    // --- final review fixes: showMore and withdraw never overlap ---
+
+    @Test
+    fun `show more during a withdraw does nothing`() = runTest {
+        coEvery { repo.mine(null, null, any()) } returns Outcome.Ok(ContributionPageView(listOf(note("a")), "cur-1"))
+        val answer = CompletableDeferred<Outcome<ContributionView>>()
+        coEvery { repo.withdraw("a") } coAnswers { answer.await() }
+        val vm = viewModel()
+        vm.withdraw("a")
+        assertTrue(vm.state.value.busy)
+        vm.showMore()
+        coVerify(exactly = 0) { repo.mine(any(), "cur-1", any()) }
+        assertFalse(vm.state.value.loadingMore)
+        answer.complete(Outcome.NetworkError)
+    }
+
+    @Test
+    fun `withdraw during show more does nothing`() = runTest {
+        coEvery { repo.mine(null, null, any()) } returns Outcome.Ok(ContributionPageView(listOf(note("a")), "cur-1"))
+        val more = CompletableDeferred<Outcome<ContributionPageView>>()
+        coEvery { repo.mine(null, "cur-1", any()) } coAnswers { more.await() }
+        coEvery { repo.withdraw(any()) } returns Outcome.Ok(note("a", status = "withdrawn"))
+        val vm = viewModel()
+        vm.showMore()
+        assertTrue(vm.state.value.loadingMore)
+        vm.withdraw("a")
+        coVerify(exactly = 0) { repo.withdraw(any()) }
+        assertFalse(vm.state.value.busy)
+        more.complete(Outcome.NetworkError)
+    }
+
+    @Test
+    fun `the busy and loading-more flags are set before the request starts`() = runTest {
+        coEvery { repo.mine(null, null, any()) } returns Outcome.Ok(ContributionPageView(listOf(note("a")), "cur-1"))
+        val vm = viewModel()
+        var seenLoadingMore = false
+        coEvery { repo.mine(null, "cur-1", any()) } coAnswers {
+            seenLoadingMore = vm.state.value.loadingMore
+            Outcome.Ok(ContributionPageView(emptyList(), null))
+        }
+        vm.showMore()
+        assertTrue(seenLoadingMore)
+        var seenBusy = false
+        coEvery { repo.withdraw("a") } coAnswers { seenBusy = vm.state.value.busy; Outcome.NetworkError }
+        vm.withdraw("a")
+        assertTrue(seenBusy)
+    }
 }

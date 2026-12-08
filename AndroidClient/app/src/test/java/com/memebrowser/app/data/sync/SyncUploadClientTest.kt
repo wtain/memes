@@ -53,12 +53,14 @@ class SyncUploadClientTest {
     private lateinit var base: OkHttpClient
     private lateinit var sessions: SessionStore
     private lateinit var baseUrl: String
+    private lateinit var certificate: java.security.cert.X509Certificate
 
     private val files = listOf(UploadFile(TREE, "d1", "holiday-secret.jpg", "image/jpeg"), UploadFile(TREE, "d2", "b.png", "image/png"))
 
     @Before
     fun setUp() {
         val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").addSubjectAlternativeName("127.0.0.1").build()
+        certificate = cert.certificate
         val serverCerts = HandshakeCertificates.Builder().heldCertificate(cert).build()
         val clientCerts = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
         server.useHttps(serverCerts.sslSocketFactory(), false)
@@ -246,6 +248,36 @@ class SyncUploadClientTest {
         // The dev route keeps its raw-text fallback.
         server.enqueue(MockResponse().setResponseCode(507).setBody("not json"))
         assertEquals(UploadAttempt.HttpError(507, "not json", null), u.upload("env-a", files, UploadRoute.DEV))
+    }
+
+    // ---- redirects are never followed (like AuthModule's auth client, P11) ----------------------------------
+
+    /** The client of the app's wiring for [env], built from the module's own base builder (so its redirect policy counts). */
+    private fun appUploaderFor(env: String = "env-a"): RetrofitBatchUploader {
+        val clientCerts = HandshakeCertificates.Builder().addTrustedCertificate(certificate).build()
+        val appBase = SyncModule.uploadBaseClient()
+            .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+            .build()
+        val api = SyncModule.uploadService(baseUrl, SyncModule.uploadClient(appBase, env, sessions, clock))
+        return RetrofitBatchUploader({ _, id -> ByteArrayInputStream("data-$id".toByteArray()) }, clock::millis) { api }
+    }
+
+    @Test
+    fun aRedirectOnTheProdUploadIsARequestLevelAnswer_notFollowed() = runBlocking {
+        signIn()
+        server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", "/api/uploads"))
+        server.enqueue(okUpload)
+        val attempt = appUploaderFor().upload("env-a", files, UploadRoute.PROD)
+        assertEquals(UploadAttempt.HttpError(307, null, null), attempt)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun aRedirectOnTheCapabilitiesGetIsUnavailable() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/elsewhere"))
+        server.enqueue(caps("prod", uploads = true, role = "contributor"))
+        assertTrue(appUploaderFor().route("env-a") is RouteResolution.Unavailable)
+        assertEquals(1, server.requestCount)
     }
 
     // ---- privacy ------------------------------------------------------------------------------------------

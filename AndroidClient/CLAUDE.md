@@ -178,6 +178,8 @@ Plan: `docs/superpowers/plans/2026-12-06-a7b-android-contributor-actions.md` (Re
   upload client. Stage `dev` or a 404 (old backend) -> `UploadRoute.DEV` (`POST /api/uploads`, unchanged); stage `prod` with `features.uploads` -> `UploadRoute.PROD`
   (`POST /api/contributions/uploads`, `MemeApiService.uploadContributions`); prod without uploads sends nothing: role `anonymous` -> `Failed(SIGNED_OUT)`, else
   `Failed(NOT_ALLOWED)`; a 401 -> `SIGNED_OUT`; no answer, a 5xx or an unreadable body -> `Failed(NETWORK)` (retryable); another stage -> `UNEXPECTED`. No route is guessed.
+  So every sync attempt, dev included, now starts with this capabilities GET: a 5xx, a redirect or a timeout there ends the attempt `NETWORK` (retryable)
+  before any file is sent, and a stage other than `dev`/`prod` ends it `UNEXPECTED`. The upload client follows no redirect (a 3xx on an upload is `UNEXPECTED`).
 - Bearer: `SyncAuthInterceptor` (one per environment id, built in `SyncModule.uploadClient`, cache key environment id + base URL) sends that environment's session
   only under `bearerFor` (https, exact origin, unexpired) and clears the sent token on a 401 (`clearIfToken`). Never `AuthInterceptor` (it reads the SELECTED environment).
   It sits before the upload logging interceptor (BASIC in debug, nothing in release: no headers, no file names).

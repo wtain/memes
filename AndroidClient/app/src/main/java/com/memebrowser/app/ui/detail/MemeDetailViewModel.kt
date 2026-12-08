@@ -252,27 +252,33 @@ class MemeDetailViewModel @Inject constructor(
                 Outcome.NotAllowed -> updateContribute { it.copy(hidden = true, context = null, sheet = null) }
                 is Outcome.Refused ->
                     if (outcome.code == Outcome.NOT_FOUND) updateContribute { it.copy(hidden = true, context = null, sheet = null) }
-                // Otherwise the buttons stay disabled until the context is known.
-                else -> Unit
+                // Otherwise the buttons are disabled until the context is known again: after a send the old context
+                // no longer says which row a new send would replace (like the web ContributeBar).
+                else -> updateContribute { it.copy(context = null) }
             }
         }
     }
 
+    /** True while the open sheet's send is in flight: the sheet can be neither closed nor replaced (no second send). */
+    private val ContributeState.sending: Boolean
+        get() = (sheet as? NoteSheetState)?.sending == true || (sheet as? FlagSheetState)?.sending == true
+
     fun openNoteSheet() {
         val c = _state.value.contribute
         val context = c.context ?: return
-        if (!c.actionsEnabled) return
+        if (!c.actionsEnabled || c.sending) return
         updateContribute { it.copy(sheet = NoteSheetState.from(context), message = null) }
     }
 
     fun openFlagSheet() {
         val c = _state.value.contribute
         val context = c.context ?: return
-        if (!c.actionsEnabled) return
+        if (!c.actionsEnabled || c.sending) return
         updateContribute { it.copy(sheet = FlagSheetState.from(context), message = null) }
     }
 
-    fun closeSheet() = updateContribute { it.copy(sheet = null) }
+    /** Ignored while a send is in flight, so its answer (a refusal or a network error) always reaches the open sheet. */
+    fun closeSheet() = updateContribute { if (it.sending) it else it.copy(sheet = null) }
 
     fun dismissContributeMessage() = updateContribute { it.copy(message = null) }
 
@@ -291,7 +297,11 @@ class MemeDetailViewModel @Inject constructor(
         launchContribute { gen ->
             val outcome = contributions.suggestNote(memeId, sheet.text)
             if (gen != contributeGeneration) return@launchContribute
-            onSent(outcome) { message -> updateNote { it.copy(sending = false, error = message) } }
+            onSent(outcome) { message ->
+                updateContribute { c ->
+                    (c.sheet as? NoteSheetState)?.let { c.copy(sheet = it.copy(sending = false, error = message)) } ?: c.copy(message = message)
+                }
+            }
         }
     }
 
@@ -313,11 +323,18 @@ class MemeDetailViewModel @Inject constructor(
         launchContribute { gen ->
             val outcome = contributions.suggestFlag(memeId, reason, comment, duplicateOf)
             if (gen != contributeGeneration) return@launchContribute
-            onSent(outcome) { message -> updateFlag { it.copy(sending = false, error = message) } }
+            onSent(outcome) { message ->
+                updateContribute { c ->
+                    (c.sheet as? FlagSheetState)?.let { c.copy(sheet = it.copy(sending = false, error = message)) } ?: c.copy(message = message)
+                }
+            }
         }
     }
 
-    /** What a send came to; [keepSheet] shows a refusal or a network error in the sheet, which keeps the draft. */
+    /**
+     * What a send came to; [keepSheet] shows a refusal or a network error in the sheet, which keeps the draft (and, should
+     * the sheet be gone, as the snackbar message: a late failure is never lost).
+     */
     private fun onSent(outcome: Outcome<*>, keepSheet: (String) -> Unit) {
         when (outcome) {
             is Outcome.Ok -> {

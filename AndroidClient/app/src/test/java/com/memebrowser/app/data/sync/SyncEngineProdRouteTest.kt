@@ -282,6 +282,9 @@ class SyncEngineProdRouteTest {
         Row(500, null, SyncError.SERVER, true),
         Row(502, null, SyncError.SERVER, true),
         Row(400, null, SyncError.UNEXPECTED, false),
+        // The upload client follows no redirect: a 3xx is a request-level answer like any other status.
+        Row(302, null, SyncError.UNEXPECTED, false),
+        Row(307, null, SyncError.UNEXPECTED, false),
     )
 
     @Test
