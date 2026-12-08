@@ -122,7 +122,9 @@ _FEATURE_ROUTES: dict[str, tuple[tuple[str, str], ...]] = {
     "comics": (("GET", "/api/comics"),),
     "ratings": (("GET", "/api/meme-from-text/ratings"),),
     "statistics": (("GET", "/api/diagnostics/statistics"),),
-    "uploads": (("POST", "/api/uploads"),),
+    # Auth A6 (plan D20): the contributor upload route. On dev every route is served, so the dev page (which posts to the dev-only
+    # /api/uploads) still sees true; on prod only a contributor or an admin does.
+    "uploads": (("POST", "/api/contributions/uploads"),),
     "history": (("GET", "/api/history"),),
     "admin": (("GET", "/api/admin/batches/runs"),),
     # Routes of later auth phases (A4, A2): without a verdict a route counts as not served, so both are false until then.

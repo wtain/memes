@@ -1,0 +1,80 @@
+import { ContributionRequestError } from "../api/errors"
+import type { Stage } from "../features/visibility"
+import type { UploadResponse } from "../types/generated/all"
+
+/**
+ * Fixed texts of the upload page. The server's own words (a refusal's detail, a per-file `reason`, the echoed file name) never
+ * reach the page: a file is named by the local File the user picked, a result and a refusal by one of these texts.
+ */
+
+/** Shown on prod above the drop zone: a contributor's upload is a suggestion. */
+export const REVIEW_NOTICE = "Your upload goes to the owner for review."
+
+export type FileOutcome = "accepted" | "duplicate" | "invalid" | "too_large"
+
+export function outcomeText(outcome: FileOutcome, stage: Stage): string {
+  switch (outcome) {
+    case "accepted": return stage === "prod" ? "Sent for review" : "Uploaded"
+    case "duplicate": return "Already on the site"
+    case "too_large": return "Larger than 20 MB"
+    case "invalid": return "Not a supported image"
+  }
+}
+
+export const clientTooLargeText = (name: string) => `${name}: larger than 20 MB, it will not be sent.`
+export const clientBadTypeText = (name: string) => `${name}: not a supported image type, it will not be sent.`
+export const notSentText = (count: number) =>
+  `${count} file${count === 1 ? " was" : "s were"} not sent. They are still in the list.`
+
+export const GENERIC_UPLOAD_MESSAGE = "Upload failed. Try again later."
+const TOO_LARGE = "This upload is too large. Try fewer files at a time."
+const UNAVAILABLE = "Uploads are not available right now. Try again later."
+
+/** Request-level codes of POST /api/contributions/uploads (plan D8). */
+const REQUEST_MESSAGES: Record<string, string> = {
+  contributions_are_made_on_prod: "Uploads for review are made on the public site.",
+  too_large: TOO_LARGE,
+  too_many_files: "Too many files in one upload. Try fewer files at a time.",
+  daily_cap: "Daily upload limit reached. Try again tomorrow.",
+  inbox_unavailable: UNAVAILABLE,
+  duplicate_check_unavailable: UNAVAILABLE,
+  inbox_full: "The upload inbox is full. Try again later.",
+  inbox_write_failed: "The files could not be stored. Try again later.",
+}
+
+const STATUS_MESSAGES: Record<number, string> = {
+  401: "Please sign in again.",
+  404: "Uploads are not available for your account.",
+  413: TOO_LARGE, // the edge answers a body over its bound with a bare 413 (no JSON, no code)
+  429: "Too many uploads in a short time. Try again in a minute.", // the per-client rate limit: a plain-text detail, not a code
+}
+
+/** A fixed text for a refused upload request: by reason code first, then by status. */
+export function requestMessageFor(error: unknown): string {
+  if (!(error instanceof ContributionRequestError)) return GENERIC_UPLOAD_MESSAGE
+  if (error.code !== undefined && Object.hasOwn(REQUEST_MESSAGES, error.code)) return REQUEST_MESSAGES[error.code]
+  return Object.hasOwn(STATUS_MESSAGES, error.status) ? STATUS_MESSAGES[error.status] : GENERIC_UPLOAD_MESSAGE
+}
+
+export interface FileResult {
+  file: File
+  outcome: FileOutcome
+}
+
+/** One result per file of a sent batch, in batch order. `index` is the position in that request's `files` parts. */
+export function resultsOf(batch: readonly File[], response: UploadResponse): FileResult[] {
+  const byIndex = new Map<number, FileOutcome>()
+  for (const item of response.uploaded) {
+    if (item.index !== undefined) byIndex.set(item.index, item.status === "duplicate" ? "duplicate" : "accepted")
+  }
+  // The only per-file failure the page tells apart is the size bound; every other reason is "not a supported image".
+  for (const item of response.failed) {
+    if (item.index !== undefined) byIndex.set(item.index, item.reason.startsWith("File too large") ? "too_large" : "invalid")
+  }
+  const results: FileResult[] = []
+  batch.forEach((file, index) => {
+    const outcome = byIndex.get(index)
+    if (outcome !== undefined) results.push({ file, outcome })
+  })
+  return results
+}

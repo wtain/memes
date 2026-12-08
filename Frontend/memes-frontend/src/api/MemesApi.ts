@@ -108,7 +108,11 @@ export interface MemesApi {
   getTrendsRun(runId: string, minValue?: number): Promise<TrendEntry[]>;
   getTrendsHistory(label: string, name: string): Promise<TrendHistoryEntry[]>;
 
+  /** Dev only: POST /api/uploads into the ingestion inbox. */
   uploadMemes(files: File[]): Promise<UploadResponse>;
+  /** A contributor's upload on prod (auth A6): POST /api/contributions/uploads, the same answer shape. A refusal throws
+   *  ContributionRequestError with the status and the reason code only (none for the edge's bare 413). */
+  uploadContributions(files: File[]): Promise<UploadResponse>;
 
   getStatistics(options?: { live?: boolean }): Promise<StatisticsResponse>;
 

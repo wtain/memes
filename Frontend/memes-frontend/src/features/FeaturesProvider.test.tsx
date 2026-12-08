@@ -16,7 +16,7 @@ const ALL_ON: CapabilitiesFeatures = {
 
 const PATHS = [
   "/untagged", "/no-ocr", "/flagged", "/duplicates", "/ingestion", "/statistics", "/trends",
-  "/trends/date/2026-01-01", "/trends/history/PERSON/x", "/reply", "/upload", "/admin", "/admin/profiles",
+  "/trends/date/2026-01-01", "/trends/history/PERSON/x", "/reply", "/admin", "/admin/profiles",
   "/admin/recut", "/admin/discovery", "/admin/comics", "/admin/comics/candidates", "/admin/comics/c1",
 ]
 
@@ -34,6 +34,7 @@ function renderApp(path: string, stage: Stage, load?: () => Promise<Capabilities
               <Route path="/explore" element={<div>explore-content</div>} />
               <Route path="/concepts" element={<div>concepts-content</div>} />
               <Route path="/search" element={<div>search-content</div>} />
+              <Route path="/upload" element={<div>upload-content</div>} />
               {[...PATHS, "/trends/date/:date", "/trends/history/:label/:name", "/admin/comics/:id"].map(p => (
                 <Route key={p} path={p} element={<div>page-{p}</div>} />
               ))}
@@ -53,6 +54,12 @@ function open(group: string) {
   fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${group}`) }))
 }
 
+/** The items of a menu group, opening it first when it is closed (safe to call again inside waitFor). */
+function menuItems(group: string): string[] {
+  if (screen.queryByRole("menu", { name: group }) === null) open(group)
+  return within(screen.getByRole("menu", { name: group })).getAllByRole("menuitem").map(i => i.textContent ?? "")
+}
+
 describe("menu on a prod build", () => {
   it("drops the Cleanup and Admin groups and the hidden entries of Find and Library", async () => {
     renderApp("/explore", "prod", () => Promise.resolve(null))
@@ -70,8 +77,19 @@ describe("menu on a prod build", () => {
   })
 
   it("lets a capability take Concepts away, and the Library group with it", async () => {
-    renderApp("/explore", "prod", () => Promise.resolve(snap({ ...ALL_ON, concepts: false, contribute: false, managePeople: false })))
+    renderApp("/explore", "prod", () => Promise.resolve(snap({ ...ALL_ON, concepts: false, contribute: false, managePeople: false, uploads: false })))
     await waitFor(() => expect(groupButtons()).toEqual(["Find"]))
+  })
+
+  it("shows Upload on prod to a caller whose uploads flag is on (a contributor), and not to one without it", async () => {
+    renderApp("/explore", "prod", () => Promise.resolve(snap({ ...ALL_ON, uploads: true }, "contributor")))
+    await waitFor(() => expect(menuItems("Library")).toEqual(["Upload", "Concepts", "My suggestions"]))
+  })
+
+  it("hides Upload on prod when the uploads flag is off", async () => {
+    // contribute stays on, so "My suggestions" appearing proves the capabilities were applied
+    renderApp("/explore", "prod", () => Promise.resolve(snap({ ...ALL_ON, uploads: false }, "user")))
+    await waitFor(() => expect(menuItems("Library")).toEqual(["Concepts", "My suggestions"]))
   })
 
   it("keeps the build menu when the capabilities call fails", async () => {
@@ -120,6 +138,17 @@ describe("route redirects", () => {
   it("leaves the browse routes alone on a prod build once the capabilities are known", async () => {
     renderApp("/search", "prod", () => Promise.resolve(snap(ALL_ON)))
     await waitFor(() => expect(screen.getByText("search-content")).toBeInTheDocument())
+  })
+
+  it("serves /upload on prod to a contributor (uploads flag on)", async () => {
+    renderApp("/upload", "prod", () => Promise.resolve(snap({ ...ALL_ON, uploads: true }, "contributor")))
+    await waitFor(() => expect(screen.getByText("upload-content")).toBeInTheDocument())
+  })
+
+  it("redirects /upload on prod when the uploads flag is off (a user)", async () => {
+    renderApp("/upload", "prod", () => Promise.resolve(snap({ ...ALL_ON, uploads: false }, "user")))
+    await waitFor(() => expect(screen.getByText("home-content")).toBeInTheDocument())
+    expect(screen.queryByText("upload-content")).not.toBeInTheDocument()
   })
 
   it("redirects /concepts once a capability turns it off", async () => {

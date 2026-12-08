@@ -10,7 +10,7 @@ export type Feature =
   | "statistics"
   | "trends"     // the news Trends pages (not the trending memes list)
   | "reply"      // /reply (meme from text)
-  | "upload"
+  | "upload"     // /upload; on prod a contributor's upload for review (POST /api/contributions/uploads, auth A6)
   | "history"    // history screens
   | "curator"    // MemePage curator controls: profile editor, description feedback, note, flag toggle, popularity set control
   | "comics"     // MemeComicsBlock, the card "Add to comics" action, every /api/comics call
@@ -19,7 +19,7 @@ export type Feature =
   | "people"     // /admin/people
 
 /** What a prod build still shows; every other feature is hidden there. */
-const SHOWN_ON_PROD: ReadonlySet<Feature> = new Set<Feature>(["concepts", "contribute", "people"])
+const SHOWN_ON_PROD: ReadonlySet<Feature> = new Set<Feature>(["concepts", "contribute", "people", "upload"])
 
 /** The backend capability flag that must also be on for a feature, or null when the feature has none. */
 const CAPABILITY: Record<Feature, keyof CapabilitiesFeatures | null> = {
@@ -38,7 +38,7 @@ const CAPABILITY: Record<Feature, keyof CapabilitiesFeatures | null> = {
 }
 
 /** Role-gated features: on prod a missing capabilities answer hides them (fail closed). */
-const FAIL_CLOSED: ReadonlySet<Feature> = new Set<Feature>(["contribute", "people"])
+const FAIL_CLOSED: ReadonlySet<Feature> = new Set<Feature>(["contribute", "people", "upload"])
 
 export const ALL_FEATURES = Object.keys(CAPABILITY) as Feature[]
 

@@ -518,6 +518,15 @@ export class HttpMemesApi implements MemesApi {
     return res.json()
   }
 
+  async uploadContributions(files: File[]): Promise<UploadResponse> {
+    const form = new FormData()
+    for (const file of files) form.append("files", file)
+    const res = await authFetch(`${this.baseUrl}/api/contributions/uploads`, { method: "POST", body: form })
+    // readDetailCode tolerates a body that is not JSON (the edge answers a too large body with a bare 413).
+    if (!res.ok) throw new ContributionRequestError(res.status, await readDetailCode(res))
+    return res.json()
+  }
+
   async getStatistics(options?: { live?: boolean }): Promise<StatisticsResponse> {
     const query = options?.live ? "?live=true" : ""
     const res = await authFetch(`${this.baseUrl}/api/diagnostics/statistics${query}`, { headers: { Accept: "application/json" } })

@@ -114,6 +114,8 @@ export function makeMockApi(overrides: Partial<MemesApi> = {}): MemesApi {
     listContributionReview: vi.fn().mockResolvedValue({ items: [], nextCursor: null }),
     listContributionContributors: vi.fn().mockResolvedValue([]),
     decideContribution: vi.fn().mockRejectedValue(new Error('not stubbed')),
+    uploadMemes: vi.fn().mockResolvedValue({ uploaded: [], failed: [], total_accepted: 0, total_failed: 0 }),
+    uploadContributions: vi.fn().mockResolvedValue({ uploaded: [], failed: [], total_accepted: 0, total_failed: 0 }),
     ...overrides,
   } as MemesApi
 }

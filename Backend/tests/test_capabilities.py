@@ -72,6 +72,18 @@ def test_contribute_and_manage_people_follow_the_route_verdicts_on_prod(prod):
         "anonymous": (False, False), "user": (False, False), "contributor": (True, False), "admin": (True, True)}
 
 
+def test_uploads_follows_the_contribution_upload_route_on_prod(prod):
+    """Auth A6 (plan D20): `uploads` is derived from POST /api/contributions/uploads (CONTRIBUTOR), never from the dev-only /api/uploads."""
+    assert diagnostics_module._FEATURE_ROUTES["uploads"] == (("POST", "/api/contributions/uploads"),)
+    assert {role: _call(CALLERS[role])[0].features.uploads for role in CALLERS} == {
+        "anonymous": False, "user": False, "contributor": True, "admin": True}
+
+
+def test_uploads_is_on_for_the_dev_caller(monkeypatch):
+    monkeypatch.setattr(config.stage, "STAGE", "dev")
+    assert _call(DEV_CALLER)[0].features.uploads is True
+
+
 def test_capabilities_not_cacheable(prod):
     _, response = _call(CALLERS["user"])
     assert response.headers["cache-control"] == "private, no-store"
