@@ -140,3 +140,52 @@ def test_unknown_environment_and_missing_archive_are_refused(srv, tmp_path):
 def test_script_hygiene():
     assert b"\r" not in SCRIPT.read_bytes()
     assert subprocess.run([BASH, "-n", str(SCRIPT)], capture_output=True).returncode == 0
+
+
+def test_the_web_directory_itself_never_changes(srv, tmp_path):
+    """The edge Caddy bind-mounts web/ itself: a renamed directory would stay invisible to it (A8 final review C1)."""
+    if os.name != "posix":
+        pytest.skip("inode identity")
+    assert run(srv, "it", good(tmp_path, b"v1")).returncode == 0
+    before = (srv / "it" / "web").stat().st_ino
+    assert run(srv, "it", good(tmp_path, b"v2")).returncode == 0
+    assert run(srv, "it", good(tmp_path, b"v3")).returncode == 0
+    assert (srv / "it" / "web").stat().st_ino == before
+    assert b"v3" in (srv / "it" / "web" / "index.html").read_bytes()
+
+
+def test_files_of_the_old_build_are_pruned_and_empty_dirs_removed(srv, tmp_path):
+    old = make_tar(tmp_path / "old.tar.gz", [("index.html", "file", b"old"), ("assets", "dir", None), ("assets/old-1234.js", "file", b"x"),
+                                             ("gone", "dir", None), ("gone/a.txt", "file", b"x")])
+    assert run(srv, "it", old).returncode == 0
+    assert run(srv, "it", good(tmp_path, b"new")).returncode == 0
+    web = srv / "it" / "web"
+    assert not (web / "assets" / "old-1234.js").exists()
+    assert not (web / "gone").exists()
+    assert (web / "assets" / "app.js").is_file()
+    assert not [p for p in web.rglob(".install-web*")]
+
+
+def test_rollback_puts_the_previous_build_back_and_can_be_rolled_back(srv, tmp_path):
+    assert run(srv, "it", good(tmp_path, b"v1")).returncode == 0
+    assert run(srv, "it", good(tmp_path, b"v2")).returncode == 0
+    out = run(srv, "it", "--rollback")
+    assert out.returncode == 0, out.stderr
+    assert b"v1" in (srv / "it" / "web" / "index.html").read_bytes()
+    assert b"v2" in (srv / "it" / "web.prev" / "index.html").read_bytes()
+    assert run(srv, "it", "--rollback").returncode == 0
+    assert b"v2" in (srv / "it" / "web" / "index.html").read_bytes()
+
+
+def test_rollback_without_a_previous_build_is_refused(srv, tmp_path):
+    assert run(srv, "it", good(tmp_path)).returncode == 0
+    out = run(srv, "it", "--rollback")
+    assert out.returncode != 0 and "web.prev" in out.stderr
+
+
+def test_an_archive_over_the_size_cap_is_refused(srv, tmp_path):
+    big = make_tar(tmp_path / "big.tar.gz", [("index.html", "file", b"x"), ("blob", "file", b"0" * 3_000_000)])
+    out = subprocess.run([BASH, str(SCRIPT), "it", str(big)], capture_output=True, text=True,
+                         env={**os.environ, "MEMES_SRV": str(srv), "WEB_MAX_MB": "1"})
+    assert out.returncode != 0 and "more than 1 MB" in out.stderr
+    assert not (srv / "it" / "web" / "blob").exists()

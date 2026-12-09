@@ -155,7 +155,7 @@ moves and hashes them into dev's ingestion inbox and never opens or previews the
 | Route | Prod | Why it is open to that role |
 |---|---|---|
 | `GET /health`, `GET /api/diagnostics/health`, `GET /api/diagnostics/capabilities` | `ANON` | Liveness, and which features this stage has |
-| `GET /api/auth/login/google`, `GET /api/auth/callback/google`, `POST /api/auth/token/google`, `POST /api/auth/logout`, `GET /api/auth/me` | `ANON` | Sign-in itself. Login, callback and token share the per-client `auth` limit; refusals are generic |
+| `GET /api/auth/login/google`, `GET /api/auth/callback/google`, `POST /api/auth/token/google`, `GET /api/auth/nonce`, `POST /api/auth/logout`, `GET /api/auth/me` | `ANON` | Sign-in itself. Login, callback and token share the per-client `auth` limit; refusals are generic |
 | `GET /api/images/{image_id}` | `ANON` | Image bytes: a shared link's picture must load for an anonymous visitor. Image ids are random UUIDs |
 | `GET /api/share/{image_id}` | `ANON` | Link preview. An anonymous visitor gets an image-only page (picture, preview tags, "Sign in to see more"); a signed-in one is redirected to the meme page |
 | `GET /api/images`, `/{image_id}/similar`, `/{image_id}/descriptions`, `/meme/{image_id}`, `/meme/{image_id}/popularity`, `/meme/{image_id}/impressions`, `/trending` | `USER` | Search and browse |

@@ -41,7 +41,7 @@ Do these in order; each step names where its detail lives. `<env>` is one enviro
    `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d` from `deploy/prod/edge`. Hostnames must already resolve to the VPS so Caddy can obtain certificates.
    The repo uses `https://<env>.example.invalid` placeholders; set the real hostnames in the same change in `environments/settings.<env>.prod.yaml` (`cors.origins`) and the edge env file.
    The web build (`VITE_STAGE=prod`) goes into `/srv/memes/<env>/web`; `python -m tools.prod_web --env <env>` builds and packs it and prints the `scp` and `sudo /opt/memes/install-web.sh <env> <archive>` lines
-   (atomic swap, previous build kept as `web.prev`; `docs/sync/vps-first-rollout.md` section 3 step 4).
+   (atomic swap, previous build kept as `web.prev`; `docs/sync/vps-first-rollout.md` section 3 step 4; `install-web.sh <env> --rollback` goes back).
 6. **First migration.** README release steps 2 and 2b: `docker compose ... --profile ops run --rm migrate` (migrate, grants, verify-grants), then
    `provision.sh grants <env>` is the same grants step; start the backend, set `memes.revision` to the full commit sha, smoke-test `/health` and
    `/api/diagnostics/capabilities` (`environment` must equal `<env>`, `stage` must be `prod`).
@@ -53,7 +53,7 @@ Do these in order; each step names where its detail lives. `<env>` is one enviro
 9. **Workstation settings and secret.** Create `environments/.env.<env>.sync` (git-ignored; `SYNC_WRITER_PASSWORD`, `SYNC_READER_PASSWORD`, restricted permissions).
    Fill the tracked `sync.dev.database` (name of the dev database of the environment) and `sync.prod.api_url` (public base URL) in `environments/settings.<env>.yaml`;
    the other `sync.prod.*` values (database, roles, aliases, ports) are already there.
-10. **Doctor.** `python -m sync.doctor --env <env>` must exit 0 (H6, the gate, is skipped by the doctor). Then `python -m sync.verify --env <env>`.
+10. **Doctor.** `python -m sync.doctor --env <env>` must exit 0 once the first seed is done (H6, the gate, is skipped by the doctor; before the seed the only failure is H9 `state_seeding_want_serving`). Then `python -m sync.verify --env <env>`.
 11. **First seed.** [first-seed-and-routine.md](first-seed-and-routine.md). After it: owner rebuilds the indexes, sets `memes.state = serving`, `python -m sync.verify --env <env> --deep-files`.
 
 For the next releases use the README release runbook; after each release run a dry-run sync, read the report, apply.

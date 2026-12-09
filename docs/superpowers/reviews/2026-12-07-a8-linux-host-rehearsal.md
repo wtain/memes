@@ -17,10 +17,12 @@ Notation: `PS>` is PowerShell on Windows from the repo root of your worktree (`H
 
 ## 1. The Ubuntu distro
 
+Use a **dedicated** distro so nothing of your existing Ubuntu is changed or destroyed: `PS> wsl --install -d Ubuntu-24.04 --name memes-rehearsal` (WSL 2.4 or newer; on an older WSL: `wsl --update`, or export a copy of your Ubuntu with `wsl --export` and `wsl --import` it as `memes-rehearsal`). Create the Linux user when asked, then open it with `PS> wsl -d memes-rehearsal`. Every `U$` below runs there.
+
 1. `U$ systemctl is-system-running` must print `running` (or `degraded`). If it says `offline`/fails: `echo -e "[boot]\nsystemd=true" | sudo tee /etc/wsl.conf`, then `PS> wsl --shutdown` and start Ubuntu again.
-2. **Docker Desktop must not serve this distro**, otherwise every container would run on your workstation's engine next to staging and the dev databases. Docker Desktop, Settings, Resources, WSL integration: Ubuntu **off**. Then `U$ which docker` must print nothing yet.
+2. **Docker Desktop must not serve this distro**, otherwise every container would run on your workstation's engine next to staging and the dev databases. Docker Desktop, Settings, Resources, WSL integration: `memes-rehearsal` **off** (new distros are only on if "enable integration with additional distros" is). Then `U$ which docker` must print nothing yet.
 3. `U$ sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 openssh-server python3 unzip && sudo systemctl enable --now docker ssh`
-4. sshd on port 2222 (so it cannot clash with anything on Windows): `U$ echo "Port 2222" | sudo tee /etc/ssh/sshd_config.d/10-port.conf && sudo systemctl restart ssh && sudo ss -ltnp | grep 2222`
+4. sshd on port 2222 (so it cannot clash with anything on Windows): `U$ echo "Port 2222" | sudo tee /etc/ssh/sshd_config.d/10-port.conf && sudo systemctl daemon-reload && sudo systemctl restart ssh.socket ssh && sudo ss -ltnp | grep 2222` (Ubuntu 24.04 starts sshd through `ssh.socket`; restarting only `ssh` keeps port 22. If `grep` prints nothing, tell me.)
 5. Your Ubuntu login is the "admin user" of section 3. Note it: `U$ whoami`.
 
 Record the Ubuntu version and `docker --version` in the results table.
@@ -71,13 +73,13 @@ Generate the passwords with hex (see the note at the end of this section) and ke
 
 ```bash
 U$ cd ~/memes-src/deploy/prod
-U$ for n in POSTGRES OWNER APP SYNC_W SYNC_R RO; do echo "$n=$(openssl rand -hex 24)"; done > ~/rehearsal.pw; chmod 600 ~/rehearsal.pw; . ~/rehearsal.pw
+U$ for n in POSTGRES OWNER APP SYNC_W SYNC_R RO; do echo "MEMES_PW_$n=$(openssl rand -hex 24)"; done > ~/rehearsal.pw; chmod 600 ~/rehearsal.pw
 U$ sudo mkdir -p /srv/memes/it/pgconf
 U$ sudo postgres/provision.sh render it /srv/memes/it/pgconf
 U$ cp env/it.prod.env.example env/it.prod.env && chmod 600 env/it.prod.env
 ```
 
-Edit `env/it.prod.env` (nano) to these values (names from the example's comments; `<…>` from `~/rehearsal.pw` or the command shown; **BACKEND_TAG is the `$SHA` of section 2, 40 characters**):
+Edit `env/it.prod.env` (nano) to these values (names from the example's comments; `<POSTGRES>`, `<OWNER>`, `<APP>`, … are the `MEMES_PW_*` values of `~/rehearsal.pw`, read them with `cat` on the Ubuntu side only; **BACKEND_TAG is the `$SHA` of section 2, 40 characters**):
 
 ```
 MEMES_ENV=it
@@ -107,11 +109,12 @@ Then:
 
 ```bash
 U$ sudo docker compose -p memes-it --env-file env/it.prod.env up -d db
-U$ sudo env MEMES_PW_OWNER=$OWNER MEMES_PW_APP=$APP MEMES_PW_SYNC_W=$SYNC_W MEMES_PW_SYNC_R=$SYNC_R MEMES_PW_RO=$RO postgres/provision.sh apply it
+U$ set -a; . ~/rehearsal.pw; set +a      # POSTGRES is not used by provision.sh apply; the other five are
+U$ sudo --preserve-env=MEMES_PW_OWNER,MEMES_PW_APP,MEMES_PW_SYNC_W,MEMES_PW_SYNC_R,MEMES_PW_RO postgres/provision.sh apply it
 U$ sudo docker compose -p memes-it --env-file env/it.prod.env --profile ops run --rm migrate
 U$ sudo docker compose -p memes-it --env-file env/it.prod.env up -d backend metrics
 U$ sudo docker compose -p memes-it --env-file env/it.prod.env ps
-U$ sudo docker exec memes-it-db-1 psql -U postgres -d memes_it -c "ALTER DATABASE memes_it SET memes.revision = '<SHA>'"
+U$ sudo docker exec -u postgres memes-it-db-1 psql -X -d memes_it -c "ALTER DATABASE memes_it SET memes.revision = '<SHA>'"
 ```
 
 (If the db container is not called `memes-it-db-1`, use `sudo docker ps`.) Expect: provision prints grants applied and verified, migrate ends "database is at f5c8a2d9e316",
@@ -146,37 +149,37 @@ The web install (new in A8 Task 3). On Windows, build and pack the prod SPA, the
 PS> python -m tools.prod_web --env it --out C:\Users\ramiz\rehearsal\web
 ```
 
-It builds (a minute or two) and prints an `scp` and an `ssh` line; **do not run those**, they name a host you do not have. Instead copy the archive it names (in `…\rehearsal\web\`) and install it in Ubuntu:
+It builds (a minute or two) and prints an `scp` and an `ssh` line; **do not run those**, they name a host you do not have. Instead the archive is `…\rehearsal\web\it\web-it.tar.gz`; install it in Ubuntu:
 
 ```bash
-U$ ls $R/web/*.tar.gz
-U$ sudo /opt/memes/install-web.sh it $R/web/<the archive>
+U$ ls $R/web/it/
+U$ sudo /opt/memes/install-web.sh it $R/web/it/web-it.tar.gz
 U$ ls -l /srv/memes/it/web | head; curl -sk https://it.localhost/ | head -c 300
 ```
 
-Expect the SPA's `index.html`, owner `memesync-it`. Then the failure cases: `U$ sudo /opt/memes/install-web.sh it /etc/hostname` (refused, "not a tar archive"), and run the install a **second** time: `/srv/memes/it/web.prev` exists and `web` is still served.
+Expect the SPA's `index.html`, owner `memesync-it`. Then: `U$ ls -di /srv/memes/it/web` (note the number), run the install a **second** time: the number is **unchanged** (the directory itself must never be replaced: Caddy holds a bind mount on it), `/srv/memes/it/web.prev` now exists, and `curl -sk https://it.localhost/` still answers. Then `U$ sudo /opt/memes/install-web.sh it --rollback` (answers the previous build) and the failure case `U$ sudo /opt/memes/install-web.sh it /etc/hostname` (refused, "not a tar archive").
 
 ## 6. Workstation: ssh aliases, temporary settings, the tools
 
-**ssh config.** Append these blocks to `C:\Users\ramiz\.ssh\config` between the two marker comment lines (you delete everything between them in section 9; these aliases normally mean the real VPS):
+**ssh config.** Append these blocks to `C:\Users\ramiz\.ssh\config` between the two marker comment lines (you delete everything between them in section 9). They use their own alias names `memes-rehearsal-it*`, so they cannot shadow the real `memes-prod-it*` aliases; the settings below point the tools at them:
 
 ```
 # --- REHEARSAL BEGIN (delete me) ---
-Host memes-prod-it
+Host memes-rehearsal-it
     HostName 127.0.0.1
     Port 2222
     User memesync-it
     IdentityFile C:/Users/ramiz/rehearsal/tunnel
     IdentitiesOnly yes
     StrictHostKeyChecking yes
-Host memes-prod-it-sync
+Host memes-rehearsal-it-sync
     HostName 127.0.0.1
     Port 2222
     User memesync-it
     IdentityFile C:/Users/ramiz/rehearsal/verb
     IdentitiesOnly yes
     StrictHostKeyChecking yes
-Host memes-prod-it-up
+Host memes-rehearsal-it-up
     HostName 127.0.0.1
     Port 2222
     User memeup-it
@@ -190,10 +193,10 @@ Accept the host key once the way you will on the real VPS: `PS> ssh -i C:\Users\
 Then:
 
 ```powershell
-PS> ssh memes-prod-it-sync handshake        # JSON from the gate (environment it, alembic revision, gate version)
-PS> ssh memes-prod-it-sync id               # must be refused by the gate, not run
-PS> ssh memes-prod-it-up id                 # must be refused: no shell (sftp only)
-PS> "hello" | Out-File $env:TEMP\r.txt; sftp memes-prod-it-up    # at the prompt: put $env:TEMP\r.txt   then   ls   then   exit  (the file lands in incoming/)
+PS> ssh memes-rehearsal-it-sync handshake        # JSON from the gate (environment it, alembic revision, gate version)
+PS> ssh memes-rehearsal-it-sync id               # must be refused by the gate, not run
+PS> ssh -n memes-rehearsal-it-up id              # no shell: it prints nothing or an sftp protocol error and returns (Ctrl+C if it waits); it must never print a uid
+PS> "hello" | Out-File $env:TEMP\r.txt; sftp memes-rehearsal-it-up    # at the prompt: cd incoming   then   put C:\Users\ramiz\AppData\Local\Temp\r.txt   then   ls   then   exit  (the chroot starts in the root-owned staging/, only incoming/ is writable)
 PS> ssh -i C:\Users\ramiz\rehearsal\upload -p 2222 memesync-it@127.0.0.1 true   # the upload key must NOT work for the gate account: denied
 PS> ssh -i C:\Users\ramiz\rehearsal\tunnel -p 2222 memesync-it@127.0.0.1 id      # the tunnel key runs nothing: refused
 ```
@@ -208,26 +211,29 @@ sync:
   dev:
     database: <the database name at the end of DATABASE_URL in environments/.env.it>   # read-only commands only
   prod:
+    ssh_alias: memes-rehearsal-it
+    gate_alias: memes-rehearsal-it-sync
+    upload_alias: memes-rehearsal-it-up
     api_url: https://it.localhost
     ca_file: C:/Users/ramiz/rehearsal/caddy-root.crt
 ```
 
-(merge with the existing `prod:` block, do not duplicate the key). Create `environments/.env.it.sync` (git-ignored) with `SYNC_WRITER_PASSWORD=<SYNC_W>` and `SYNC_READER_PASSWORD=<SYNC_R>` from `~/rehearsal.pw`, restricted to your account.
+(merge with the existing `prod:` block, do not duplicate the key). **The tools read the dev connection from `environments/.env.it`, which a git worktree does not have:** copy it from the main checkout (`PS> Copy-Item H:\workspace_sandbox\memes\environments\.env.it environments\.env.it`; git-ignored, so it never shows in a commit; section 9 deletes the copy). It holds the live dev `it` database URL, which is why this rehearsal only runs read-only commands. Create `environments/.env.it.sync` (git-ignored) with `SYNC_WRITER_PASSWORD=<MEMES_PW_SYNC_W>` and `SYNC_READER_PASSWORD=<MEMES_PW_SYNC_R>` from `~/rehearsal.pw`, restricted to your account.
 Export Caddy's root CA: `U$ sudo docker cp memes-edge-caddy-1:/data/caddy/pki/authorities/local/root.crt $R/caddy-root.crt` (container name from `sudo docker ps`).
 If Windows cannot resolve `it.localhost`, add `127.0.0.1 it.localhost` to `C:\Windows\System32\drivers\etc\hosts` (administrator) and delete it in section 9.
 
 ```powershell
-PS> python -m sync.doctor --env it        # expect exit 0 (H6, the gate, is "skipped:no_transport" by design)
+PS> python -m sync.doctor --env it        # before the first seed the ONLY expected failure is H9 `state_seeding_want_serving` (exit 2): provision sets `seeding`, the doctor wants `serving`. Anything else is a finding. Do NOT set `serving` to make it green
 PS> python -m sync.verify --env it        # expect no errors; S4 may say gate_version_differs only if setup-host.sh was not re-run: it was
 PS> python -m sync.run --env it --first-seed       # DRY RUN: read Storage\sync-state\wsl-rehearsal-it\runs\<id>\report.md, do NOT add --apply
 ```
 
-Record the doctor and verify results line by line (any warning or error is a finding). Reading the dry-run report is the point; if it plans anything surprising, note it.
+Record the doctor and verify results line by line (any warning or error is a finding). Reading the dry-run report is the point; if it plans anything surprising, note it. The pull step may stop the dry run ("empty source": dev `it` has contribution/user rows and the new prod has none); that is expected, note it and read what the other steps plan. Never add `--allow-empty-source` together with `--apply` against the live dev `it`.
 
 ## 7. Backup, timers and fetch
 
 ```bash
-U$ printf 'PGPASSWORD=%s\n' "$SYNC_R" | sudo tee /etc/memes/it/backup.env >/dev/null && sudo chmod 600 /etc/memes/it/backup.env
+U$ printf 'PGPASSWORD=%s\n' "$MEMES_PW_SYNC_R" | sudo tee /etc/memes/it/backup.env >/dev/null && sudo chmod 600 /etc/memes/it/backup.env
 U$ sudo systemctl start memes-backup@it.service; sudo systemctl status memes-backup@it.service --no-pager | tail -5
 U$ sudo ls -l /srv/memes/it/backups
 U$ sudo systemctl list-timers 'memes-*' --no-pager; sudo cat /var/lib/memes/it/* 2>/dev/null | head -c 600
@@ -252,15 +258,15 @@ PS> python -m sync.verify --env it           # S6 now sees a backup
 ## 9. Tear down (all of it)
 
 ```powershell
-PS> git checkout -- environments/settings.it.yaml ; Remove-Item environments\.env.it.sync
+PS> git checkout -- environments/settings.it.yaml ; Remove-Item environments\.env.it.sync, environments\.env.it
 PS> # delete the REHEARSAL BEGIN..END block from C:\Users\ramiz\.ssh\config, and the it.localhost line from the hosts file if you added one
 PS> # delete Storage\sync-state\wsl-rehearsal-it
-PS> wsl --unregister Ubuntu          # DESTROYS the distro and everything in it; only if it holds nothing you need
+PS> wsl --unregister memes-rehearsal   # destroys ONLY the rehearsal distro and everything in it; never run this with another name
 PS> Remove-Item -Recurse C:\Users\ramiz\rehearsal ; ssh-keygen -R "[127.0.0.1]:2222"
 PS> git status --short               # must show no environments/ change
 ```
 
-Then switch Docker Desktop's WSL integration for Ubuntu back on only if you want it again (it is gone with the unregister anyway).
+Docker Desktop's WSL integration for your other distros is untouched (this distro never had it on).
 
 ## Results
 

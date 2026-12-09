@@ -2,41 +2,119 @@
 # install-web.sh -- installs the prod web build of ONE environment (A8 task 3). Run as root on the VPS.
 #
 #   install-web.sh <metal|general|it> <web-build.tar.gz>
+#   install-web.sh <metal|general|it> --rollback          # puts web.prev (the build before the last install) back
 #
-# The archive is made on the workstation by `python -m tools.prod_web --env <env>`. It is listed BEFORE anything is extracted and refused
-# when index.html is missing, a member has an absolute path or a `..` component, or a member is anything but a plain file or directory
-# (links, devices). It is extracted into a fresh sibling <srv>/<env>/web.new, then swapped in with directory renames, so visitors see the
-# old build or the new one, never a half copy; the previous build stays as web.prev. On any refusal the live web/ is not touched.
+# The archive is made on the workstation by `python -m tools.prod_web --env <env>`. It is copied into a root-only work directory, listed BEFORE
+# anything is extracted and refused when index.html is missing, a member has an absolute path or a `..` component, a member is anything but a plain
+# file or directory (links, devices), or the unpacked size is over WEB_MAX_MB (default 200). It is extracted into <srv>/<env>/web.new and the
+# extracted tree is checked again.
+#
+# The edge Caddy bind-mounts <srv>/<env>/web itself, and a bind mount stays on the directory that existed when the container started: renaming
+# directories (web -> web.prev, web.new -> web) would leave Caddy serving the old one. So the DIRECTORY NEVER CHANGES: every new file is written
+# next to its place under a temporary name and renamed into it (each rename is atomic), index.html goes in last (until then the old index and the
+# old hashed assets are still all there), then files that are not part of the new build are removed. Visitors see the old build or the new one,
+# never a half copy. The previous content is kept as web.prev (a copy, outside the mount) for --rollback.
 set -euo pipefail
 
 SRV=${MEMES_SRV:-/srv/memes}          # overridable for tests only
+MAX_MB=${WEB_MAX_MB:-200}
 
 die() { echo "install-web: $*" >&2; exit 1; }
 say() { echo "install-web: $*"; }
 
 [ $# -eq 2 ] || { sed -n '2,5p' "${BASH_SOURCE[0]}" >&2; exit 2; }
 ENV_NAME=$1
-TARBALL=$2
+ARG=$2
 case "$ENV_NAME" in
   metal|general|it) ;;
   *) die "unknown environment '$ENV_NAME' (metal, general, it)" ;;
 esac
-[ -f "$TARBALL" ] || die "archive $TARBALL not found"
-TARBALL="$(cd "$(dirname "$TARBALL")" && pwd)/$(basename "$TARBALL")"   # absolute: the extraction runs from another directory
 OWNER="memesync-$ENV_NAME"
 ENV_ROOT="$SRV/$ENV_NAME"
+WEB="$ENV_ROOT/web"
 [ -d "$ENV_ROOT" ] || die "$ENV_ROOT does not exist (run setup-host.sh first)"
 
+own=()
+if [ "$(id -u)" = 0 ] && getent passwd "$OWNER" >/dev/null; then
+  own=(-o "$OWNER" -g "$OWNER")
+elif [ -z "${MEMES_SRV:-}" ]; then
+  die "run as root with the account $OWNER present (setup-host.sh creates it)"
+else
+  say "NOTE owner not set (not root or no $OWNER account; test override)"
+fi
+
+# one install at a time per environment
+if command -v flock >/dev/null; then   # util-linux: always present on Debian/Ubuntu
+  exec 9>"$ENV_ROOT/.install-web.lock"
+  flock -n 9 || die "another install-web is running for $ENV_NAME"
+else
+  say "NOTE no flock here: no protection against two concurrent installs"
+fi
+
+install -d -m 755 "${own[@]}" "$WEB"
+
+# publish SRC_DIR: write every file of SRC_DIR into $WEB without ever replacing the directory, index.html last, then prune
+publish() {
+  local src=$1 rel dir tmp
+  while IFS= read -r -d '' rel; do
+    [ "$rel" = "./index.html" ] && continue
+    dir=$(dirname "$rel")
+    install -d -m 755 "${own[@]}" "$WEB/$dir"
+    tmp="$WEB/$dir/.install-web.$$.tmp"
+    install -m 644 "${own[@]}" "$src/$rel" "$tmp"
+    mv -f "$tmp" "$WEB/$rel"
+  done < <(cd "$src" && find . -type f -print0)
+  tmp="$WEB/.install-web.$$.tmp"
+  install -m 644 "${own[@]}" "$src/index.html" "$tmp"
+  mv -f "$tmp" "$WEB/index.html"
+  # files that are not part of the new build
+  (cd "$src" && find . -type f -print0 | sort -z) > "$WORK/new.list"
+  (cd "$WEB" && find . -type f -print0 | sort -z) > "$WORK/live.list"
+  comm -z -13 "$WORK/new.list" "$WORK/live.list" | (cd "$WEB" && xargs -0 -r rm -f --)
+  find "$WEB" -mindepth 1 -type d -empty -delete
+}
+
+keep_previous() {  # a copy of the live content, outside the mount
+  rm -rf "$ENV_ROOT/web.prev"
+  if [ -n "$(ls -A "$WEB")" ]; then
+    cp -a "$WEB" "$ENV_ROOT/web.prev"
+    say "previous build kept as web.prev"
+  fi
+}
+
+WORK=$(mktemp -d "$ENV_ROOT/.install-web-work.XXXXXX")
+trap 'rm -rf "$WORK" "$ENV_ROOT/web.new"' EXIT
+
+if [ "$ARG" = "--rollback" ]; then
+  [ -d "$ENV_ROOT/web.prev" ] && [ -f "$ENV_ROOT/web.prev/index.html" ] || die "no web.prev with an index.html to go back to"
+  cp -a "$WEB" "$WORK/current"          # becomes the new web.prev, so a rollback can be rolled back
+  publish "$ENV_ROOT/web.prev"
+  rm -rf "$ENV_ROOT/web.prev"
+  mv "$WORK/current" "$ENV_ROOT/web.prev"
+  say "rolled back to the previous build"
+  exit 0
+fi
+
+TARBALL=$ARG
+[ -f "$TARBALL" ] || die "archive $TARBALL not found"
+cp -- "$TARBALL" "$WORK/in.tar.gz"      # the archive the checks and the extraction read cannot change under us
+chmod 600 "$WORK/in.tar.gz"
+A="$WORK/in.tar.gz"
+
 # ------------------------------------------------------------------------------------------------------------- check the listing
-names=$(tar --force-local -tf "$TARBALL") || die "cannot read $TARBALL as a tar archive"
-long=$(tar --force-local -tvf "$TARBALL") || die "cannot read $TARBALL as a tar archive"
+names=$(tar --force-local -tf "$A") || die "cannot read $TARBALL as a tar archive"
+long=$(tar --force-local -tvf "$A") || die "cannot read $TARBALL as a tar archive"
 [ -n "$names" ] || die "archive is empty"
+total=0
 while IFS= read -r line; do
   case "${line:0:1}" in
     -|d) ;;
     *) die "refused: member that is not a plain file or directory: $line" ;;
   esac
+  size=$(awk '{print $3}' <<< "$line")
+  case "$size" in ''|*[!0-9]*) ;; *) total=$((total + size)) ;; esac
 done <<< "$long"
+[ "$total" -le $((MAX_MB * 1024 * 1024)) ] || die "refused: the archive unpacks to more than $MAX_MB MB"
 has_index=0
 while IFS= read -r name; do
   case "$name" in
@@ -50,34 +128,15 @@ done <<< "$names"
 [ "$has_index" = 1 ] || die "refused: archive has no index.html at its top level"
 say "archive checked"
 
-# ------------------------------------------------------------------------------------------------------------- extract and swap
+# ------------------------------------------------------------------------------------------------------------- extract, check again, publish
 NEW="$ENV_ROOT/web.new"
 rm -rf "$NEW"
 mkdir "$NEW"
-if ! (cd "$NEW" && tar --force-local -xf "$TARBALL" --no-same-owner --no-same-permissions); then
-  rm -rf "$NEW"; die "extraction failed; the live web is untouched"
-fi
-[ -f "$NEW/index.html" ] || { rm -rf "$NEW"; die "refused: no index.html after extraction"; }
-find "$NEW" -type d -exec chmod 755 {} +
-find "$NEW" -type f -exec chmod 644 {} +
-if [ "$(id -u)" = 0 ] && getent passwd "$OWNER" >/dev/null; then
-  chown -R "$OWNER:$OWNER" "$NEW"
-  say "owner $OWNER set"
-elif [ -n "${MEMES_SRV:-}" ]; then
-  say "NOTE owner not set (not root or no $OWNER account; test override)"
-else
-  rm -rf "$NEW"; die "run as root with the account $OWNER present (setup-host.sh creates it)"
-fi
+(cd "$NEW" && tar --force-local -xf "$A" --no-same-owner --no-same-permissions) || die "extraction failed; the live web is untouched"
+[ -f "$NEW/index.html" ] || die "refused: no index.html after extraction"
+[ -z "$(find "$NEW" ! -type f ! -type d -print -quit)" ] || die "refused: the extracted tree holds something that is not a plain file or directory"
 say "extracted into $NEW"
 
-if [ -d "$ENV_ROOT/web" ]; then
-  rm -rf "$ENV_ROOT/web.prev"
-  mv "$ENV_ROOT/web" "$ENV_ROOT/web.prev"
-  say "previous build kept as web.prev"
-fi
-if ! mv "$NEW" "$ENV_ROOT/web"; then
-  # put the previous build back so the site is not left without a web directory
-  [ -d "$ENV_ROOT/web.prev" ] && mv "$ENV_ROOT/web.prev" "$ENV_ROOT/web"
-  die "swap failed; the previous build was restored"
-fi
-say "installed $ENV_ROOT/web"
+keep_previous
+publish "$NEW"
+say "installed into $WEB (the directory itself is unchanged, so the edge sees it at once)"

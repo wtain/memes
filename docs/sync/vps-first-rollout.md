@@ -43,7 +43,7 @@ Nothing in this table is ever committed. "Generate" commands run on the machine 
 | ssh **verb key** (`memes-prod-<env>-sync`), **tunnel key** (`memes-prod-<env>`), **upload key** (`memes-prod-<env>-up`) | environment, three keys each | private halves in `~/.ssh/` on the workstation, public halves given to `setup-host.sh` as files | `ssh-keygen -t ed25519 -N "" -f ~/.ssh/memes-prod-<env>-sync` (same for the other two; a passphrase is better if you use an agent) | workstation |
 | ssh **observability key** (Grafana tunnel, `memesync-obs`) | host | public half to `setup-host.sh --obs-key`, private on the workstation | `ssh-keygen -t ed25519 -f ~/.ssh/memes-prod-obs` | workstation |
 | Postgres **bootstrap superuser** password `POSTGRES_PASSWORD` | environment | `env/<env>.prod.env` on the VPS (0600); used at the first start only | `openssl rand -hex 24` | VPS |
-| Role passwords `MEMES_PW_OWNER`, `MEMES_PW_APP`, `MEMES_PW_SYNC_W`, `MEMES_PW_SYNC_R`, `MEMES_PW_RO` (match `[A-Za-z0-9+/=_.~-]{24,}`; generate with `openssl rand -hex 24`, base64 can put a `/` or `+` into the URL of `DATABASE_URL`) | environment | typed once into `provision.sh apply`; then `MEMES_PW_APP` is inside `DATABASE_URL`, `MEMES_PW_OWNER` inside `DATABASE_URL_OWNER` (both in `env/<env>.prod.env`); `MEMES_PW_SYNC_W/R` also go to the workstation file below; `MEMES_PW_OWNER` also to `restore.env`; the sync reader one to `backup.env` | `openssl rand -base64 33` each | VPS |
+| Role passwords `MEMES_PW_OWNER`, `MEMES_PW_APP`, `MEMES_PW_SYNC_W`, `MEMES_PW_SYNC_R`, `MEMES_PW_RO` (match `[A-Za-z0-9+/=_.~-]{24,}`; generate with `openssl rand -hex 24`, base64 can put a `/` or `+` into the URL of `DATABASE_URL`) | environment | typed once into `provision.sh apply`; then `MEMES_PW_APP` is inside `DATABASE_URL`, `MEMES_PW_OWNER` inside `DATABASE_URL_OWNER` (both in `env/<env>.prod.env`); `MEMES_PW_SYNC_W/R` also go to the workstation file below; `MEMES_PW_OWNER` also to `restore.env`; the sync reader one to `backup.env` | `openssl rand -hex 24` each | VPS |
 | `/etc/memes/<env>/backup.env` (`PGPASSWORD=` of the sync reader role) and `restore.env` (`PGPASSWORD=` of the owner role) | environment | root-only 0600 files on the VPS, one line each | typed by hand with `umask 077` | VPS |
 | `environments/.env.<env>.sync` (`SYNC_WRITER_PASSWORD`, `SYNC_READER_PASSWORD`) | environment | workstation, git-ignored, restricted permissions | the same values as `MEMES_PW_SYNC_W` / `MEMES_PW_SYNC_R` | workstation |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | environment | `env/<env>.prod.env` | Google Cloud console, section 2 below | browser |
@@ -99,8 +99,8 @@ can sign in (at most 100): add every invited person there, or publish the app (n
    `scp <archive> <admin>@<vps>:web-<env>.tar.gz` (your admin login on the VPS, not the `memes-prod-*` tunnel aliases), then `ssh <admin>@<vps> sudo /opt/memes/install-web.sh <env> web-<env>.tar.gz`
    (`setup-host.sh` puts `install-web.sh` under `/opt/memes`; on a host set up before that, copy `deploy/prod/host/install-web.sh` there
    or run it from the checkout). The installer refuses an archive without `index.html` or with absolute, `..` or link members, extracts
-   into `web.new` and swaps it in by directory rename (owner `memesync-<env>`, 755/644); the previous build stays as `web.prev`, which
-   is the rollback: `sudo mv web web.bad && sudo mv web.prev web` in `/srv/memes/<env>`.
+   into `web.new`, then writes the files into `/srv/memes/<env>/web` one by one (index.html last, stale files removed afterwards; the directory itself is never replaced, because the edge Caddy bind-mounts it; owner `memesync-<env>`, 755/644); the previous build stays as `web.prev`, which
+   is the rollback: `ssh -t <admin>@<vps> sudo /opt/memes/install-web.sh <env> --rollback`.
 5. Rehearse the whole page on the staging stack first (`deploy/staging/README.md`, A8 rehearsal).
 
 ## 4. The VPS, once per host
@@ -155,7 +155,7 @@ From `deploy/prod/` on the VPS.
    `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d` from `edge/`. Check `curl -fsS https://<host>/api/diagnostics/health` and
    `https://<host>/api/diagnostics/capabilities` (`environment` = `it`, `stage` = `prod`).
 6. **Observability, once.** `docker compose -p memes-obs up -d` from `obs/` (last, after the three stacks), Grafana through `python -m sync.obs_tunnel`.
-7. **Sync access test from the workstation.** `ssh memes-prod-it-sync handshake`, then `python -m sync.doctor --env it` (exit 0), `python -m sync.verify --env it`.
+7. **Sync access test from the workstation.** `ssh memes-prod-it-sync handshake`, then `python -m sync.doctor --env it` (before the first seed it exits 2 with exactly one failure, H9 `state_seeding_want_serving`: expected, the state becomes `serving` in step 8; anything else is a real problem), `python -m sync.verify --env it`.
 8. **First seed** ([first-seed-and-routine.md](first-seed-and-routine.md)): dry run, read the report, apply, rebuild indexes, then
    `ALTER DATABASE memes_it SET memes.state = 'serving'`.
 

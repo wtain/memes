@@ -64,6 +64,14 @@ def test_the_four_upload_limits_agree() -> None:
     assert phone_files == backend_files
 
 
+def test_no_environment_file_overrides_the_upload_limits() -> None:
+    """config/settings.py layers settings.<env>.prod.yaml over settings.prod.yaml: an override there would pass the test above unseen."""
+    for path in sorted((ROOT / "environments").glob("settings.*.prod.yaml")):
+        cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        keys = set((cfg.get("contributions") or {}))
+        assert not {k for k in keys if k.startswith("upload_max_")}, f"{path.name} overrides an upload limit"
+
+
 def test_the_body_limit_stays_above_one_large_photo() -> None:
     backend_body, backend_files = _backend()
     assert backend_body >= FLOOR_BYTES
