@@ -135,6 +135,8 @@ NEW="$ENV_ROOT/web.new"
 rm -rf "$NEW"
 mkdir "$NEW"
 (cd "$NEW" && tar --force-local -xf "$A" --no-same-owner --no-same-permissions) || die "extraction failed; the live web is untouched"
+find "$NEW" -type d -exec chmod 755 {} +    # an archive may carry modes (a directory 0000) that would stop even the next steps
+find "$NEW" -type f -exec chmod 644 {} +
 [ -f "$NEW/index.html" ] || die "refused: no index.html after extraction"
 [ -z "$(find "$NEW" ! -type f ! -type d -print -quit)" ] || die "refused: the extracted tree holds something that is not a plain file or directory"
 say "extracted into $NEW"
