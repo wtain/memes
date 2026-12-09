@@ -79,7 +79,7 @@ U$ sudo postgres/provision.sh render it /srv/memes/it/pgconf
 U$ cp env/it.prod.env.example env/it.prod.env && chmod 600 env/it.prod.env
 ```
 
-Edit `env/it.prod.env` (nano) to these values (names from the example's comments; `<POSTGRES>`, `<OWNER>`, `<APP>`, … are the `MEMES_PW_*` values of `~/rehearsal.pw`, read them with `cat` on the Ubuntu side only; **BACKEND_TAG is the `$SHA` of section 2, 40 characters**):
+Edit `env/it.prod.env` (nano) to these values (names from the example's comments; `<POSTGRES>`, `<OWNER>`, `<APP>`, … are the `MEMES_PW_*` values of `~/rehearsal.pw`, read them with `cat` on the Ubuntu side only; **BACKEND_TAG is the tag of the images you loaded** (`sudo docker images | grep memes-backend`: 40 characters; if you built them earlier at another commit that is fine for this rehearsal)):
 
 ```
 MEMES_ENV=it
@@ -88,7 +88,7 @@ PG_PORT=6436
 EDGE_ALIAS=api-it
 SVC_UID=10001
 SVC_GID=<getent group memesync-it | cut -d: -f3>
-BACKEND_TAG=<SHA>
+BACKEND_TAG=<IMAGE_TAG>
 POSTGRES_PASSWORD=<POSTGRES>
 DATABASE_URL=postgresql+asyncpg://memes_it_app:<APP>@db:5432/memes_it
 DATABASE_URL_OWNER=postgresql+asyncpg://memes_it_owner:<OWNER>@/memes_it?host=/var/run/postgresql
@@ -114,8 +114,10 @@ U$ sudo --preserve-env=MEMES_PW_OWNER,MEMES_PW_APP,MEMES_PW_SYNC_W,MEMES_PW_SYNC
 U$ sudo docker compose -p memes-it --env-file env/it.prod.env --profile ops run --rm migrate
 U$ sudo docker compose -p memes-it --env-file env/it.prod.env up -d backend metrics
 U$ sudo docker compose -p memes-it --env-file env/it.prod.env ps
-U$ sudo docker exec -u postgres memes-it-db-1 psql -X -d memes_it -c "ALTER DATABASE memes_it SET memes.revision = '<SHA>'"
+U$ sudo docker exec -u postgres memes-it-db-1 psql -X -d memes_it -c "ALTER DATABASE memes_it SET memes.revision = '<WORKTREE_HEAD>'"
 ```
+
+`<WORKTREE_HEAD>` is `git rev-parse HEAD` of the worktree on Windows **at the time you run section 6** (handshake check H10 compares the marker with it, not with the image tag; a later commit makes `sync.doctor` say `revision_mismatch`, set the marker again).
 
 (If the db container is not called `memes-it-db-1`, use `sudo docker ps`.) Expect: provision prints grants applied and verified, migrate ends "database is at f5c8a2d9e316",
 the backend is healthy. `sudo docker compose ... logs backend | tail` shows no secret.
