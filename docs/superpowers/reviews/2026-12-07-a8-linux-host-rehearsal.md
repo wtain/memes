@@ -157,7 +157,7 @@ U$ sudo /opt/memes/install-web.sh it $R/web/it/web-it.tar.gz
 U$ ls -l /srv/memes/it/web | head; curl -sk https://it.localhost/ | head -c 300
 ```
 
-Expect the SPA's `index.html`, owner `memesync-it`. Then: `U$ ls -di /srv/memes/it/web` (note the number), run the install a **second** time: the number is **unchanged** (the directory itself must never be replaced: Caddy holds a bind mount on it), `/srv/memes/it/web.prev` now exists, and `curl -sk https://it.localhost/` still answers. Then `U$ sudo /opt/memes/install-web.sh it --rollback` (answers the previous build) and the failure case `U$ sudo /opt/memes/install-web.sh it /etc/hostname` (refused, "not a tar archive").
+Expect the SPA's `index.html`, owner `root`. Then: `U$ ls -di /srv/memes/it/web` (note the number), run the install a **second** time: the number is **unchanged** (the directory itself must never be replaced: Caddy holds a bind mount on it), `/srv/memes/it/web.prev` now exists, and `curl -sk https://it.localhost/` still answers. Then `U$ sudo /opt/memes/install-web.sh it --rollback` (answers the previous build) and the failure case `U$ sudo /opt/memes/install-web.sh it /etc/hostname` (refused, "not a tar archive").
 
 ## 6. Workstation: ssh aliases, temporary settings, the tools
 

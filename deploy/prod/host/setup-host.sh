@@ -128,7 +128,7 @@ mk 0700 "$PG_UID" "$PG_UID" "$ENV_ROOT/pgdata"
 # backups/ is root-owned: backup.sh and restore.sh run as root and must not trust anything a less privileged account could plant
 # there (symlinks, swapped files). The gate account only READS it (group r-x, fetch-backup); it cannot create, rename or delete in it.
 mk 0750 root "$GROUP" "$ENV_ROOT/backups"
-mk 0755 "$SYNC_USER" "$GROUP" "$ENV_ROOT/web"
+mk 0755 root root "$ENV_ROOT/web"   # root-owned: install-web.sh (root) writes into it, Caddy only reads it
 # Log directories (observability spec 6 and 9a-7). The parents are root-owned and not writable; each service writes only its own
 # subdirectory and none of them holds a symlink. backend: owned by the backend container's uid (BACKEND_UID, compose SVC_UID), which
 # writes its own files as owner; the group $GROUP only reads (2750: with the container's umask 002 a group-writable directory would let

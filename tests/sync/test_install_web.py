@@ -183,6 +183,18 @@ def test_rollback_without_a_previous_build_is_refused(srv, tmp_path):
     assert out.returncode != 0 and "web.prev" in out.stderr
 
 
+def test_an_owner_name_with_a_space_does_not_hide_a_member_from_the_size_cap(srv, tmp_path):
+    path = tmp_path / "spacey.tar.gz"
+    with tarfile.open(path, "w:gz") as tf:
+        for name, data in (("index.html", b"x"), ("blob", b"0" * 3_000_000)):
+            info = tarfile.TarInfo(name)
+            info.size, info.uname, info.gname = len(data), "evil name", "evil group"
+            tf.addfile(info, io.BytesIO(data))
+    out = subprocess.run([BASH, str(SCRIPT), "it", str(path)], capture_output=True, text=True,
+                         env={**os.environ, "MEMES_SRV": str(srv), "WEB_MAX_MB": "1"})
+    assert out.returncode != 0 and "more than 1 MB" in out.stderr, out.stderr
+
+
 def test_an_archive_over_the_size_cap_is_refused(srv, tmp_path):
     big = make_tar(tmp_path / "big.tar.gz", [("index.html", "file", b"x"), ("blob", "file", b"0" * 3_000_000)])
     out = subprocess.run([BASH, str(SCRIPT), "it", str(big)], capture_output=True, text=True,

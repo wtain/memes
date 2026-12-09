@@ -29,19 +29,20 @@ case "$ENV_NAME" in
   metal|general|it) ;;
   *) die "unknown environment '$ENV_NAME' (metal, general, it)" ;;
 esac
-OWNER="memesync-$ENV_NAME"
 ENV_ROOT="$SRV/$ENV_NAME"
 WEB="$ENV_ROOT/web"
 [ -d "$ENV_ROOT" ] || die "$ENV_ROOT does not exist (run setup-host.sh first)"
 
-own=()
-if [ "$(id -u)" = 0 ] && getent passwd "$OWNER" >/dev/null; then
-  own=(-o "$OWNER" -g "$OWNER")
-elif [ -z "${MEMES_SRV:-}" ]; then
-  die "run as root with the account $OWNER present (setup-host.sh creates it)"
-else
-  say "NOTE owner not set (not root or no $OWNER account; test override)"
+# The tree is owned by root:root on purpose: this script runs as root and writes into it, so an account that owned web/ could plant a symlink
+# and make root write or chown through it. Caddy only reads it. (setup-host.sh creates web/ as root; an older host: re-run setup-host.sh.)
+if [ "$(id -u)" != 0 ] && [ -z "${MEMES_SRV:-}" ]; then
+  die "run as root"
 fi
+[ ! -L "$WEB" ] || die "$WEB is a symbolic link"
+if [ "$(id -u)" = 0 ] && [ "$(stat -c %U "$WEB" 2>/dev/null || echo root)" != root ]; then
+  die "$WEB is not owned by root (re-run setup-host.sh $ENV_NAME): refusing to write into a tree another account owns"
+fi
+own=()
 
 # one install at a time per environment
 if command -v flock >/dev/null; then   # util-linux: always present on Debian/Ubuntu
@@ -51,7 +52,7 @@ else
   say "NOTE no flock here: no protection against two concurrent installs"
 fi
 
-install -d -m 755 "${own[@]}" "$WEB"
+[ -d "$WEB" ] || install -d -m 755 "$WEB"
 
 # publish SRC_DIR: write every file of SRC_DIR into $WEB without ever replacing the directory, index.html last, then prune
 publish() {
@@ -59,14 +60,14 @@ publish() {
   while IFS= read -r -d '' rel; do
     [ "$rel" = "./index.html" ] && continue
     dir=$(dirname "$rel")
-    install -d -m 755 "${own[@]}" "$WEB/$dir"
+    install -d -m 755 "$WEB/$dir"
     tmp="$WEB/$dir/.install-web.$$.tmp"
-    install -m 644 "${own[@]}" "$src/$rel" "$tmp"
-    mv -f "$tmp" "$WEB/$rel"
+    install -m 644 "$src/$rel" "$tmp"
+    mv -fT "$tmp" "$WEB/$rel"
   done < <(cd "$src" && find . -type f -print0)
   tmp="$WEB/.install-web.$$.tmp"
-  install -m 644 "${own[@]}" "$src/index.html" "$tmp"
-  mv -f "$tmp" "$WEB/index.html"
+  install -m 644 "$src/index.html" "$tmp"
+  mv -fT "$tmp" "$WEB/index.html"
   # files that are not part of the new build
   (cd "$src" && find . -type f -print0 | sort -z) > "$WORK/new.list"
   (cd "$WEB" && find . -type f -print0 | sort -z) > "$WORK/live.list"
@@ -83,7 +84,7 @@ keep_previous() {  # a copy of the live content, outside the mount
 }
 
 WORK=$(mktemp -d "$ENV_ROOT/.install-web-work.XXXXXX")
-trap 'rm -rf "$WORK" "$ENV_ROOT/web.new"' EXIT
+trap 'rm -rf "$WORK" "$ENV_ROOT/web.new"; find "$WEB" -name ".install-web.*.tmp" -delete 2>/dev/null || true' EXIT
 
 if [ "$ARG" = "--rollback" ]; then
   [ -d "$ENV_ROOT/web.prev" ] && [ -f "$ENV_ROOT/web.prev/index.html" ] || die "no web.prev with an index.html to go back to"
@@ -103,7 +104,7 @@ A="$WORK/in.tar.gz"
 
 # ------------------------------------------------------------------------------------------------------------- check the listing
 names=$(tar --force-local -tf "$A") || die "cannot read $TARBALL as a tar archive"
-long=$(tar --force-local -tvf "$A") || die "cannot read $TARBALL as a tar archive"
+long=$(tar --force-local --numeric-owner -tvf "$A") || die "cannot read $TARBALL as a tar archive"
 [ -n "$names" ] || die "archive is empty"
 total=0
 while IFS= read -r line; do
@@ -112,7 +113,8 @@ while IFS= read -r line; do
     *) die "refused: member that is not a plain file or directory: $line" ;;
   esac
   size=$(awk '{print $3}' <<< "$line")
-  case "$size" in ''|*[!0-9]*) ;; *) total=$((total + size)) ;; esac
+  case "$size" in ''|*[!0-9]*) die "refused: cannot read the size of a member: $line" ;; esac
+  total=$((total + size))
 done <<< "$long"
 [ "$total" -le $((MAX_MB * 1024 * 1024)) ] || die "refused: the archive unpacks to more than $MAX_MB MB"
 has_index=0

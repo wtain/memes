@@ -96,10 +96,10 @@ can sign in (at most 100): add every invited person there, or publish the app (n
 4. Build the web app for prod and pack it: `python -m tools.prod_web --env <env>` (same build step as the staging stack: `VITE_STAGE=prod`,
    empty `VITE_BACKEND_API_URL`, same origin behind Caddy; `--out DIR` picks the work directory, `--no-build` packs an existing `dist`).
    It prints, and never runs, the two commands to copy the archive to the VPS and install it:
-   `scp <archive> <admin>@<vps>:web-<env>.tar.gz` (your admin login on the VPS, not the `memes-prod-*` tunnel aliases), then `ssh <admin>@<vps> sudo /opt/memes/install-web.sh <env> web-<env>.tar.gz`
+   `scp <archive> <admin>@<vps>:web-<env>.tar.gz` (your admin login on the VPS, not the `memes-prod-*` tunnel aliases), then `ssh -t <admin>@<vps> sudo /opt/memes/install-web.sh <env> web-<env>.tar.gz`
    (`setup-host.sh` puts `install-web.sh` under `/opt/memes`; on a host set up before that, copy `deploy/prod/host/install-web.sh` there
    or run it from the checkout). The installer refuses an archive without `index.html` or with absolute, `..` or link members, extracts
-   into `web.new`, then writes the files into `/srv/memes/<env>/web` one by one (index.html last, stale files removed afterwards; the directory itself is never replaced, because the edge Caddy bind-mounts it; owner `memesync-<env>`, 755/644); the previous build stays as `web.prev`, which
+   into `web.new`, then writes the files into `/srv/memes/<env>/web` one by one (index.html last, stale files removed afterwards; the directory itself is never replaced, because the edge Caddy bind-mounts it; owned by root, 755/644); the previous build stays as `web.prev`, which
    is the rollback: `ssh -t <admin>@<vps> sudo /opt/memes/install-web.sh <env> --rollback`.
 5. Rehearse the whole page on the staging stack first (`deploy/staging/README.md`, A8 rehearsal).
 

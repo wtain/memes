@@ -210,7 +210,7 @@ def test_setup_host_sets_the_documented_modes_and_network():
                      'mk 0700 "$SYNC_USER" "$GROUP" "$ENV_ROOT/work"', 'mk 0700 "$SYNC_USER" "$GROUP" "$ENV_ROOT/retired"',
                      'mk 0755 root root "$ENV_ROOT/staging"', 'mk 2770 "$UP_USER" "$GROUP" "$ENV_ROOT/staging/incoming"',
                      'mk 0700 "$PG_UID" "$PG_UID" "$ENV_ROOT/pgdata"', 'mk 0750 root "$GROUP" "$ENV_ROOT/backups"',
-                     'mk 0755 "$SYNC_USER" "$GROUP" "$ENV_ROOT/web"',
+                     'mk 0755 root root "$ENV_ROOT/web"',
                      "docker network create --subnet 172.30.0.0/24 memes-edge"):
         assert expected in text, expected
     assert "docker network inspect memes-edge" in text  # created only if absent
