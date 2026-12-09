@@ -22,7 +22,7 @@ Use a **dedicated** distro so nothing of your existing Ubuntu is changed or dest
 1. `U$ systemctl is-system-running` must print `running` (or `degraded`). If it says `offline`/fails: `echo -e "[boot]\nsystemd=true" | sudo tee /etc/wsl.conf`, then `PS> wsl --shutdown` and start Ubuntu again.
 2. **Docker Desktop must not serve this distro**, otherwise every container would run on your workstation's engine next to staging and the dev databases. Docker Desktop, Settings, Resources, WSL integration: `memes-rehearsal` **off** (new distros are only on if "enable integration with additional distros" is). Then `U$ which docker` must print nothing yet.
 3. `U$ sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 openssh-server python3 unzip && sudo systemctl enable --now docker ssh`
-4. sshd on port 2222 (so it cannot clash with anything on Windows): `U$ echo "Port 2222" | sudo tee /etc/ssh/sshd_config.d/10-port.conf && sudo systemctl daemon-reload && sudo systemctl restart ssh.socket ssh && sudo ss -ltnp | grep 2222` (Ubuntu 24.04 starts sshd through `ssh.socket`; restarting only `ssh` keeps port 22. If `grep` prints nothing, tell me.)
+4. sshd on port 2222 (so it cannot clash with anything on Windows): `U$ echo "Port 2222" | sudo tee /etc/ssh/sshd_config.d/10-port.conf && sudo systemctl daemon-reload && sudo systemctl restart ssh.socket ssh && sudo ss -ltnp | grep ':2222 '` (a plain `grep 2222` also matches the staging stack's port 12222; Ubuntu 24.04 starts sshd through `ssh.socket`; restarting only `ssh` keeps port 22. If `grep` prints nothing, tell me.)
 5. Your Ubuntu login is the "admin user" of section 3. Note it: `U$ whoami`.
 
 Record the Ubuntu version and `docker --version` in the results table.
