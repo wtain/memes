@@ -94,7 +94,7 @@ can sign in (at most 100): add every invited person there, or publish the app (n
 3. Build the images at a clean commit and keep the full sha: `docker build -f Dockerfile.backend -t memes-backend:$SHA .` and
    `docker build -f Dockerfile.migrate -t memes-migrate:$SHA .`.
 4. Build the web app for prod: from `Frontend/memes-frontend`, `VITE_STAGE=prod` and `VITE_BACKEND_API_URL` empty (same origin behind
-   Caddy). **How the build gets to `/srv/memes/<env>/web` is not scripted yet** (A8 task 4): until it is, `scp -r dist/*` to the admin
+   Caddy). **How the build gets to `/srv/memes/<env>/web` is not scripted yet** (A8 task 3): until it is, `scp -r dist/*` to the admin
    user's home on the VPS and `sudo rsync -a --delete` it into `/srv/memes/<env>/web` (owner `memesync-<env>`, 755).
 5. Rehearse the whole page on the staging stack first (`deploy/staging/README.md`, A8 rehearsal).
 
@@ -134,7 +134,7 @@ From `deploy/prod/` on the VPS.
    `docker compose -p memes-it --env-file env/it.prod.env up -d backend metrics` and set the marker
    `ALTER DATABASE memes_it SET memes.revision = '<SHA>'` (README, release step 3).
 5. **Edge, once for the host.** Fill `env/edge.prod.env` (`ACME_EMAIL`, the three hosts, the `WEB_ROOT_*`, `LOGS_DIR`) and
-   `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d` from `edge/`. Check `curl -fsS https://<host>/health` and
+   `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d` from `edge/`. Check `curl -fsS https://<host>/api/diagnostics/health` and
    `https://<host>/api/diagnostics/capabilities` (`environment` = `it`, `stage` = `prod`).
 6. **Observability, once.** `docker compose -p memes-obs up -d` from `obs/` (last, after the three stacks), Grafana through `python -m sync.obs_tunnel`.
 7. **Sync access test from the workstation.** `ssh memes-prod-it-sync handshake`, then `python -m sync.doctor --env it` (exit 0), `python -m sync.verify --env it`.
