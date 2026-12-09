@@ -93,9 +93,14 @@ can sign in (at most 100): add every invited person there, or publish the app (n
    `memes-prod-<env>`, `memes-prod-<env>-sync`, `memes-prod-<env>-up`; separate `IdentityFile` each, `IdentitiesOnly yes`, `StrictHostKeyChecking yes`).
 3. Build the images at a clean commit and keep the full sha: `docker build -f Dockerfile.backend -t memes-backend:$SHA .` and
    `docker build -f Dockerfile.migrate -t memes-migrate:$SHA .`.
-4. Build the web app for prod: from `Frontend/memes-frontend`, `VITE_STAGE=prod` and `VITE_BACKEND_API_URL` empty (same origin behind
-   Caddy). **How the build gets to `/srv/memes/<env>/web` is not scripted yet** (A8 task 3): until it is, `scp -r dist/*` to the admin
-   user's home on the VPS and `sudo rsync -a --delete` it into `/srv/memes/<env>/web` (owner `memesync-<env>`, 755).
+4. Build the web app for prod and pack it: `python -m tools.prod_web --env <env>` (same build step as the staging stack: `VITE_STAGE=prod`,
+   empty `VITE_BACKEND_API_URL`, same origin behind Caddy; `--out DIR` picks the work directory, `--no-build` packs an existing `dist`).
+   It prints, and never runs, the two commands to copy the archive to the VPS and install it:
+   `scp <archive> memes-prod-<env>:web-<env>.tar.gz`, then `ssh memes-prod-<env> sudo /opt/memes/install-web.sh <env> web-<env>.tar.gz`
+   (`setup-host.sh` puts `install-web.sh` under `/opt/memes`; on a host set up before that, copy `deploy/prod/host/install-web.sh` there
+   or run it from the checkout). The installer refuses an archive without `index.html` or with absolute, `..` or link members, extracts
+   into `web.new` and swaps it in by directory rename (owner `memesync-<env>`, 755/644); the previous build stays as `web.prev`, which
+   is the rollback: `sudo mv web web.bad && sudo mv web.prev web` in `/srv/memes/<env>`.
 5. Rehearse the whole page on the staging stack first (`deploy/staging/README.md`, A8 rehearsal).
 
 ## 4. The VPS, once per host

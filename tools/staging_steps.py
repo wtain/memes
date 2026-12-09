@@ -293,6 +293,14 @@ def up_head_steps(cfg: StagingConfig) -> list[Step]:
     ]
 
 
+def build_web_step(root: Path, out_dir: Path) -> Step:
+    """The prod SPA build: VITE_STAGE=prod hides the dev-only features; the API is same-origin behind Caddy (empty base URL).
+    Shared by `up` (staging) and tools.prod_web (the VPS archive), so both ship the same build."""
+    return Step("build-web", ["pnpm", "--dir", _p(root / "Frontend" / "memes-frontend"), "run", "build",
+                              "--outDir", _p(out_dir), "--emptyOutDir"],
+                {"VITE_STAGE": "prod", "VITE_BACKEND_API_URL": ""})
+
+
 def up_tail_steps(cfg: StagingConfig, *, first_provisioning: bool) -> list[Step]:
     """The steps of `up` after the probe, following the VPS (deploy/prod/README.md). First provisioning: `provision.sh apply`
     (database, extensions, roles, monitor role, passwords, markers), the `migrate` service, `provision.sh grants`. An existing database
@@ -312,9 +320,7 @@ def up_tail_steps(cfg: StagingConfig, *, first_provisioning: bool) -> list[Step]
         Step("migrate", stack + ["--profile", "ops", "run", "--rm", "migrate"], {}),
         Step("provision-grants", _provision(cfg, "grants", "it"), _provision_env(cfg)),
         # The prod SPA of `it`: VITE_STAGE=prod hides the dev-only features; the API is same-origin behind Caddy (empty base URL).
-        Step("build-web", ["pnpm", "--dir", _p(root / "Frontend" / "memes-frontend"), "run", "build",
-                           "--outDir", _p(cfg.state / "web"), "--emptyOutDir"],
-             {"VITE_STAGE": "prod", "VITE_BACKEND_API_URL": ""}),
+        build_web_step(root, cfg.state / "web"),
         Step("stack-up", stack + ["up", "-d", "--wait", "db", "backend", "metrics"], {}),
         Step("edge-up", edge + ["up", "-d", "--wait"], {}),
         # The VPS-like ssh host (deploy/staging/host); --build so a changed entrypoint is picked up.

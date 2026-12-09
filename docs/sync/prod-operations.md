@@ -40,7 +40,8 @@ Do these in order; each step names where its detail lives. `<env>` is one enviro
 5. **Edge.** Fill `env/edge.prod.env` (`ACME_EMAIL`, the three hostnames, the three `WEB_ROOT_*` directories) once, then
    `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d` from `deploy/prod/edge`. Hostnames must already resolve to the VPS so Caddy can obtain certificates.
    The repo uses `https://<env>.example.invalid` placeholders; set the real hostnames in the same change in `environments/settings.<env>.prod.yaml` (`cors.origins`) and the edge env file.
-   The web build (`VITE_STAGE=prod`) goes into `/srv/memes/<env>/web`; how it gets there is not scripted yet (see the untested list).
+   The web build (`VITE_STAGE=prod`) goes into `/srv/memes/<env>/web`; `python -m tools.prod_web --env <env>` builds and packs it and prints the `scp` and `sudo /opt/memes/install-web.sh <env> <archive>` lines
+   (atomic swap, previous build kept as `web.prev`; `docs/sync/vps-first-rollout.md` section 3 step 4).
 6. **First migration.** README release steps 2 and 2b: `docker compose ... --profile ops run --rm migrate` (migrate, grants, verify-grants), then
    `provision.sh grants <env>` is the same grants step; start the backend, set `memes.revision` to the full commit sha, smoke-test `/health` and
    `/api/diagnostics/capabilities` (`environment` must equal `<env>`, `stage` must be `prod`).
@@ -97,6 +98,6 @@ Everything here is built and covered by tests with fakes, containers or loopback
 - The numbers of the app-level rate limiter (`abuse.*` in `environments/settings.prod.yaml`) are the implementer's estimates, not measured against real traffic; there is no CDN or WAF in front.
 - The complete first seed and the interrupted-and-resumed seed against a real prod; the HNSW rebuild times on the VPS size actually bought.
 - The backup timer, the restore drill, and `sync.fetch_backup` against a real gate over ssh (it is tested against the real gate file on a temporary tree).
-- The prod web build and its deployment into `/srv/memes/<env>/web`, and a real Android build pointed at prod.
+- `install-web.sh` on a real VPS (it is tested on a temporary tree), and a real Android build pointed at prod.
 - Image-path containment on dev (a dev symlink scan for the new containment rule has not been done).
 - The real hostnames, `sync.prod.api_url`, `sync.dev.database` values: not filled; `sync.doctor` fails on them until they are.
