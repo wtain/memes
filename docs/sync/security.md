@@ -33,7 +33,7 @@ Per environment, separate accounts and keys (a key of one environment never work
   `/etc/ssh/memes-keys/`; sshd allows password-less public-key logins only, from the listed users only.
 - `memeup-<env>`: the **upload account**, sftp only (`internal-sftp`), chrooted to `/srv/memes/<env>/staging`, no forwarding, no tty; it can drop tar
   files into `incoming/` and see nothing else.
-- Neither account has a database password. Database passwords exist per role and per environment (generated with `openssl rand -base64 33`),
+- Neither account has a database password. Database passwords exist per role and per environment (generated with `openssl rand -hex 24`),
   travel only through psql's standard input during provisioning, and live on the VPS in root-only files and on the workstation in
   `environments/.env.<env>.sync`.
 - Dev side: the ssh keys live in the user's ssh agent and `~/.ssh/config`; the three host aliases per environment are
