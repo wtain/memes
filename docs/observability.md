@@ -82,6 +82,13 @@ The Docker `json-file` logs stay as they were (10 MB x 3), so `docker logs` keep
 
 There is no log-volume Grafana panel: log sizes are doctor facts (A3), not Prometheus metrics.
 
+**Sign-in and contributions: what to watch after a rollout (auth A8, no new metric).** In Grafana's Explore (the three metrics above have no dashboard panel yet),
+per environment: `sum by (outcome) (increase(auth_signin_total[1d]))` (the day after the first sign-in the only outcomes should be `ok`, and a few `not_invited`
+from people who were not invited; `invalid_token` or `other` in bulk means a wrong client id, redirect URI or secret); `sum by (action) (increase(people_actions_total[1d]))`
+(who changed roles or invites); `sum by (kind, outcome) (increase(contributions_total[1d]))` (suggestions arriving, `refused` with a rising rate means a client or limit
+problem); `sum by (scope) (increase(rate_limited_total{scope=~"auth|contributions"}[1d]))`. Alongside them `du -sh /srv/memes/<env>/contributions-inbox` on the VPS
+(the pull is manual and nothing alarms on inbox size yet; A8 Task 4 decides whether `sync.verify` gets a warning).
+
 ## Operating rules
 
 - **Prometheus inside `memes-edge` is unauthenticated.** It listens on `0.0.0.0:9090` in its container and joins `memes-edge` to scrape the sidecars and Caddy, so every backend, sidecar and Caddy container of all three environments can query it. The admin and lifecycle APIs are off (no `--web.enable-admin-api`, no `--web.enable-lifecycle`): such a container can read metrics, not delete series or reload the config. Only the VPS loopback `127.0.0.1:9090` is published.

@@ -333,6 +333,13 @@ run (Task 5 of the plan).
 | backend origins (`cors`) | `environments/settings.it.prod.yaml` | `https://localhost:18443` (+ the `--lan-ip` origin), env var `CORS` from `STAGING_BACKEND_CORS` |
 | Google sign-in | the `it` web client (redirect `https://<it host>/api/auth/callback/google`) | `not-configured` until you fill in a staging web client (redirect `https://localhost:18443/api/auth/callback/google`) |
 
+**Rehearsed here and not rehearsed** (the A8 rollout, `docs/sync/vps-first-rollout.md`). Staging exercises the prod compose, the edge rules, the prod backend
+(sign-in, roles, contributions, uploads), migrations and grants, the gate over ssh, the pull/promote cycle and the phone against a LAN address. It does **not**
+exercise: a real sshd with `ChrootDirectory` and `setup-host.sh`, the systemd timers (backup, facts), Let's Encrypt and public DNS, XFS quotas, the Windows OpenSSH
+path to a remote host, real latency and throughput, a release APK (release builds trust only system CAs, so they cannot reach this stack), and the prod web install
+(`python -m tools.prod_web`; staging serves the build from `state/web`). The host layer is rehearsed on a throw-away Linux machine first
+(`docs/superpowers/reviews/2026-12-07-a8-linux-host-rehearsal.md`).
+
 The ssh host uses 12222, the dev clone 15446, the sync tunnel's local end 17436 (only while a `--profile staging` sync command
 runs). `init` refuses a busy port
 and the always-on dev ports (8081-8083, 5173-5175, 5432/5434/5436), the sync tunnels (16432/16434/16436), 19090 and 3300.
