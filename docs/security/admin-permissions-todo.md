@@ -1,9 +1,28 @@
-# Admin Functionality Needing Permission Controls
+# Permissions: roles, route verdicts and personal data
 
 Living checklist of backend functionality and who may use it. Not a spec — no status/lifecycle; add
-every new route to the tables below with its verdict.
+every new route to the tables below with its verdict. (The file keeps its old name, `admin-permissions-todo.md`, because other documents link to it.)
 
-## Current state (auth A1, 2026-12-04)
+## The model in one screen (auth epic complete through A7b, 2026-12-09)
+
+| Role | Gets | How someone becomes one |
+|---|---|---|
+| `anonymous` | the `ANON` routes only: sign-in, liveness, capabilities, image bytes and the image-only share page (all of `USER` too when `auth.anonymous_access: browse`) | nothing to do |
+| `user` | browse and search | invited by an admin on the People page, signs in with the invited Google account |
+| `contributor` | everything a user has plus suggestions: notes, flags, uploads, "My suggestions" | an admin sets the role |
+| `admin` | everything above plus the people routes on prod | the bootstrap admin (`AUTH_BOOTSTRAP_ADMIN_EMAIL`, first sign-in only), or an admin promotes someone |
+
+Decisions are made by the owner on **dev** (`/admin/contributions`, class D `contribution_decisions`, shipped to prod by `sync.promote`); prod never decides. Curation,
+ingestion, batch jobs and everything else stays `DEV_ONLY`. Sign-in is invite-only: an email that was not invited is refused (`/signin?error=not_invited`).
+
+## Not done (spec section 17, each its own future spec)
+
+- **Self registration** (sign up without an invite: needs cross-worker rate limits, an approval queue or CAPTCHA, terms and account deletion).
+- **Trusted power users** (a role between `contributor` and `admin` that decides contributions on prod, accepts its own notes, invites people).
+- **Administration on prod** (ingestion review, duplicates, profiles and batch triggers on the VPS: changes the sync model at its root).
+- Also open: a per-role rate limit shared across workers (board item 139) and retention for `search_history` (see Open items below).
+
+## Current state (auth A1 and later, counts checked 2026-12-09)
 
 Roles exist. Accounts are invite-only, signed in with Google, and ordered `anonymous < user < contributor
 < admin` (`Backend/app/auth/roles.py`; design
@@ -147,6 +166,18 @@ moves and hashes them into dev's ingestion inbox and never opens or previews the
 | `POST /api/history/{search_id}/not-found` | `USER` | "I didn't find it" report on a search (rate-limited) |
 | `POST /api/telemetry/pageview` | `USER` | Page-visit beacon, a counter only (rate-limited) |
 | `POST /api/bug-reports` | `USER` | Log upload from the Android client: `.txt`/`.log` only, size cap, rate-limited. A write: its files are untrusted data |
+
+### Served on prod to contributors (`CONTRIBUTOR`)
+
+The six routes of auth A4 and A6 (`Backend/app/api/contributions.py`, `backend_api.md` "Contributions"). A contributor or an admin may call them; a user gets `404`, an anonymous caller `401`.
+
+| Route | Prod | Why it is contributor only |
+|---|---|---|
+| `GET /api/contributions/context/{image_id}` | `CONTRIBUTOR` | The caller's own pending note or flag on a meme (and its decision), so the dialogs know what "sending again" does |
+| `GET /api/contributions/mine` | `CONTRIBUTOR` | The caller's own suggestions only; never another person's row |
+| `POST /api/contributions/notes`, `/flags` | `CONTRIBUTOR` | Free text and flags that land in the owner's review queue; capped per day (`contributions.daily_cap`), text bounded |
+| `POST /api/contributions/uploads` | `CONTRIBUTOR` | Untrusted bytes written to the contributions inbox (outside `BASE_PATH`), 10 files and 45 MiB per request, `contributions.upload_daily_cap` per day |
+| `POST /api/contributions/{contribution_id}/withdraw` | `CONTRIBUTOR` | Withdraw the caller's own pending row; a decided row answers `409 not_pending` |
 
 ### Served on prod to admins (`ADMIN`)
 
