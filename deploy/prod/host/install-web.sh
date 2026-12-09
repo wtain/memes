@@ -75,5 +75,9 @@ if [ -d "$ENV_ROOT/web" ]; then
   mv "$ENV_ROOT/web" "$ENV_ROOT/web.prev"
   say "previous build kept as web.prev"
 fi
-mv "$NEW" "$ENV_ROOT/web"
+if ! mv "$NEW" "$ENV_ROOT/web"; then
+  # put the previous build back so the site is not left without a web directory
+  [ -d "$ENV_ROOT/web.prev" ] && mv "$ENV_ROOT/web.prev" "$ENV_ROOT/web"
+  die "swap failed; the previous build was restored"
+fi
 say "installed $ENV_ROOT/web"

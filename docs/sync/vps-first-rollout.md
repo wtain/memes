@@ -96,7 +96,7 @@ can sign in (at most 100): add every invited person there, or publish the app (n
 4. Build the web app for prod and pack it: `python -m tools.prod_web --env <env>` (same build step as the staging stack: `VITE_STAGE=prod`,
    empty `VITE_BACKEND_API_URL`, same origin behind Caddy; `--out DIR` picks the work directory, `--no-build` packs an existing `dist`).
    It prints, and never runs, the two commands to copy the archive to the VPS and install it:
-   `scp <archive> memes-prod-<env>:web-<env>.tar.gz`, then `ssh memes-prod-<env> sudo /opt/memes/install-web.sh <env> web-<env>.tar.gz`
+   `scp <archive> <admin>@<vps>:web-<env>.tar.gz` (your admin login on the VPS, not the `memes-prod-*` tunnel aliases), then `ssh <admin>@<vps> sudo /opt/memes/install-web.sh <env> web-<env>.tar.gz`
    (`setup-host.sh` puts `install-web.sh` under `/opt/memes`; on a host set up before that, copy `deploy/prod/host/install-web.sh` there
    or run it from the checkout). The installer refuses an archive without `index.html` or with absolute, `..` or link members, extracts
    into `web.new` and swaps it in by directory rename (owner `memesync-<env>`, 755/644); the previous build stays as `web.prev`, which
@@ -114,6 +114,19 @@ git clone <the repo> /opt/memes-src      # or copy only deploy/prod/ to the VPS 
 ```
 
 Only `deploy/prod/` is needed on the VPS; nothing else of the repo is.
+
+Basic hardening of a public host (do it now, before the three environments; none of it is rehearsed by the staging stack):
+
+```
+sudo apt-get install -y unattended-upgrades fail2ban && sudo dpkg-reconfigure -plow unattended-upgrades   # security updates, ssh brute-force bans
+sudo timedatectl set-timezone UTC                                                                       # the daily caps count UTC days
+```
+
+- ssh: key login only. `setup-host.sh` writes the sshd drop-in for the sync, upload and tunnel users; for your admin login set `PasswordAuthentication no` and
+  `PermitRootLogin no` in a second drop-in, run `sudo sshd -t`, reload, and **test a new login from another terminal before closing the one you are in**.
+- ufw does not filter ports that Docker publishes. The compose files publish Postgres on `127.0.0.1` only, the backend not at all (Caddy reaches it on the `memes-edge` network) and Caddy on 80/443; after bring-up
+  check from outside (`nmap -Pn <vps>` from another network: only 22, 80, 443).
+- Keep the admin login's ssh key and the provider's console/rescue access in your password manager: a locked-out sshd is recovered from the console.
 
 ## 5. The VPS, once per environment (`it` first)
 

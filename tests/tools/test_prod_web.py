@@ -23,8 +23,8 @@ def test_no_build_tars_dist_and_prints_commands(tmp_path, capsys, env):
     tarball = tmp_path / env / f"web-{env}.tar.gz"
     assert tarball.is_file()
     printed = capsys.readouterr().out
-    assert f"scp {tarball.as_posix()} memes-prod-{env}:web-{env}.tar.gz" in printed
-    assert f"ssh memes-prod-{env} sudo /opt/memes/install-web.sh {env} web-{env}.tar.gz" in printed
+    assert f"scp {tarball.as_posix()} <admin>@<vps>:web-{env}.tar.gz" in printed
+    assert f"ssh <admin>@<vps> sudo /opt/memes/install-web.sh {env} web-{env}.tar.gz" in printed
     assert f"sudo deploy/prod/host/install-web.sh {env} web-{env}.tar.gz" in printed
 
 

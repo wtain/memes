@@ -86,8 +86,8 @@ def main(argv: list[str] | None = None) -> int:
     name = tarball.name
     print(f"prod_web: archive {tarball.as_posix()} ({tarball.stat().st_size} bytes)")
     print("Run these yourself (nothing was copied or started):")
-    print(f"  scp {tarball.as_posix()} memes-prod-{env}:{name}")
-    print(f"  ssh memes-prod-{env} sudo /opt/memes/install-web.sh {env} {name}")
+    print(f"  scp {tarball.as_posix()} <admin>@<vps>:{name}")
+    print(f"  ssh <admin>@<vps> sudo /opt/memes/install-web.sh {env} {name}")
     print(f"or from a checkout on the host:  sudo deploy/prod/host/install-web.sh {env} {name}")
     return 0
 
