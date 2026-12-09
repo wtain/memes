@@ -141,7 +141,7 @@ class ContributionsRepository @Inject constructor(
         if (body == null) return null
         return try {
             val source = body.source()
-            // Genuinely bounded: at most MAX_ERROR_BYTES are buffered and read, whatever the body size.
+            // At most MAX_ERROR_BYTES are READ here; Retrofit has already buffered the whole error body before this runs, so this is not a memory bound.
             source.request(MAX_ERROR_BYTES)
             val text = source.buffer.readUtf8(minOf(source.buffer.size, MAX_ERROR_BYTES))
             val detail = (Json.parseToJsonElement(text) as? JsonObject)?.get("detail")
