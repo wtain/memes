@@ -468,6 +468,7 @@ def test_s7_every_sampled_route_must_answer_404():
 
 def test_a4_abuse_caps_oversize_q_and_with_deep_net_the_declared_length_and_a_rate_limit():
     assert net.check_a4({"q_status": 422}).status == OK
+    assert net.check_a4({"q_status": 401}).status == OK   # prod: sign-in comes before the cap
     assert net.check_a4({"q_status": 200}).detail == "oversize_q_200" and net.check_a4({"q_status": None}).skipped_reason == "api_unreachable"
     deep_ok = {"q_status": 422, "declared_status": 413, "burst": {"sent": 40, "limited": True}}
     assert net.check_a4(deep_ok).status == OK

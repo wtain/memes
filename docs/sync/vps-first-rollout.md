@@ -155,8 +155,9 @@ From `deploy/prod/` on the VPS.
    `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d` from `edge/`. Check `curl -fsS https://<host>/api/diagnostics/health` and
    `https://<host>/api/diagnostics/capabilities` (`environment` = `it`, `stage` = `prod`).
 6. **Observability, once.** `docker compose -p memes-obs up -d` from `obs/` (last, after the three stacks), Grafana through `python -m sync.obs_tunnel`.
-7. **Sync access test from the workstation.** `ssh memes-prod-it-sync handshake`, then `python -m sync.doctor --env it` (before the first seed it exits 2 with exactly one failure, H9 `state_seeding_want_serving`: expected, the state becomes `serving` in step 8; anything else is a real problem), `python -m sync.verify --env it`.
-8. **First seed** ([first-seed-and-routine.md](first-seed-and-routine.md)): dry run, read the report, apply, rebuild indexes, then
+7. **Bring the dev database to head first** (found in the WSL2 rehearsal: live dev `it` was still at the A1 revision, so the doctor's H10 refused with `alembic_version_differs`): from the main checkout with the environment's `.env.<env>` loaded, `cd Storage; alembic current; alembic upgrade head`, after a dump as usual. The prod database is created at the image's head, so dev and prod must match before any sync. The same goes for the Postgres image: the dev containers must run the digest pinned in `deploy/prod/compose.yaml` (pgvector 0.8.7), see [first-seed-and-routine.md](first-seed-and-routine.md), "Before either flow".
+8. **Sync access test from the workstation.** `ssh memes-prod-it-sync handshake`, then `python -m sync.doctor --env it` (before the first seed it exits 2 with exactly one failure, H9 `state_seeding_want_serving`: expected, the state becomes `serving` in step 9; anything else is a real problem), `python -m sync.verify --env it`.
+9. **First seed** ([first-seed-and-routine.md](first-seed-and-routine.md)): dry run, read the report, apply, rebuild indexes, then
    `ALTER DATABASE memes_it SET memes.state = 'serving'`.
 
 ## 6. First sign-in and the day after

@@ -90,7 +90,11 @@ not required until you actually run `batch/ingest_hash_dedup.py` against this en
 
 ### Build and run database
 
-TODO: put instructions (check SETUP.md)
+The three databases are services of `Storage/docker-compose.yaml` (compose project `storage`; Postgres user `ocr`, database `ocrdb`):
+`db` (container `ocr-db`, port 5432, metal), `common_memes_db` (`common-memes-db`, 5434, general) and `it_memes_db` (`it-memes-db`, 5436, it).
+Start or update one with `docker compose -p storage -f Storage/docker-compose.yaml up -d --no-deps <service>`. The image is
+`pgvector/pgvector:pg18-trixie`; a database created from an older pull of that tag keeps the old build until recreated, and the dev/prod sync needs
+dev and prod on the same build (the digest in `deploy/prod/compose.yaml`): see `docs/sync/first-seed-and-routine.md`, "Before either flow".
 
 ### Run migrations
 

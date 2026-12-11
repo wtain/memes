@@ -1,6 +1,6 @@
 # A8 Task 6: rehearsal of the VPS bring-up on a throw-away Linux host (WSL2)
 
-Status: open, to be run by the owner. Written 2026-12-09 against main `b60755da` (branch `worktree-a8-rollout`). Nothing here has met a real host yet.
+Status: **run 2026-12-10/11 by the owner in their existing Ubuntu 24.04 (WSL2), all 13 rows ok; findings below.** Written 2026-12-09 against main `b60755da` (branch `worktree-a8-rollout`); not yet seen by a real VPS.
 
 **What this proves.** The host layer that the staging stack cannot: `setup-host.sh` on a real Debian-family system (users, groups, modes, sshd drop-in, systemd timers),
 a real sshd with `ChrootDirectory`, the three restricted ssh identities used from Windows OpenSSH, the prod compose files, migrate and grants, the gate, the
@@ -271,25 +271,38 @@ PS> git status --short               # must show no environments/ change
 Docker Desktop's WSL integration for your other distros is untouched (this distro never had it on).
 
 ## Results
-
 One line per row: `ok`, or what you saw. Findings go to the section below.
 
 | # | Check | Result |
 |---|-------|--------|
-| 1 | Ubuntu version / `docker --version` / `systemctl is-system-running` | open |
-| 2 | Images built and loaded in Ubuntu; `file host/setup-host.sh` shows no CRLF | open |
-| 3 | `setup-host.sh it` ran, second run idempotent; ownership and modes as the header says; `install-web.sh` in `/opt/memes` | open |
-| 4 | sshd drop-in active: admin login still works in a new session; `sshd -t` clean | open |
-| 5 | Four systemd timers active for `it`; first facts file written | open |
-| 6 | `provision.sh render/apply`, migrate (`f5c8a2d9e316`), backend healthy | open |
-| 7 | Edge up with `*.localhost`; capabilities say `environment it`, `stage prod` | open |
-| 8 | `install-web.sh`: installed, `web.prev` on the second run, a non-tar refused | open |
-| 9 | `handshake` through Windows OpenSSH works; `id` refused on the gate and upload aliases | open |
-| 10 | sftp put lands in `incoming/`; the upload key and the tunnel key are refused on the gate account | open |
-| 11 | `sync.doctor` exit 0; `sync.verify` clean; first-seed dry run report read | open |
-| 12 | Backup timer service produced the three files; `sync.fetch_backup` kept the dump; `sync.verify` S6 happy | open |
-| 13 | Everything in section 9 undone, `git status` shows no `environments/` change | open |
+| 1 | Ubuntu version / `docker --version` / `systemctl is-system-running` | ok (Ubuntu 24.04.3, Docker 29.1.3; the user's existing distro, not a dedicated one) |
+| 2 | Images built and loaded in Ubuntu; `file host/setup-host.sh` shows no CRLF | ok |
+| 3 | `setup-host.sh it` ran, second run idempotent; ownership and modes as the header says; `install-web.sh` in `/opt/memes` | ok (second run: `usermod: no changes`, gate.conf and sshd drop-in left alone) |
+| 4 | sshd drop-in active: admin login still works in a new session; `sshd -t` clean | ok (new admin login and gate handshake after the re-run) |
+| 5 | Four systemd timers active for `it`; first facts file written | ok (facts, sweep, prune-logs, backup; `containment.json`, `disk.json` written) |
+| 6 | `provision.sh render/apply`, migrate (`f5c8a2d9e316`), backend healthy | ok after the env-file placeholders were filled in (finding 6) |
+| 7 | Edge up with `*.localhost`; capabilities say `environment it`, `stage prod` | ok |
+| 8 | `install-web.sh`: installed, `web.prev` on the second run, a non-tar refused | ok; web dir inode unchanged (71045) across installs |
+| 9 | `handshake` through Windows OpenSSH works; `id` refused on the gate and upload aliases | ok (`unknown_verb`; upload alias sftp-only); second tunnel worked |
+| 10 | sftp put lands in `incoming/`; the upload key and the tunnel key are refused on the gate account | ok |
+| 11 | `sync.doctor` exit 0; `sync.verify` clean; first-seed dry run report read | ok with expected exceptions: doctor H9 (`state_seeding_want_serving`, nothing seeded); verify only the unseeded D2/D3/F1 errors and P1 warn; dry run plans cleanly and the real apply would stop on the pull guards (never applied) |
+| 12 | Backup timer service produced the three files; `sync.fetch_backup` kept the dump; `sync.verify` S6 happy | ok (dump 4514 bytes, sha256 matched; weak sizing evidence, see finding 8) |
+| 13 | Everything in section 9 undone, `git status` shows no `environments/` change | ok (Ubuntu: stacks, timers, units, /srv /var/lib /opt /etc/memes, accounts, both sshd drop-ins removed; Windows: keys folder, state dir, env copies, settings reverted; ssh config block, known_hosts and hosts line by the owner) |
+
+Also measured (section 8, idle, no load): sshd for the upload account `passwordauthentication no`, `allowtcpforwarding no`, `forcecommand internal-sftp -u 007`, `chrootdirectory %h`;
+memory metrics 20.8 of 64 MiB (32%), backend 181 of 768 MiB (24%), db 43 of 1 GiB, edge 12.7 of 256 MiB; backend restart answered health at once.
 
 ## Findings (deviations from the runbook, with the fix)
 
-None yet.
+1. **The rehearsal sshd and the staging ssh container are different ports.** The check `ss | grep 12222` found the staging container's port and was read as "sshd". Fixed in the runbook (`grep ':2222 '`, sshd moved to 2222 with `daemon-reload` and a restart of `ssh.socket ssh`).
+2. **`install-web.sh` swapped the bind-mounted directory** (found in the final review before this run): now an in-place publish, root-owned `web/`; a host set up earlier must re-run `setup-host.sh`.
+3. **Dev Postgres older than prod** (18.3 / pgvector 0.8.2 against 18.7 / 0.8.7): `schema_parity` refused the dry run. The dev containers were recreated on the pinned image and `ALTER EXTENSION vector UPDATE` run (backups first). Now in `docs/sync/vps-first-rollout.md` (new step 7, "Bring the dev database to head first"), `first-seed-and-routine.md` and `environments/Environments.md`.
+4. **Dev alembic revision behind prod** (`c5e8a1f3d920` against `f5c8a2d9e316`): doctor H10. `alembic upgrade head` on dev first; same runbook step.
+5. **First pull would discard dev-only rows** (`dev_only_discarded`: search_history 154, meme_impressions 16, meme_saves 1). The runbook now says to promote files and data separately (`sync.files promote`, then `sync.promote --first-seed`) and read the guard before the first pull.
+6. **Env file placeholders**: migrate failed with `password authentication failed for memes_it_owner` because `<POSTGRES>` style placeholders and dev passwords were left in. The step now names every placeholder to replace.
+7. **A4 verify check predated auth**: `oversize_q_401` reported an error because the oversized query now answers 401, not 422. `sync.verify` A4 accepts both (code and test fixed).
+8. **Backup sizing is not tested by this run**: the class P dump is 4.5 KB because prod holds no real data. Re-check size and timing on the real VPS after the first seed.
+9. **No `--quota` given**: `setup-host.sh` says free-space alarms (`disk.json`, verify A3) are then the only guard against a full disk. Decide on an XFS project quota for the real VPS.
+10. **Metrics container sits at 32% of its 64 MiB at idle**: watch it on the real VPS; raise the limit if it grows with the series count.
+11. **psql asks for user `ramiz`** when the URL still has `+asyncpg`: strip it for psql (runbook note).
+12. Windows `it.localhost` needs a hosts entry (doctor H5), Python verifies Caddy's CA through `ca_file` (runbook already says so).
