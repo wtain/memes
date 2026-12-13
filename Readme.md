@@ -153,7 +153,7 @@ memes/
 │   ├── settings.metal.yaml     # tracked config: per-environment overrides
 │   ├── settings.general.yaml
 │   └── settings.it.yaml
-├── documents/             # Project documentation
+├── docs/                  # Project documentation
 └── Readme.md
 ```
 
@@ -176,7 +176,6 @@ For detailed architectural overview, see **[ARCHITECTURE.md](./ARCHITECTURE.md)*
 - **[SETUP.md](./SETUP.md)** - Installation and setup instructions (OS-specific)
 - **[ARCHITECTURE.md](./ARCHITECTURE.md)** - System design, data flow, and components
 - **[backend_api.md](./backend_api.md)** - API endpoint documentation
-- **[documents/system.md](./documents/system.md)** - System requirements and design considerations
 
 ### Operations & CI/CD
 - **[CICD.md](./CICD.md)** - GitHub Actions pipelines, testing, Docker builds, and releases

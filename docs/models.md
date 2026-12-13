@@ -40,7 +40,7 @@ Parameter counts for CLIP, MiniLM, TrOCR and GLiNER are the published figures, n
 ## Not model weights, but related
 
 - `pymorphy3` (RU morphology) and `wordfreq` are dictionary libraries, not neural models.
-- `paddleocr` / `paddlepaddle-gpu` are pinned in `batch/requirements.txt`, but no batch script loads them (see the unimportable-`paddleocr` note in `CLAUDE.md`).
+- `paddleocr` / `paddlepaddle-gpu` are not used: no batch script loads them (see the unimportable-`paddleocr` note in `CLAUDE.md`).
 - The Hugging Face cache also holds `gpt2*`, `deberta-v3-base` and `mdeberta-v3-base`; nothing in the repository loads them.
 - `batch/experimental/detect_embeddings.py` loads `openai/clip-vit-base-patch32` through `transformers`; it is not part of any pipeline.
 

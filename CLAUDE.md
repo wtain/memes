@@ -116,7 +116,7 @@ Local staging (prod config of `it` in Docker on the workstation): `python -m too
 ./AndroidClient/scripts/generate_dtos.py
 
 # Shared JSON schemas → Python Pydantic models (Backend/app/types/generated/) -- run from Backend/,
-# see documents/generation.md for the full command. Easy to forget since it has no wrapper script
+# see docs/generation.md for the full command. Easy to forget since it has no wrapper script
 # like the two above; a schema change with no corresponding diff under Backend/app/types/generated/
 # means this step was skipped.
 ```
