@@ -10,7 +10,6 @@ from Backend.app.repositories.ingestion_repository import IngestionRepository
 from Backend.app.services.business_metrics_service import BusinessMetricsService
 from Backend.app.services.ingestion_metrics import record_proposed
 from Backend.app.services.ingestion_service import IngestionService
-from repository.batch_runs import BatchRunRepository
 from tests.integration.conftest import make_run_bulk
 from Storage.models import Image, ProcessEvent, TmpDuplicates
 
