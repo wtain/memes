@@ -1,6 +1,5 @@
 """Domain metrics (O3): image, search, pool and limiter metrics. No database; metrics are switched on by patching `enabled()`."""
 import threading
-import time
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 

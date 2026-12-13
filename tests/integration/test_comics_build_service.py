@@ -27,7 +27,7 @@ from Backend.app.services.comics_build_service import ComicsBuildService
 from batch.utils.comics_compose import compose_to_file
 from batch.utils.file_hash import sha256_file
 from repository.comics import ComicsError, ComicsRepository
-from repository.popularity import (AlreadyDiscardedError, CycleError, PopularityConflictError,
+from repository.popularity import (CycleError, PopularityConflictError,
                                    PopularityRepository, WinnerGoneError)
 from Storage.db import get_async_db
 from Storage.models import (Comics, ComicsPanel, ComicsState, CutState, Image, ImageCut, ImageExtras,

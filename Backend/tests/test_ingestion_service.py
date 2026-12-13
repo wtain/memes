@@ -88,7 +88,6 @@ class TestListTierBReview:
         assert it["total_candidates"] == CANDIDATE_CAP + 10           # uncapped count, from the subject row
 
     async def test_repo_called_with_candidate_cap(self, service, mock_repo):
-        import uuid
         mock_repo.list_tier_b_review_page.return_value = ([], [])
         mock_repo.get_ocr_texts.return_value = {}
 
@@ -109,7 +108,6 @@ class TestListTierBReview:
         assert _decode_cursor(page["next_cursor"]) == (subs[1].min_distance, str(subs[1].subject_id))
 
     async def test_blank_cursor_starts_from_beginning(self, service, mock_repo):
-        import uuid
         mock_repo.list_tier_b_review_page.return_value = ([], [])
         mock_repo.get_ocr_texts.return_value = {}
         for bad in ("", "   ", "nope", "0.1|"):
