@@ -283,7 +283,7 @@ def apply_plan(settings: SyncSettings, args: argparse.Namespace, plan: Plan, tra
         outcome.failure = exc
     except GateFailure as exc:
         outcome.failure = _Failure(f"transport:{exc.code}", EXIT_PRECONDITION if outcome.batches_done == 0 else EXIT_FAILURE)
-    except batches_mod.PlanError as exc:
+    except batches_mod.PlanError:
         outcome.failure = _Failure("plan", EXIT_FAILURE)
     # the final check: only what the gate lists with the manifest hash and size is reported as on prod
     try:
