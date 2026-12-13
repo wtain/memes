@@ -10,14 +10,14 @@ import { makeMockApi } from "../test/mockApi"
 import type { PeopleInvite, PeopleUser } from "../types/generated/all"
 
 function person(over: Partial<PeopleUser> = {}): PeopleUser {
-  return { id: "u1", displayName: "Ann", email: "ann@example.com", role: "user", status: "active", lastLoginAt: "2026-12-01T10:00:00Z", ...over }
+  return { id: "u1", displayName: "Ann", email: "ann@example.com", role: "user", status: "active", lastLoginAt: "2026-12-01T10:00:00Z", isSelf: false, ...over }
 }
 function invite(over: Partial<PeopleInvite> = {}): PeopleInvite {
   return { id: "i1", email: "new@example.com", role: "contributor", state: "open", createdAt: "2026-12-02T10:00:00Z", expiresAt: "2026-12-09T10:00:00Z", ...over }
 }
 
 const USERS: PeopleUser[] = [
-  person({ id: "u-admin", displayName: "Root", email: "root@example.com", role: "admin" }),
+  person({ id: "u-admin", displayName: "Root", email: "root@example.com", role: "admin", isSelf: true }),
   person({ id: "u-contrib", displayName: "Cora", email: "cora@example.com", role: "contributor" }),
   person({ id: "u-user", displayName: "Ann", email: "ann@example.com", role: "user", lastLoginAt: null }),
   person({ id: "u-off", displayName: "Dave", email: "dave@example.com", role: "user", status: "disabled" }),
@@ -151,6 +151,22 @@ describe("AdminPeoplePage", () => {
     expect(disable).toHaveAttribute("title", "You cannot change your own access.")
     expect(within(root).getByText("You cannot change your own access.")).toBeInTheDocument()
     expect(within(await rowOf("Ann")).getByRole("combobox", { name: /Role of Ann/ })).toBeEnabled()
+  })
+
+  it("locks only the row the server marks, not another person with the same name", async () => {
+    setup({
+      listPeopleUsers: vi.fn().mockResolvedValue({
+        users: [
+          person({ id: "u-admin", displayName: "Sam", email: "a@example.com", role: "admin", isSelf: true }),
+          person({ id: "u-twin", displayName: "Sam", email: "b@example.com", role: "contributor" }),
+        ],
+      }),
+    }, "prod", "Sam")
+    const own = (await screen.findByText("a@example.com")).closest("tr") as HTMLElement
+    const twin = (await screen.findByText("b@example.com")).closest("tr") as HTMLElement
+    expect(within(own).getByRole("button", { name: /^Disable/ })).toBeDisabled()
+    expect(within(twin).getByRole("button", { name: /^Disable/ })).toBeEnabled()
+    expect(within(twin).getByRole("combobox")).toBeEnabled()
   })
 
   it("is read-only on a dev build, with the note and no action buttons", async () => {

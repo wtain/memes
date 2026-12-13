@@ -123,7 +123,7 @@ Admin-only management of who may sign in (auth A2). All eight routes are `admin`
 
 | Route | Verdict | Body | Response |
 |---|---|---|---|
-| `GET /api/people/users` | `admin` | | `200` `{users: [{id, displayName, email, role, status, lastLoginAt}]}`, oldest first; `status` is `active` or `disabled`, `lastLoginAt` is a UTC time or `null` |
+| `GET /api/people/users` | `admin` | | `200` `{users: [{id, displayName, email, role, status, lastLoginAt, isSelf}]}`, oldest first; `isSelf` is true on the caller's own row (display names are not unique); `status` is `active` or `disabled`, `lastLoginAt` is a UTC time or `null` |
 | `GET /api/people/invites` | `admin` | | `200` `{invites: [{id, email, role, state, createdAt, expiresAt}]}`, newest first; `state` is `open`, `claimed`, `expired` or `revoked` |
 | `POST /api/people/invites` | `admin` | `{email, role}` | `201` the invite. The email is trimmed and lower-cased. An older open invite that has expired is revoked and replaced |
 | `POST /api/people/invites/{id}/revoke` | `admin` | | `204`; `404 not_found` for an unknown, claimed or already revoked invite |

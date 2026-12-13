@@ -11,7 +11,8 @@
     "email",
     "role",
     "status",
-    "lastLoginAt"
+    "lastLoginAt",
+    "isSelf"
   ],
   "properties": {
     "id": {
@@ -45,6 +46,10 @@
         "null"
       ],
       "format": "date-time"
+    },
+    "isSelf": {
+      "type": "boolean",
+      "description": "True on the row of the signed-in admin who asked; names are not unique, so the page must not match on them"
     }
   }
 }

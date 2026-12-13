@@ -1979,6 +1979,10 @@ export interface PeopleUser {
   role: "user" | "contributor" | "admin";
   status: "active" | "disabled";
   lastLoginAt: string | null;
+  /**
+   * True on the row of the signed-in admin who asked; names are not unique, so the page must not match on them
+   */
+  isSelf: boolean;
 }
 /**
  * One invite as the admin people page shows it; `state` is derived from the claimed, revoked and expiry times

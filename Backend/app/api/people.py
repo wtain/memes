@@ -55,9 +55,9 @@ def _refuse(error: PeopleError) -> HTTPException:
     return HTTPException(status_code=STATUS_BY_CODE.get(error.code, 409), detail=error.code)
 
 
-def _user(row) -> PeopleUser:
+def _user(row, caller: Caller) -> PeopleUser:
     return PeopleUser(id=row.id, displayName=row.display_name, email=row.email, role=row.role, status=row.status,
-                      lastLoginAt=row.last_login_at)
+                      lastLoginAt=row.last_login_at, isSelf=row.id == caller.user_id)
 
 
 def _invite(row: InviteRow) -> PeopleInvite:
@@ -66,9 +66,9 @@ def _invite(row: InviteRow) -> PeopleInvite:
 
 
 @router.get("/users", response_model=PeopleUsersResponse)
-async def list_users(db: AsyncSession = Depends(get_async_db)):
+async def list_users(db: AsyncSession = Depends(get_async_db), caller: Caller = Depends(current_caller)):
     users = await _service(db).list_users()
-    return PeopleUsersResponse(users=[_user(u) for u in users])
+    return PeopleUsersResponse(users=[_user(u, caller) for u in users])
 
 
 @router.get("/invites", response_model=PeopleInvitesResponse)
@@ -104,7 +104,7 @@ async def change_role(user_id: uuid.UUID, body: ChangeRoleRequest, db: AsyncSess
         user = await _service(db).change_role(caller, _now(), user_id, body.role.value)
     except PeopleError as error:
         raise _refuse(error) from None
-    return _user(user)
+    return _user(user, caller)
 
 
 @router.post("/users/{user_id}/disable", dependencies=[Depends(_writable)], response_model=PeopleUser)
@@ -114,7 +114,7 @@ async def disable_user(user_id: uuid.UUID, db: AsyncSession = Depends(get_async_
         user = await _service(db).disable(caller, _now(), user_id)
     except PeopleError as error:
         raise _refuse(error) from None
-    return _user(user)
+    return _user(user, caller)
 
 
 @router.post("/users/{user_id}/enable", dependencies=[Depends(_writable)], response_model=PeopleUser)
@@ -124,7 +124,7 @@ async def enable_user(user_id: uuid.UUID, db: AsyncSession = Depends(get_async_d
         user = await _service(db).enable(caller, _now(), user_id)
     except PeopleError as error:
         raise _refuse(error) from None
-    return _user(user)
+    return _user(user, caller)
 
 
 @router.post("/users/{user_id}/revoke-sessions", dependencies=[Depends(_writable)], response_model=PeopleRevokedResponse)

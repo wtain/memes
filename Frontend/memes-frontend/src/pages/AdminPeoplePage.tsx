@@ -1,6 +1,5 @@
 import { useContext, useId, useState } from "react"
 import type { MemesApi } from "../api/MemesApi"
-import { useAuth } from "../auth/useAuth"
 import { FeaturesContext } from "../features/useFeature"
 import { SELF_MESSAGE, usePeople, type Role } from "../people/usePeople"
 import { Button } from "../ui"
@@ -17,7 +16,6 @@ function formatTime(value: string | null): string {
 
 export default function AdminPeoplePage({ memesApi }: Props) {
   const { stage } = useContext(FeaturesContext)
-  const { user: me } = useAuth()
   const people = usePeople(memesApi)
   const readOnly = stage !== "prod"
   const [email, setEmail] = useState("")
@@ -26,8 +24,6 @@ export default function AdminPeoplePage({ memesApi }: Props) {
   const emailId = useId()
   const roleId = useId()
 
-  // The sign-in answer carries a display name only, so the own row is matched by it (the server refuses a self change anyway).
-  const isSelf = (name: string) => !readOnly && me !== null && me.displayName === name
   const origin = window.location.origin
 
   async function submitInvite(event: React.FormEvent) {
@@ -65,7 +61,7 @@ export default function AdminPeoplePage({ memesApi }: Props) {
           </thead>
           <tbody>
             {people.users.map((u) => {
-              const self = isSelf(u.displayName)
+              const self = !readOnly && u.isSelf  // the server marks it: display names are not unique
               return (
                 <tr key={u.id} className="border-t">
                   <td>{u.displayName}</td>

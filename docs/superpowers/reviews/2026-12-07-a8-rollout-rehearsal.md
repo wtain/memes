@@ -32,7 +32,7 @@ part (A5 document, "Dev side of the staging pair": scheduler off, a free port, n
 | 2 | Signed out on `https://<lan ip>:18443/`: redirected to `/signin` with no app content flashing; a deep link `/memes/<id>` signs in and returns to it; account D (never invited) sees "This account is not invited." and stays signed out | A3 1-3 | open |
 | 3 | The owner is admin: menu shows name and role (no email anywhere). **Empty `AUTH_BOOTSTRAP_ADMIN_EMAIL`** in staging.env and restart the backend: you are still admin after a new sign-in | A3 4, runbook 6.2 | open |
 | 4 | Phone: the debug app, environment staging: sign-in screen, owner signs in, drawer shows "(admin)" | A7a 1.1-1.2 | open |
-| 5 | People page: invite B as contributor and C as user (the sign-in sentence and link are shown); inviting an already registered email is refused with the fixed message; try to change or disable yourself: refused; demoting the only admin through the API: `409 last_admin` | A2 1, 5-7 | open |
+| 5 | People page: invite B as contributor and C as user (the sign-in sentence and link are shown); inviting an already registered email is refused with the fixed message; try to change or disable yourself: refused (`409 self`; with one admin `last_admin` cannot be reached live, the self check comes first, and the tests `test_self_and_last_admin_are_409` and `test_last_admin_cannot_be_demoted_or_disabled` pin it) | A2 1, 5-7 | open |
 | 6 | C signs in: browse only. No suggest actions, no "My suggestions", `/my-suggestions` and `/admin/people` give the not-found screen | A4 3 | open |
 | 7 | B signs in: "Suggest a note", "Suggest a flag", "My suggestions". Note: dialog prefilled, counter 1..1000; a replacement ("Sending again replaces it", the first row "Replaced"); the same text again "Nothing changed."; a flag (rules in A4 check 7); withdraw it, and again from a stale tab ("It was already settled."); a hostile text shows escaped or is refused | A4 4-8, 10 | open |
 | 8 | B uploads from the web Upload page (3 pictures, one of them twice): accepted and duplicate answers, no error; then from the **phone** with album sync (a small album of 5 pictures, 2 the same as on the web): "N already on the server" appears, nothing is lost, the "trash synced photos" prompt is understood | A6, A7b sync | open |
@@ -48,4 +48,8 @@ part (A5 document, "Dev side of the staging pair": scheduler off, a free port, n
 
 ## Findings
 
-None yet. Anything that fails goes here with the exact message, and from there into the runbook or a fix wave.
+Anything that fails goes here with the exact message, and from there into the runbook or a fix wave.
+
+1. **People page locked every row with the admin's display name** (row 5): the page matched "you" by name, so a second account with the same name could not be changed or disabled from the UI. **Fixed:** the server marks the caller's row (`isSelf`); re-check row 5 after `tools.staging up`.
+2. **The debug app offers updates it cannot install** (row 4): a CI build artifact has `versionName` `dev-debug` (so any release looks newer) and `versionCode` = run number, while `android-release.yml` never sets `ANDROID_VERSION_CODE` (release APKs are `versionCode` 1), so Android refuses the downgrade with "App not installed". **Open:** set the version code in the release workflow after Task 5.
+3. **Setup notes:** a fresh worktree needs `pnpm install --frozen-lockfile` before `tools.staging up`; `reset` creates a new Caddy root CA, so the phone must get it again (`export-ca`); never run `docker compose` in a shell that has an env file loaded (the shell values win over `--env-file`, here the backend got the clone's database URL).
