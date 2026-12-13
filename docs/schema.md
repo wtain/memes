@@ -1,7 +1,7 @@
 # Database Schema
 
 `Storage/models.py` is the source of truth for columns, types, indexes and constraints; the migrations are in
-`Storage/alembic/versions/`. This page holds what is hard to see there: what each table is for, who writes it and how long
+`Storage/alembic/versions/`. This page holds what is hard to see there: what each table is for and how long
 its rows live. Columns are deliberately not listed. `tests/docs/test_schema_doc.py` fails when a table is added or removed
 without updating this page.
 
