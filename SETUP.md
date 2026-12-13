@@ -643,6 +643,6 @@ See [CICD.md](./CICD.md) for complete CI/CD documentation including:
 ## Getting Help
 
 - Check logs in terminal where services are running
-- Review `documents/system.md` for architecture details
+- Review `ARCHITECTURE.md` for architecture details
 - See `backend_api.md` for API documentation
 - Open an issue on GitHub with error messages and logs
