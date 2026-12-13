@@ -81,9 +81,26 @@ def test_build_uses_the_staging_step(tmp_path, monkeypatch):
 
     monkeypatch.setattr(prod_web.subprocess, "run", fake_run)
     assert prod_web.main(["--env", "it", "--out", str(tmp_path)]) == 0
-    step = staging_steps.build_web_step(prod_web.ROOT, tmp_path / "it" / "dist")
+    step = staging_steps.build_web_step(prod_web.ROOT, tmp_path / "it" / "dist", "it")
     assert seen["argv"][1:] == step.argv[1:]
     assert seen["env"]["VITE_STAGE"] == "prod" and seen["env"]["VITE_BACKEND_API_URL"] == ""
+
+
+@pytest.mark.parametrize("env_name", ["metal", "general", "it"])
+def test_the_build_names_the_environment_it_is_for(tmp_path, monkeypatch, env_name):
+    seen = {}
+
+    def fake_run(argv, env=None, **kw):
+        seen["env"] = env
+        make_dist(tmp_path, env_name)
+
+        class R:
+            returncode = 0
+        return R()
+
+    monkeypatch.setattr(prod_web.subprocess, "run", fake_run)
+    assert prod_web.main(["--env", env_name, "--out", str(tmp_path)]) == 0
+    assert seen["env"]["VITE_ENV_NAME"] == env_name
 
 
 def test_tool_never_opens_a_connection():

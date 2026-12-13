@@ -340,6 +340,7 @@ def test_up_step_order(tmp_path):
     assert web.argv[0] == "pnpm" and "build" in web.argv
     assert web.argv[web.argv.index("--outDir") + 1] == (tmp_path / "deploy" / "staging" / "state" / "web").as_posix()
     assert web.env["VITE_STAGE"] == "prod" and web.env["VITE_BACKEND_API_URL"] == ""
+    assert web.env["VITE_ENV_NAME"] == "it"  # the tab title in index.html; unset, the placeholder ships as it is
     assert by["build-backend"].argv[:2] == ["docker", "build"] and "memes-backend:staging" in by["build-backend"].argv
     assert "memes-migrate:staging" in by["build-migrate"].argv
     assert by["migrate"].argv[-5:] == ["--profile", "ops", "run", "--rm", "migrate"]
