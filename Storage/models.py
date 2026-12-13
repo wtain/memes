@@ -993,15 +993,6 @@ class RunStatus(enum.Enum):
         return self.value
 
 
-class TriggerType(enum.Enum):
-    manual = "manual"
-    scheduled = "scheduled"
-    unknown = "unknown"
-
-    def __str__(self) -> str:
-        return self.value
-
-
 # Batch kinds that run one at a time per ingestion bulk (see ix_batch_runs_one_stage_job_per_bulk).
 STAGE_LEVEL_KINDS = (
     "ingestion_auto_prep",

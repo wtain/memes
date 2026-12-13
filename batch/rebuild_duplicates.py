@@ -124,7 +124,6 @@ _EXCLUDE_RECUT_PAIR = """
     )
 """
 
-TEXT_EMBEDDING_TIGHT_THRESHOLD = 0.05  # auto-cluster-worthy OCR-text match
 TEXT_EMBEDDING_LOOSE_THRESHOLD = 0.10   # review-worthy OCR-text match (Tier B upper bound)
 CLIP_SAFETY_NET_THRESHOLD = 0.02        # near-pixel-identical repost, text-heavy pairs only
 
