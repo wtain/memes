@@ -1,8 +1,7 @@
 import { Link } from "react-router-dom"
 import { searchLink } from "../../discovery/format"
-import type { Kind } from "../../discovery/types"
 
-type QueryItem = { kind: Kind; query: string; tags: string[] }
+type QueryItem = { kind: string; query: string; tags: string[] }
 
 /** The leading Query, Tags and Kind cells of a row in the queries and misses tables. */
 export function QueryCells({ item }: { item: QueryItem }) {
