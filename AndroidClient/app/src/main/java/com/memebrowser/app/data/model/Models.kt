@@ -491,7 +491,8 @@ data class PeopleUser(
     @SerialName("email") val email: String,
     @SerialName("role") val role: String,
     @SerialName("status") val status: String,
-    @SerialName("lastLoginAt") val lastLoginAt: String?
+    @SerialName("lastLoginAt") val lastLoginAt: String?,
+    @SerialName("isSelf") val isSelf: Boolean
 )
 
 @Serializable
