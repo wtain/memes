@@ -212,6 +212,27 @@ describe("UploadPage edge cases (final review)", () => {
   })
 })
 
+describe("UploadPage after an upload", () => {
+  // A real input's FileList is live: resetting `value` (so the same file can be picked again) empties it.
+  function pickLive(input: HTMLInputElement, files: File[]) {
+    const live = [...files]
+    Object.defineProperty(input, "files", { configurable: true, get: () => live })
+    Object.defineProperty(input, "value", { configurable: true, get: () => "", set: () => { live.length = 0 } })
+    fireEvent.change(input)
+  }
+
+  it("takes a new selection without a reload", async () => {
+    const { container } = setup("prod")
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    pickLive(input, [image("a.png")])
+    await send()
+    await screen.findByRole("list", { name: "Upload results" })
+    pickLive(input, [image("b.png")])
+    expect(await screen.findByRole("button", { name: "Upload 1 file" })).toBeInTheDocument()
+    expect(screen.getByText("b.png")).toBeInTheDocument()
+  })
+})
+
 describe("UploadPage on dev", () => {
   it("posts to the dev upload route in one request and has no review wording", async () => {
     const { api, pick } = setup("dev")

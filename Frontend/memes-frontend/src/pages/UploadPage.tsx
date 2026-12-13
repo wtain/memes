@@ -44,10 +44,12 @@ export default function UploadPage({ memesApi }: Props) {
   }, [])
 
   const addFiles = useCallback((incoming: FileList | File[]) => {
+    // Copied now: an input's FileList is live and is emptied when the input is reset, possibly before React runs the updater.
+    const picked = Array.from(incoming)
     clearOutcome()
     setFiles(prev => {
       const combined = [...prev]
-      for (const f of Array.from(incoming)) {
+      for (const f of picked) {
         if (combined.length >= MAX_FILES) break
         if (!combined.some(e => e.name === f.name && e.size === f.size)) {
           combined.push(f)
