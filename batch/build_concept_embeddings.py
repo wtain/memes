@@ -13,7 +13,7 @@ import os
 import pathlib
 import uuid
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from itertools import product
 from typing import Protocol
@@ -41,12 +41,6 @@ class ConceptStats:
     name: str
     mean_similarity: float
     std_similarity: float
-
-
-@dataclass
-class EmbeddingResult:
-    embedding: np.ndarray
-    vectors: list[np.ndarray] = field(default_factory=list)
 
 
 def build_centroid(vectors: list[np.ndarray]) -> np.ndarray:
