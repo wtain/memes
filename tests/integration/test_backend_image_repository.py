@@ -24,7 +24,6 @@ from Storage.models import (
     ImageTag,
     OCRLemma,
     OCRText,
-    TmpDuplicates,
     TmpImageClusters,
 )
 
@@ -60,7 +59,7 @@ async def _insert_description(session, image, prompt_key: str, text: str = "a de
 # --------------------------------------------------------------------------
 
 @pytest.mark.asyncio(loop_scope="session")
-async def test_search_no_filters_returns_all_with_flagged_status(db_session):
+async def test_search_no_filters_hides_flagged(db_session):
     kept = Image(filename=f"{uuid.uuid4()}.jpg")
     flagged = Image(filename=f"{uuid.uuid4()}.jpg")
     db_session.add_all([kept, flagged])
@@ -74,8 +73,7 @@ async def test_search_no_filters_returns_all_with_flagged_status(db_session):
     by_id = {r.id: r for r in rows}
     assert kept.id in by_id
     assert by_id[kept.id].flagged is None
-    assert flagged.id in by_id
-    assert by_id[flagged.id].flagged is True
+    assert flagged.id not in by_id
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -471,47 +469,6 @@ async def test_get_no_ocr_excludes_images_with_ocr_text(db_session):
 # --------------------------------------------------------------------------
 
 @pytest.mark.asyncio(loop_scope="session")
-async def test_get_duplicates_clusters_close_embeddings(db_session):
-    a = Image(filename=f"{uuid.uuid4()}.jpg")
-    b = Image(filename=f"{uuid.uuid4()}.jpg")
-    unrelated = Image(filename=f"{uuid.uuid4()}.jpg")
-    db_session.add_all([a, b, unrelated])
-    await db_session.flush()
-    close_vec = _unit_vector(0)
-    db_session.add_all([
-        Embedding(image_id=a.id, embedding=close_vec),
-        Embedding(image_id=b.id, embedding=close_vec),
-        Embedding(image_id=unrelated.id, embedding=_unit_vector(1)),
-    ])
-    await db_session.flush()
-
-    repo = ImageRepository(db_session)
-    rows = await repo.get_duplicates(cursor_created_at=None, cursor_id=None, limit=50, threshold=0.01)
-
-    ids = {r[0] for r in rows}
-    assert a.id in ids
-    assert b.id in ids
-    assert unrelated.id not in ids
-
-
-@pytest.mark.asyncio(loop_scope="session")
-async def test_get_duplicates_precomputed_reads_tmp_table(db_session):
-    a = Image(filename=f"{uuid.uuid4()}.jpg")
-    b = Image(filename=f"{uuid.uuid4()}.jpg")
-    db_session.add_all([a, b])
-    await db_session.flush()
-    db_session.add(TmpDuplicates(image_id1=a.id, image_id2=b.id, distance=0.05))
-    await db_session.flush()
-
-    repo = ImageRepository(db_session)
-    rows = await repo.get_duplicates_precomputed(cursor_created_at=None, cursor_id=None, limit=50, threshold=0.1)
-
-    matches = [r for r in rows if r[1] == a.id and r[3] == b.id]
-    assert len(matches) == 1
-    assert matches[0][6] == pytest.approx(0.05)
-
-
-@pytest.mark.asyncio(loop_scope="session")
 async def test_get_duplicates_clustered_reads_tmp_clusters_with_flagged(db_session):
     a = Image(filename=f"{uuid.uuid4()}.jpg")
     b = Image(filename=f"{uuid.uuid4()}.jpg")
@@ -633,3 +590,48 @@ async def test_set_flagged_false_clears_reason(db_session):
     extras = result.scalar_one()
     assert extras.flagged is False
     assert extras.flagged_reason is None
+
+
+# --------------------------------------------------------------------------
+# existing_content_hashes (upload duplicate check, B1)
+# --------------------------------------------------------------------------
+@pytest.mark.asyncio(loop_scope="session")
+async def test_existing_content_hashes_matches_every_status_and_ignores_null(db_session):
+    tag = uuid.uuid4().hex
+    hashes = {status: f"{tag}-{status}" for status in ("active", "pending", "rejected", "cut_proposed")}
+    for status, content_hash in hashes.items():
+        db_session.add(Image(filename=f"{uuid.uuid4()}.jpg", status=status, content_hash=content_hash))
+    db_session.add(Image(filename=f"{uuid.uuid4()}.jpg", content_hash=None))
+    await db_session.flush()
+
+    repo = ImageRepository(db_session)
+    asked = set(hashes.values()) | {f"{tag}-unknown"}
+
+    assert await repo.existing_content_hashes(asked) == set(hashes.values())
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_existing_content_hashes_empty_input_and_duplicate_rows(db_session):
+    content_hash = f"{uuid.uuid4().hex}-twice"
+    for _ in range(2):
+        db_session.add(Image(filename=f"{uuid.uuid4()}.jpg", content_hash=content_hash))
+    await db_session.flush()
+
+    repo = ImageRepository(db_session)
+
+    assert await repo.existing_content_hashes([]) == set()
+    assert await repo.existing_content_hashes([content_hash]) == {content_hash}
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_filtered_ids_query_accepts_more_than_32767_match_ids(db_session):
+    """ALG-4: a broad text match must not expand into one bind parameter per id (asyncpg caps at 32,767)."""
+    image = Image(filename="big-match.jpg", status="active")
+    db_session.add(image)
+    await db_session.flush()
+    matching = {uuid.uuid4() for _ in range(40_000)} | {image.id}
+
+    query = await ImageRepository(db_session)._build_filtered_ids_query(matching, {})
+    rows = (await db_session.execute(query)).scalars().all()
+
+    assert rows == [image.id]

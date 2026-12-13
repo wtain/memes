@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
@@ -85,23 +86,32 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.memebrowser.app.data.capabilities.FeatureVisibility
+import com.memebrowser.app.ui.settings.AccountRow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.memebrowser.app.data.model.Facet
 import com.memebrowser.app.data.model.Meme
+import com.memebrowser.app.ui.drawer.DrawerContent
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
-    onMemeClick: (String) -> Unit,
+    onMemeClick: (memeId: String, searchId: String?) -> Unit,
     onEnvironmentsClick: () -> Unit,
     onFlaggedClick: () -> Unit,
     onUploadClick: () -> Unit = {},
+    onSettingsClick: () -> Unit = {},
     onAboutClick: () -> Unit = {},
     onTrendsClick: () -> Unit = {},
     onRecommendationsClick: () -> Unit = {},
     onStatisticsClick: () -> Unit = {},
+    visibility: FeatureVisibility = FeatureVisibility.ALL,
+    account: AccountRow = AccountRow.Hidden,
+    onSignIn: () -> Unit = {},
+    onSignOut: () -> Unit = {},
+    onMySuggestionsClick: () -> Unit = {},
     viewModel: SearchViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -127,6 +137,16 @@ fun SearchScreen(
             ModalDrawerSheet {
                 DrawerContent(
                     healthStatus = state.healthStatus,
+                    visibility = visibility,
+                    account = account,
+                    onSignIn = {
+                        scope.launch { drawerState.close() }
+                        onSignIn()
+                    },
+                    onSignOut = {
+                        scope.launch { drawerState.close() }
+                        onSignOut()
+                    },
                     onUploadClick = {
                         scope.launch { drawerState.close() }
                         onUploadClick()
@@ -139,6 +159,10 @@ fun SearchScreen(
                         scope.launch { drawerState.close() }
                         onEnvironmentsClick()
                         viewModel.checkHealth()
+                    },
+                    onSettingsClick = {
+                        scope.launch { drawerState.close() }
+                        onSettingsClick()
                     },
                     onAboutClick = {
                         scope.launch { drawerState.close() }
@@ -155,7 +179,11 @@ fun SearchScreen(
                     onStatisticsClick = {
                         scope.launch { drawerState.close() }
                         onStatisticsClick()
-                    }
+                    },
+                    onMySuggestionsClick = {
+                        scope.launch { drawerState.close() }
+                        onMySuggestionsClick()
+                    },
                 )
             }
         }
@@ -228,7 +256,8 @@ fun SearchScreen(
                         items = state.items,
                         hasNext = state.hasNext,
                         isLoadingMore = state.isLoadingMore,
-                        onMemeClick = onMemeClick,
+                        minCellSizeDp = state.gridMinSizeDp,
+                        onMemeClick = { memeId -> onMemeClick(memeId, state.searchId) },
                         onLoadMore = viewModel::loadMore
                     )
                 }
@@ -244,104 +273,6 @@ fun SearchScreen(
             onDismiss = { showFacetSheet = false }
         )
     }
-}
-
-@Composable
-private fun DrawerContent(
-    healthStatus: HealthStatus,
-    onUploadClick: () -> Unit,
-    onFlaggedClick: () -> Unit,
-    onEnvironmentsClick: () -> Unit,
-    onAboutClick: () -> Unit,
-    onTrendsClick: () -> Unit,
-    onRecommendationsClick: () -> Unit,
-    onStatisticsClick: () -> Unit
-) {
-    Spacer(Modifier.height(16.dp))
-    Text(
-        text = "MemeBrowser",
-        style = MaterialTheme.typography.titleLarge,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-    )
-
-    val healthColor = when (healthStatus) {
-        HealthStatus.Online -> Color(0xFF4CAF50)
-        HealthStatus.Offline -> MaterialTheme.colorScheme.error
-        HealthStatus.Unknown -> Color(0xFFFF9800)
-    }
-    val healthLabel = when (healthStatus) {
-        HealthStatus.Online -> "Server online"
-        HealthStatus.Offline -> "Server offline"
-        HealthStatus.Unknown -> "Connecting…"
-    }
-    Row(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .background(color = healthColor, shape = RoundedCornerShape(50))
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(text = healthLabel, style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-
-    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-    NavigationDrawerItem(
-        icon = { Icon(Icons.Default.Upload, contentDescription = null) },
-        label = { Text("Upload") },
-        selected = false,
-        onClick = onUploadClick,
-        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-    )
-    NavigationDrawerItem(
-        icon = { Icon(Icons.Default.Block, contentDescription = null) },
-        label = { Text("Flagged") },
-        selected = false,
-        onClick = onFlaggedClick,
-        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-    )
-    NavigationDrawerItem(
-        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-        label = { Text("Environments") },
-        selected = false,
-        onClick = onEnvironmentsClick,
-        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-    )
-    NavigationDrawerItem(
-        icon = { Icon(Icons.Default.Info, contentDescription = null) },
-        label = { Text("About") },
-        selected = false,
-        onClick = onAboutClick,
-        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-    )
-
-    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-    NavigationDrawerItem(
-        icon = { Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = null) },
-        label = { Text("Trends") },
-        selected = false,
-        onClick = onTrendsClick,
-        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-    )
-    NavigationDrawerItem(
-        icon = { Icon(Icons.Default.Recommend, contentDescription = null) },
-        label = { Text("Recommendations") },
-        selected = false,
-        onClick = onRecommendationsClick,
-        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-    )
-    NavigationDrawerItem(
-        icon = { Icon(Icons.Default.BarChart, contentDescription = null) },
-        label = { Text("Statistics") },
-        selected = false,
-        onClick = onStatisticsClick,
-        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -484,6 +415,7 @@ private fun MemeGrid(
     items: List<Meme>,
     hasNext: Boolean,
     isLoadingMore: Boolean,
+    minCellSizeDp: Int,
     onMemeClick: (String) -> Unit,
     onLoadMore: () -> Unit
 ) {
@@ -500,7 +432,7 @@ private fun MemeGrid(
     }
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 160.dp),
+        columns = GridCells.Adaptive(minSize = minCellSizeDp.dp),
         state = gridState,
         contentPadding = PaddingValues(4.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),

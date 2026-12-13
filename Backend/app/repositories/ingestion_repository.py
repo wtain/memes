@@ -1,31 +1,21 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import or_, select, text, update
+from sqlalchemy import case, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from repository.ocr_text import concatenate_ocr_rows
 from rules.text_heavy_result import CLASSIFIER_NAME, TEXT_HEAVY
-from Storage.models import BatchRun, Image, ImageClassification, OCRText, RunStatus, TmpDuplicates
+from Storage.models import Image, ImageClassification, OCRText, TmpDuplicates
+
+# Ids per IN list: asyncpg caps a statement at 32,767 bind parameters and a batch can hold ~23k images.
+_ID_CHUNK = 10_000
 
 
 class IngestionRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
-
-    async def get_active_run(self) -> Optional[BatchRun]:
-        result = await self.session.execute(
-            select(BatchRun)
-            .where(BatchRun.kind == "ingestion", BatchRun.status == str(RunStatus.started))
-            .order_by(BatchRun.created_at.desc())
-            .limit(1)
-        )
-        return result.scalar_one_or_none()
-
-    async def get_run(self, run_id) -> Optional[BatchRun]:
-        result = await self.session.execute(select(BatchRun).where(BatchRun.run_id == run_id))
-        return result.scalar_one_or_none()
 
     async def list_pending_images(self, batch_id):
         result = await self.session.execute(
@@ -94,11 +84,15 @@ class IngestionRepository:
         them; active members always do, since they're already fully enriched."""
         if not image_ids:
             return {}
-        result = await self.session.execute(
-            select(OCRText.image_id, OCRText.text, OCRText.confidence, OCRText.lang_score)
-            .where(OCRText.image_id.in_(image_ids))
-        )
-        return concatenate_ocr_rows(result.all(), confidence_min, lang_score_min)
+        ids = list(image_ids)
+        rows: list = []
+        for start in range(0, len(ids), _ID_CHUNK):
+            result = await self.session.execute(
+                select(OCRText.image_id, OCRText.text, OCRText.confidence, OCRText.lang_score)
+                .where(OCRText.image_id.in_(ids[start:start + _ID_CHUNK]))
+            )
+            rows.extend(result.all())
+        return concatenate_ocr_rows(rows, confidence_min, lang_score_min)
 
     async def get_text_heavy_ids(self, image_ids) -> set:
         """Image ids among `image_ids` classified text_heavy by the text-heavy classifier (see
@@ -107,15 +101,19 @@ class IngestionRepository:
         only needs the positive signal."""
         if not image_ids:
             return set()
-        result = await self.session.execute(
-            select(ImageClassification.image_id)
-            .where(
-                ImageClassification.image_id.in_(image_ids),
-                ImageClassification.classifier == CLASSIFIER_NAME,
-                ImageClassification.result == TEXT_HEAVY,
+        ids = list(image_ids)
+        found: set = set()
+        for start in range(0, len(ids), _ID_CHUNK):
+            result = await self.session.execute(
+                select(ImageClassification.image_id)
+                .where(
+                    ImageClassification.image_id.in_(ids[start:start + _ID_CHUNK]),
+                    ImageClassification.classifier == CLASSIFIER_NAME,
+                    ImageClassification.result == TEXT_HEAVY,
+                )
             )
-        )
-        return {row[0] for row in result.all()}
+            found.update(row[0] for row in result.all())
+        return found
 
     async def get_blocked_pending_ids(self, batch_id, tier_a_high: float, tier_b_high: float) -> set:
         """Pending image ids in this batch that still have at least one unresolved candidate
@@ -282,15 +280,25 @@ class IngestionRepository:
         })).one()
         return row.tier_remaining, row.blocked_total
 
-    async def promote_images(self, image_ids) -> int:
+    async def promote_images(self, image_ids) -> list:
         """Flip status to active for the given image ids (already validated by the caller as
-        clear of unresolved candidates). Returns the number of rows updated."""
+        clear of unresolved candidates). The ids are a snapshot, so only rows still `pending`
+        are touched: an image rejected (or otherwise resolved) since the snapshot stays as it
+        is, and a row a concurrent review holds a lock on is waited for, then re-checked.
+        Returns the ids actually promoted."""
         if not image_ids:
-            return 0
-        result = await self.session.execute(
-            update(Image).where(Image.id.in_(image_ids)).values(status="active")
-        )
-        return result.rowcount
+            return []
+        promoted: list = []
+        ids = list(image_ids)
+        for start in range(0, len(ids), _ID_CHUNK):
+            result = await self.session.execute(
+                update(Image)
+                .where(Image.id.in_(ids[start:start + _ID_CHUNK]), Image.status == "pending")
+                .values(status="active")
+                .returning(Image.id)
+            )
+            promoted.extend(row[0] for row in result.all())
+        return promoted
 
     async def reject_image(self, image_id) -> Optional[str]:
         """Flip status to rejected. Returns the filename (for the caller to move the file),
@@ -306,6 +314,52 @@ class IngestionRepository:
         image.status = "rejected"
         await self.session.flush()
         return image.filename
+
+    async def get_batch_id(self, image_id):
+        """The ingestion run an image was registered under, or None."""
+        result = await self.session.execute(
+            select(Image.ingestion_batch_id).where(Image.id == image_id))
+        return result.scalar_one_or_none()
+
+    async def pick_duplicate_winner(self, image_id, tier: str, distance_low: float, distance_high: float,
+                                    exclude_ids=(), prefer_ids=()):
+        """The neighbour of `image_id` that a reject credits: among images paired with it in
+        tmp_duplicates inside [low, high) whose status is active or pending (and not in
+        `exclude_ids`, e.g. images rejected later in the same request). Order: active first, then
+        ids in `prefer_ids` (kept in this request), then highest popularity, then earliest
+        created_at. None when there is none. Independent of image_id's own status.
+
+        Deliberately NOT filtered by the tier's reviewed_at: a `keep` decision stamps reviewed_at
+        on every pair touching the kept image, and the kept image is exactly the intended winner,
+        so filtering would make the outcome depend on decision order. `tier` is accepted for the
+        caller's symmetry with the band and is not otherwise used."""
+        other = aliased(Image)
+        other_id = case((TmpDuplicates.image_id1 == image_id, TmpDuplicates.image_id2),
+                        else_=TmpDuplicates.image_id1)
+        conditions = [
+            or_(TmpDuplicates.image_id1 == image_id, TmpDuplicates.image_id2 == image_id),
+            other.id != image_id,
+            TmpDuplicates.distance >= distance_low,
+            TmpDuplicates.distance < distance_high,
+            other.status.in_(["active", "pending"]),
+        ]
+        exclude = list(exclude_ids)
+        if exclude:
+            conditions.append(other.id.notin_(exclude))
+        prefer = list(prefer_ids)
+        order = [(other.status == "active").desc()]
+        if prefer:
+            order.append(other.id.in_(prefer).desc())
+        order += [other.popularity.desc(), other.created_at.asc(), other.id]
+        query = (
+            select(other.id)
+            .select_from(TmpDuplicates)
+            .join(other, other.id == other_id)
+            .where(*conditions)
+            .order_by(*order)
+            .limit(1)
+        )
+        return (await self.session.execute(query)).scalar_one_or_none()
 
     async def undo_reject(self, image_id) -> Optional[str]:
         """Revert a rejected image back to pending. Returns the filename (for the caller to

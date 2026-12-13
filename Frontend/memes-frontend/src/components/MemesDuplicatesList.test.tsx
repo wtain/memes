@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemesDuplicatesList } from './MemesDuplicatesList'
 import { makeMockApi } from '../test/mockApi'
 import type { Meme } from '../types/generated/all'
+import { getCardImg } from '../test/cardQueries'
 
 const CURSOR_DEBOUNCE_MS = 300
 
@@ -99,9 +100,9 @@ describe('MemesDuplicatesList', () => {
     })
     render(<MemesDuplicatesList memesApi={api} />)
     await waitFor(() => {
-      expect(screen.getByRole('img', { name: 'a' })).toBeInTheDocument()
-      expect(screen.getByRole('img', { name: 'b' })).toBeInTheDocument()
-      expect(screen.getByRole('img', { name: 'c' })).toBeInTheDocument()
+      expect(getCardImg('a')).toBeInTheDocument()
+      expect(getCardImg('b')).toBeInTheDocument()
+      expect(getCardImg('c')).toBeInTheDocument()
     })
   })
 
@@ -127,11 +128,11 @@ describe('MemesDuplicatesList', () => {
     const api = makeMockApi({ iterateDuplicates })
 
     render(<MemesDuplicatesList memesApi={api} />)
-    await waitFor(() => expect(screen.getByRole('img', { name: 'b' })).toBeInTheDocument()) // mount
+    await waitFor(() => expect(getCardImg('b')).toBeInTheDocument()) // mount
 
     for (const id of ['d', 'f', 'h', 'j']) {
       await act(async () => { capturedProps.endReached?.() })
-      await waitFor(() => expect(screen.getByRole('img', { name: id })).toBeInTheDocument())
+      await waitFor(() => expect(getCardImg(id)).toBeInTheDocument())
     }
     expect(iterateDuplicates).toHaveBeenCalledTimes(5)
 
@@ -149,10 +150,10 @@ describe('MemesDuplicatesList', () => {
     const api = makeMockApi({ iterateDuplicates })
 
     render(<MemesDuplicatesList memesApi={api} initialCursor="mid" />)
-    await waitFor(() => expect(screen.getByRole('img', { name: 'd' })).toBeInTheDocument()) // mount
+    await waitFor(() => expect(getCardImg('d')).toBeInTheDocument()) // mount
 
     await act(async () => { capturedProps.startReached?.() })
-    await waitFor(() => expect(screen.getByRole('img', { name: 'x' })).toBeInTheDocument())
+    await waitFor(() => expect(getCardImg('x')).toBeInTheDocument())
     expect(iterateDuplicates).toHaveBeenCalledTimes(2)
 
     expect(capturedProps.firstItemIndex).toBe(9_999)
@@ -332,6 +333,79 @@ describe('MemesDuplicatesList dismiss/undo', () => {
   })
 })
 
+// The card also exposes its OCR excerpt as a visually hidden image description; the Details panel is the other copy.
+const detailsText = () => screen.queryAllByText('alpha words (0.9)').filter(el => !el.classList.contains('sr-only'))
+
+describe('MemesDuplicatesList details panel', () => {
+  async function renderCluster(overrides = {}) {
+    const members = [
+      { ...clusterMeme('a', 1), text: ['alpha words (0.9)'] },
+      { ...clusterMeme('b', 1), text: [] },
+    ]
+    const api = makeMockApi({
+      iterateDuplicates: vi.fn().mockResolvedValue({ items: members, hasNext: false, facets: [] }),
+      ...overrides,
+    })
+    render(<MemesDuplicatesList memesApi={api} />)
+    await screen.findByRole('button', { name: 'Details' })
+    return api
+  }
+
+  it('is collapsed by default and fetches nothing until opened', async () => {
+    const api = await renderCluster()
+    expect(detailsText()).toHaveLength(0)
+    expect(api.getClusterSimilarity).not.toHaveBeenCalled()
+  })
+
+  it('opening Details shows member OCR text and fetches once', async () => {
+    const api = await renderCluster()
+    const toggle = screen.getByRole('button', { name: 'Details' })
+    expect(toggle.className).toContain('min-h-11')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(detailsText()).toHaveLength(1))
+    await waitFor(() => expect(api.getClusterSimilarity).toHaveBeenCalledTimes(1))
+    expect(api.getClusterSimilarity).toHaveBeenCalledWith(1)
+  })
+
+  it('closing and reopening does not fetch again', async () => {
+    const api = await renderCluster()
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await waitFor(() => expect(detailsText()).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await waitFor(() => expect(api.getClusterSimilarity).toHaveBeenCalledTimes(1))
+  })
+
+  it('selecting two members after opening Details still makes one request', async () => {
+    const api = await renderCluster()
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await waitFor(() => expect(detailsText()).toHaveLength(1))
+    fireEvent.click(screen.getByLabelText('Select all'))
+    await waitFor(() => expect(api.getClusterSimilarity).toHaveBeenCalledTimes(1))
+  })
+
+  it('shows a retry after a failed fetch and recovers', async () => {
+    const getClusterSimilarity = vi.fn()
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce({ pairs: [], capped: false })
+    await renderCluster({ getClusterSimilarity })
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    fireEvent.click(await screen.findByRole('button', { name: /retry/i }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument())
+    expect(getClusterSimilarity).toHaveBeenCalledTimes(2)
+  })
+
+  it('a card badge with a null overlap shows no score and does not crash', async () => {
+    const getClusterSimilarity = vi.fn().mockResolvedValue({
+      pairs: [{ image_id1: 'a', image_id2: 'b', overlap: null, candidates: [] }], capped: false,
+    })
+    await renderCluster({ getClusterSimilarity })
+    fireEvent.click(screen.getByLabelText('Select all'))
+    await waitFor(() => expect(getClusterSimilarity).toHaveBeenCalled())
+    expect(screen.queryByText(/NaN/)).not.toBeInTheDocument()
+  })
+})
+
 describe('MemesDuplicatesList partial selection', () => {
   it('leaves the Not duplicates button disabled until 2+ members are selected', async () => {
     const api = makeMockApi({
@@ -375,7 +449,7 @@ describe('MemesDuplicatesList partial selection', () => {
     })
     // c was never selected -- the row is NOT fully collapsed, c's card is still rendered
     expect(screen.queryByText('Marked as not duplicates')).not.toBeInTheDocument()
-    expect(screen.getByAltText('c')).toBeInTheDocument()
+    expect(getCardImg('c')).toBeInTheDocument()
   })
 
   it('requires exactly one keeper before enabling "Duplicates — keep best"', async () => {
@@ -417,9 +491,11 @@ describe('MemesDuplicatesList partial selection', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Duplicates — keep best' }))
 
     await waitFor(() => {
-      expect(api.markImageIsFlagged).toHaveBeenCalledWith('b', 'duplicate_review')
+      expect(api.markImageIsFlagged).toHaveBeenCalledWith('b', 'duplicate_review', 'a')
     })
-    expect(api.markImageIsFlagged).not.toHaveBeenCalledWith('a', expect.anything())
+    const flaggedIds = vi.mocked(api.markImageIsFlagged).mock.calls.map(c => c[0])
+    expect(flaggedIds).toContain('b')
+    expect(flaggedIds.every(id => id !== 'a')).toBe(true)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
     await waitFor(() => {
@@ -468,7 +544,7 @@ describe('MemesDuplicatesList partial selection', () => {
     fireEvent.click(checkboxes[1])  // b
     fireEvent.click((await screen.findAllByRole('radio', { name: 'Keeper' }))[0])  // a is keeper
     fireEvent.click(await screen.findByRole('button', { name: 'Duplicates — keep best' }))
-    await waitFor(() => expect(api.markImageIsFlagged).toHaveBeenCalledWith('b', 'duplicate_review'))
+    await waitFor(() => expect(api.markImageIsFlagged).toHaveBeenCalledWith('b', 'duplicate_review', 'a'))
 
     // Then a dismiss resolves the last two remaining (a, c), fully resolving the row.
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select all' }))

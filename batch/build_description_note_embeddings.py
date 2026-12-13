@@ -1,3 +1,8 @@
+"""
+SBERT embeddings (BAAI/bge-large-en-v1.5) of human description notes, for notes that have none
+or were edited since their embedding. Feeds /similar?source=description_note and description_all. Run-tracked (kind
+build_description_note_embeddings); admin-triggerable, manual only.
+"""
 import argparse
 import asyncio
 import uuid
@@ -19,7 +24,7 @@ async def _process() -> None:
         print(f"Found {len(rows)} description note(s) needing embeddings")
 
         embedder = SbertModel(model_name=EMBEDDING_MODEL)
-        tracker = ProgressTracker(total=len(rows), report_every=settings.GENERAL.PROGRESS_EVERY)
+        tracker = ProgressTracker(total=len(rows), report_every=settings.GENERAL.PROGRESS_EVERY, label="build_description_note_embeddings", unit="descriptions")
 
         for i, (image_id, text, updated_at) in enumerate(rows):
             vector = embedder.embed_text(text)

@@ -30,6 +30,11 @@ Native Android client for the Meme Browser backend API. Supports searching, brow
 
 > The app uses `android:usesCleartextTraffic="true"` to allow plain HTTP connections to local backend instances.
 
+> Debug builds also trust user-installed CAs (`app/src/debug/res/xml/network_security_config.xml`), so a phone with the
+> local staging stack's root CA installed can reach it over HTTPS (see `deploy/staging/README.md`, "Open it"). Release builds
+> trust the system CAs only and log no HTTP traffic (the OkHttp logs of the API and upload clients are debug-only, credential
+> headers redacted).
+
 ## Tech stack
 
 | Concern | Library |
@@ -149,12 +154,24 @@ Fields absent from `required[]` are emitted as nullable with `= null`.
 3. Run the generator: `python AndroidClient/scripts/generate_dtos.py`
 4. Commit both the schema and the regenerated `Models.kt`
 
+## Debug and release side by side
+
+A debug build installs as its own app, `com.memebrowser.app.debug` ("Meme Browser (debug)", version name ending `-debug`), so it
+sits next to the release app (`com.memebrowser.app`) and each keeps its own environments and sign-in. Google sign-in on a debug
+build needs the Android OAuth client for `com.memebrowser.app.debug` (`deploy/prod/README.md`, "Google sign-in").
+
+The debug app's launcher icon carries a red "DEBUG" band (`app/src/debug/res/`). Updates follow two channels: every Android
+release (`android-release.yml`) publishes the release APK under `android-vX.Y.Z` and the debug APK of the same commit as a
+pre-release under `android-debug-vX.Y.Z`. The in-app update check (`UpdateManager`, `BuildConfig.UPDATE_TAG_PREFIX`) of a release
+build only looks at `android-v` tags and that of a debug build only at `android-debug-v` tags, so each app only ever offers its own
+kind of APK.
+
 ## Default environments
 
 | Name | Default URL |
 |---|---|
-| General | `http://192.168.1.41:8082` |
-| IT | `http://192.168.1.41:8083` |
-| Metal | `http://192.168.1.41:8081` |
+| General | `http://192.168.1.118:8082` |
+| IT | `http://192.168.1.118:8083` |
+| Metal | `http://192.168.1.118:8081` |
 
 These can be edited in the app's Environment Manager screen (gear icon in the search toolbar). Custom environments can also be added and deleted.

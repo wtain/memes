@@ -46,6 +46,9 @@ ingest_auto_prep:
 ingest_find_duplicates_tier_b:
   module: batch.ingest_find_duplicates_tier_b
   kind: ingest_find_duplicates_tier_b
+ingest_text_filter:
+  module: batch.ingest_text_filter
+  kind: ingest_text_filter
 ingest_promote:
   module: batch.ingest_promote
   kind: ingest_promote
@@ -58,6 +61,12 @@ clusterize:
 classify_text_heavy:
   module: batch.classify_text_heavy
   kind: classify_text_heavy
+detect_recut_crops:
+  module: batch.detect_recut_crops
+  kind: detect_recut_crops
+create_recut_cuts:
+  module: batch.create_recut_cuts
+  kind: create_recut_cuts
 build_ocr_text_embeddings:
   module: batch.build_ocr_text_embeddings
   kind: build_ocr_text_embeddings
@@ -73,3 +82,39 @@ build_image_description_embeddings:
 description_pipeline:
   module: batch.description_pipeline
   kind: description_pipeline
+ingest_post_promote:
+  module: batch.ingest_post_promote
+  kind: ingest_post_promote
+refresh_recut_cuts:
+  module: batch.refresh_recut_cuts
+  kind: refresh_recut_cuts
+recut_pipeline:
+  module: batch.recut_pipeline
+  kind: recut_pipeline
+comics_pipeline:
+  module: batch.comics_pipeline
+  kind: comics_pipeline
+detect_comics_candidates:
+  module: batch.detect_comics_candidates
+  kind: detect_comics_candidates
+build_meme_profiles:
+  module: batch.build_meme_profiles
+  kind: build_meme_profiles
+build_meme_profile_embeddings:
+  module: batch.build_meme_profile_embeddings
+  kind: build_meme_profile_embeddings
+fix_image_formats:
+  module: batch.fix_image_formats
+  kind: fix_image_formats
+build_image_embeddings:
+  module: batch.build_image_embeddings
+  kind: build_image_embeddings
+extract_text_from_memes:
+  module: batch.extract_text_from_memes
+  kind: extract_text_from_memes
+export_ratings:
+  module: batch.export_ratings
+  kind: export_ratings
+import_judgments:
+  module: batch.import_judgments
+  kind: import_judgments

@@ -46,6 +46,13 @@ describe('Modal', () => {
     expect(onClose).toHaveBeenCalledOnce()
   })
 
+  it('uses the scrim token for the backdrop', () => {
+    render(<Modal onClose={() => {}}><span /></Modal>)
+    const backdrop = document.querySelector('.fixed.inset-0')!
+    expect(backdrop).toHaveClass('bg-scrim')
+    expect(backdrop.className).not.toContain('bg-opacity-60')
+  })
+
   it('locks body scroll when open', () => {
     render(<Modal onClose={() => {}}><span /></Modal>)
     expect(document.body.style.overflow).toBe('hidden')
@@ -55,5 +62,27 @@ describe('Modal', () => {
     const { unmount } = render(<Modal onClose={() => {}}><span /></Modal>)
     unmount()
     expect(document.body.style.overflow).toBe('auto')
+  })
+
+  it('keeps the default container and a visible heading by default', () => {
+    render(<Modal title="T" onClose={() => {}}><span /></Modal>)
+    const panel = screen.getByRole('heading', { name: 'T' }).closest('.bg-white')!
+    expect(panel).toHaveClass('max-w-5xl')
+    expect(screen.getByRole('heading', { name: 'T' })).not.toHaveClass('sr-only')
+  })
+
+  it('size="wide" applies the wide container class', () => {
+    render(<Modal title="T" size="wide" onClose={() => {}}><span /></Modal>)
+    const panel = screen.getByRole('heading', { name: 'T' }).closest('.bg-white')!
+    expect(panel).toHaveClass('max-w-7xl')
+    expect(panel).not.toHaveClass('max-w-5xl')
+  })
+
+  it('titleHidden keeps the heading for screen readers and the close button', () => {
+    const onClose = vi.fn()
+    render(<Modal title="T" titleHidden onClose={onClose}><span /></Modal>)
+    expect(screen.getByRole('heading', { name: 'T' })).toHaveClass('sr-only')
+    fireEvent.click(screen.getByText('✕'))
+    expect(onClose).toHaveBeenCalledOnce()
   })
 })

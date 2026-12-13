@@ -1,13 +1,14 @@
 import logging
 import time
 from collections import defaultdict
+from collections.abc import Collection
 from datetime import datetime
 from typing import NamedTuple, Optional
 import uuid
 
 import sqlalchemy
-from sqlalchemy import select, tuple_, distinct, and_, union_all, func, delete
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import select, tuple_, distinct, and_, union_all, func, delete, text, any_, bindparam
+from sqlalchemy.dialects.postgresql import insert, ARRAY, UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -16,14 +17,65 @@ from Storage.models import (
     ImageDescription, ImageDescriptionEmbedding, ImageDescriptionFeedback,
     DescriptionNote, DescriptionNoteEmbedding, DescriptionNoteLemma,
 )
-from graph.uf import UnionFind
 from repository.description_note_lemmas import DescriptionNoteLemmasSaver, compute_note_lemmas
 from repository.image_descriptions import description_not_rejected
 from repository.ocr_lemmas import scored_image_matches
-from repository.search_ranking import get_weights
+from repository.popularity import MAX_HOPS, OPEN_EDGE_SQL
+from repository.search_ranking import _SCORE_DECIMALS, get_popularity_boost, get_weights
 from repository.tags import DESCRIPTION_TAG_SOURCE, NOTE_TAG_SOURCE, TagsRepository
 
 logger = logging.getLogger(__name__)
+
+
+class ShareInfo(NamedTuple):
+    """The read of ImageRepository.get_share_info (GET /api/share/{id})."""
+    filename: str
+    status: str
+    flagged: bool
+    width: Optional[int]
+    height: Optional[int]
+    text: list[str]
+
+
+# Length of the "30d" window of GET /api/images/trending; a different length would be a new window value.
+TRENDING_WINDOW_DAYS = 30
+
+# Gain per tree root: seed with the recent open non-adjustment edges (weight credited to the edge's winner), climb
+# through open absorb edges (loser -> winner) with UNION ALL (UNION would merge equal-weight edges into one winner and
+# lose a copy), and sum the weights that arrive at a node with no open edge above it. Cycles are prevented at write
+# time; the depth cap (MAX_HOPS, as in repository/popularity.py) is defence in depth against a runaway climb.
+_TRENDING_WINDOW_SQL = text(f"""
+    WITH RECURSIVE climb(node, weight, depth) AS (
+        SELECT a.winner_image_id, a.weight, 0 FROM popularity_absorptions a
+        WHERE {OPEN_EDGE_SQL} AND a.source <> 'adjustment' AND a.weight > 0
+          AND a.created_at >= now() - make_interval(days => :days)
+        UNION ALL
+        SELECT a.winner_image_id, c.weight, c.depth + 1 FROM climb c
+        JOIN popularity_absorptions a ON a.loser_image_id = c.node AND {OPEN_EDGE_SQL}
+        WHERE c.depth < {MAX_HOPS}
+    ),
+    roots AS (
+        SELECT c.node AS id, SUM(c.weight) AS gain FROM climb c
+        WHERE NOT EXISTS (
+            SELECT 1 FROM popularity_absorptions a WHERE a.loser_image_id = c.node AND {OPEN_EDGE_SQL}
+        )
+        GROUP BY c.node
+    )
+    SELECT i.id, i.filename, i.created_at, x.flagged, i.popularity, r.gain
+    FROM roots r
+    JOIN images i ON i.id = r.id
+    LEFT JOIN image_extras x ON x.image_id = i.id
+    WHERE i.status = 'active' AND COALESCE(x.flagged, FALSE) IS FALSE AND r.gain >= 1
+      AND (CAST(:use_cursor AS boolean) IS FALSE OR (r.gain, i.created_at, i.id) < (:c_gain, :c_created, :c_id))
+    ORDER BY r.gain DESC, i.created_at DESC, i.id DESC
+    LIMIT :limit_plus_one
+""")
+
+
+def _id_in_array(column, ids: Collection[uuid.UUID]):
+    """`column = ANY(:ids)` with one array parameter: an expanded IN list binds one parameter per id and asyncpg
+    refuses more than 32,767 (a broad text match can exceed that)."""
+    return column == any_(bindparam("ids", list(ids), type_=ARRAY(PG_UUID(as_uuid=True)), unique=True))
 
 
 class RankedRow(NamedTuple):
@@ -39,15 +91,22 @@ class ImageRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def _build_filtered_ids_query(self, matching_ids: Optional[set], tags: dict[str, set]):
-        """Returns a scalar-subquery of image IDs matching the text-match set and tags, unpaginated."""
+    async def _build_filtered_ids_query(
+        self, matching_ids: Optional[set], tags: dict[str, set], exclude_flagged: bool = False,
+    ):
+        """Returns a scalar-subquery of image IDs matching the text-match set and tags, unpaginated.
+        `exclude_flagged` drops flagged images (an image with no image_extras row counts as unflagged)."""
         img = aliased(Image)
         image_tag = aliased(ImageTag)
 
         query = select(img.id).where(img.status == "active")
 
+        if exclude_flagged:
+            flagged_ids = select(ImageExtras.image_id).where(ImageExtras.flagged.is_(True))
+            query = query.where(img.id.not_in(flagged_ids))
+
         if matching_ids is not None:
-            query = query.where(img.id.in_(matching_ids))
+            query = query.where(_id_in_array(img.id, matching_ids))
 
         if tags:
             tag_queries = [
@@ -57,7 +116,7 @@ class ImageRepository:
                 for key, values in tags.items()
             ]
             tags_result = await self.session.execute(union_all(*tag_queries))
-            query = query.where(img.id.in_([id for (id,) in tags_result.all()]))
+            query = query.where(_id_in_array(img.id, [id for (id,) in tags_result.all()]))
 
         return query
 
@@ -75,7 +134,11 @@ class ImageRepository:
 
         started = time.perf_counter()   # covers the per-token matching queries, not just the final sort
         scores = await scored_image_matches(self.session, q)
-        filtered_ids = await self._build_filtered_ids_query(None if scores is None else set(scores), tags)
+        # The plain browse feed (no query, no facets) hides flagged images, as trending does; a search or a
+        # facet filter still finds them, and /images/flagged lists them.
+        is_browse = scores is None and not tags
+        filtered_ids = await self._build_filtered_ids_query(
+            None if scores is None else set(scores), tags, exclude_flagged=is_browse)
         filtered_ids_subquery = filtered_ids.subquery()
 
         # Facet counts over the full filtered set — no pagination applied here
@@ -132,11 +195,19 @@ class ImageRepository:
         img = aliased(Image)
         extras = aliased(ImageExtras)
         result = await self.session.execute(
-            select(img.id, img.filename, img.created_at, extras.flagged)
+            select(img.id, img.filename, img.created_at, extras.flagged, img.popularity)
             .outerjoin(extras, img.id == extras.image_id)
             .where(img.id.in_(select(filtered_ids_subquery.c.id)))
         )
-        rows = [RankedRow(r.id, r.filename, r.created_at, r.flagged, scores[r.id]) for r in result.all()]
+        # The score carries the capped popularity term (P5 spec L1); rounding it here keeps the cursor float exact.
+        boost = get_popularity_boost()
+        rows = [
+            RankedRow(
+                r.id, r.filename, r.created_at, r.flagged,
+                round(scores[r.id] + boost.bonus(r.popularity), _SCORE_DECIMALS),
+            )
+            for r in result.all()
+        ]
         rows.sort(key=lambda r: (r.score, r.created_at, r.id), reverse=True)
         if cursor_score is not None and cursor_created_at is not None and cursor_id is not None:
             cursor_key = (cursor_score, cursor_created_at, cursor_id)
@@ -150,9 +221,49 @@ class ImageRepository:
             )
         return rows[: limit + 1]
 
+    async def existing_content_hashes(self, hashes: Collection[str]) -> set[str]:
+        """The subset of `hashes` held by some image of any status (upload duplicate check). NULL never matches."""
+        if not hashes:
+            return set()
+        result = await self.session.execute(
+            select(Image.content_hash).where(Image.content_hash.in_(list(hashes))).distinct()
+        )
+        return {row[0] for row in result.all()}
+
     async def get_filename(self, image_id: str) -> Optional[str]:
         result = await self.session.execute(
             select(Image.filename).where(Image.id == image_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_status(self, image_id: str) -> Optional[str]:
+        """The image's status; None when there is no such image."""
+        result = await self.session.execute(
+            select(Image.status).where(Image.id == image_id)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_share_info(self, image_id: str) -> Optional["ShareInfo"]:
+        """What the share page needs about one image (read only); None when there is no such image."""
+        row = (await self.session.execute(
+            select(Image.filename, Image.status, ImageExtras.flagged, Image.width, Image.height)
+            .outerjoin(ImageExtras, ImageExtras.image_id == Image.id)
+            .where(Image.id == image_id)
+        )).first()
+        if row is None:
+            return None
+        texts = (await self.session.execute(
+            select(OCRText.text).where(OCRText.image_id == image_id)
+        )).scalars().all()
+        return ShareInfo(
+            filename=row.filename, status=row.status, flagged=bool(row.flagged),
+            width=row.width, height=row.height, text=[t for t in texts if t],
+        )
+
+    async def get_popularity(self, image_id: str) -> Optional[int]:
+        """The cached images.popularity; None when there is no such image."""
+        result = await self.session.execute(
+            select(Image.popularity).where(Image.id == image_id)
         )
         return result.scalar_one_or_none()
 
@@ -459,6 +570,68 @@ class ImageRepository:
         )
         return results.all()
 
+    async def get_trending(
+            self,
+            cursor_popularity: Optional[int],
+            cursor_created_at: Optional[datetime],
+            cursor_id: Optional[uuid.UUID],
+            limit: int,
+            min_popularity: int,
+    ):
+        """Active, unflagged images with popularity >= min_popularity, most popular first. Keyset on
+        (popularity, created_at, id) descending; returns up to limit + 1 rows. Read-only."""
+        img = aliased(Image)
+        extras = aliased(ImageExtras)
+
+        query = (
+            select(img.id, img.filename, img.created_at, extras.flagged, img.popularity)
+            .outerjoin(extras, img.id == extras.image_id)
+            .where(
+                img.status == "active",
+                func.coalesce(extras.flagged, False).is_(False),
+                img.popularity >= min_popularity,
+            )
+        )
+
+        if cursor_popularity is not None and cursor_created_at is not None and cursor_id is not None:
+            query = query.where(
+                tuple_(img.popularity, img.created_at, img.id)
+                < tuple_(cursor_popularity, cursor_created_at, cursor_id)
+            )
+
+        results = await self.session.execute(
+            query.order_by(img.popularity.desc(), img.created_at.desc(), img.id.desc()).limit(limit + 1)
+        )
+        return results.all()
+
+    async def get_trending_window(
+            self,
+            cursor_gain: Optional[int],
+            cursor_created_at: Optional[datetime],
+            cursor_id: Optional[uuid.UUID],
+            limit: int,
+    ):
+        """Active, unflagged tree roots ranked by the duplicates they gained in the last TRENDING_WINDOW_DAYS
+        days (open non-adjustment absorb edges, credited to the root of the tree today); gain >= 1. Keyset on
+        (gain, created_at, id) descending; returns up to limit + 1 rows with `gain`. Read-only."""
+        use_cursor = cursor_gain is not None and cursor_created_at is not None and cursor_id is not None
+        results = await self.session.execute(
+            _TRENDING_WINDOW_SQL.bindparams(
+                sqlalchemy.bindparam("c_gain", type_=sqlalchemy.BigInteger),
+                sqlalchemy.bindparam("c_created", type_=sqlalchemy.DateTime()),
+                sqlalchemy.bindparam("c_id", type_=sqlalchemy.Uuid),
+            ),
+            {
+                "days": TRENDING_WINDOW_DAYS,
+                "use_cursor": use_cursor,
+                "c_gain": cursor_gain if use_cursor else 0,
+                "c_created": cursor_created_at if use_cursor else datetime(2000, 1, 1),
+                "c_id": cursor_id if use_cursor else uuid.UUID(int=0),
+                "limit_plus_one": limit + 1,
+            },
+        )
+        return results.all()
+
     async def get_no_ocr(
             self,
             cursor_created_at: Optional[datetime],
@@ -493,110 +666,6 @@ class ImageRepository:
         return results.all()
 
     # slow? index?
-    async def get_duplicates(self,
-                             cursor_created_at: Optional[datetime],
-                             cursor_id: Optional[uuid.UUID],
-                             limit: int,
-                             threshold: float):
-        img1 = aliased(Image)
-        embed1 = aliased(Embedding)
-        img2 = aliased(Image)
-        embed2 = aliased(Embedding)
-        query = (
-            select(
-                img1.id,
-                img1.filename,
-                img1.created_at,
-                img2.id,
-                img2.filename,
-                img2.created_at,
-                embed1.embedding.cosine_distance(embed2.embedding).label("distance")
-            )
-            .select_from(img1, img2)
-            .join(
-                embed1, embed1.image_id == img1.id
-            )
-            .join(
-                embed2, embed2.image_id == img2.id
-            )
-            .where(
-                and_(
-                    embed1.embedding.cosine_distance(embed2.embedding) < threshold,
-                    img1.id < img2.id # avoid duplicates a <=> b and b <=> a
-                )
-            )
-        )
-
-        if cursor_created_at and cursor_id:
-            query = query.where(
-                tuple_(img1.created_at, img1.id) < tuple_(cursor_created_at, cursor_id)
-            )
-
-        images = await self.session.execute(
-            query.order_by(img1.created_at.desc(), img1.id.desc()).limit(limit + 1)
-        )
-        uf = UnionFind()
-
-        file_names = {}
-        created_at = {}
-
-        for (id1, filename1, created1, id2, filename2, created2, distance,) in images:
-            uf.connect(id1, id2)
-            file_names[id1] = filename1
-            file_names[id2] = filename2
-            created_at[id1] = created1
-            created_at[id2] = created2
-
-        results = []
-        for id1 in uf.list_clusters():
-            for id2 in uf.get_cluster(id1):
-                results.append((id2, file_names[id2], created_at[id2]))
-
-        return results
-
-    # copy of the above
-    async def get_duplicates_precomputed(self,
-                             cursor_created_at: Optional[datetime],
-                             cursor_id: Optional[int],
-                             limit: int,
-                             threshold: float):
-        dups = aliased(TmpDuplicates)
-        img1 = aliased(Image)
-        img2 = aliased(Image)
-        query = (
-            select(
-                dups.id,
-                dups.image_id1,
-                img1.filename,
-                dups.image_id2,
-                img2.filename,
-                dups.created_at,
-                dups.distance,
-            )
-            .join(
-                img1, img1.id == dups.image_id1
-            )
-            .join(
-                img2, img2.id == dups.image_id2
-            )
-            .where(
-                and_(
-                    dups.distance < threshold,
-                )
-            )
-        )
-
-        if cursor_id:
-            query = query.where(
-                dups.id < cursor_id
-            )
-
-        images = await self.session.execute(
-            query.order_by(dups.id.desc()).limit(limit + 1)
-        )
-
-        return [(id, image_id1, filename1, image_id2, filename2, created_at, distance,) for (id, image_id1, filename1, image_id2, filename2, created_at, distance,) in images]
-
     async def get_duplicates_clustered(self,
                              cursor_cluster_id: Optional[int],
                              cursor_image_id: Optional[uuid.UUID],
@@ -682,6 +751,27 @@ class ImageRepository:
         rows = await self.session.execute(query)
         return [row[0] for row in rows]
 
+    async def get_cluster_pair_candidates(
+            self, member_ids: list[uuid.UUID]
+    ) -> dict[tuple[uuid.UUID, uuid.UUID], list[tuple[float, str]]]:
+        """Every tmp_duplicates row between two of member_ids, keyed by (min id, max id), as
+        (distance, distance_source) sorted by distance. Presentation-only; a pair that was
+        only linked through other members has no row and so no key."""
+        if len(member_ids) < 2:
+            return {}
+        rows = await self.session.execute(
+            select(
+                TmpDuplicates.image_id1, TmpDuplicates.image_id2,
+                TmpDuplicates.distance, TmpDuplicates.distance_source,
+            )
+            .where(TmpDuplicates.image_id1.in_(member_ids), TmpDuplicates.image_id2.in_(member_ids))
+            .order_by(TmpDuplicates.distance)
+        )
+        result: dict[tuple[uuid.UUID, uuid.UUID], list[tuple[float, str]]] = {}
+        for id1, id2, distance, source in rows:
+            result.setdefault((min(id1, id2), max(id1, id2)), []).append((distance, source))
+        return result
+
     async def get_flagged(
             self,
             cursor_created_at: Optional[datetime],
@@ -717,6 +807,13 @@ class ImageRepository:
             )
         )
         await self.session.execute(stmt)
+
+    async def get_flag_reason(self, image_id) -> str | None:
+        """The flag reason when the image is flagged, else None."""
+        row = (await self.session.execute(
+            select(ImageExtras.flagged, ImageExtras.flagged_reason).where(ImageExtras.image_id == image_id)
+        )).first()
+        return row.flagged_reason if row is not None and row.flagged else None
 
     async def get_is_flagged(self, image_id) -> bool:
         query = (

@@ -68,9 +68,52 @@ def test_image_imports_app_main(built_image):
     )
 
 
+def test_image_can_import_the_parser_and_load_the_taxonomy(built_image):
+    result = _run([
+        "docker", "run", "--rm", *DUMMY_ENV, built_image,
+        "python", "-c",
+        "from taxonomy import load; from parse.parser import QueryParser; print(load().version)",
+    ])
+    assert result.returncode == 0, (
+        f"the image cannot import parse/taxonomy or find the taxonomy YAML (missing COPY or .dockerignore rule?):\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+    assert result.stdout.strip().isdigit()
+
+
+def test_image_can_import_the_retrieval_pipeline_and_load_the_similarity_data(built_image):
+    result = _run([
+        "docker", "run", "--rm", *DUMMY_ENV, built_image,
+        "python", "-c",
+        "from retrieval.pipeline import MemeFromTextPipeline; from retrieval.similarity import load_similarity; "
+        "print(len(load_similarity().neighbours('emotion', 'anger')))",
+    ])
+    assert result.returncode == 0, (
+        f"the image cannot import retrieval or load the similarity JSON (missing COPY or .dockerignore rule?):\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+    assert result.stdout.strip().isdigit()
+
+
+def test_image_can_import_the_comics_composer(built_image):
+    result = _run([
+        "docker", "run", "--rm", *DUMMY_ENV, built_image,
+        "python", "-c",
+        "import batch.utils.comics_compose as c; print(c.PER_ROW)",
+    ])
+    assert result.returncode == 0, (
+        f"the image cannot import batch.utils.comics_compose (missing COPY or .dockerignore rule?):\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+    assert result.stdout.strip().isdigit()
+
+
 def test_container_boots_and_stays_running(built_image):
     container_name = f"memes-backend-smoketest-{uuid.uuid4().hex[:8]}"
-    run = _run(["docker", "run", "-d", "--name", container_name, *DUMMY_ENV, built_image])
+    # The image bakes APP_STAGE=prod, whose startup checks the database marker and so refuses to start against
+    # the dummy DATABASE_URL (that refusal is the intended prod behaviour, Backend/tests/test_prod_stage.py). This
+    # smoke test only asks whether the app boots and stays up, so it runs the dev stage.
+    run = _run(["docker", "run", "-d", "--name", container_name, *DUMMY_ENV, "-e", "APP_STAGE=dev", built_image])
     assert run.returncode == 0, f"docker run failed:\nstdout:\n{run.stdout}\nstderr:\n{run.stderr}"
 
     try:
@@ -83,3 +126,41 @@ def test_container_boots_and_stays_running(built_image):
         assert "Traceback" not in logs.stderr, f"traceback in container logs:\n{logs.stderr}"
     finally:
         _run(["docker", "rm", "-f", container_name])
+
+
+def test_image_can_import_the_recut_cutter(built_image):
+    result = _run([
+        "docker", "run", "--rm", *DUMMY_ENV, built_image,
+        "python", "-c",
+        "import PIL; from batch.utils.recut_cut import crop_to_file; from repository.cut_copier import CutCopier; "
+        "import Backend.app.api.recut",
+    ])
+    assert result.returncode == 0, (
+        f"the image cannot import the recut cutter (Pillow or a batch/utils COPY missing?):\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+
+
+def _compose_backend_command():
+    import yaml
+    with open(os.path.join(REPO_ROOT, "deploy", "prod", "compose.yaml"), encoding="utf-8") as fh:
+        return [str(c) for c in yaml.safe_load(fh)["services"]["backend"]["command"]]
+
+
+def test_gunicorn_loads_the_baked_config_without_dash_c(built_image):
+    # compose.yaml starts gunicorn without -c: it must pick up ./gunicorn.conf.py from the WORKDIR /app on its own, so the prod
+    # hooks (log slots, metrics multiprocess directory) run. An older image without that file starts with gunicorn's defaults.
+    command = _compose_backend_command()
+    assert command[0] == "gunicorn" and "-c" not in command and "--config" not in command
+    probe = (
+        "import os, sys; sys.argv = sys.argv[1:]; "
+        "from gunicorn.app.wsgiapp import WSGIApplication; "
+        "cfg = WSGIApplication('%(prog)s [OPTIONS] [APP_MODULE]').cfg; "
+        "print(os.getcwd()); "
+        "print(*(getattr(cfg, h).__code__.co_filename for h in ('on_starting', 'pre_fork', 'post_fork')))"
+    )
+    result = _run(["docker", "run", "--rm", *DUMMY_ENV, built_image, "python", "-c", probe, *command])
+    assert result.returncode == 0, f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    cwd, hooks = result.stdout.strip().splitlines()[-2:]
+    assert cwd == "/app"
+    assert hooks.split() == ["/app/gunicorn.conf.py"] * 3, hooks

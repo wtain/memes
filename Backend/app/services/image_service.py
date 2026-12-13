@@ -1,24 +1,46 @@
 import base64
 import json
+import logging
 import uuid
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
+from itertools import combinations
 from typing import Optional, Literal
 
 from fastapi import HTTPException
 
 from Backend.app.repositories.duplicate_decisions_repository import DuplicateDecisionsRepository
-from Backend.app.repositories.history_repository import HistoryRepository
 from Backend.app.repositories.image_repository import ImageRepository
 from repository.ocr_lemmas import OCRLemmasRepository
-from Storage.db import AsyncSessionLocal
+from Backend.app.services.abuse import record_browse_enabled
+from Backend.app.services.history_recorder import record_history
+from Backend.app.services.impression_recorder import record_impressions
+from Backend.app.services.library_metrics import (
+    open_keeper, record_confirmed, record_dismissed, retract_confirmed, retract_dismissed,
+)
 from Backend.app.types.generated.facet import Schema as Facet
 from Backend.app.types.generated.facetbucket import Schema as FacetBucket
 from Backend.app.types.generated.meme import Schema as Meme
 from Backend.app.types.generated.imagedescription import Schema as ImageDescription
 from Backend.app.types.generated.memetag import Schema as MemeTag
 from Backend.app.types.generated.memesearchresponse import Schema as MemeSearchResponse
-from graph.uf import UnionFind
+from Backend.app.types.generated.memepopularity import Schema as MemePopularity
+from Backend.app.types.generated.memeimpressions import Schema as MemeImpressions
+from Backend.app.types.generated.memesaves import Schema as MemeSaves
+from Backend.app.types.generated.popularitybreakdownrow import Schema as PopularityBreakdownRow
+from Backend.app.types.generated.trendingmemeitem import Schema as TrendingMemeItem
+from Backend.app.types.generated.trendingmemesresponse import Schema as TrendingMemesResponse
+from repository.meme_impressions import MemeImpressionRepository, window_days
+from repository.meme_saves import MemeSaveRepository
+from repository.popularity import AlreadyDiscardedError, PopularityRepository, WinnerGoneError, guarded
+from repository.search_outcomes import outcomes_enabled
+from repository.search_ranking import get_trending_min_popularity
+
+logger = logging.getLogger(__name__)
+
+# Flag reasons that may name the surviving copy (duplicateOf), mapped to the popularity edge source.
+FLAG_REASON_SOURCES = {"duplicate_review": "cluster_review", "agent_review": "agent_review"}
 
 
 # Presentation-only similarity computation is O(members^2) -- clusters on the corpus-wide
@@ -28,6 +50,36 @@ from graph.uf import UnionFind
 # This cap is deliberately generous (never expected to fire in practice) and simply skips the
 # computation for a cluster past it, rather than either crashing or paying an unbounded cost.
 SIMILARITY_MEMBER_CAP = 100
+
+
+@dataclass
+class ClusterPairDetail:
+    image_id1: uuid.UUID
+    image_id2: uuid.UUID
+    overlap: float | None
+    candidates: list[tuple[float, str]]
+
+
+@dataclass
+class ClusterPairDetails:
+    pairs: list[ClusterPairDetail]
+    capped: bool
+
+
+def popularity_status(popularity: int, flagged: bool) -> str:
+    """discarded (absorbed into another image) wins over flagged; a flag alone keeps the number."""
+    if popularity == 0:
+        return "discarded"
+    return "flagged" if flagged else "normal"
+
+
+def order_breakdown(parts: dict[str, int]) -> list[tuple[str, int]]:
+    """`own` first, `adjustment` last, the other sources between by count descending, ties by source name."""
+    others = sorted(((s, c) for s, c in parts.items() if s not in ("own", "adjustment")),
+                    key=lambda p: (-p[1], p[0]))
+    return (([("own", parts["own"])] if "own" in parts else [])
+            + others
+            + ([("adjustment", parts["adjustment"])] if "adjustment" in parts else []))
 
 
 def _feedback_label(approved: Optional[bool]) -> Optional[str]:
@@ -49,6 +101,7 @@ class ImageService:
         cursor: Optional[str],
         limit: int,
         user_agent: str = "",
+        record: bool = True,
     ) -> MemeSearchResponse:
         tags = self._parse_facets(raw_facets)
         cursor_score, cursor_created_at, cursor_id = self._decode_search_cursor(cursor)
@@ -88,9 +141,24 @@ class ImageService:
 
         result = self._paginate_response(rows, items, limit, facets)
 
+        if not record:
+            # Admin tools (the comics editor) search without counting as a search: no history, impressions or searchId.
+            return result
+
         client = "android" if "okhttp" in user_agent.lower() else "web"
         tag_pairs = [(cat, val) for cat, vals in tags.items() for val in vals]
-        await self._record_history(q=q, client=client, result_count=len(result.items or []), tags=tag_pairs)
+        is_search = bool((q or "").strip() or tags)
+        search_history_id = None
+        if is_search or record_browse_enabled():     # history.record_browse: false on prod, the browse feed writes no row
+            search_history_id = await self._record_history(
+                q=q, client=client, result_count=len(result.items or []), tags=tag_pairs)
+        # An unfiltered listing (no query, no facets) is the browse feed, not a search: it is not an impression (S1, M2).
+        if (q or "").strip() or tags:
+            await record_impressions(
+                self.repo.session, "search", [meme.id for meme in result.items or []], search_history_id)
+        # The id lets a client link a save to this search or report a miss (S6); the browse feed is no search.
+        if search_history_id is not None and ((q or "").strip() or tags) and outcomes_enabled():
+            result.searchId = str(search_history_id)
 
         return result
 
@@ -100,14 +168,8 @@ class ImageService:
         client: str,
         result_count: int,
         tags: list[tuple[str, str]],
-    ) -> None:
-        try:
-            async with AsyncSessionLocal() as session:
-                async with session.begin():
-                    repo = HistoryRepository(session)
-                    await repo.add(query=q, client=client, result_count=result_count, tags=tags)
-        except Exception:
-            pass
+    ) -> Optional[uuid.UUID]:
+        return await record_history(query=q, client=client, result_count=result_count, tags=tags)
 
     async def _fill_texts_and_tags(self, items):
         ids = {meme.id for meme in items}
@@ -130,6 +192,99 @@ class ImageService:
             flagged=is_flagged,
             descriptionNote=note_text,
         )
+
+    async def get_popularity(self, image_id: str) -> MemePopularity:
+        """Read-only. The number is the cached images.popularity as stored (even if it drifted from the log);
+        the rows come from the open absorption edges and are empty for a discarded image."""
+        try:
+            image_uuid = uuid.UUID(image_id)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Image not found")
+        canonical_id = str(image_uuid)
+        popularity = await self.repo.get_popularity(canonical_id)
+        if popularity is None:
+            raise HTTPException(status_code=404, detail="Image not found")
+        flagged = bool(await self.repo.get_is_flagged(canonical_id))
+        status = popularity_status(popularity, flagged)
+        rows: list[tuple[str, int]] = []
+        if popularity != 0:
+            parts = await PopularityRepository(self.repo.session).breakdown(image_uuid)
+            rows = order_breakdown(parts)
+        return MemePopularity(
+            popularity=popularity,
+            status=status,
+            breakdown=[PopularityBreakdownRow(source=s, count=c) for s, c in rows],
+        )
+
+    async def set_popularity(self, image_id: str, value: int) -> MemePopularity:
+        """Set an active root's popularity to `value` by recording an `adjustment` edge (P4). 404 for an unknown
+        image, 409 for a non-active image or one absorbed into another (popularity 0)."""
+        try:
+            image_uuid = uuid.UUID(image_id)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Image not found")
+        canonical_id = str(image_uuid)
+        status = await self.repo.get_status(canonical_id)
+        if status is None:
+            raise HTTPException(status_code=404, detail="Image not found")
+        if status != "active":
+            raise HTTPException(status_code=409, detail="Only active images can have their popularity set")
+        if await self.repo.get_popularity(canonical_id) == 0:
+            raise HTTPException(status_code=409, detail="Image is discarded (absorbed into another image)")
+        try:
+            await PopularityRepository(self.repo.session).adjust(image_uuid, value)
+        except AlreadyDiscardedError:
+            raise HTTPException(status_code=409, detail="Image is discarded (absorbed into another image)")
+        except WinnerGoneError:
+            raise HTTPException(status_code=404, detail="Image not found")
+        return await self.get_popularity(image_id)
+
+    async def _existing_image_uuid(self, image_id: str) -> uuid.UUID:
+        """Parse the id and require that the image exists (any status); 404 otherwise."""
+        try:
+            image_uuid = uuid.UUID(image_id)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Image not found")
+        if await self.repo.get_status(str(image_uuid)) is None:
+            raise HTTPException(status_code=404, detail="Image not found")
+        return image_uuid
+
+    async def record_save(self, image_id: str, search_id: str | None = None) -> None:
+        """Append one save for an existing image of any status (S2), linked to the search that led to it when
+        `search_id` is a valid id and the switch is on (S6). No de-duplication: every call counts. A link that
+        cannot be stored (for example before the migration) never costs the save."""
+        image_uuid = await self._existing_image_uuid(image_id)
+        repository = MemeSaveRepository(self.repo.session)
+        link = None
+        if search_id and outcomes_enabled():
+            try:
+                link = uuid.UUID(search_id)
+            except ValueError:
+                link = None
+        if link is not None:
+            try:
+                async with self.repo.session.begin_nested():
+                    await repository.record(image_uuid, link)
+                return
+            except Exception as error:
+                logger.warning("save link failed: error=%s", type(error).__name__)
+        await repository.record(image_uuid)
+
+    async def get_saves(self, image_id: str) -> MemeSaves:
+        """Read-only. Saves of the image and of the copies folded into it (S2)."""
+        image_uuid = await self._existing_image_uuid(image_id)
+        count, last_saved_at = await MemeSaveRepository(self.repo.session).summary(image_uuid)
+        return MemeSaves(imageId=str(image_uuid), count=count, lastSavedAt=last_saved_at)
+
+    async def get_impressions(self, image_id: str) -> MemeImpressions:
+        """Read-only. Search impressions of the image and of the copies folded into it, all time and within the
+        configured window (S1)."""
+        image_uuid = await self._existing_image_uuid(image_id)
+        days = window_days()
+        count, count_window, last_shown_at = await MemeImpressionRepository(self.repo.session).summary(
+            image_uuid, days)
+        return MemeImpressions(imageId=str(image_uuid), count=count, countWindow=count_window, windowDays=days,
+                               lastShownAt=last_shown_at)
 
     async def get_descriptions(self, image_id: str) -> list[ImageDescription]:
         rows = await self.repo.get_descriptions(image_id)
@@ -177,7 +332,8 @@ class ImageService:
     async def clear_description_note(self, image_id: str) -> None:
         await self.repo.clear_description_note(image_id)
 
-    async def get_similar(self, image_id: str, limit: int = 10, source: str = "image") -> MemeSearchResponse:
+    async def get_similar(self, image_id: str, limit: int = 10, source: str = "image",
+                          record: bool = True) -> MemeSearchResponse:
         if source == "description":
             if not await self.repo.has_description_embedding(image_id):
                 raise HTTPException(status_code=404, detail="No description embedding found for this image")
@@ -209,6 +365,8 @@ class ImageService:
             )
             for iid, dist, fname, flagged in rows
         ]
+        if record:
+            await record_impressions(self.repo.session, "similar", [meme.id for meme in items])
         return MemeSearchResponse(items=items)
 
     async def get_untagged(
@@ -240,6 +398,80 @@ class ImageService:
 
         return self._paginate_response(rows, items, limit)
 
+    async def get_trending(
+            self, cursor: Optional[str], limit: int, window: Literal["all", "30d"] = "all",
+    ) -> TrendingMemesResponse:
+        """Trending list. window "all" (P5): active, unflagged memes with at least search.trending.min_popularity
+        copies, most popular first. window "30d" (S3): memes ranked by the duplicates they picked up in the last
+        30 days (items carry windowGain). Read-only; an unusable cursor, including one from the other window,
+        restarts at page 1."""
+        cursor_value, cursor_created_at, cursor_id = self._decode_trending_cursor(cursor, window=window)
+
+        if window == "30d":
+            rows = await self.repo.get_trending_window(
+                cursor_gain=cursor_value,
+                cursor_created_at=cursor_created_at,
+                cursor_id=cursor_id,
+                limit=limit,
+            )
+        else:
+            rows = await self.repo.get_trending(
+                cursor_popularity=cursor_value,
+                cursor_created_at=cursor_created_at,
+                cursor_id=cursor_id,
+                limit=limit,
+                min_popularity=get_trending_min_popularity(),
+            )
+
+        page = rows[:limit]
+        memes = [
+            Meme(
+                id=str(r.id),
+                imageUrl=f"/api/images/{r.id}",
+                text=[],
+                tags=[],
+                originalFileName=r.filename,
+                flagged=r.flagged if r.flagged is not None else False,
+            )
+            for r in page
+        ]
+        await self._fill_texts_and_tags(memes)
+
+        # The cursor points at the last RETURNED row, never at the extra limit + 1 row.
+        next_cursor = None
+        if page:
+            last = page[-1]
+            key = last.gain if window == "30d" else last.popularity
+            next_cursor = self._encode_trending_cursor(key, last.created_at, last.id, window=window)
+        # The all-time result carries windowGain=None; the router's serializer drops a None windowGain from the JSON.
+        items = [
+            TrendingMemeItem(meme=m, popularity=r.popularity, windowGain=r.gain if window == "30d" else None)
+            for m, r in zip(memes, page)
+        ]
+        return TrendingMemesResponse(items=items, nextCursor=next_cursor, hasNext=len(rows) > limit)
+
+    @staticmethod
+    def _encode_trending_cursor(value: int, created_at: datetime, id, window: str = "all") -> str:
+        key = "gain" if window == "30d" else "popularity"
+        payload = {key: value, "created_at": created_at.isoformat(), "id": str(id)}
+        return base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
+
+    @staticmethod
+    def _decode_trending_cursor(cursor: Optional[str], window: str = "all"):
+        """(popularity or gain, created_at, id), or (None, None, None) for no cursor or any unusable one (invalid,
+        truncated, in another endpoint's format or from the other window), which restarts the list at page 1."""
+        if not cursor:
+            return None, None, None
+        key = "gain" if window == "30d" else "popularity"
+        try:
+            obj = json.loads(base64.urlsafe_b64decode(cursor).decode())
+            value = obj[key]
+            if isinstance(value, bool) or not isinstance(value, int):
+                return None, None, None
+            return value, datetime.fromisoformat(obj["created_at"]), uuid.UUID(obj["id"])
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None, None, None
+
     async def get_no_ocr(
             self,
             cursor: Optional[str],
@@ -268,57 +500,6 @@ class ImageService:
         await self._fill_texts_and_tags(items)
 
         return self._paginate_response(rows, items, limit)
-
-    async def get_duplicates(
-            self,
-            cursor: Optional[str],
-            limit: int,
-            threshold: float
-    ) -> MemeSearchResponse:
-        cursor_created_at, cursor_id = self._decode_cursor(cursor)
-
-        ids_and_file_names = await self.repo.get_duplicates_precomputed(
-            cursor_created_at=cursor_created_at,
-            cursor_id=cursor_id,
-            limit=limit,
-            threshold=threshold
-        )
-
-        has_next = len(ids_and_file_names) > limit
-        ids_and_file_names = ids_and_file_names[:limit]  # always trim,
-
-        uf = UnionFind()
-
-        file_names = {}
-        created_at_dict = {}
-
-        for (id, image_id1, filename1, image_id2, filename2, created_at, distance,) in ids_and_file_names:
-            uf.connect(image_id1, image_id2)
-            file_names[image_id1] = filename1
-            file_names[image_id2] = filename2
-            created_at_dict[image_id1] = created_at
-            created_at_dict[image_id2] = created_at
-
-        results = []
-        for id1 in uf.list_clusters():
-            for id2 in uf.get_cluster(id1):
-                results.append((id2, file_names[id2], created_at_dict[id2]))
-
-        if has_next and ids_and_file_names:
-            last_id, _, _, _, _, last_created_at, _ = ids_and_file_names[limit - 1]
-            next_cursor = self._encode_cursor1(last_created_at, last_id)
-        else:
-            next_cursor = None
-
-        items = [
-            Meme(id=str(id), imageUrl=f"/api/images/{id}", text=[], tags=[], originalFileName=filename)
-            for (id, filename, created_at) in results
-        ]
-
-        # safe on any length
-        await self._fill_texts_and_tags(items)
-
-        return MemeSearchResponse(items=items, nextCursor=next_cursor, hasNext=has_next, facets=[])
 
     async def get_duplicates_clustered(
             self,
@@ -421,16 +602,24 @@ class ImageService:
             for j in range(i + 1, len(target_ids))
         ]
         await self.decision_repo.record_decisions_bulk(pairs)
+        await record_dismissed(self.repo.session, target_ids)
         return pairs
 
-    async def get_cluster_overlap_coefficients(self, cluster_id: int) -> dict[tuple[uuid.UUID, uuid.UUID], float]:
+    async def get_cluster_pair_details(self, cluster_id: int) -> ClusterPairDetails:
         member_ids = await self.repo.get_cluster_member_ids(cluster_id)
         if len(member_ids) > SIMILARITY_MEMBER_CAP:
-            return {}
-        return await self.ocr_lemmas_repo.get_pairwise_overlap_coefficients(member_ids)
+            return ClusterPairDetails(pairs=[], capped=True)
+        overlaps = await self.ocr_lemmas_repo.get_pairwise_overlap_coefficients(member_ids)
+        candidates = await self.repo.get_cluster_pair_candidates(member_ids)
+        pairs = [
+            ClusterPairDetail(a, b, overlaps.get((a, b)), candidates.get((a, b), []))
+            for a, b in combinations(sorted(member_ids), 2)
+        ]
+        return ClusterPairDetails(pairs=pairs, capped=False)
 
     async def undo_dismiss(self, pairs: list[tuple[uuid.UUID, uuid.UUID]]) -> None:
         await self.decision_repo.delete_decisions(pairs)
+        await retract_dismissed(self.repo.session, {image_id for pair in pairs for image_id in pair})
 
     async def list_duplicate_decisions(self, limit: int, offset: int) -> tuple[list[tuple], int]:
         return await self.decision_repo.list_recent(limit, offset)
@@ -464,11 +653,59 @@ class ImageService:
 
         return self._paginate_response(rows, items, limit)
 
-    async def mark_flagged(self, image_id, reason: str | None = None):
+    async def mark_flagged(self, image_id, reason: str | None = None, duplicate_of: str | None = None):
+        if reason == "comics_source":
+            # Reserved for the comics build, which sets the flag through the repository directly.
+            raise HTTPException(status_code=422, detail={"code": "comics_source_reserved"})
+        winner_id = None
+        if duplicate_of is not None:
+            if reason not in FLAG_REASON_SOURCES:
+                raise HTTPException(status_code=422, detail="duplicateOf requires a duplicate or agent review reason")
+            try:
+                winner_id = uuid.UUID(duplicate_of)
+            except ValueError:
+                raise HTTPException(status_code=422, detail="duplicateOf must be an image id")
+            try:
+                loser_id = uuid.UUID(str(image_id))
+            except ValueError:
+                raise HTTPException(status_code=422, detail="image_id must be an image id")
+            if winner_id == loser_id:
+                raise HTTPException(status_code=422, detail="duplicateOf must differ from the image")
+        await self._refuse_comics_source_change(image_id)
         await self.repo.set_flagged(image_id, True, reason)
+        edge = None
+        if winner_id is not None:
+            edge = await guarded(
+                self.repo.session, "flag",
+                lambda: PopularityRepository(self.repo.session).absorb(
+                    loser_id, winner_id, FLAG_REASON_SOURCES[reason]))
+        if reason == "duplicate_review":
+            confirmed = [uuid.UUID(str(image_id))]
+            # The keeper counts only as the edge that was really written says: not the request's duplicateOf when
+            # the recording failed, the image is gone, or the image was already discarded into another tree.
+            if edge is not None and edge.source == "cluster_review":
+                confirmed.append(edge.winner_image_id)
+            await record_confirmed(self.repo.session, confirmed)
+
+    async def _refuse_comics_source_change(self, image_id):
+        """A comics source flag belongs to the comic build: it is neither cleared nor re-reasoned here."""
+        current = await self.repo.get_flag_reason(image_id)
+        if current == "comics_source":
+            raise HTTPException(status_code=409, detail={"code": "comics_source_flag"})
 
     async def unmark_flagged(self, image_id):
+        await self._refuse_comics_source_change(image_id)
         await self.repo.set_flagged(image_id, False)
+        try:
+            loser_id = uuid.UUID(str(image_id))
+        except ValueError:
+            return
+        keeper_id = await open_keeper(self.repo.session, loser_id)   # before the edge is reversed
+        await guarded(
+            self.repo.session, "unflag",
+            lambda: PopularityRepository(self.repo.session).reverse_open_edge(
+                loser_id, "unflag", {"cluster_review", "agent_review", "file_duplicates"}))
+        await retract_confirmed(self.repo.session, loser_id, keeper_id)
 
     async def get_is_flagged(self, image_id) -> bool:
         return await self.repo.get_is_flagged(image_id)

@@ -73,6 +73,7 @@ export interface MemeSearchRequest {
   query?: string;
   cursor?: string;
   limit?: number;
+  record?: boolean;
   tags?: MemeTag[];
   [k: string]: unknown;
 }
@@ -86,6 +87,30 @@ export interface MemeSearchResponse {
   nextCursor?: string;
   hasNext?: boolean;
   previousCursor?: string;
+  /**
+   * Id of the search_history row of this search, when one was stored; absent for the browse feed or when outcome capture is off
+   */
+  searchId?: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "TrendingMemeItem".
+ */
+export interface TrendingMemeItem {
+  meme: Meme;
+  popularity: number;
+  windowGain?: number;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "TrendingMemesResponse".
+ */
+export interface TrendingMemesResponse {
+  items: TrendingMemeItem[];
+  nextCursor?: string;
+  hasNext: boolean;
   [k: string]: unknown;
 }
 /**
@@ -111,6 +136,824 @@ export interface ImageDescription {
 }
 /**
  * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ProfileValue".
+ */
+export interface ProfileValue {
+  /**
+   * Vocabulary key from the taxonomy (language-neutral)
+   */
+  key: string;
+  confidence: number;
+  source: "model" | "human";
+  [k: string]: unknown;
+}
+/**
+ * What a meme conveys and when it is usable as a reply, along the taxonomy axes
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "MemeProfile".
+ */
+export interface MemeProfile {
+  taxonomyVersion: number;
+  /**
+   * Short English phrase: the situation in which the meme is a fitting reply
+   */
+  situation?: string | null;
+  situationConfidence?: number | null;
+  emotion: ProfileValue[];
+  stance: ProfileValue[];
+  topic: ProfileValue[];
+  tone: ProfileValue[];
+  /**
+   * One English sentence, human-readable
+   */
+  useWhen?: string | null;
+  humanVerified: boolean;
+  /**
+   * Derived: taxonomy version, prompt version or inputs changed since extraction
+   */
+  stale: boolean;
+  [k: string]: unknown;
+}
+/**
+ * How an incoming message was understood: the situation and the reply wanted, along the taxonomy axes
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "QueryProfile".
+ */
+export interface QueryProfile {
+  taxonomyVersion: number;
+  language: "en" | "ru" | "es" | "other";
+  parserVersion: string;
+  /**
+   * True when the structured parse failed or was skipped
+   */
+  degraded: boolean;
+  /**
+   * Short English phrase describing what is happening in the message
+   */
+  situation?: string | null;
+  situationConfidence?: number | null;
+  emotion: ProfileValue[];
+  stance: ProfileValue[];
+  topic: ProfileValue[];
+  tone: ProfileValue[];
+  [k: string]: unknown;
+}
+/**
+ * How one axis contributed to a result's score
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AxisExplanation".
+ */
+export interface AxisExplanation {
+  axis: "situation" | "emotion" | "stance" | "topic" | "tone" | "lexical";
+  score: number;
+  /**
+   * The renormalised share of this axis among the axes present in the query
+   */
+  weight: number;
+  /**
+   * weight x score
+   */
+  contribution: number;
+  /**
+   * True when the meme has no value on this axis and the neutral score was used
+   */
+  neutral: boolean;
+  queryValues: string[];
+  matched: {
+    queryKey: string;
+    memeKey: string;
+    similarity: number;
+    memeConfidence: number;
+    [k: string]: unknown;
+  }[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "MemeFromTextRequest".
+ */
+export interface MemeFromTextRequest {
+  text: string;
+  languageHint?: "en" | "ru" | "es" | "other";
+  profile?: QueryProfile1;
+  filters?: {
+    /**
+     * @maxItems 64
+     */
+    emotion?: string[];
+    /**
+     * @maxItems 64
+     */
+    stance?: string[];
+    /**
+     * @maxItems 64
+     */
+    topic?: string[];
+    /**
+     * @maxItems 64
+     */
+    tone?: string[];
+    /**
+     * @maxItems 64
+     */
+    tags?: {
+      key: string;
+      value: string;
+      [k: string]: unknown;
+    }[];
+    [k: string]: unknown;
+  };
+  cursor?: string;
+  limit?: number;
+  [k: string]: unknown;
+}
+/**
+ * How an incoming message was understood: the situation and the reply wanted, along the taxonomy axes
+ */
+export interface QueryProfile1 {
+  taxonomyVersion: number;
+  language: "en" | "ru" | "es" | "other";
+  parserVersion: string;
+  /**
+   * True when the structured parse failed or was skipped
+   */
+  degraded: boolean;
+  /**
+   * Short English phrase describing what is happening in the message
+   */
+  situation?: string | null;
+  situationConfidence?: number | null;
+  emotion: ProfileValue[];
+  stance: ProfileValue[];
+  topic: ProfileValue[];
+  tone: ProfileValue[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "MemeFromTextResult".
+ */
+export interface MemeFromTextResult {
+  meme: Meme;
+  score: number;
+  /**
+   * False for a lexical-only hit on an image without a meme profile
+   */
+  axisPath: boolean;
+  explanation: {
+    axes: AxisExplanation[];
+    situationText?: string | null;
+    useWhen?: string | null;
+    [k: string]: unknown;
+  };
+  clusterId?: number;
+  /**
+   * Candidates of the duplicate cluster collapsed into this result, itself included
+   */
+  clusterSize?: number;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "MemeFromTextResponse".
+ */
+export interface MemeFromTextResponse {
+  items: MemeFromTextResult[];
+  facets?: Facet[];
+  nextCursor?: string;
+  hasNext: boolean;
+  /**
+   * Id of the search_history row of a fresh message, when one was stored; absent for refine and show-more responses, or when outcome capture is off
+   */
+  searchId?: string;
+  profile: QueryProfile;
+  degraded: boolean;
+  /**
+   * none, or the reason: unavailable, timeout, invalid_output, empty_input, breaker_open, embed_unavailable, or a combination joined with +
+   */
+  fallback: string;
+  meta: {
+    /**
+     * False when this environment has no meme profiles or no parser (it)
+     */
+    available: boolean;
+    parseMs: number;
+    embedMs: number;
+    retrievalMs: number;
+    candidates: number;
+    cacheHit: boolean;
+    parserVersion: string;
+    model: string;
+    /**
+     * sha256 of the normalised message; the key of its ratings
+     */
+    queryHash?: string;
+    [k: string]: unknown;
+  };
+  [k: string]: unknown;
+}
+/**
+ * Memes that keep coming back through ingestion and how visible they are (discovery report, memes view)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "DiscoveryMemes".
+ */
+export interface DiscoveryMemes {
+  windowDays: number;
+  sources: string[];
+  impressionsAvailable: boolean;
+  items: {
+    id: string;
+    imageUrl: string;
+    filename: string | null;
+    redrops: number;
+    redropsWindow: number;
+    sources: {
+      source: string;
+      count: number;
+    }[];
+    popularity: number;
+    saves: number;
+    impressions: number | null;
+    impressionsWindow: number | null;
+    lastBack: string | null;
+    /**
+     * Re-drops in the window per 100 impressions in the window; null when infinite or unavailable
+     */
+    per100: number | null;
+    /**
+     * True when there were re-drops in the window and no impressions in it
+     */
+    per100Infinite: boolean;
+  }[];
+}
+/**
+ * Searches that found little (discovery report, queries view)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "DiscoveryQueries".
+ */
+export interface DiscoveryQueries {
+  kind: string;
+  items: {
+    query: string;
+    /**
+     * category:value pairs
+     */
+    tags: string[];
+    kind: string;
+    times: number;
+    firstAt: string;
+    lastAt: string;
+    minResults: number;
+    avgResults: number;
+    web: number;
+    android: number;
+    degraded: number;
+    fallbacks: string[];
+  }[];
+}
+/**
+ * Searches that ended without a save (discovery report, misses view)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "DiscoveryMisses".
+ */
+export interface DiscoveryMisses {
+  status: "ok" | "no_schema" | "no_outcomes";
+  /**
+   * Earliest linked save or press; older searches have no outcome data
+   */
+  cutoff: string | null;
+  gapMinutes: number;
+  kind: string;
+  items: {
+    query: string;
+    /**
+     * category:value pairs
+     */
+    tags: string[];
+    kind: string;
+    times: number;
+    explicit: number;
+    searches: number;
+    firstAt: string;
+    lastAt: string;
+    web: number;
+    android: number;
+  }[];
+}
+/**
+ * The meme-from-text vocabulary served to the web UI: axes, value keys, definitions and labels
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "TaxonomyResponse".
+ */
+export interface TaxonomyResponse {
+  /**
+   * The taxonomy version (equals the taxonomyVersion of query profiles)
+   */
+  version: number;
+  axes: {
+    name: string;
+    type: "free_text" | "vocabulary";
+    /**
+     * Vocabulary axes: how many values a profile may hold
+     */
+    maxValues?: number;
+    /**
+     * Free-text axes: maximum length
+     */
+    maxChars?: number;
+    values?: {
+      key: string;
+      definition: string;
+      labels: {
+        en: string;
+        ru: string;
+        es: string;
+        [k: string]: unknown;
+      };
+      [k: string]: unknown;
+    }[];
+    [k: string]: unknown;
+  }[];
+  [k: string]: unknown;
+}
+/**
+ * The grade given to one meme for one message
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RatingItem".
+ */
+export interface RatingItem {
+  imageId: string;
+  grade: number;
+  [k: string]: unknown;
+}
+/**
+ * Rate one result of a meme-from-text search (0 not a fit, 1 acceptable, 2 good fit)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RatingRequest".
+ */
+export interface RatingRequest {
+  /**
+   * The message that was searched; the server normalises it and derives the hash
+   */
+  text: string;
+  imageId: string;
+  grade: number;
+  /**
+   * 1-based position in the list shown (after duplicate collapse)
+   */
+  rank: number;
+  reading: "parsed" | "edited";
+  parserVersion: string;
+  taxonomyVersion: number;
+  degraded: boolean;
+  fallback: string;
+  language: "en" | "ru" | "es" | "other";
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RatingResponse".
+ */
+export interface RatingResponse {
+  queryHash: string;
+  imageId: string;
+  grade: number;
+  [k: string]: unknown;
+}
+/**
+ * The grades already given for one message
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RatingsResponse".
+ */
+export interface RatingsResponse {
+  queryHash: string;
+  ratings: RatingItem[];
+  [k: string]: unknown;
+}
+/**
+ * One meme's profile as the curator sees it (the editable and the review state)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "CuratedProfile".
+ */
+export interface CuratedProfile {
+  imageId: string;
+  /**
+   * False when the image has no profile yet
+   */
+  exists: boolean;
+  humanVerified: boolean;
+  needsReview: boolean;
+  /**
+   * Taxonomy version the profile was written under
+   */
+  taxonomyVersion: number | null;
+  currentTaxonomyVersion: number;
+  situation: string | null;
+  situationConfidence: number | null;
+  useWhen: string | null;
+  values: {
+    emotion: ProfileValue[];
+    stance: ProfileValue[];
+    topic: ProfileValue[];
+    tone: ProfileValue[];
+  };
+  /**
+   * State of the situation embedding: fresh, pending the next embeddings run, or none (no situation)
+   */
+  vector: "fresh" | "pending" | "none";
+  extractedAt: string | null;
+  updatedAt: string | null;
+}
+/**
+ * The curator's edit of one meme profile; replaces the whole profile and marks it human verified
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "CuratedProfileSaveRequest".
+ */
+export interface CuratedProfileSaveRequest {
+  situation: string | null;
+  useWhen: string | null;
+  values: {
+    emotion: string[];
+    stance: string[];
+    topic: string[];
+    tone: string[];
+  };
+}
+/**
+ * Live profile coverage counts of the active library and the last profile runs
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ProfileCoverage".
+ */
+export interface ProfileCoverage {
+  active: number;
+  profiled: number;
+  withoutProfile: number;
+  humanVerified: number;
+  needsReview: number;
+  staleTaxonomy: number;
+  failed: number;
+  pendingVector: number;
+  currentTaxonomyVersion: number;
+  lastRuns: {
+    profiles: {
+      runId: string;
+      status: string;
+      startedAt: string;
+      completedAt: string | null;
+      /**
+       * Free-form run stats as of the run
+       */
+      stats: {
+        [k: string]: unknown;
+      } | null;
+    } | null;
+    embeddings: {
+      runId: string;
+      status: string;
+      startedAt: string;
+      completedAt: string | null;
+      /**
+       * Free-form run stats as of the run
+       */
+      stats: {
+        [k: string]: unknown;
+      } | null;
+    } | null;
+  };
+}
+/**
+ * One page of the images in a profile coverage category
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ProfileCoverageImages".
+ */
+export interface ProfileCoverageImages {
+  items: {
+    id: string;
+    imageUrl: string;
+    humanVerified: boolean;
+  }[];
+  nextCursor: string | null;
+  total: number;
+}
+/**
+ * One proposed cut of a badly cropped image, waiting for review
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RecutProposal".
+ */
+export interface RecutProposal {
+  id: string;
+  sourceImageId: string;
+  cutImageId: string;
+  confidence: number | null;
+  /**
+   * The proposed rectangle in pixels of the source image
+   */
+  box: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  };
+}
+/**
+ * One page of the proposals waiting for review, highest confidence first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RecutProposalPage".
+ */
+export interface RecutProposalPage {
+  items: RecutProposal[];
+  total: number;
+}
+/**
+ * One proposal with its provenance and its neighbours in the review queue
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RecutProposalDetail".
+ */
+export interface RecutProposalDetail {
+  id: string;
+  sourceImageId: string;
+  cutImageId: string;
+  confidence: number | null;
+  box: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  };
+  state: string;
+  detector: string;
+  detectorVersion: string;
+  detectRunId: string | null;
+  createdAt: string;
+  /**
+   * The detector's original box, stored by the first manual adjustment; null while the proposal was never adjusted
+   */
+  detectedBox: {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null;
+  previousId: string | null;
+  nextId: string | null;
+}
+/**
+ * The outcome of approving or rejecting one recut proposal
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RecutDecision".
+ */
+export interface RecutDecision {
+  id: string;
+  state: string;
+  decidedAt: string;
+}
+/**
+ * One comics in the list: name, state, panel count and cover
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsSummary".
+ */
+export interface ComicsSummary {
+  id: string;
+  name: string;
+  state: string;
+  panelCount: number;
+  coverImageId: string | null;
+  createdAt: string;
+  builtAt: string | null;
+}
+/**
+ * One page of comics, newest first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsPage".
+ */
+export interface ComicsPage {
+  items: ComicsSummary[];
+  hasMore: boolean;
+}
+/**
+ * One panel of a comics; imageId is null when the source image is gone
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsPanel".
+ */
+export interface ComicsPanel {
+  id: string;
+  position: number;
+  imageId: string | null;
+  sourceFilename: string;
+  kept: boolean;
+  sourceImageId: string;
+}
+/**
+ * One comics with its panels in order
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsDetail".
+ */
+export interface ComicsDetail {
+  id: string;
+  name: string;
+  state: string;
+  builtImageId: string | null;
+  builtAt: string | null;
+  panels: ComicsPanel[];
+}
+/**
+ * Create an empty comics with a name
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsCreateRequest".
+ */
+export interface ComicsCreateRequest {
+  name: string;
+}
+/**
+ * Add an image as the last panel of a comics; move takes it from the comics it is already in
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsAddPanelRequest".
+ */
+export interface ComicsAddPanelRequest {
+  imageId: string;
+  move?: boolean;
+}
+/**
+ * The full list of panel ids in the new order
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsReorderRequest".
+ */
+export interface ComicsReorderRequest {
+  panelIds: string[];
+}
+/**
+ * Whether each asked image can be added to a comics, and why not
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsAddability".
+ */
+export interface ComicsAddability {
+  items: ComicsAddabilityItem[];
+}
+/**
+ * Whether one asked image can be added to a comics
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsAddabilityItem".
+ */
+export interface ComicsAddabilityItem {
+  imageId: string;
+  addable: boolean;
+  reason: string | null;
+  comicsId: string | null;
+  comicsName: string | null;
+}
+/**
+ * The comics an image is a panel of, or null
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsByImage".
+ */
+export interface ComicsByImage {
+  comics: ComicsByImageComics | null;
+}
+/**
+ * The comics an image is a panel of
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsByImageComics".
+ */
+export interface ComicsByImageComics {
+  id: string;
+  name: string;
+  state: string;
+  position: number;
+}
+/**
+ * Body of the build call; the panels listed in keepPanelIds keep their source image active
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsBuildRequest".
+ */
+export interface ComicsBuildRequest {
+  keepPanelIds?: string[];
+}
+/**
+ * The built comics and the id of the image the build registered
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsBuildResult".
+ */
+export interface ComicsBuildResult {
+  comics: ComicsDetail;
+  builtImageId: string;
+}
+/**
+ * One image of a suggested comics group
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsCandidateImage".
+ */
+export interface ComicsCandidateImage {
+  id: string;
+  filename: string;
+  width: number | null;
+  height: number | null;
+}
+/**
+ * A suggested comics: images saved seconds apart that look alike
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsCandidate".
+ */
+export interface ComicsCandidate {
+  id: string;
+  maxDistance: number;
+  maxGapSeconds: number;
+  images: ComicsCandidateImage[];
+}
+/**
+ * One page of open suggested comics, strongest first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsCandidatePage".
+ */
+export interface ComicsCandidatePage {
+  items: ComicsCandidate[];
+  hasMore: boolean;
+}
+/**
+ * Accept a suggested comics, optionally with an ordered subset of its images
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ComicsCandidateAcceptRequest".
+ */
+export interface ComicsCandidateAcceptRequest {
+  imageIds?: string[];
+}
+/**
+ * The corrected box of a recut proposal, in pixels of the source image
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RecutAdjustRequest".
+ */
+export interface RecutAdjustRequest {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+/**
+ * Recut review statistics by detector-confidence band, with a total
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RecutStats".
+ */
+export interface RecutStats {
+  bands: RecutStatsBand[];
+  total: RecutStatsBand;
+}
+/**
+ * Recut proposals of one detector-confidence band: how many wait for review and how many were approved or rejected
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RecutStatsBand".
+ */
+export interface RecutStatsBand {
+  label: string;
+  lower: number | null;
+  upper: number | null;
+  waiting: number;
+  approved: number;
+  rejected: number;
+  /**
+   * Proposals of this band whose box was adjusted by hand, in any state counted here
+   */
+  adjusted: number;
+  approveRate: number | null;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
  * via the `definition` "DescriptionFeedbackResponse".
  */
 export interface DescriptionFeedbackResponse {
@@ -118,6 +961,55 @@ export interface DescriptionFeedbackResponse {
    * Resulting state after the toggle: "approved", "rejected", or absent/null if cleared back to no feedback
    */
   feedback?: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "MemePopularity".
+ */
+export interface MemePopularity {
+  popularity: number;
+  status: "normal" | "flagged" | "discarded";
+  breakdown: PopularityBreakdownRow[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PopularityBreakdownRow".
+ */
+export interface PopularityBreakdownRow {
+  source: string;
+  count: number;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "MemePopularityUpdate".
+ */
+export interface MemePopularityUpdate {
+  popularity: number;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "MemeSaves".
+ */
+export interface MemeSaves {
+  imageId: string;
+  count: number;
+  lastSavedAt: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "MemeImpressions".
+ */
+export interface MemeImpressions {
+  imageId: string;
+  count: number;
+  countWindow: number;
+  windowDays: number;
+  lastShownAt: string | null;
   [k: string]: unknown;
 }
 /**
@@ -320,12 +1212,40 @@ export interface StatisticsTrendsStats {
 }
 /**
  * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "StatisticsComicsStats".
+ */
+export interface StatisticsComicsStats {
+  /**
+   * Comics in state draft
+   */
+  draft: number;
+  /**
+   * Comics in state built
+   */
+  built: number;
+  /**
+   * Panels whose image the owner chose to keep in the library (kept = true), in any comics
+   */
+  panelsKept: number;
+  /**
+   * Panels of built comics that were not kept (kept = false)
+   */
+  panelsRetired: number;
+  /**
+   * Built comics images still missing derived data: the OCR job has not marked them done (image_processing_status easyocr:en) or they have no embedding
+   */
+  builtUnprocessed: number;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
  * via the `definition` "StatisticsResponse".
  */
 export interface StatisticsResponse {
   memes: StatisticsMemeStats;
   content: StatisticsContentStats;
   trends: StatisticsTrendsStats;
+  comics: StatisticsComicsStats;
   /**
    * When this snapshot was computed (UTC); null when unknown.
    */
@@ -349,7 +1269,18 @@ export interface UploadedFile {
   saved_as: string;
   size_bytes: number;
   content_type: string;
+  /**
+   * "accepted": written to the inbox (POST /api/uploads: the ingestion inbox; POST /api/contributions/uploads: the prod contributions inbox, with a pending upload contribution). "duplicate": the same content is already in the library (any status), in an earlier upload contribution (contributions route) or in the inbox; nothing was written. Both mean the file is done.
+   */
   status: string;
+  /**
+   * 0-based position of the file in the request's files parts. Optional for backward compatibility; the server always sets it.
+   */
+  index?: number;
+  /**
+   * POST /api/contributions/uploads only (auth A6), on accepted files: the id of the contribution row recorded for the file (a uuid). Absent on duplicates and on POST /api/uploads.
+   */
+  contribution_id?: string;
   [k: string]: unknown;
 }
 /**
@@ -359,6 +1290,10 @@ export interface UploadedFile {
 export interface FailedFile {
   original_filename: string;
   reason: string;
+  /**
+   * 0-based position of the file in the request's files parts. Optional for backward compatibility; the server always sets it.
+   */
+  index?: number;
   [k: string]: unknown;
 }
 /**
@@ -377,13 +1312,20 @@ export interface UploadResponse {
  * via the `definition` "IngestionRunStatus".
  */
 export interface IngestionRunStatus {
+  /**
+   * The ingestion bulk's id (an image's ingestion_batch_id).
+   */
   run_id: string;
   /**
-   * started | completed | failed | aborted
+   * The bulk's name (operator label); absent from older servers.
+   */
+  bulk_name?: string | null;
+  /**
+   * started | completed | failed | aborted (a bulk's open maps to started, merged to completed)
    */
   status: string;
   /**
-   * hash_dedup | tier_a_review | ocr_prepass | tier_b_review | promoted
+   * hash_dedup | format_validation | tier_a_review | ocr_prepass | tier_b_review | promoted
    */
   stage: string | null;
   stats: {
@@ -548,6 +1490,102 @@ export interface IngestionUndoRejectResponse {
 }
 /**
  * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "IngestionBulk".
+ */
+export interface IngestionBulk {
+  /**
+   * The bulk's id (an image's ingestion_batch_id).
+   */
+  id: string;
+  name: string;
+  /**
+   * open | completed | aborted | merged
+   */
+  status: string;
+  /**
+   * hash_dedup | format_validation | tier_a_review | tier_b_review | promoted
+   */
+  stage: string;
+  created_at: string;
+  completed_at: string | null;
+  /**
+   * The target bulk id when status is merged.
+   */
+  merged_into: string | null;
+  stats: {
+    [k: string]: unknown;
+  } | null;
+  /**
+   * Images of the bulk with status pending.
+   */
+  pending_count: number;
+  /**
+   * Pending images still needing review in the CURRENT stage's tier (same as GET /api/ingestion/run); null when the stage has no tier.
+   */
+  tier_remaining: number | null;
+  /**
+   * A started batch run of any kind is attached to this bulk (a merge is refused while true).
+   */
+  job_running: boolean;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "IngestionBulkList".
+ */
+export interface IngestionBulkList {
+  items: IngestionBulk[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "IngestionBulkStartRequest".
+ */
+export interface IngestionBulkStartRequest {
+  /**
+   * Take at most this many files from the inbox; null takes all.
+   */
+  limit?: number | null;
+  /**
+   * Operator label (trimmed); null generates one.
+   */
+  name?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "IngestionBulkMergeRequest".
+ */
+export interface IngestionBulkMergeRequest {
+  /**
+   * The target bulk id.
+   */
+  into: string;
+  [k: string]: unknown;
+}
+/**
+ * Optional body of POST /api/admin/batches/{name}/run; only the ingestion bulk jobs accept it.
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RunTriggerRequest".
+ */
+export interface RunTriggerRequest {
+  /**
+   * An open ingestion bulk (ingest_auto_prep, ingest_find_duplicates_tier_b, ingest_text_filter, ingest_promote).
+   */
+  bulk_id?: string | null;
+  /**
+   * ingest_auto_prep only.
+   */
+  limit?: number | null;
+  /**
+   * ingest_auto_prep only.
+   */
+  name?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
  * via the `definition` "RunTriggerResponse".
  */
 export interface RunTriggerResponse {
@@ -556,6 +1594,31 @@ export interface RunTriggerResponse {
    * running
    */
   status: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "BatchProgress".
+ */
+export interface BatchProgress {
+  /**
+   * The script or step name the counts belong to, e.g. build_image_embeddings
+   */
+  label: string | null;
+  /**
+   * What is being counted, e.g. images
+   */
+  unit: string | null;
+  done: number | null;
+  total: number | null;
+  rate_per_min: number | null;
+  step: {
+    index: number;
+    count: number;
+    label: string;
+    [k: string]: unknown;
+  } | null;
+  updated_at: string;
   [k: string]: unknown;
 }
 /**
@@ -576,6 +1639,10 @@ export interface RunStatusResponse {
   created_at: string;
   completed_at: string | null;
   error: string | null;
+  /**
+   * Latest progress of a tracked run, null when the batch reports none
+   */
+  progress: BatchProgress | null;
   [k: string]: unknown;
 }
 /**
@@ -593,6 +1660,74 @@ export interface RunListResponse {
  */
 export interface BatchNamesResponse {
   names: string[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "BatchMetricsBucket".
+ */
+export interface BatchMetricsBucket {
+  /**
+   * Events counted per event name; every event the process defines is present
+   */
+  counts: {
+    [k: string]: number;
+  };
+  /**
+   * Computed at read time; null when the denominator is zero. Names ending in _rate or _share are fractions (0..1)
+   */
+  metrics: {
+    [k: string]: number | null;
+  };
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "BatchMetricsItem".
+ */
+export interface BatchMetricsItem {
+  /**
+   * The batch run (detection run) that produced the subjects counted here
+   */
+  run_id: string;
+  run_created_at: string;
+  counts: {
+    [k: string]: number;
+  };
+  metrics: {
+    [k: string]: number | null;
+  };
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "BatchMetricsResponse".
+ */
+export interface BatchMetricsResponse {
+  process: string;
+  /**
+   * Newest run first; runs without events are omitted
+   */
+  items: BatchMetricsItem[];
+  unattributed: BatchMetricsBucket1;
+  [k: string]: unknown;
+}
+/**
+ * Events whose batch run was pruned or never known; all counts are zero when there are none
+ */
+export interface BatchMetricsBucket1 {
+  /**
+   * Events counted per event name; every event the process defines is present
+   */
+  counts: {
+    [k: string]: number;
+  };
+  /**
+   * Computed at read time; null when the denominator is zero. Names ending in _rate or _share are fractions (0..1)
+   */
+  metrics: {
+    [k: string]: number | null;
+  };
   [k: string]: unknown;
 }
 /**
@@ -654,15 +1789,34 @@ export interface DuplicateDecisionListResponse {
 }
 /**
  * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ClusterSimilarityCandidate".
+ */
+export interface ClusterSimilarityCandidate {
+  /**
+   * Embedding distance of the stored candidate pair. Lower is closer.
+   */
+  distance: number;
+  /**
+   * Which embedding signal produced the pair: CLIP image vectors or OCR-text vectors. Safety-net rows are stored as clip.
+   */
+  source: "clip" | "ocr_text";
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
  * via the `definition` "ClusterSimilarityPair".
  */
 export interface ClusterSimilarityPair {
   image_id1: string;
   image_id2: string;
   /**
-   * OCR-lemma overlap coefficient, 0.0-1.0. Presentation-only, never written anywhere.
+   * OCR-lemma overlap coefficient, 0.0-1.0; null when either image has no OCR lemmas. Presentation-only, never written anywhere.
    */
-  overlap: number;
+  overlap: number | null;
+  /**
+   * The stored candidate rows for this pair, closest first. Empty when the two images are only linked through other members of the cluster.
+   */
+  candidates: ClusterSimilarityCandidate[];
   [k: string]: unknown;
 }
 /**
@@ -671,5 +1825,410 @@ export interface ClusterSimilarityPair {
  */
 export interface ClusterSimilarityResponse {
   pairs: ClusterSimilarityPair[];
+  /**
+   * True when the cluster has more members than the pair limit (100); pairs is then empty.
+   */
+  capped: boolean;
   [k: string]: unknown;
+}
+/**
+ * Which feature groups this backend serves. Derived from the stage (APP_STAGE), the settings and the route policy; on prod every dev-only group is false.
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "CapabilitiesFeatures".
+ */
+export interface CapabilitiesFeatures {
+  memeFromText: boolean;
+  concepts: boolean;
+  trends: boolean;
+  comics: boolean;
+  ratings: boolean;
+  statistics: boolean;
+  uploads: boolean;
+  history: boolean;
+  admin: boolean;
+  /**
+   * The caller may submit contributions (POST /api/contributions/notes); false until that route exists
+   */
+  contribute?: boolean;
+  /**
+   * The caller may manage users (GET and POST /api/people/*, admins only)
+   */
+  managePeople?: boolean;
+  [k: string]: unknown;
+}
+/**
+ * GET /api/diagnostics/capabilities. Public. Deliberately carries no revision, schema head or git SHA. The backend always sends auth (since auth A7a); it is optional so a client still decodes an older backend's answer.
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "CapabilitiesResponse".
+ */
+export interface CapabilitiesResponse {
+  stage: "dev" | "prod";
+  /**
+   * APP_ENV of the backend: metal, general or it
+   */
+  environment: string;
+  features: CapabilitiesFeatures;
+  auth?: CapabilitiesAuth;
+  /**
+   * The role of the caller (the session cookie or bearer token of the request); always admin on dev. The answer varies per caller and is never cached. Optional so a client still decodes an older backend's answer (missing means unknown, treated as anonymous).
+   */
+  role?: "anonymous" | "user" | "contributor" | "admin";
+  [k: string]: unknown;
+}
+/**
+ * How a client signs in to this backend. On dev both values are fixed (null, browse): dev enforces nothing.
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "CapabilitiesAuth".
+ */
+export interface CapabilitiesAuth {
+  /**
+   * The Google web client id the Android app asks an ID token for (the audience the backend checks); null when Google sign-in is not configured, and on dev
+   */
+  googleWebClientId: string | null;
+  /**
+   * auth.anonymous_access: closed = a signed-out visitor gets only the sign-in screen; browse = a signed-out visitor can browse
+   */
+  anonymousAccess: "closed" | "browse";
+}
+/**
+ * Body of POST /api/telemetry/pageview: one page visit. A page outside the server's allowlist, or an unknown client, is counted as other
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PageViewBeacon".
+ */
+export interface PageViewBeacon {
+  /**
+   * web or android
+   */
+  client: string;
+  /**
+   * Route template (web, e.g. /memes/:id) or destination name (Android, e.g. search); never a concrete path, id or query
+   */
+  page: string;
+}
+/**
+ * The signed-in user as the auth routes show it to that user: display name and role, never the email
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthUser".
+ */
+export interface AuthUser {
+  displayName: string;
+  role: "user" | "contributor" | "admin";
+}
+/**
+ * GET /api/auth/me: the caller, or null when nobody is signed in. On dev every caller is the synthetic admin dev
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthMe".
+ */
+export interface AuthMe {
+  user: AuthUser | null;
+}
+/**
+ * POST /api/auth/token/google: a session for the Android app, sent back as Authorization: Bearer <sessionToken>
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthToken".
+ */
+export interface AuthToken {
+  /**
+   * Opaque session token; private, never logged
+   */
+  sessionToken: string;
+  /**
+   * When the session expires unless renewed (UTC)
+   */
+  expiresAt: string;
+  user: AuthUser;
+}
+/**
+ * Body of POST /api/auth/token/google: a Google ID token issued for this environment's web client id
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthTokenRequest".
+ */
+export interface AuthTokenRequest {
+  idToken: string;
+}
+/**
+ * GET /api/auth/nonce: a server nonce for the Android sign-in, valid for 10 minutes; the ID token sent to POST /api/auth/token/google must carry it as its nonce claim
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthNonce".
+ */
+export interface AuthNonce {
+  /**
+   * Opaque; never logged
+   */
+  nonce: string;
+}
+/**
+ * One person as the admin people page shows it (admins only; carries the email, never a token or a session id)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleUser".
+ */
+export interface PeopleUser {
+  id: string;
+  displayName: string;
+  email: string;
+  role: "user" | "contributor" | "admin";
+  status: "active" | "disabled";
+  lastLoginAt: string | null;
+  /**
+   * True on the row of the signed-in admin who asked; names are not unique, so the page must not match on them
+   */
+  isSelf: boolean;
+}
+/**
+ * One invite as the admin people page shows it; `state` is derived from the claimed, revoked and expiry times
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleInvite".
+ */
+export interface PeopleInvite {
+  id: string;
+  email: string;
+  role: "user" | "contributor" | "admin";
+  state: "open" | "claimed" | "expired" | "revoked";
+  createdAt: string | null;
+  expiresAt: string;
+}
+/**
+ * GET /api/people/users: every user, oldest first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleUsersResponse".
+ */
+export interface PeopleUsersResponse {
+  users: PeopleUser[];
+}
+/**
+ * GET /api/people/invites: every invite, newest first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleInvitesResponse".
+ */
+export interface PeopleInvitesResponse {
+  invites: PeopleInvite[];
+}
+/**
+ * POST /api/people/invites: invite an email address with a role
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "CreateInviteRequest".
+ */
+export interface CreateInviteRequest {
+  email: string;
+  role: "user" | "contributor" | "admin";
+}
+/**
+ * POST /api/people/users/{id}/role: the new role
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ChangeRoleRequest".
+ */
+export interface ChangeRoleRequest {
+  role: "user" | "contributor" | "admin";
+}
+/**
+ * POST /api/people/users/{id}/revoke-sessions: how many open sessions were revoked
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleRevokedResponse".
+ */
+export interface PeopleRevokedResponse {
+  revoked: number;
+}
+/**
+ * One suggestion of the signed-in contributor (a note replacement, a flag suggestion or an uploaded file); never another person's. `decision` is null until the owner has decided this exact payload (A5)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "Contribution".
+ */
+export interface Contribution {
+  id: string;
+  kind: "note" | "flag" | "upload";
+  imageId: string | null;
+  /**
+   * Relative form /api/images/{id}; null for an upload row
+   */
+  imageUrl: string | null;
+  /**
+   * note: {text}; flag: {reason, comment?, duplicateOf?}; upload: {fileName, sha256, size} (size: bytes as a decimal string). Immutable once stored
+   */
+  payload: {
+    [k: string]: string;
+  };
+  status: "pending" | "withdrawn" | "superseded";
+  createdAt: string;
+  statusChangedAt: string;
+  /**
+   * The owner's decision on this row (A5), shown only when it was made on this exact payload; wins over `status`
+   */
+  decision: {
+    result: "accepted" | "rejected";
+    /**
+     * At most 300 characters, written by the owner for the contributor
+     */
+    comment: string | null;
+    decidedAt: string;
+  } | null;
+}
+/**
+ * GET /api/contributions/mine: the caller's contributions, newest first, keyset paged
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionPage".
+ */
+export interface ContributionPage {
+  items: Contribution[];
+  nextCursor: string | null;
+}
+/**
+ * GET /api/contributions/context/{imageId}: the live note of a meme and the caller's own pending suggestions for it
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionContext".
+ */
+export interface ContributionContext {
+  note: string | null;
+  pendingNote: Contribution | null;
+  pendingFlag: Contribution | null;
+}
+/**
+ * POST /api/contributions/notes: the full replacement text of a meme's description note
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionNoteRequest".
+ */
+export interface ContributionNoteRequest {
+  imageId: string;
+  text: string;
+}
+/**
+ * POST /api/contributions/flags: reason is one of duplicate, not_a_meme, offensive, broken_image, other (checked by the service: 422 bad_reason)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionFlagRequest".
+ */
+export interface ContributionFlagRequest {
+  imageId: string;
+  reason: string;
+  comment?: string | null;
+  duplicateOf?: string | null;
+}
+/**
+ * One pulled contribution as the owner's dev review page shows it (A5, dev only). Display name only, never an email. `payload` and `contributorName` are untrusted text written on prod: render as text only
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionReviewItem".
+ */
+export interface ContributionReviewItem {
+  id: string;
+  kind: "note" | "flag" | "upload";
+  contributorId: string;
+  /**
+   * The pulled display name; null when the user row is gone (shown as Unknown contributor)
+   */
+  contributorName: string | null;
+  /**
+   * The contributor is disabled on prod; their suggestions can still be decided
+   */
+  contributorDisabled: boolean;
+  /**
+   * Null for an upload (an upload has no image)
+   */
+  imageId: string | null;
+  /**
+   * Relative form /api/images/{id}; null for an upload
+   */
+  imageUrl: string | null;
+  /**
+   * note: {text}; flag: {reason, comment?, duplicateOf?}; upload: {fileName, sha256, size} (size: bytes as a decimal string). Null when payloadProblem is too_large or invalid
+   */
+  payload: {
+    [k: string]: string;
+  } | null;
+  /**
+   * null, too_large (over 16 KiB), invalid (not the shape of its kind) or hash_mismatch (the stored hash does not match the payload). Such a suggestion can only be rejected (accept answers 409 bad_payload)
+   */
+  payloadProblem: string | null;
+  /**
+   * The status as pulled from prod; only a pending row can be decided
+   */
+  status: "pending" | "withdrawn" | "superseded";
+  createdAt: string;
+  /**
+   * The owner's decision on this row (matched by id and payload hash), null while undecided
+   */
+  decision: {
+    result: "accepted" | "rejected";
+    comment: string | null;
+    decidedAt: string;
+  } | null;
+  /**
+   * The latest decision on an older suggestion of the same person, meme and kind (for example the row this one superseded)
+   */
+  earlierDecision: {
+    result: "accepted" | "rejected";
+    decidedAt: string;
+  } | null;
+  /**
+   * The image's status on dev; null when the image is gone
+   */
+  imageStatus: string | null;
+  /**
+   * The image's description note on dev now
+   */
+  currentNote: string | null;
+  currentlyFlagged: boolean;
+  /**
+   * Only in a decide answer: true when an accepted flag found the image already flagged and left its flag as it was
+   */
+  alreadyFlagged: boolean;
+}
+/**
+ * GET /api/admin/contributions (dev only): undecided pending suggestions first, then the rest, oldest first, keyset paged
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionReviewPage".
+ */
+export interface ContributionReviewPage {
+  items: ContributionReviewItem[];
+  nextCursor: string | null;
+}
+/**
+ * POST /api/admin/contributions/{id}/decide (dev only). finalText: accepted notes only (default the suggested text, never empty). duplicateOf: accepted duplicate flags only, overrides the suggested keeper. Both are ignored on a reject. comment: optional, at most 300 characters, shown to the contributor
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionDecideRequest".
+ */
+export interface ContributionDecideRequest {
+  decision: "accepted" | "rejected";
+  comment?: string | null;
+  finalText?: string | null;
+  duplicateOf?: string | null;
+}
+/**
+ * One person with pulled suggestions, for the contributor filter of the dev review page (GET /api/admin/contributions/contributors answers a list of these). Display name only, never an email
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionContributor".
+ */
+export interface ContributionContributor {
+  userId: string;
+  /**
+   * Null when the user row is gone (shown as Unknown contributor); untrusted text, render as text only
+   */
+  displayName: string | null;
+  disabled: boolean;
+  /**
+   * Their suggestions pulled as pending and not decided yet
+   */
+  pending: number;
 }

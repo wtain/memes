@@ -121,4 +121,16 @@ open class MemeRepository @Inject constructor(
                 Log.e(TAG, "downloadImage: failed id=$id", e)
             }
     }
+
+    /**
+     * Best-effort report of a successful gallery save, linked to the search that led to it when [searchId] is
+     * known (epic meme-popularity, S6). Never throws.
+     */
+    suspend fun recordSave(id: String, searchId: String? = null): Result<Unit> =
+        runCatching {
+            val response = api.recordSave(id, searchId)
+            if (!response.isSuccessful) error("recordSave: HTTP ${response.code()}")
+        }.onFailure { e ->
+            Log.e(TAG, "recordSave: failed id=$id", e)
+        }
 }

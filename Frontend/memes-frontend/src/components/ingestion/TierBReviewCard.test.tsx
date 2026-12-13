@@ -16,7 +16,7 @@ const item: IngestionTierBReviewItem = {
 
 function renderCard(props: Partial<Parameters<typeof TierBReviewCard>[0]> = {}) {
   return render(
-    <TierBReviewCard memesApi={makeMockApi()} item={item} decisions={{}} onDecide={vi.fn()}
+    <TierBReviewCard memesApi={makeMockApi()} item={item} decisions={{}} onDecide={vi.fn()} onDecideMany={vi.fn()}
       onSubmit={vi.fn()} submitting={false} expanded={false} onToggleExpand={vi.fn()} onPeek={vi.fn()} {...props} />
   )
 }
@@ -61,11 +61,34 @@ describe('TierBReviewCard', () => {
     expect(screen.getByText(/showing 2 of 240/i)).toBeInTheDocument()
   })
 
+  it('shows all 10 candidates (the backend cap) without a "show more" toggle', () => {
+    const ten = Array.from({ length: 10 }, (_, i) => ({
+      member: { image_id: `c${i}`, filename: `c${i}.jpg`, status: 'active' as const, ocr_text: null },
+      distance: 0.08, match_source: 'in_batch' as const, distance_source: 'clip' as const,
+    }))
+    renderCard({ item: { ...item, candidates: ten, total_candidates: 10 } })
+    expect(screen.getAllByRole('img')).toHaveLength(11) // subject + 10 candidates
+    expect(screen.queryByRole('button', { name: /show .* more/i })).not.toBeInTheDocument()
+  })
+
+  it('"Keep all" keeps the subject and every pending candidate, never an active one', async () => {
+    const onDecideMany = vi.fn()
+    renderCard({ onDecideMany })
+    await userEvent.click(screen.getByRole('button', { name: /^keep all$/i }))
+    expect(onDecideMany).toHaveBeenCalledTimes(1)
+    expect(onDecideMany).toHaveBeenCalledWith(['s1', 'c1'], 'keep') // c2 is active: context only
+  })
+
+  it('"Keep all" is disabled while the card is submitting', () => {
+    renderCard({ submitting: true })
+    expect(screen.getByRole('button', { name: /^keep all$/i })).toBeDisabled()
+  })
+
   it('per-card submit is disabled until a decidable image has a decision', () => {
     const { rerender } = renderCard()
     expect(screen.getByRole('button', { name: /submit decisions/i })).toBeDisabled()
     rerender(<TierBReviewCard memesApi={makeMockApi()} item={item} decisions={{ s1: 'keep' }}
-      onDecide={vi.fn()} onSubmit={vi.fn()} submitting={false} expanded={false}
+      onDecide={vi.fn()} onDecideMany={vi.fn()} onSubmit={vi.fn()} submitting={false} expanded={false}
       onToggleExpand={vi.fn()} onPeek={vi.fn()} />)
     expect(screen.getByRole('button', { name: /submit decisions/i })).toBeEnabled()
   })

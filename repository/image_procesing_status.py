@@ -5,6 +5,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.sql.functions import count
 
+from repository.images import status_condition
 from Storage.models import Image, ImageProcessingStatus
 
 
@@ -58,7 +59,7 @@ class ImageProcessingStatusRepository:
         status.finished_at = datetime.utcnow()
         await self.session.commit()
 
-    async def count_unprocessed(self, image_status: str | None = None) -> int:
+    async def count_unprocessed(self, image_status: str | None = None, bulk_id: uuid.UUID | None = None) -> int:
         """Number of images still to be processed for this pipeline: rows without a
         ``done`` status entry. ``image_status`` restricts the count to one registration
         status (``pending``/``active``/…); ``None`` counts every registration status.
@@ -79,7 +80,7 @@ class ImageProcessingStatusRepository:
             .where(ImageProcessingStatus.image_id.is_(None))
         )
         if image_status is not None:
-            query = query.where(Image.status == image_status)
+            query = query.where(status_condition(image_status, bulk_id))
         return (await self.session.execute(query)).scalar_one()
 
     async def should_process(self, image_id: str) -> bool:
@@ -124,8 +125,24 @@ class ImageProcessingStatusRepository:
         )
         return set(result.scalars().all())
 
+    async def get_error_messages_with_status(self, status: str) -> dict[uuid.UUID, str | None]:
+        result = await self.session.execute(
+            select(ImageProcessingStatus.image_id, ImageProcessingStatus.error_message)
+            .where(ImageProcessingStatus.pipeline == self.pipeline, ImageProcessingStatus.status == status)
+        )
+        return {image_id: message for image_id, message in result.all()}
+
     async def delete_all(self) -> None:
         """No commit — same convention as record_failure."""
         await self.session.execute(
             delete(ImageProcessingStatus).where(ImageProcessingStatus.pipeline == self.pipeline)
+        )
+
+    async def delete_for_images(self, image_ids) -> None:
+        """No commit -- same convention as delete_all. Only this pipeline's rows for the given images."""
+        await self.session.execute(
+            delete(ImageProcessingStatus).where(
+                ImageProcessingStatus.pipeline == self.pipeline,
+                ImageProcessingStatus.image_id.in_(list(image_ids)),
+            )
         )

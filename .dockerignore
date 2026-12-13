@@ -5,6 +5,8 @@
 .env.*
 environments/.env
 environments/.env.*
+**/.env
+**/.env.*
 
 .git
 .venv
@@ -27,17 +29,34 @@ logs
 scripts
 tools
 tests
+# deploy/prod holds the compose, Caddy and Postgres files of the VPS: never part of an image (except the gunicorn config).
+deploy/*
+!deploy/prod
+deploy/prod/*
+!deploy/prod/gunicorn.conf.py
 batch/*
 !batch/__init__.py
 !batch/clusterize.py
 !batch/run_tracking.py
 !batch/registry.py
+!batch/utils
+batch/utils/*
+!batch/utils/__init__.py
+!batch/utils/recut_cut.py
+!batch/utils/file_hash.py
+!batch/utils/comics_compose.py
+!batch/utils/run_progress.py
+!batch/data
+batch/data/*
+!batch/data/taxonomy
 
 # Storage/backups/ is local Postgres dump storage (gitignored, see
 # Storage/.gitignore) -- 33GB on a real dev machine. .dockerignore doesn't
 # read .gitignore, so this was being sent as build context on every build
 # even though Dockerfile.backend never references it.
 Storage/backups
+# Storage/sync-state/ holds the sync tools' reports and fetched prod backups: class P data, search text included. Never in an image.
+Storage/sync-state
 Storage/__pycache__
 .pytest_cache
 htmlcov

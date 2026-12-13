@@ -4,28 +4,58 @@ on:
   push:
     branches: [ main, develop ]
     paths:
-      - 'batch/rebuild_duplicates.py'
-      - 'batch/clusterize.py'
-      - 'batch/extract_text_from_memes.py'
-      - 'batch/trends_batch.py'
-      - 'batch/trends/**'
+      - 'batch/**'
+      - 'rules/**'
+      - 'config/**'
+      - 'tests/docs/**'
+      - 'taxonomy/**'
+      - 'parse/**'
+      - 'retrieval/**'
+      - 'evaluation/**'
+      - 'environments/settings*.yaml'
+      - 'Backend/requirements-backend.txt'
+      - 'Backend/requirements-test.txt'
       - 'Storage/**'
       - 'repository/**'
       - 'Backend/app/repositories/**'
       - 'tests/integration/**'
+      - 'sync/**'
+      - 'tests/sync/**'
+      - 'tests/staging/**'
+      - 'tools/staging*.py'
+      - 'tools/dev_roles.py'
+      - 'tests/tools/**'
+      - 'deploy/staging/**'
+      - 'deploy/prod/**'
+      - 'docs/sync-registry.md'
       - '.github/workflows/integration-tests.yml'
   pull_request:
     branches: [ main, develop ]
     paths:
-      - 'batch/rebuild_duplicates.py'
-      - 'batch/clusterize.py'
-      - 'batch/extract_text_from_memes.py'
-      - 'batch/trends_batch.py'
-      - 'batch/trends/**'
+      - 'batch/**'
+      - 'rules/**'
+      - 'config/**'
+      - 'tests/docs/**'
+      - 'taxonomy/**'
+      - 'parse/**'
+      - 'retrieval/**'
+      - 'evaluation/**'
+      - 'environments/settings*.yaml'
+      - 'Backend/requirements-backend.txt'
+      - 'Backend/requirements-test.txt'
       - 'Storage/**'
       - 'repository/**'
       - 'Backend/app/repositories/**'
       - 'tests/integration/**'
+      - 'sync/**'
+      - 'tests/sync/**'
+      - 'tests/staging/**'
+      - 'tools/staging*.py'
+      - 'tools/dev_roles.py'
+      - 'tests/tools/**'
+      - 'deploy/staging/**'
+      - 'deploy/prod/**'
+      - 'docs/sync-registry.md'
       - '.github/workflows/integration-tests.yml'
 
 jobs:
@@ -89,7 +119,11 @@ jobs:
           # tests/integration/test_ingest_validate_formats.py, which also use PIL directly to
           # build test fixture images — not part of the heavy ML stack, safe to install
           # standalone here. Version matches the pin in the root requirements.txt.
-          pip install wordfreq==3.1.1 pymorphy3==2.0.6 pymorphy3-dicts-ru==2.4.417150.4580142 PyYAML==6.0.2 numpy==2.2.6 ollama==0.6.1 requests==2.32.5 cloudscraper==1.2.71 feedparser==6.0.12 beautifulsoup4==4.14.3 bs4==0.0.2 pillow==12.0.0
+          #
+          # alembic is imported by the migration tests (tests/integration/test_*_migration.py,
+          # test_rollout_preflight*.py, test_discovery_report_cli*.py) and by tools/rollout_preflight.
+          # Version matches the pin in the root requirements.txt.
+          pip install wordfreq==3.1.1 pymorphy3==2.0.6 pymorphy3-dicts-ru==2.4.417150.4580142 PyYAML==6.0.2 numpy==2.2.6 ollama==0.6.2 alembic==1.18.4 requests==2.32.5 cloudscraper==1.2.71 feedparser==6.0.12 beautifulsoup4==4.14.3 bs4==0.0.2 pillow==12.0.0
 
       - name: Enable pgvector extension
         run: |
@@ -103,3 +137,21 @@ jobs:
 
       - name: Run integration tests
         run: pytest tests/integration/ -v --tb=short
+
+      - name: Run documentation guard tests
+        run: pytest tests/docs/ -v --tb=short
+
+      - name: Run sync registry guard tests
+        if: always()
+        run: pytest tests/sync/ -v --tb=short
+
+      # The local staging stack (deploy/staging/, tools/staging.py). The docker-marked tests (the staging Caddy and the ssh host
+      # container) run here because the runner has a Docker daemon, like tests/sync's prod Caddy container test; they skip without one.
+      - name: Run staging stack tests
+        if: always()
+        run: pytest tests/staging/ -v --tb=short
+
+      # tools/dev_roles.py without a database (its database test is tests/integration/test_dev_roles.py).
+      - name: Run tools tests
+        if: always()
+        run: pytest tests/tools/ -v --tb=short

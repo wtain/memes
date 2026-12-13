@@ -10,13 +10,14 @@ from Backend.app.repositories.ingestion_repository import IngestionRepository
 from Backend.app.services.ingestion_service import CANDIDATE_CAP, IngestionService
 from config.settings import settings
 from repository.batch_runs import BatchRunRepository
+from tests.integration.conftest import make_run_bulk
 from Storage.models import Image, TmpDuplicates
 
 LOW, HIGH = 0.05, 0.30
 
 
 async def _run(session):
-    return await BatchRunRepository(session).create_run(kind="ingestion", trigger="manual", stage="tier_b_review")
+    return await make_run_bulk(session, kind="ingestion", trigger="manual", stage="tier_b_review")
 
 
 async def _img(session, status, batch_id):

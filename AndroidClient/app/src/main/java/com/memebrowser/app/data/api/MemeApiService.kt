@@ -1,5 +1,6 @@
 package com.memebrowser.app.data.api
 
+import com.memebrowser.app.data.model.CapabilitiesResponse
 import com.memebrowser.app.data.model.DescriptionFeedbackResponse
 import com.memebrowser.app.data.model.HealthResponse
 import com.memebrowser.app.data.model.ImageDescription
@@ -65,9 +66,17 @@ interface MemeApiService {
     @GET("api/images/{id}")
     suspend fun downloadImage(@Path("id") id: String): ResponseBody
 
+    @POST("api/images/meme/{id}/saves")
+    suspend fun recordSave(@Path("id") id: String, @Query("searchId") searchId: String? = null): Response<Unit>
+
     @Multipart
     @POST("api/uploads")
     suspend fun uploadImages(@Part files: List<MultipartBody.Part>): UploadResponse
+
+    /** Prod (auth A6): the same multipart `files` and `UploadResponse`, as contribution uploads of the signed-in contributor. */
+    @Multipart
+    @POST("api/contributions/uploads")
+    suspend fun uploadContributions(@Part files: List<MultipartBody.Part>): UploadResponse
 
     @GET("api/trends/dates")
     suspend fun getTrendsDates(): List<String>
@@ -87,4 +96,7 @@ interface MemeApiService {
 
     @GET("api/diagnostics/statistics")
     suspend fun getStatistics(): StatisticsResponse
+
+    @GET("api/diagnostics/capabilities")
+    suspend fun getCapabilities(): CapabilitiesResponse
 }

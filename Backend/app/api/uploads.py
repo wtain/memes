@@ -1,74 +1,35 @@
-import uuid
-from pathlib import Path
+from fastapi import Depends, File, HTTPException, Request, UploadFile
+from Backend.app.stage_policy import make_router
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
-from pydantic import BaseModel
-
-from Backend.app.services.image_store import save_incoming
+from Backend.app.repositories.image_repository import ImageRepository
+from Backend.app.services.inbox_upload_service import (
+    DuplicateCheckUnavailableError, InboxOutOfSpaceError, InboxUnavailableError, InboxUploadService, InboxWriteError,
+    validate_image_content)
 from Backend.app.services.rate_limit import upload_limiter
+# The validation and the answer shape are shared with POST /api/contributions/uploads (auth A6); this module stays dev only.
+from Backend.app.services.upload_validation import (  # noqa: F401 (names this module always exposed)
+    ALLOWED_EXTENSIONS, ALLOWED_MIME_TYPES, MAX_FILE_SIZE, MAX_FILES, READ_CHUNK_SIZE, FailedFile, UploadedFile, UploadResponse,
+    check_files)
+from Storage.db import get_async_db
 
-router = APIRouter(prefix="/uploads", tags=["uploads"])
-
-ALLOWED_MIME_TYPES = {
-    "image/jpeg",
-    "image/png",
-    "image/gif",
-    "image/webp",
-    "image/bmp",
-    "image/tiff",
-}
-
-ALLOWED_EXTENSIONS = {
-    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff"
-}
-
-MAX_FILE_SIZE = 20 * 1024 * 1024  # 20 MB
-MAX_FILES = 50
-
-# (magic_bytes, byte_offset) pairs covering all types in ALLOWED_MIME_TYPES
-_MAGIC_SIGNATURES: list[tuple[bytes, int]] = [
-    (b"\xff\xd8\xff", 0),        # JPEG
-    (b"\x89PNG\r\n\x1a\n", 0),  # PNG
-    (b"GIF87a", 0),               # GIF87
-    (b"GIF89a", 0),               # GIF89
-    (b"RIFF", 0),                 # WebP (verified below with offset-8 check)
-    (b"BM", 0),                   # BMP
-    (b"II\x2a\x00", 0),          # TIFF little-endian
-    (b"MM\x00\x2a", 0),          # TIFF big-endian
-]
+router = make_router(prefix="/uploads", tags=["uploads"])
 
 
-def _has_valid_image_magic(data: bytes) -> bool:
-    for magic, offset in _MAGIC_SIGNATURES:
-        if data[offset: offset + len(magic)] == magic:
-            if magic == b"RIFF":
-                return data[8:12] == b"WEBP"
-            return True
-    return False
+async def get_upload_image_repository(db: AsyncSession = Depends(get_async_db)):
+    yield ImageRepository(db)
 
 
-class UploadedFile(BaseModel):
-    original_filename: str
-    saved_as: str
-    size_bytes: int
-    content_type: str
-    status: str = "ok"
+async def get_inbox_upload_service(repo: ImageRepository = Depends(get_upload_image_repository)):
+    return InboxUploadService(repo)
 
 
-class FailedFile(BaseModel):
-    original_filename: str
-    reason: str
-
-
-class UploadResponse(BaseModel):
-    uploaded: list[UploadedFile]
-    failed: list[FailedFile]
-    total_accepted: int
-    total_failed: int
-
-
-@router.post("", response_model=UploadResponse)
-async def upload_images(request: Request, files: list[UploadFile] = File(...)):
+@router.post("", response_model=UploadResponse, response_model_exclude_none=True)
+async def upload_images(
+    request: Request,
+    files: list[UploadFile] = File(...),
+    service: InboxUploadService = Depends(get_inbox_upload_service),
+):
     client_ip = request.client.host if request.client else "unknown"
     if not await upload_limiter.is_allowed(client_ip):
         raise HTTPException(status_code=429, detail="Too many upload requests — try again in a minute")
@@ -76,53 +37,29 @@ async def upload_images(request: Request, files: list[UploadFile] = File(...)):
     if len(files) > MAX_FILES:
         raise HTTPException(status_code=422, detail=f"Too many files: max {MAX_FILES} per request")
 
-    uploaded: list[UploadedFile] = []
-    failed: list[FailedFile] = []
+    candidates, content_types, failed = await check_files(files, max_file_size=MAX_FILE_SIZE, chunk_size=READ_CHUNK_SIZE,
+                                                          content_check=validate_image_content)
 
-    for file in files:
-        original_filename = file.filename or "unknown"
-        content_type = file.content_type or ""
+    try:
+        stored = await service.store(candidates)
+    except InboxOutOfSpaceError as error:
+        raise HTTPException(status_code=507, detail=str(error)) from None
+    except (InboxUnavailableError, DuplicateCheckUnavailableError) as error:
+        raise HTTPException(status_code=503, detail=str(error)) from None
+    except InboxWriteError as error:
+        raise HTTPException(status_code=500, detail=str(error)) from None
 
-        if content_type not in ALLOWED_MIME_TYPES:
-            failed.append(FailedFile(
-                original_filename=original_filename,
-                reason=f"Unsupported file type: {content_type}",
-            ))
-            continue
-
-        ext = Path(original_filename).suffix.lower()
-        if ext not in ALLOWED_EXTENSIONS:
-            failed.append(FailedFile(
-                original_filename=original_filename,
-                reason=f"Unsupported file extension: {ext}",
-            ))
-            continue
-
-        data = await file.read()
-
-        if len(data) > MAX_FILE_SIZE:
-            failed.append(FailedFile(
-                original_filename=original_filename,
-                reason=f"File too large: {len(data)} bytes (max {MAX_FILE_SIZE})",
-            ))
-            continue
-
-        if not _has_valid_image_magic(data):
-            failed.append(FailedFile(
-                original_filename=original_filename,
-                reason="File content does not match a supported image format",
-            ))
-            continue
-
-        saved_as = f"{uuid.uuid4()}{ext}"
-        save_incoming(saved_as, data)
-
-        uploaded.append(UploadedFile(
-            original_filename=original_filename,
-            saved_as=saved_as,
-            size_bytes=len(data),
+    uploaded = [
+        UploadedFile(
+            index=item.candidate.index,
+            original_filename=item.candidate.original_filename,
+            saved_as=item.saved_as,
+            size_bytes=len(item.candidate.data),
             content_type=content_type,
-        ))
+            status=item.status,
+        )
+        for item, content_type in zip(stored, content_types)
+    ]
 
     return UploadResponse(
         uploaded=uploaded,

@@ -1,0 +1,62 @@
+# Edge proxy of the production VPS (design: P5d, "Networks and Caddy" and "Log suppression per layer").
+# One Caddy for the three environments. Hostnames come from the environment of the edge project (env/edge.prod.env).
+# Verified with `caddy validate` on the pinned image (see README.md).
+{
+	email {$ACME_EMAIL}
+
+	# The DEFAULT logger (everything that is not an access log: http.log.error entries of failed proxy requests, which carry
+	# request>uri and request>headers) gets the same filter as the sites' access logs. Without it a 502 writes the searched text into the
+	# container log (verified on the pinned image, see README "Log suppression"). `resp_headers` goes too: GET /api/images/<id> answers
+	# with a Content-Disposition carrying the library file name, which can be a client-chosen upload name.
+	log {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>headers delete
+				request>tls delete
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				resp_headers delete
+			}
+		}
+	}
+
+	# Request metrics of every server, served by the internal :9180 site below (edge network only, never published).
+	metrics
+
+	servers {
+		# Header size limits (the request line counts as a header): a flood of oversized headers is refused early.
+		max_header_size 16KB
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 60s
+			idle 2m
+		}
+	}
+}
+
+# The snippets quiet_log and memes_site are in snippets.caddy (shared with the staging Caddyfile, deploy/staging/edge/Caddyfile).
+import snippets.caddy
+
+{$METAL_HOST} {
+	import memes_site metal api-metal
+}
+
+{$GENERAL_HOST} {
+	import memes_site general api-general
+}
+
+{$IT_HOST} {
+	import memes_site it api-it
+}
+
+# Internal metrics listener: Caddy's own metrics for the Prometheus of the memes-obs project (job caddy, caddy:9180 over the memes-edge
+# network). Plain http, no TLS, never published (compose.yaml maps no 9180), and not reachable through any public hostname: the sites
+# above answer /metrics with 404. The admin API stays on its default loopback address inside the container.
+http://:9180 {
+	metrics
+}
