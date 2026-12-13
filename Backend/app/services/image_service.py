@@ -125,17 +125,7 @@ class ImageService:
 
         facets.sort(key=lambda facet: facet.name)
 
-        items = [
-            Meme(
-                id=str(r.id),
-                imageUrl=f"/api/images/{r.id}",
-                text=[],
-                tags=[],
-                originalFileName=r.filename,
-                flagged=r.flagged if r.flagged is not None else False
-            )
-            for r in rows
-        ]
+        items = [self._meme_from_row(r) for r in rows]
 
         await self._fill_texts_and_tags(items)
 
@@ -170,6 +160,18 @@ class ImageService:
         tags: list[tuple[str, str]],
     ) -> Optional[uuid.UUID]:
         return await record_history(query=q, client=client, result_count=result_count, tags=tags)
+
+    @staticmethod
+    def _meme_from_row(row) -> Meme:
+        """A Meme for a listing row; text and tags are filled later by _fill_texts_and_tags."""
+        return Meme(
+            id=str(row.id),
+            imageUrl=f"/api/images/{row.id}",
+            text=[],
+            tags=[],
+            originalFileName=row.filename,
+            flagged=row.flagged if row.flagged is not None else False,
+        )
 
     async def _fill_texts_and_tags(self, items):
         ids = {meme.id for meme in items}
@@ -382,17 +384,7 @@ class ImageService:
             limit=limit,
         )
 
-        items = [
-            Meme(
-                id=str(r.id),
-                imageUrl=f"/api/images/{r.id}",
-                text=[],
-                tags=[],
-                originalFileName=r.filename,
-                flagged=r.flagged if r.flagged is not None else False
-            )
-            for r in rows
-        ]
+        items = [self._meme_from_row(r) for r in rows]
 
         await self._fill_texts_and_tags(items)
 
@@ -485,17 +477,7 @@ class ImageService:
             limit=limit,
         )
 
-        items = [
-            Meme(
-                id=str(r.id),
-                imageUrl=f"/api/images/{r.id}",
-                text=[],
-                tags=[],
-                originalFileName=r.filename,
-                flagged=r.flagged if r.flagged is not None else False
-            )
-            for r in rows
-        ]
+        items = [self._meme_from_row(r) for r in rows]
 
         await self._fill_texts_and_tags(items)
 
