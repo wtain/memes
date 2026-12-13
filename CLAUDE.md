@@ -291,7 +291,7 @@ build_description_lemmas   → per-description lemma index for Ollama descriptio
                               incremental by construction; feeds smart search, with rows of rejected
                               descriptions excluded at query time; admin-triggerable from
                               /admin/batches, manual-trigger only, not scheduled; --status pending
-                              is not supported (task 148)
+                              is not supported
 build_description_note_embeddings → SBERT embeddings (bge-large-en-v1.5, 1024-dim) for
                               non-empty description notes; admin-triggerable from
                               /admin/batches, manual-trigger only, not scheduled
