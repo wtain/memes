@@ -28,6 +28,7 @@ on:
       - 'deploy/staging/**'
       - 'deploy/prod/**'
       - 'docs/sync-registry.md'
+      - 'docs/schema.md'
       - '.github/workflows/integration-tests.yml'
   pull_request:
     branches: [ main, develop ]
@@ -56,6 +57,7 @@ on:
       - 'deploy/staging/**'
       - 'deploy/prod/**'
       - 'docs/sync-registry.md'
+      - 'docs/schema.md'
       - '.github/workflows/integration-tests.yml'
 
 jobs:
