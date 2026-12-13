@@ -10,7 +10,7 @@ from pathlib import Path
 from fastapi import UploadFile
 from pydantic import BaseModel, Field
 
-from Backend.app.services.inbox_upload_service import UploadCandidate, validate_image_content
+from Backend.app.services.inbox_upload_service import UploadCandidate, real_extension, validate_image_content
 
 ALLOWED_MIME_TYPES = {
     "image/jpeg",
@@ -20,6 +20,9 @@ ALLOWED_MIME_TYPES = {
     "image/bmp",
     "image/tiff",
 }
+
+_MIME_BY_EXT = {".jpg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp",
+                ".tif": "image/tiff"}
 
 ALLOWED_EXTENSIONS = {
     ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff"
@@ -131,6 +134,10 @@ async def check_files(files: list[UploadFile], *, max_file_size: int | None = No
         if not has_valid_image_magic(data):
             reject("File content does not match a supported image format")
             continue
+
+        real = await asyncio.to_thread(real_extension, data, ext)
+        if real != ext:  # a mislabelled file is stored, and served, under what it really is
+            ext, content_type = real, _MIME_BY_EXT[real]
 
         content_problem = await asyncio.to_thread(content_check, data, ext)
         if content_problem is not None:

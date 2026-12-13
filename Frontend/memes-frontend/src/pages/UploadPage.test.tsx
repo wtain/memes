@@ -233,6 +233,24 @@ describe("UploadPage after an upload", () => {
   })
 })
 
+describe("UploadPage when the server stored a file under its real extension", () => {
+  it("says so on that file's row only", async () => {
+    const uploadContributions = vi.fn().mockResolvedValue(answer({
+      uploaded: [
+        { index: 0, original_filename: "a.jpg", saved_as: "1.webp", size_bytes: 1, content_type: "image/webp", status: "accepted" },
+        { index: 1, original_filename: "b.JPEG", saved_as: "2.jpg", size_bytes: 1, content_type: "image/jpeg", status: "accepted" },
+      ],
+    }))
+    const { pick } = setup("prod", { uploadContributions })
+    pick([image("a.jpg"), image("b.JPEG")])
+    await send()
+    const results = await screen.findByRole("list", { name: "Upload results" })
+    const [a, b] = within(results).getAllByRole("listitem")
+    expect(a).toHaveTextContent("Saved as .webp: the file was not really a .jpg")
+    expect(b).not.toHaveTextContent("Saved as")
+  })
+})
+
 describe("UploadPage on dev", () => {
   it("posts to the dev upload route in one request and has no review wording", async () => {
     const { api, pick } = setup("dev")

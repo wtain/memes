@@ -67,13 +67,36 @@ export function requestMessageFor(error: unknown): string {
 export interface FileResult {
   file: File
   outcome: FileOutcome
+  /** Set when the server stored the file under another extension than its name has (it was not what the name said). */
+  renamed?: string
+}
+
+const KNOWN_EXTENSIONS = ["jpg", "png", "gif", "webp", "bmp", "tif"]
+
+/** The extension in one spelling (jpeg is jpg, tiff is tif), or "" for a name without one. */
+function extensionOf(name: string): string {
+  const ext = /\.([a-z]+)$/i.exec(name)?.[1].toLowerCase() ?? ""
+  return ext === "jpeg" ? "jpg" : ext === "tiff" ? "tif" : ext
+}
+
+/** Only an extension from the fixed list reaches the page: the rest of the server's `saved_as` never does. */
+function renamedTo(fileName: string, savedAs: string): string | undefined {
+  const saved = extensionOf(savedAs)
+  return KNOWN_EXTENSIONS.includes(saved) && saved !== extensionOf(fileName) ? saved : undefined
+}
+
+export function renamedText(fileName: string, renamed: string): string {
+  return `Saved as .${renamed}: the file was not really a .${extensionOf(fileName)}`
 }
 
 /** One result per file of a sent batch, in batch order. `index` is the position in that request's `files` parts. */
 export function resultsOf(batch: readonly File[], response: UploadResponse): FileResult[] {
   const byIndex = new Map<number, FileOutcome>()
+  const savedAs = new Map<number, string>()
   for (const item of response.uploaded) {
-    if (item.index !== undefined) byIndex.set(item.index, item.status === "duplicate" ? "duplicate" : "accepted")
+    if (item.index === undefined) continue
+    byIndex.set(item.index, item.status === "duplicate" ? "duplicate" : "accepted")
+    savedAs.set(item.index, item.saved_as)
   }
   // The only per-file failure the page tells apart is the size bound (reason produced by upload_validation.check_files, see
   // TOO_LARGE_REASON_PREFIX); every other reason is "not a supported image".
@@ -81,5 +104,7 @@ export function resultsOf(batch: readonly File[], response: UploadResponse): Fil
     if (item.index !== undefined) byIndex.set(item.index, item.reason.startsWith(TOO_LARGE_REASON_PREFIX) ? "too_large" : "invalid")
   }
   // A file the answer does not mention is never dropped silently: it is "unconfirmed" and stays to be sent again.
-  return batch.map((file, index) => ({ file, outcome: byIndex.get(index) ?? "unconfirmed" }))
+  return batch.map((file, index) => ({
+    file, outcome: byIndex.get(index) ?? "unconfirmed", renamed: renamedTo(file.name, savedAs.get(index) ?? file.name),
+  }))
 }

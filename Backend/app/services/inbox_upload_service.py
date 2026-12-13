@@ -126,13 +126,31 @@ def sanitize_filename(raw: str | None, ext: str) -> str:
     return f"{stem}{ext}"
 
 
+# What Pillow calls a format that is one of ours: a camera JPEG with a second embedded frame reads as MPO.
+_FORMAT_ALIASES = {"MPO": "JPEG"}
+_EXT_BY_FORMAT = {"JPEG": ".jpg", "PNG": ".png", "GIF": ".gif", "WEBP": ".webp", "BMP": ".bmp", "TIFF": ".tif"}
+
+
+def real_extension(data: bytes, ext: str) -> str:
+    """`ext`, or the extension of the image's real format when that is another allowed one (a WebP saved as .jpg). Anything
+    else (unreadable, not an allowed format) keeps `ext`, so validate_image_content refuses it. Reads the header only."""
+    try:
+        with Image.open(BytesIO(data)) as img:
+            actual = _FORMAT_ALIASES.get(img.format, img.format)
+    except Exception:  # validate_image_content says why
+        return ext
+    if actual == _FORMAT_BY_EXT.get(ext):
+        return ext
+    return _EXT_BY_FORMAT.get(actual, ext)
+
+
 def validate_image_content(data: bytes, ext: str) -> str | None:
     """Reason the bytes are not an acceptable image for this extension, or None. Runs Pillow, so call it in a
-    worker thread. A format that does not match the extension is rejected (never corrected)."""
+    worker thread. A format that does not match the extension is rejected; the upload routes pass the real extension (real_extension)."""
     expected = _FORMAT_BY_EXT.get(ext)
     try:
         with Image.open(BytesIO(data)) as img:
-            actual = img.format
+            actual = _FORMAT_ALIASES.get(img.format, img.format)
             width, height = img.size
             if actual != expected:
                 return f"File content is {actual}, which does not match the {ext} extension"
