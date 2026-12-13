@@ -46,6 +46,8 @@ jobs:
   release:
     name: Build & Release APK
     needs: bump-version
+    # The tag action returns no tag when there are no new commits (a manual re-run, say); there is nothing to release then.
+    if: needs.bump-version.outputs.new_tag != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
