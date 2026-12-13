@@ -1,6 +1,6 @@
 """Set-based SQL for the ingestion Tier B text filter (batch/ingest_text_filter.py).
 
-Classifies every open Tier B candidate pair of the active ingestion run by what the OCR text says,
+Classifies every open Tier B candidate pair of one ingestion bulk's pending images by what the OCR text says,
 and settles ("auto-keeps") the clearly different ones per pair. Never commits: the caller owns the
 transaction. See docs/superpowers/specs/2026-11-26-ingestion-tier-b-text-filter-design.md.
 """
@@ -40,7 +40,8 @@ class PlannedPair:
 
 
 # One row per open Tier B pair (the same set list_tier_b_review_page shows): in the Tier B band,
-# not yet reviewed, one side pending in this batch, the other side not rejected. Lemma counts and
+# not yet reviewed, one side pending in this bulk (:batch_id is the bulk id), the other side not rejected
+# and in any bulk, so a pair split across two bulks is in both bulks' sets. Lemma counts and
 # shared-lemma counts are computed per image / per pair in two grouped CTEs, never per pair in a
 # correlated subquery. The bucket CASE is evaluated in precedence order: overlap_high comes before
 # vetoed so "vetoed" only counts pairs that would otherwise have been auto-kept. far_weak_text is the
@@ -110,7 +111,7 @@ ORDER BY pair_id
 
 
 async def plan_pairs(session, batch_id, band: tuple[float, float], params: FilterParams) -> list[PlannedPair]:
-    """Every open Tier B pair of `batch_id` with its bucket; only "eligible" is ever applied."""
+    """Every open Tier B pair of bulk `batch_id` with its bucket; only the settled buckets are ever applied."""
     # Scoped to this transaction only, same reasoning as IngestionRepository.list_tier_b_review_page.
     await session.execute(text("SET LOCAL work_mem = '256MB'"))
     rows = (await session.execute(_PLAN_SQL, {

@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "auth-token-request.schema.json",
+  "title": "AuthTokenRequest",
+  "description": "Body of POST /api/auth/token/google: a Google ID token issued for this environment's web client id",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["idToken"],
+  "properties": {
+    "idToken": { "type": "string", "minLength": 1, "maxLength": 8192 }
+  }
+}

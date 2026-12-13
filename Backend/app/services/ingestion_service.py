@@ -15,6 +15,7 @@ from Backend.app.services.ingestion_metrics import record_decision, record_rejec
 from batch.clusterize import PROXIMITY_THRESHOLD as TIER_A_THRESHOLD
 from config.settings import settings
 from graph.uf import UnionFind
+from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
 from repository.popularity import PopularityRepository, guarded
 from Storage.models import PopularityReason, PopularitySource
 
@@ -121,42 +122,109 @@ def _decode_cursor(cursor: str | None) -> tuple[float, str] | None:
         return None
 
 
+def bulk_http_error(error: BulkResolutionError) -> HTTPException:
+    """The HTTP form of a bulk resolution failure: unknown or no open bulk 404, several open bulks and no id
+    409 `bulk_required`; a closed bulk (`not_open`), a bulk another job holds (`busy`) and a bulk not yet at the
+    stage the action needs (`not_ready`, e.g. promote before Tier B) 409 with the reason as the detail."""
+    if error.code in ("no_open_bulk", "unknown_bulk"):
+        return HTTPException(status_code=404, detail=str(error))
+    if error.code == "bulk_required":
+        return HTTPException(status_code=409, detail="bulk_required")
+    return HTTPException(status_code=409, detail=str(error))
+
+
+# The /run response keeps its wire statuses: a bulk's `open` is the old run's `started`, a merged source is done.
+_WIRE_STATUS = {"open": "started", "completed": "completed", "aborted": "aborted", "merged": "completed"}
+
+
 class IngestionService:
-    def __init__(self, repo: IngestionRepository):
+    """Review queue logic. A `batch_id` argument is an ingestion bulk id (a bulk's id is the `ingestion_batch_id`
+    of its images); omitted, it means the only open bulk."""
+
+    def __init__(self, repo: IngestionRepository, bulks: Optional[IngestionBulkRepository] = None):
         self.repo = repo
+        self.bulks = bulks if bulks is not None else IngestionBulkRepository(repo.session)
+
+    async def _open_bulk(self, batch_id: Optional[UUID]):
+        try:
+            return await self.bulks.resolve(batch_id)
+        except BulkResolutionError as e:
+            raise bulk_http_error(e) from e
 
     async def _resolve_batch_id(self, batch_id: Optional[UUID]) -> UUID:
-        if batch_id is not None:
-            return batch_id
-        active_run = await self.repo.get_active_run()
-        if active_run is None:
-            raise HTTPException(status_code=404, detail="No ingestion run is currently in progress")
-        return active_run.run_id
+        return (await self._open_bulk(batch_id)).id
+
+    async def _review_progress(self, bulk) -> tuple[Optional[int], Optional[int]]:
+        """(tier_remaining, blocked_total) of the bulk's current stage; (None, None) when the stage has no tier."""
+        current_tier = _tier_for_stage(bulk.stage)
+        if current_tier is None:
+            return None, None
+        tier_a_low, tier_a_high = _tier_band("tier_a")
+        tier_b_low, tier_b_high = _tier_band("tier_b")
+        return await self.repo.get_review_progress(
+            bulk.id, current_tier, tier_a_low, tier_a_high, tier_b_low, tier_b_high)
+
+    async def _bulk_items(self, bulks: list) -> list[dict]:
+        ids = [b.id for b in bulks]
+        pending = await self.bulks.pending_counts(ids)
+        running = await self.bulks.running_bulk_ids(ids)
+        items = []
+        for bulk in bulks:
+            # Only an open bulk is under review; a closed one reports no live remainder.
+            tier_remaining = (await self._review_progress(bulk))[0] if bulk.status == "open" else None
+            items.append({
+                "id": str(bulk.id),
+                "name": bulk.name or str(bulk.id),  # the column is nullable; the wire name never is
+                "status": bulk.status,
+                "stage": bulk.stage,
+                "created_at": bulk.created_at,
+                "completed_at": bulk.completed_at,
+                "merged_into": str(bulk.merged_into) if bulk.merged_into else None,
+                "stats": bulk.stats,
+                "pending_count": pending.get(bulk.id, 0),
+                "tier_remaining": tier_remaining,
+                "job_running": bulk.id in running,
+            })
+        return items
+
+    async def list_bulks(self, include_closed: bool = False) -> list[dict]:
+        return await self._bulk_items(await self.bulks.list_recent(include_closed=include_closed))
+
+    async def get_bulk(self, bulk_id: UUID) -> dict:
+        bulk = await self.bulks.get(bulk_id)
+        if bulk is None:
+            raise HTTPException(status_code=404, detail=f"no ingestion bulk {bulk_id}")
+        return (await self._bulk_items([bulk]))[0]
+
+    async def merge_bulks(self, source_id: UUID, target_id: UUID) -> dict:
+        """Folds `source_id` into `target_id` and returns the target (see IngestionBulkRepository.merge)."""
+        try:
+            target = await self.bulks.merge(source_id, target_id)
+        except BulkResolutionError as e:
+            raise bulk_http_error(e) from e
+        return (await self._bulk_items([target]))[0]
 
     async def get_run_status(self, batch_id: Optional[UUID] = None) -> dict:
-        resolved_id = await self._resolve_batch_id(batch_id)
-        run = await self.repo.get_run(resolved_id)
-        if run is None:
-            raise HTTPException(status_code=404, detail="Ingestion run not found")
+        if batch_id is None:
+            bulk = await self._open_bulk(None)
+        else:
+            # A named bulk is shown whatever its status, so a finished bulk still reports how it ended.
+            bulk = await self.bulks.get(batch_id)
+            if bulk is None:
+                raise HTTPException(status_code=404, detail=f"no ingestion bulk {batch_id}")
 
-        tier_remaining = None
-        blocked_total = None
-        current_tier = _tier_for_stage(run.stage)
-        if current_tier is not None:
-            tier_a_low, tier_a_high = _tier_band("tier_a")
-            tier_b_low, tier_b_high = _tier_band("tier_b")
-            tier_remaining, blocked_total = await self.repo.get_review_progress(
-                resolved_id, current_tier, tier_a_low, tier_a_high, tier_b_low, tier_b_high)
+        tier_remaining, blocked_total = await self._review_progress(bulk)
 
         return {
-            "run_id": str(run.run_id),
-            "status": run.status,
-            "stage": run.stage,
-            "stats": run.stats,
+            "run_id": str(bulk.id),
+            "bulk_name": bulk.name,
+            "status": _WIRE_STATUS.get(bulk.status, bulk.status),
+            "stage": bulk.stage,
+            "stats": bulk.stats,
             "tier_remaining": tier_remaining,
             "blocked_total": blocked_total,
-            "created_at": run.created_at,
-            "completed_at": run.completed_at,
+            "created_at": bulk.created_at,
+            "completed_at": bulk.completed_at,
         }
 
     async def list_pending(self, batch_id: Optional[UUID] = None) -> list[dict]:
@@ -341,7 +409,7 @@ class IngestionService:
 
         await guarded(self.repo.session, "ingest reject", call)
 
-    async def resolve(self, tier: str, decisions: list[dict]) -> dict:
+    async def resolve(self, tier: str, decisions: list[dict], batch_id: Optional[UUID] = None) -> dict:
         """Apply per-image reject/keep decisions independently -- one decision's failure (DB or
         filesystem) does not affect any other decision in the same call. `decisions` is a list
         of {"image_id": UUID, "decision": "reject" | "keep"}. Partial resolution is expected --
@@ -351,7 +419,13 @@ class IngestionService:
         An image_id appearing in `move_failed` also appears in `rejected` -- the database write
         succeeded (the image IS durably rejected); only its physical file move failed. Callers
         must not treat `rejected` and `move_failed` as mutually exclusive.
+
+        `batch_id` (the bulk the reviewer is working in) is only checked, never used to restrict the
+        decisions: a cross-bulk pair shows an image of another bulk, and deciding it settles the pair
+        row for both bulks.
         """
+        if batch_id is not None:
+            await self._open_bulk(batch_id)
         rejected, kept, failed, move_failed = [], [], [], []
         # Images rejected anywhere in this request must never be picked as a winner (they would
         # strand the credit on a rejected root); images kept in it are preferred.

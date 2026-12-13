@@ -13,11 +13,12 @@ import pytest
 
 from batch.ingest_abort import run
 from repository.batch_runs import BatchRunRepository
+from tests.integration.conftest import make_run_bulk
 from Storage.models import Embedding, Image, OCRText, TmpDuplicates
 
 
 async def _make_run(session) -> uuid.UUID:
-    return await BatchRunRepository(session).create_run(kind="ingestion", trigger="manual", stage="tier_a_review")
+    return await make_run_bulk(session, kind="ingestion", trigger="manual", stage="tier_a_review")
 
 
 async def _make_image(session, status: str, batch_id, filename: str) -> uuid.UUID:

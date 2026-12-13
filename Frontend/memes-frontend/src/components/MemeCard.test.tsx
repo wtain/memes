@@ -16,12 +16,12 @@ const mockMeme: Meme = {
 const cardApi = () => makeMockApi({ getImageUrl: vi.fn().mockReturnValue('http://example.com/meme-1.jpg') })
 
 const prod = (ui: React.ReactElement) => (
-  <FeaturesContext.Provider value={{ stage: 'prod', capabilities: null }}>
+  <FeaturesContext.Provider value={{ stage: 'prod', capabilities: null, role: null, auth: null, status: 'ready' as const, reload: () => undefined }}>
     <MemoryRouter>{ui}</MemoryRouter>
   </FeaturesContext.Provider>
 )
 const dev = (ui: React.ReactElement) => (
-  <FeaturesContext.Provider value={{ stage: 'dev', capabilities: null }}>
+  <FeaturesContext.Provider value={{ stage: 'dev', capabilities: null, role: null, auth: null, status: 'ready' as const, reload: () => undefined }}>
     <MemoryRouter>{ui}</MemoryRouter>
   </FeaturesContext.Provider>
 )
@@ -244,7 +244,7 @@ describe('MemeCard curator gating and layout', () => {
       getImageUrl: vi.fn().mockReturnValue('x'),
       addComicsPanel: vi.fn().mockResolvedValue({}),
     })
-    render(<FeaturesContext.Provider value={{ stage: 'dev', capabilities: null }}><MemoryRouter><MemeCard meme={mockMeme} memesApi={api} comicsAction /></MemoryRouter></FeaturesContext.Provider>)
+    render(<FeaturesContext.Provider value={{ stage: 'dev', capabilities: null, role: null, auth: null, status: 'ready' as const, reload: () => undefined }}><MemoryRouter><MemeCard meme={mockMeme} memesApi={api} comicsAction /></MemoryRouter></FeaturesContext.Provider>)
     const bar = screen.getByRole('group', { name: 'Curator actions' }).parentElement!
     expect(bar).toHaveClass('has-[[data-keep-visible]]:opacity-100')
     expect(bar.querySelector('[data-keep-visible]')).toBeNull()

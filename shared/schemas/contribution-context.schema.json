@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contribution-context.schema.json",
+  "title": "ContributionContext",
+  "description": "GET /api/contributions/context/{imageId}: the live note of a meme and the caller's own pending suggestions for it",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["note", "pendingNote", "pendingFlag"],
+  "properties": {
+    "note": { "type": ["string", "null"] },
+    "pendingNote": { "oneOf": [ { "$ref": "./contribution.schema.json" }, { "type": "null" } ] },
+    "pendingFlag": { "oneOf": [ { "$ref": "./contribution.schema.json" }, { "type": "null" } ] }
+  }
+}

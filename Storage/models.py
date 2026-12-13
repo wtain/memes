@@ -66,7 +66,7 @@ class Image(Base):
     created_at = Column(DateTime, server_default=func.now())
     status = Column(String(20), nullable=False, server_default="active")
     ingestion_batch_id = Column(
-        UUID(as_uuid=True), ForeignKey("batch_runs.run_id", ondelete="SET NULL"), nullable=True
+        UUID(as_uuid=True), ForeignKey("ingestion_bulks.id", ondelete="SET NULL"), nullable=True
     )
     # Copies of this meme seen in total (epic meme-popularity): a cache of the absorption tree below it.
     popularity = Column(Integer, nullable=False, server_default="1")
@@ -1002,6 +1002,31 @@ class TriggerType(enum.Enum):
         return self.value
 
 
+# Batch kinds that run one at a time per ingestion bulk (see ix_batch_runs_one_stage_job_per_bulk).
+STAGE_LEVEL_KINDS = (
+    "ingestion_auto_prep",
+    "ingest_find_duplicates_tier_b",
+    "ingest_text_filter",
+    "ingest_promote",
+)
+
+
+class IngestionBulk(Base):
+    """One ingestion bulk: a set of pending images moving through the ingestion stages together."""
+    __tablename__ = "ingestion_bulks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="open", server_default="open")
+    stage: Mapped[str] = mapped_column(String(50), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    merged_into: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ingestion_bulks.id"), nullable=True,
+    )
+    stats: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+
 class BatchRun(Base):
     __tablename__ = "batch_runs"
     __table_args__ = (
@@ -1009,6 +1034,16 @@ class BatchRun(Base):
             "ix_batch_runs_one_active_per_kind", "kind",
             unique=True,
             postgresql_where=sa.text("status = 'started'"),
+        ),
+        # One stage-level job at a time per ingestion bulk (the per-kind index above is not enough
+        # once several bulks are in flight).
+        Index(
+            "ix_batch_runs_one_stage_job_per_bulk", "bulk_id",
+            unique=True,
+            postgresql_where=sa.text(
+                "status = 'started' AND bulk_id IS NOT NULL AND kind IN ("
+                + ",".join(f"'{k}'" for k in STAGE_LEVEL_KINDS) + ")"
+            ),
         ),
     )
 
@@ -1035,6 +1070,10 @@ class BatchRun(Base):
     )
     stage: Mapped[str | None] = mapped_column(String(50), nullable=True)
     stats: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # The ingestion bulk this run works on (stage-level ingestion jobs only).
+    bulk_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ingestion_bulks.id", ondelete="SET NULL"), nullable=True, index=True,
+    )
     # Deferred: not selected by a default load, so run tracking and the scheduler keep working
     # on a database not yet migrated to this column. Only BatchRunRepository.get_run/list_runs
     # (the Admin API paths) undefer it; set_progress is a plain UPDATE.
@@ -1180,4 +1219,158 @@ class MemeTextRating(Base):
             "query_hash is sha256 of the message normalised like the parser (NFC, collapsed whitespace, cut at "
             "parse.max_input_chars); query_text is stored only because a rating exists and can be cleared per message"
         )},
+    )
+
+
+# ---- identity (auth epic A1, docs/superpowers/specs/2026-12-03-auth-and-roles/) --------------------------------------
+# Written by the prod backend only. Sync: `users` is class P (pulled to dev); the other three are class Q, prod-only.
+
+USER_ROLES = ("user", "contributor", "admin")
+USER_STATUSES = ("active", "disabled")
+SESSION_CLIENTS = ("web", "android")
+
+
+class User(Base):
+    """One person in one environment. `email` is stored lower-cased (the application normalises it)."""
+    __tablename__ = "users"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email = Column(Text, nullable=False)
+    display_name = Column(Text, nullable=False)
+    role = Column(String(16), nullable=False)
+    status = Column(String(16), nullable=False, server_default="active", default="active")
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_login_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("email", name="uq_users_email"),
+        CheckConstraint("role IN ('user', 'contributor', 'admin')", name="ck_users_role"),
+        CheckConstraint("status IN ('active', 'disabled')", name="ck_users_status"),
+    )
+
+
+class UserIdentity(Base):
+    """The link between a provider account (Google `sub`, stable while the email can change) and a user."""
+    __tablename__ = "user_identities"
+
+    provider = Column(String(16), primary_key=True)
+    subject = Column(Text, primary_key=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    linked_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (Index("ix_user_identities_user_id", "user_id"),)
+
+
+class Invite(Base):
+    """A registration invite. At most one open (unclaimed, unrevoked) invite per email. `created_by` is NULL for the
+    bootstrap admin's own invite."""
+    __tablename__ = "invites"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email = Column(Text, nullable=False)
+    role = Column(String(16), nullable=False)
+    created_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    claimed_at = Column(DateTime(timezone=True), nullable=True)
+    claimed_by = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("role IN ('user', 'contributor', 'admin')", name="ck_invites_role"),
+        Index(
+            "ix_invites_one_open_per_email",
+            "email",
+            unique=True,
+            postgresql_where=text("claimed_at IS NULL AND revoked_at IS NULL"),
+        ),
+    )
+
+
+class AuthSession(Base):
+    """A login session. Only the sha256 of the token is stored (hex, 64 characters), never the token."""
+    __tablename__ = "auth_sessions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    token_hash = Column(String(64), nullable=False)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    client = Column(String(8), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_seen_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_auth_sessions_token_hash"),
+        Index("ix_auth_sessions_user_id", "user_id"),
+        CheckConstraint("client IN ('web', 'android')", name="ck_auth_sessions_client"),
+    )
+
+
+class AuthAudit(Base):
+    """One row per people action (auth epic A2). No email and no foreign keys: a row outlives its users. `actor_user_id` is
+    NULL for the bootstrap, `target_user_id` for invite actions; `detail` is a role name or a short fixed code, never free text."""
+    __tablename__ = "auth_audit"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    actor_user_id = Column(UUID(as_uuid=True), nullable=True)
+    action = Column(String(32), nullable=False)
+    target_user_id = Column(UUID(as_uuid=True), nullable=True)
+    detail = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_auth_audit_created_at", "created_at"),
+        CheckConstraint(
+            "action IN ('invite_created', 'invite_revoked', 'role_changed', 'user_disabled', 'user_enabled', 'sessions_revoked')",
+            name="ck_auth_audit_action",
+        ),
+    )
+
+
+class ContributionDecision(Base):
+    """The owner's accept/reject of a pulled contribution (auth epic A5). Sync class D: written on dev, shipped to prod by promote
+    (upsert by `contribution_id`, never pruned). No foreign key to `contributions` (different origins: the mirror replace of that
+    table must never cascade, and a decision may outlive its row). `payload_sha256` is the hash of the row that was decided; prod
+    ignores the decision when the row's own hash differs."""
+    __tablename__ = "contribution_decisions"
+
+    contribution_id = Column(UUID(as_uuid=True), primary_key=True)
+    decision = Column(String(16), nullable=False)
+    payload_sha256 = Column(String(64), nullable=False)
+    comment = Column(Text, nullable=True)
+    decided_at = Column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("decision IN ('accepted', 'rejected')", name="ck_contribution_decisions_decision"),
+        CheckConstraint("comment IS NULL OR char_length(comment) <= 300", name="ck_contribution_decisions_comment_len"),
+    )
+
+
+class Contribution(Base):
+    """A reader's suggestion made on prod (auth epic A4): a note replacement, a flag suggestion or (A6) an upload. Class P: written by
+    the prod backend, pulled to dev for owner review. No foreign keys (the mirror replace must never cascade). The payload is
+    immutable; a new submission supersedes the pending one. `payload_sha256` is defined in Backend/app/contributions/constants.py."""
+    __tablename__ = "contributions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), nullable=False)
+    kind = Column(String(16), nullable=False)
+    image_id = Column(UUID(as_uuid=True), nullable=True)
+    status = Column(String(16), nullable=False, server_default="pending", default="pending")
+    payload = Column(JSONB, nullable=False)
+    payload_sha256 = Column(String(64), nullable=False)
+    superseded_by = Column(UUID(as_uuid=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    status_changed_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_contributions_user_created", "user_id", "created_at", "id"),
+        Index("uq_contributions_one_pending_note", "user_id", "image_id", unique=True,
+              postgresql_where=text("kind = 'note' AND status = 'pending'")),
+        Index("uq_contributions_one_pending_flag", "user_id", "image_id", unique=True,
+              postgresql_where=text("kind = 'flag' AND status = 'pending'")),
+        CheckConstraint("kind IN ('note', 'flag', 'upload')", name="ck_contributions_kind"),
+        CheckConstraint("status IN ('pending', 'withdrawn', 'superseded')", name="ck_contributions_status"),
+        CheckConstraint("kind = 'upload' OR image_id IS NOT NULL", name="ck_contributions_image_for_kind"),
     )

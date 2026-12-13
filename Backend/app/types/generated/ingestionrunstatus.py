@@ -11,13 +11,20 @@ from pydantic import AwareDatetime, BaseModel
 
 class Schema(BaseModel):
     run_id: str
+    """
+    The ingestion bulk's id (an image's ingestion_batch_id).
+    """
+    bulk_name: str | None = None
+    """
+    The bulk's name (operator label); absent from older servers.
+    """
     status: str
     """
-    started | completed | failed | aborted
+    started | completed | failed | aborted (a bulk's open maps to started, merged to completed)
     """
     stage: str | None
     """
-    hash_dedup | tier_a_review | ocr_prepass | tier_b_review | promoted
+    hash_dedup | format_validation | tier_a_review | ocr_prepass | tier_b_review | promoted
     """
     stats: dict[str, Any] | None
     tier_remaining: int | None

@@ -10,6 +10,22 @@ import kotlinx.serialization.json.JsonObject
 
 
 @Serializable
+data class AuthNonce(
+    @SerialName("nonce") val nonce: String
+)
+
+@Serializable
+data class AuthTokenRequest(
+    @SerialName("idToken") val idToken: String
+)
+
+@Serializable
+data class AuthUser(
+    @SerialName("displayName") val displayName: String,
+    @SerialName("role") val role: String
+)
+
+@Serializable
 data class AxisExplanation(
     @SerialName("axis") val axis: String,
     @SerialName("score") val score: Float,
@@ -51,6 +67,12 @@ data class BatchProgress(
 )
 
 @Serializable
+data class CapabilitiesAuth(
+    @SerialName("googleWebClientId") val googleWebClientId: String?,
+    @SerialName("anonymousAccess") val anonymousAccess: String
+)
+
+@Serializable
 data class CapabilitiesFeatures(
     @SerialName("memeFromText") val memeFromText: Boolean,
     @SerialName("concepts") val concepts: Boolean,
@@ -60,7 +82,14 @@ data class CapabilitiesFeatures(
     @SerialName("statistics") val statistics: Boolean,
     @SerialName("uploads") val uploads: Boolean,
     @SerialName("history") val history: Boolean,
-    @SerialName("admin") val admin: Boolean
+    @SerialName("admin") val admin: Boolean,
+    @SerialName("contribute") val contribute: Boolean? = null,
+    @SerialName("managePeople") val managePeople: Boolean? = null
+)
+
+@Serializable
+data class ChangeRoleRequest(
+    @SerialName("role") val role: String
 )
 
 @Serializable
@@ -145,6 +174,76 @@ data class ComicsSummary(
 data class Concept(
     @SerialName("id") val id: Int,
     @SerialName("name") val name: String
+)
+
+@Serializable
+data class ContributionContributor(
+    @SerialName("userId") val userId: String,
+    @SerialName("displayName") val displayName: String?,
+    @SerialName("disabled") val disabled: Boolean,
+    @SerialName("pending") val pending: Int
+)
+
+@Serializable
+data class ContributionDecideRequest(
+    @SerialName("decision") val decision: String,
+    @SerialName("comment") val comment: String? = null,
+    @SerialName("finalText") val finalText: String? = null,
+    @SerialName("duplicateOf") val duplicateOf: String? = null
+)
+
+@Serializable
+data class ContributionFlagRequest(
+    @SerialName("imageId") val imageId: String,
+    @SerialName("reason") val reason: String,
+    @SerialName("comment") val comment: String? = null,
+    @SerialName("duplicateOf") val duplicateOf: String? = null
+)
+
+@Serializable
+data class ContributionNoteRequest(
+    @SerialName("imageId") val imageId: String,
+    @SerialName("text") val text: String
+)
+
+@Serializable
+data class ContributionReviewItem(
+    @SerialName("id") val id: String,
+    @SerialName("kind") val kind: String,
+    @SerialName("contributorId") val contributorId: String,
+    @SerialName("contributorName") val contributorName: String?,
+    @SerialName("contributorDisabled") val contributorDisabled: Boolean,
+    @SerialName("imageId") val imageId: String?,
+    @SerialName("imageUrl") val imageUrl: String?,
+    @SerialName("payload") val payload: JsonObject?,
+    @SerialName("payloadProblem") val payloadProblem: String?,
+    @SerialName("status") val status: String,
+    @SerialName("createdAt") val createdAt: String,
+    @SerialName("decision") val decision: JsonObject?,
+    @SerialName("earlierDecision") val earlierDecision: JsonObject?,
+    @SerialName("imageStatus") val imageStatus: String?,
+    @SerialName("currentNote") val currentNote: String?,
+    @SerialName("currentlyFlagged") val currentlyFlagged: Boolean,
+    @SerialName("alreadyFlagged") val alreadyFlagged: Boolean
+)
+
+@Serializable
+data class Contribution(
+    @SerialName("id") val id: String,
+    @SerialName("kind") val kind: String,
+    @SerialName("imageId") val imageId: String?,
+    @SerialName("imageUrl") val imageUrl: String?,
+    @SerialName("payload") val payload: JsonObject,
+    @SerialName("status") val status: String,
+    @SerialName("createdAt") val createdAt: String,
+    @SerialName("statusChangedAt") val statusChangedAt: String,
+    @SerialName("decision") val decision: JsonObject?
+)
+
+@Serializable
+data class CreateInviteRequest(
+    @SerialName("email") val email: String,
+    @SerialName("role") val role: String
 )
 
 @Serializable
@@ -247,6 +346,32 @@ data class ImageDescription(
 )
 
 @Serializable
+data class IngestionBulk(
+    @SerialName("id") val id: String,
+    @SerialName("name") val name: String,
+    @SerialName("status") val status: String,
+    @SerialName("stage") val stage: String,
+    @SerialName("created_at") val created_at: String,
+    @SerialName("completed_at") val completed_at: String?,
+    @SerialName("merged_into") val merged_into: String?,
+    @SerialName("stats") val stats: JsonObject?,
+    @SerialName("pending_count") val pending_count: Int,
+    @SerialName("tier_remaining") val tier_remaining: Int?,
+    @SerialName("job_running") val job_running: Boolean
+)
+
+@Serializable
+data class IngestionBulkMergeRequest(
+    @SerialName("into") val into: String
+)
+
+@Serializable
+data class IngestionBulkStartRequest(
+    @SerialName("limit") val limit: Int? = null,
+    @SerialName("name") val name: String? = null
+)
+
+@Serializable
 data class IngestionClusterEdge(
     @SerialName("image_id1") val image_id1: String,
     @SerialName("image_id2") val image_id2: String,
@@ -293,6 +418,7 @@ data class IngestionPendingImage(
 @Serializable
 data class IngestionRunStatus(
     @SerialName("run_id") val run_id: String,
+    @SerialName("bulk_name") val bulk_name: String? = null,
     @SerialName("status") val status: String,
     @SerialName("stage") val stage: String?,
     @SerialName("stats") val stats: JsonObject?,
@@ -341,6 +467,32 @@ data class MemeTag(
 data class PageViewBeacon(
     @SerialName("client") val client: String,
     @SerialName("page") val page: String
+)
+
+@Serializable
+data class PeopleInvite(
+    @SerialName("id") val id: String,
+    @SerialName("email") val email: String,
+    @SerialName("role") val role: String,
+    @SerialName("state") val state: String,
+    @SerialName("createdAt") val createdAt: String?,
+    @SerialName("expiresAt") val expiresAt: String
+)
+
+@Serializable
+data class PeopleRevokedResponse(
+    @SerialName("revoked") val revoked: Int
+)
+
+@Serializable
+data class PeopleUser(
+    @SerialName("id") val id: String,
+    @SerialName("displayName") val displayName: String,
+    @SerialName("email") val email: String,
+    @SerialName("role") val role: String,
+    @SerialName("status") val status: String,
+    @SerialName("lastLoginAt") val lastLoginAt: String?,
+    @SerialName("isSelf") val isSelf: Boolean
 )
 
 @Serializable
@@ -458,6 +610,13 @@ data class RecutStatsBand(
 )
 
 @Serializable
+data class RunTriggerRequest(
+    @SerialName("bulk_id") val bulk_id: String? = null,
+    @SerialName("limit") val limit: Int? = null,
+    @SerialName("name") val name: String? = null
+)
+
+@Serializable
 data class RunTriggerResponse(
     @SerialName("run_id") val run_id: String,
     @SerialName("status") val status: String
@@ -552,14 +711,20 @@ data class UploadedFile(
     @SerialName("size_bytes") val size_bytes: Int,
     @SerialName("content_type") val content_type: String,
     @SerialName("status") val status: String,
-    @SerialName("index") val index: Int? = null
+    @SerialName("index") val index: Int? = null,
+    @SerialName("contribution_id") val contribution_id: String? = null
 )
 
 @Serializable
-data class CapabilitiesResponse(
-    @SerialName("stage") val stage: String,
-    @SerialName("environment") val environment: String,
-    @SerialName("features") val features: CapabilitiesFeatures
+data class AuthMe(
+    @SerialName("user") val user: AuthUser?
+)
+
+@Serializable
+data class AuthToken(
+    @SerialName("sessionToken") val sessionToken: String,
+    @SerialName("expiresAt") val expiresAt: String,
+    @SerialName("user") val user: AuthUser
 )
 
 @Serializable
@@ -623,6 +788,18 @@ data class ComicsPage(
 )
 
 @Serializable
+data class ContributionPage(
+    @SerialName("items") val items: List<Contribution>,
+    @SerialName("nextCursor") val nextCursor: String?
+)
+
+@Serializable
+data class ContributionReviewPage(
+    @SerialName("items") val items: List<ContributionReviewItem>,
+    @SerialName("nextCursor") val nextCursor: String?
+)
+
+@Serializable
 data class DuplicateDecisionListResponse(
     @SerialName("items") val items: List<DuplicateDecisionItem>,
     @SerialName("total") val total: Int
@@ -642,6 +819,11 @@ data class DuplicateUndoDismissRequest(
 data class Facet(
     @SerialName("name") val name: String,
     @SerialName("buckets") val buckets: List<FacetBucket>
+)
+
+@Serializable
+data class IngestionBulkList(
+    @SerialName("items") val items: List<IngestionBulk>
 )
 
 @Serializable
@@ -716,6 +898,16 @@ data class MemeSearchRequest(
 )
 
 @Serializable
+data class PeopleInvitesResponse(
+    @SerialName("invites") val invites: List<PeopleInvite>
+)
+
+@Serializable
+data class PeopleUsersResponse(
+    @SerialName("users") val users: List<PeopleUser>
+)
+
+@Serializable
 data class RatingsResponse(
     @SerialName("queryHash") val queryHash: String,
     @SerialName("ratings") val ratings: List<RatingItem>
@@ -781,6 +973,22 @@ data class BatchMetricsResponse(
     @SerialName("process") val process: String,
     @SerialName("items") val items: List<BatchMetricsItem>,
     @SerialName("unattributed") val unattributed: BatchMetricsBucket
+)
+
+@Serializable
+data class CapabilitiesResponse(
+    @SerialName("stage") val stage: String,
+    @SerialName("environment") val environment: String,
+    @SerialName("features") val features: CapabilitiesFeatures,
+    @SerialName("auth") val auth: CapabilitiesAuth? = null,
+    @SerialName("role") val role: String? = null
+)
+
+@Serializable
+data class ContributionContext(
+    @SerialName("note") val note: String?,
+    @SerialName("pendingNote") val pendingNote: Contribution?,
+    @SerialName("pendingFlag") val pendingFlag: Contribution?
 )
 
 @Serializable

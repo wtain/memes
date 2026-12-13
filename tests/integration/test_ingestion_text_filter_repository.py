@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import pytest
 
 from repository.batch_runs import BatchRunRepository
+from tests.integration.conftest import make_bulk, make_run_bulk
 from repository.ingestion_text_filter import FilterParams, apply_pairs, plan_pairs, undo_run
 from Storage.models import Image, OCRLemma, OCRTextEmbedding, TmpDuplicates
 from Storage.models import OCR_TEXT_EMBEDDING_DIM
@@ -18,7 +19,7 @@ BAND = (0.05, 0.12)
 
 
 async def _batch(session) -> uuid.UUID:
-    return await BatchRunRepository(session).create_run(kind="ingestion", trigger="manual", stage="tier_b_review")
+    return await make_run_bulk(session, kind="ingestion", trigger="manual", stage="tier_b_review")
 
 
 async def _image(session, status="pending", batch_id=None, lemmas=(), stale=False) -> uuid.UUID:
@@ -177,8 +178,7 @@ async def test_pair_with_both_sides_pending_is_planned_once(db_session):
 @pytest.mark.asyncio(loop_scope="session")
 async def test_settled_rejected_out_of_band_and_other_batch_pairs_are_not_planned(db_session):
     batch = await _batch(db_session)
-    # one active run per kind, so the foreign batch comes from a run of another kind
-    other_batch = await BatchRunRepository(db_session).create_run(kind="ingestion_auto_prep", trigger="manual")
+    other_batch = await make_bulk(db_session)
     words = _words("a", 4)
     subject = await _image(db_session, "pending", batch, words)
     active = await _image(db_session, "active", None, _words("b", 4))

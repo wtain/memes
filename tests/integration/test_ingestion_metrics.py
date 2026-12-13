@@ -10,17 +10,19 @@ from Backend.app.services.business_metrics_service import BusinessMetricsService
 from Backend.app.services.ingestion_metrics import (
     record_decision, record_implicit_keeps, record_proposed, record_tier_proposals, retract_rejection)
 from repository.batch_runs import BatchRunRepository
+from tests.integration.conftest import make_bulk, make_run_bulk
 from Storage.models import BatchRun, Image, ProcessEvent, RunStatus, TmpDuplicates
 
 
 async def _make_run(session) -> uuid.UUID:
-    return await BatchRunRepository(session).create_run(kind="ingestion", trigger="manual", stage="tier_a_review")
+    return await make_run_bulk(session, kind="ingestion", trigger="manual", stage="tier_a_review")
 
 
 async def _finished_run(session) -> uuid.UUID:
     run = BatchRun(kind="ingestion", trigger="manual", status=str(RunStatus.completed))
     session.add(run)
     await session.flush()
+    await make_bulk(session, stage="tier_a_review", status="completed", id=run.run_id)
     return run.run_id
 
 

@@ -1270,13 +1270,17 @@ export interface UploadedFile {
   size_bytes: number;
   content_type: string;
   /**
-   * "accepted": written to the ingestion inbox. "duplicate": the same content is already in the library (any status) or the inbox; nothing was written. Both mean the file is done.
+   * "accepted": written to the inbox (POST /api/uploads: the ingestion inbox; POST /api/contributions/uploads: the prod contributions inbox, with a pending upload contribution). "duplicate": the same content is already in the library (any status), in an earlier upload contribution (contributions route) or in the inbox; nothing was written. Both mean the file is done.
    */
   status: string;
   /**
    * 0-based position of the file in the request's files parts. Optional for backward compatibility; the server always sets it.
    */
   index?: number;
+  /**
+   * POST /api/contributions/uploads only (auth A6), on accepted files: the id of the contribution row recorded for the file (a uuid). Absent on duplicates and on POST /api/uploads.
+   */
+  contribution_id?: string;
   [k: string]: unknown;
 }
 /**
@@ -1308,13 +1312,20 @@ export interface UploadResponse {
  * via the `definition` "IngestionRunStatus".
  */
 export interface IngestionRunStatus {
+  /**
+   * The ingestion bulk's id (an image's ingestion_batch_id).
+   */
   run_id: string;
   /**
-   * started | completed | failed | aborted
+   * The bulk's name (operator label); absent from older servers.
+   */
+  bulk_name?: string | null;
+  /**
+   * started | completed | failed | aborted (a bulk's open maps to started, merged to completed)
    */
   status: string;
   /**
-   * hash_dedup | tier_a_review | ocr_prepass | tier_b_review | promoted
+   * hash_dedup | format_validation | tier_a_review | ocr_prepass | tier_b_review | promoted
    */
   stage: string | null;
   stats: {
@@ -1475,6 +1486,102 @@ export interface IngestionResolveResponse {
 export interface IngestionUndoRejectResponse {
   image_id: string;
   status: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "IngestionBulk".
+ */
+export interface IngestionBulk {
+  /**
+   * The bulk's id (an image's ingestion_batch_id).
+   */
+  id: string;
+  name: string;
+  /**
+   * open | completed | aborted | merged
+   */
+  status: string;
+  /**
+   * hash_dedup | format_validation | tier_a_review | tier_b_review | promoted
+   */
+  stage: string;
+  created_at: string;
+  completed_at: string | null;
+  /**
+   * The target bulk id when status is merged.
+   */
+  merged_into: string | null;
+  stats: {
+    [k: string]: unknown;
+  } | null;
+  /**
+   * Images of the bulk with status pending.
+   */
+  pending_count: number;
+  /**
+   * Pending images still needing review in the CURRENT stage's tier (same as GET /api/ingestion/run); null when the stage has no tier.
+   */
+  tier_remaining: number | null;
+  /**
+   * A started batch run of any kind is attached to this bulk (a merge is refused while true).
+   */
+  job_running: boolean;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "IngestionBulkList".
+ */
+export interface IngestionBulkList {
+  items: IngestionBulk[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "IngestionBulkStartRequest".
+ */
+export interface IngestionBulkStartRequest {
+  /**
+   * Take at most this many files from the inbox; null takes all.
+   */
+  limit?: number | null;
+  /**
+   * Operator label (trimmed); null generates one.
+   */
+  name?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "IngestionBulkMergeRequest".
+ */
+export interface IngestionBulkMergeRequest {
+  /**
+   * The target bulk id.
+   */
+  into: string;
+  [k: string]: unknown;
+}
+/**
+ * Optional body of POST /api/admin/batches/{name}/run; only the ingestion bulk jobs accept it.
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "RunTriggerRequest".
+ */
+export interface RunTriggerRequest {
+  /**
+   * An open ingestion bulk (ingest_auto_prep, ingest_find_duplicates_tier_b, ingest_text_filter, ingest_promote).
+   */
+  bulk_id?: string | null;
+  /**
+   * ingest_auto_prep only.
+   */
+  limit?: number | null;
+  /**
+   * ingest_auto_prep only.
+   */
+  name?: string | null;
   [k: string]: unknown;
 }
 /**
@@ -1740,10 +1847,18 @@ export interface CapabilitiesFeatures {
   uploads: boolean;
   history: boolean;
   admin: boolean;
+  /**
+   * The caller may submit contributions (POST /api/contributions/notes); false until that route exists
+   */
+  contribute?: boolean;
+  /**
+   * The caller may manage users (GET and POST /api/people/*, admins only)
+   */
+  managePeople?: boolean;
   [k: string]: unknown;
 }
 /**
- * GET /api/diagnostics/capabilities. Public. Deliberately carries no revision, schema head or git SHA.
+ * GET /api/diagnostics/capabilities. Public. Deliberately carries no revision, schema head or git SHA. The backend always sends auth (since auth A7a); it is optional so a client still decodes an older backend's answer.
  *
  * This interface was referenced by `AllSchema`'s JSON-Schema
  * via the `definition` "CapabilitiesResponse".
@@ -1755,7 +1870,28 @@ export interface CapabilitiesResponse {
    */
   environment: string;
   features: CapabilitiesFeatures;
+  auth?: CapabilitiesAuth;
+  /**
+   * The role of the caller (the session cookie or bearer token of the request); always admin on dev. The answer varies per caller and is never cached. Optional so a client still decodes an older backend's answer (missing means unknown, treated as anonymous).
+   */
+  role?: "anonymous" | "user" | "contributor" | "admin";
   [k: string]: unknown;
+}
+/**
+ * How a client signs in to this backend. On dev both values are fixed (null, browse): dev enforces nothing.
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "CapabilitiesAuth".
+ */
+export interface CapabilitiesAuth {
+  /**
+   * The Google web client id the Android app asks an ID token for (the audience the backend checks); null when Google sign-in is not configured, and on dev
+   */
+  googleWebClientId: string | null;
+  /**
+   * auth.anonymous_access: closed = a signed-out visitor gets only the sign-in screen; browse = a signed-out visitor can browse
+   */
+  anonymousAccess: "closed" | "browse";
 }
 /**
  * Body of POST /api/telemetry/pageview: one page visit. A page outside the server's allowlist, or an unknown client, is counted as other
@@ -1772,4 +1908,327 @@ export interface PageViewBeacon {
    * Route template (web, e.g. /memes/:id) or destination name (Android, e.g. search); never a concrete path, id or query
    */
   page: string;
+}
+/**
+ * The signed-in user as the auth routes show it to that user: display name and role, never the email
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthUser".
+ */
+export interface AuthUser {
+  displayName: string;
+  role: "user" | "contributor" | "admin";
+}
+/**
+ * GET /api/auth/me: the caller, or null when nobody is signed in. On dev every caller is the synthetic admin dev
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthMe".
+ */
+export interface AuthMe {
+  user: AuthUser | null;
+}
+/**
+ * POST /api/auth/token/google: a session for the Android app, sent back as Authorization: Bearer <sessionToken>
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthToken".
+ */
+export interface AuthToken {
+  /**
+   * Opaque session token; private, never logged
+   */
+  sessionToken: string;
+  /**
+   * When the session expires unless renewed (UTC)
+   */
+  expiresAt: string;
+  user: AuthUser;
+}
+/**
+ * Body of POST /api/auth/token/google: a Google ID token issued for this environment's web client id
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthTokenRequest".
+ */
+export interface AuthTokenRequest {
+  idToken: string;
+}
+/**
+ * GET /api/auth/nonce: a server nonce for the Android sign-in, valid for 10 minutes; the ID token sent to POST /api/auth/token/google must carry it as its nonce claim
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "AuthNonce".
+ */
+export interface AuthNonce {
+  /**
+   * Opaque; never logged
+   */
+  nonce: string;
+}
+/**
+ * One person as the admin people page shows it (admins only; carries the email, never a token or a session id)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleUser".
+ */
+export interface PeopleUser {
+  id: string;
+  displayName: string;
+  email: string;
+  role: "user" | "contributor" | "admin";
+  status: "active" | "disabled";
+  lastLoginAt: string | null;
+  /**
+   * True on the row of the signed-in admin who asked; names are not unique, so the page must not match on them
+   */
+  isSelf: boolean;
+}
+/**
+ * One invite as the admin people page shows it; `state` is derived from the claimed, revoked and expiry times
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleInvite".
+ */
+export interface PeopleInvite {
+  id: string;
+  email: string;
+  role: "user" | "contributor" | "admin";
+  state: "open" | "claimed" | "expired" | "revoked";
+  createdAt: string | null;
+  expiresAt: string;
+}
+/**
+ * GET /api/people/users: every user, oldest first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleUsersResponse".
+ */
+export interface PeopleUsersResponse {
+  users: PeopleUser[];
+}
+/**
+ * GET /api/people/invites: every invite, newest first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleInvitesResponse".
+ */
+export interface PeopleInvitesResponse {
+  invites: PeopleInvite[];
+}
+/**
+ * POST /api/people/invites: invite an email address with a role
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "CreateInviteRequest".
+ */
+export interface CreateInviteRequest {
+  email: string;
+  role: "user" | "contributor" | "admin";
+}
+/**
+ * POST /api/people/users/{id}/role: the new role
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ChangeRoleRequest".
+ */
+export interface ChangeRoleRequest {
+  role: "user" | "contributor" | "admin";
+}
+/**
+ * POST /api/people/users/{id}/revoke-sessions: how many open sessions were revoked
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "PeopleRevokedResponse".
+ */
+export interface PeopleRevokedResponse {
+  revoked: number;
+}
+/**
+ * One suggestion of the signed-in contributor (a note replacement, a flag suggestion or an uploaded file); never another person's. `decision` is null until the owner has decided this exact payload (A5)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "Contribution".
+ */
+export interface Contribution {
+  id: string;
+  kind: "note" | "flag" | "upload";
+  imageId: string | null;
+  /**
+   * Relative form /api/images/{id}; null for an upload row
+   */
+  imageUrl: string | null;
+  /**
+   * note: {text}; flag: {reason, comment?, duplicateOf?}; upload: {fileName, sha256, size} (size: bytes as a decimal string). Immutable once stored
+   */
+  payload: {
+    [k: string]: string;
+  };
+  status: "pending" | "withdrawn" | "superseded";
+  createdAt: string;
+  statusChangedAt: string;
+  /**
+   * The owner's decision on this row (A5), shown only when it was made on this exact payload; wins over `status`
+   */
+  decision: {
+    result: "accepted" | "rejected";
+    /**
+     * At most 300 characters, written by the owner for the contributor
+     */
+    comment: string | null;
+    decidedAt: string;
+  } | null;
+}
+/**
+ * GET /api/contributions/mine: the caller's contributions, newest first, keyset paged
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionPage".
+ */
+export interface ContributionPage {
+  items: Contribution[];
+  nextCursor: string | null;
+}
+/**
+ * GET /api/contributions/context/{imageId}: the live note of a meme and the caller's own pending suggestions for it
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionContext".
+ */
+export interface ContributionContext {
+  note: string | null;
+  pendingNote: Contribution | null;
+  pendingFlag: Contribution | null;
+}
+/**
+ * POST /api/contributions/notes: the full replacement text of a meme's description note
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionNoteRequest".
+ */
+export interface ContributionNoteRequest {
+  imageId: string;
+  text: string;
+}
+/**
+ * POST /api/contributions/flags: reason is one of duplicate, not_a_meme, offensive, broken_image, other (checked by the service: 422 bad_reason)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionFlagRequest".
+ */
+export interface ContributionFlagRequest {
+  imageId: string;
+  reason: string;
+  comment?: string | null;
+  duplicateOf?: string | null;
+}
+/**
+ * One pulled contribution as the owner's dev review page shows it (A5, dev only). Display name only, never an email. `payload` and `contributorName` are untrusted text written on prod: render as text only
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionReviewItem".
+ */
+export interface ContributionReviewItem {
+  id: string;
+  kind: "note" | "flag" | "upload";
+  contributorId: string;
+  /**
+   * The pulled display name; null when the user row is gone (shown as Unknown contributor)
+   */
+  contributorName: string | null;
+  /**
+   * The contributor is disabled on prod; their suggestions can still be decided
+   */
+  contributorDisabled: boolean;
+  /**
+   * Null for an upload (an upload has no image)
+   */
+  imageId: string | null;
+  /**
+   * Relative form /api/images/{id}; null for an upload
+   */
+  imageUrl: string | null;
+  /**
+   * note: {text}; flag: {reason, comment?, duplicateOf?}; upload: {fileName, sha256, size} (size: bytes as a decimal string). Null when payloadProblem is too_large or invalid
+   */
+  payload: {
+    [k: string]: string;
+  } | null;
+  /**
+   * null, too_large (over 16 KiB), invalid (not the shape of its kind) or hash_mismatch (the stored hash does not match the payload). Such a suggestion can only be rejected (accept answers 409 bad_payload)
+   */
+  payloadProblem: string | null;
+  /**
+   * The status as pulled from prod; only a pending row can be decided
+   */
+  status: "pending" | "withdrawn" | "superseded";
+  createdAt: string;
+  /**
+   * The owner's decision on this row (matched by id and payload hash), null while undecided
+   */
+  decision: {
+    result: "accepted" | "rejected";
+    comment: string | null;
+    decidedAt: string;
+  } | null;
+  /**
+   * The latest decision on an older suggestion of the same person, meme and kind (for example the row this one superseded)
+   */
+  earlierDecision: {
+    result: "accepted" | "rejected";
+    decidedAt: string;
+  } | null;
+  /**
+   * The image's status on dev; null when the image is gone
+   */
+  imageStatus: string | null;
+  /**
+   * The image's description note on dev now
+   */
+  currentNote: string | null;
+  currentlyFlagged: boolean;
+  /**
+   * Only in a decide answer: true when an accepted flag found the image already flagged and left its flag as it was
+   */
+  alreadyFlagged: boolean;
+}
+/**
+ * GET /api/admin/contributions (dev only): undecided pending suggestions first, then the rest, oldest first, keyset paged
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionReviewPage".
+ */
+export interface ContributionReviewPage {
+  items: ContributionReviewItem[];
+  nextCursor: string | null;
+}
+/**
+ * POST /api/admin/contributions/{id}/decide (dev only). finalText: accepted notes only (default the suggested text, never empty). duplicateOf: accepted duplicate flags only, overrides the suggested keeper. Both are ignored on a reject. comment: optional, at most 300 characters, shown to the contributor
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionDecideRequest".
+ */
+export interface ContributionDecideRequest {
+  decision: "accepted" | "rejected";
+  comment?: string | null;
+  finalText?: string | null;
+  duplicateOf?: string | null;
+}
+/**
+ * One person with pulled suggestions, for the contributor filter of the dev review page (GET /api/admin/contributions/contributors answers a list of these). Display name only, never an email
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ContributionContributor".
+ */
+export interface ContributionContributor {
+  userId: string;
+  /**
+   * Null when the user row is gone (shown as Unknown contributor); untrusted text, render as text only
+   */
+  displayName: string | null;
+  disabled: boolean;
+  /**
+   * Their suggestions pulled as pending and not decided yet
+   */
+  pending: number;
 }

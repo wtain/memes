@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react"
+import { useContext, useEffect, useRef, useState } from "react"
 import { Outlet, NavLink, matchPath, useLocation, useNavigate } from "react-router-dom"
+import { AccountMenu } from "../auth/AccountMenu"
 import { FeatureRouteGuard } from "../features/FeaturesProvider"
-import { useFeatureCheck } from "../features/useFeature"
-import type { Feature } from "../features/visibility"
+import { FeaturesContext, useFeatureCheck } from "../features/useFeature"
+import type { Feature, Stage } from "../features/visibility"
 import { sendPageview } from "../telemetry/pageview"
 
 // handleListNavClick below is wired up on the NavLinks marked `list` in MENU -- /explore,
@@ -12,7 +13,7 @@ import { sendPageview } from "../telemetry/pageview"
 // scroll position/pagination state on these pages was otherwise unreachable except via a full
 // page refresh.
 
-type MenuLink = { to: string; label: string; end?: boolean; list?: boolean; feature?: Feature }
+type MenuLink = { to: string; label: string; end?: boolean; list?: boolean; feature?: Feature; prodOnly?: boolean }
 type MenuEntry = MenuLink | "separator"
 type MenuGroup = { label: string; entries: MenuEntry[]; feature?: Feature }
 
@@ -34,6 +35,7 @@ const MENU: MenuGroup[] = [
     entries: [
       { to: "/upload", label: "Upload", feature: "upload" },
       { to: "/concepts", label: "Concepts", feature: "concepts" },
+      { to: "/my-suggestions", label: "My suggestions", feature: "contribute", prodOnly: true },
       { to: "/statistics", label: "Statistics", feature: "statistics" },
     ],
   },
@@ -50,13 +52,15 @@ const MENU: MenuGroup[] = [
   },
   {
     label: "Admin",
-    feature: "admin",
+    // No group-level feature: People is shown on prod while the rest of the group is dev-only, and a group with no visible entry is dropped.
     entries: [
-      { to: "/admin", label: "Batches", end: true },
-      { to: "/admin/profiles", label: "Profiles" },
-      { to: "/admin/recut", label: "Recut" },
-      { to: "/admin/comics", label: "Comics" },
-      { to: "/admin/discovery", label: "Discovery" },
+      { to: "/admin", label: "Batches", end: true, feature: "admin" },
+      { to: "/admin/profiles", label: "Profiles", feature: "admin" },
+      { to: "/admin/recut", label: "Recut", feature: "admin" },
+      { to: "/admin/comics", label: "Comics", feature: "admin" },
+      { to: "/admin/discovery", label: "Discovery", feature: "admin" },
+      { to: "/admin/people", label: "People", feature: "people" },
+      { to: "/admin/contributions", label: "Contributions", feature: "admin" },
     ],
   },
 ]
@@ -66,13 +70,14 @@ function isLink(entry: MenuEntry): entry is MenuLink {
 }
 
 /** The menu a stage shows: hidden entries and groups dropped, no leading, trailing or doubled separators. */
-function visibleMenu(isVisible: (feature: Feature) => boolean): MenuGroup[] {
+function visibleMenu(isVisible: (feature: Feature) => boolean, stage: Stage): MenuGroup[] {
   const groups: MenuGroup[] = []
   for (const group of MENU) {
     if (group.feature !== undefined && !isVisible(group.feature)) continue
     const entries: MenuEntry[] = []
     for (const entry of group.entries) {
       if (isLink(entry)) {
+        if (entry.prodOnly === true && stage !== "prod") continue
         if (entry.feature === undefined || isVisible(entry.feature)) entries.push(entry)
       } else if (entries.length > 0 && entries[entries.length - 1] !== "separator") {
         entries.push(entry)
@@ -87,7 +92,8 @@ function visibleMenu(isVisible: (feature: Feature) => boolean): MenuGroup[] {
 export default function AppLayout() {
   const location = useLocation()
   const isVisible = useFeatureCheck()
-  const menu = visibleMenu(isVisible)
+  const { stage } = useContext(FeaturesContext)
+  const menu = visibleMenu(isVisible, stage)
   const navigate = useNavigate()
   // Bumped on a re-click of the already-active nav link; combined with pathname into the
   // Outlet's key below to force that one page to remount (never included in the key on its own --
@@ -195,6 +201,7 @@ export default function AppLayout() {
               </div>
             )
           })}
+          <AccountMenu />
         </nav>
       </header>
 

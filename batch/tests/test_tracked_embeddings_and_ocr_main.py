@@ -28,7 +28,7 @@ class TestBuildImageEmbeddingsMain:
             await embeddings_module.main(trigger="manual", run_id=run_id)
 
         finish.assert_called_once_with(run_id)
-        process.assert_awaited_once_with(True, "active")
+        process.assert_awaited_once_with(True, "active", None)
 
     @pytest.mark.asyncio
     async def test_self_tracked_under_its_own_kind(self):
@@ -37,7 +37,7 @@ class TestBuildImageEmbeddingsMain:
             await embeddings_module.main(trigger="scheduled", incremental=False, target_status="pending")
 
         tracked.assert_called_once_with(kind="build_image_embeddings", trigger="scheduled")
-        process.assert_awaited_once_with(False, "pending")
+        process.assert_awaited_once_with(False, "pending", None)
 
     def test_registered_in_batch_registry(self):
         assert BatchRegistry().get("build_image_embeddings") == {
@@ -54,7 +54,7 @@ class TestExtractTextFromMemesMain:
             await ocr_module.main(trigger="manual", run_id=run_id)
 
         finish.assert_called_once_with(run_id)
-        process.assert_awaited_once_with("/fake/base", "active", False)
+        process.assert_awaited_once_with("/fake/base", "active", False, None)
 
     @pytest.mark.asyncio
     async def test_self_tracked_under_its_own_kind(self):
@@ -63,7 +63,7 @@ class TestExtractTextFromMemesMain:
             await ocr_module.main(trigger="manual", path="/some/dir", target_status="pending")
 
         tracked.assert_called_once_with(kind="extract_text_from_memes", trigger="manual")
-        process.assert_awaited_once_with("/some/dir", "pending", False)
+        process.assert_awaited_once_with("/some/dir", "pending", False, None)
 
     def test_registered_in_batch_registry(self):
         assert BatchRegistry().get("extract_text_from_memes") == {

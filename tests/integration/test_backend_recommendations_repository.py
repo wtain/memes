@@ -16,7 +16,7 @@ import uuid
 import pytest
 
 from Backend.app.repositories.recommendations_repository import RecommendationsRepository
-from Storage.models import Image, ImageExtras, ImageTag, OCRLemma
+from Storage.models import Image, ImageExtras, ImageStatus, ImageTag, OCRLemma
 
 _BBOX = [[0, 0], [10, 0], [10, 10], [0, 10]]
 
@@ -40,6 +40,23 @@ async def test_excludes_flagged_images(db_session):
     ids = {r.id for r in rows}
     assert kept.id in ids
     assert flagged.id not in ids
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("status", [ImageStatus.PENDING, ImageStatus.REJECTED, ImageStatus.CUT_PROPOSED])
+async def test_only_active_images_are_recommended(db_session, status):
+    """A rejected image's file was moved out of the library, so its /api/images/{id} answers 404 (black square in
+    the clients); pending and cut_proposed images are not in the library yet. Only active images may be offered."""
+    active = Image(filename=f"{uuid.uuid4()}.jpg", status=ImageStatus.ACTIVE)
+    other = Image(filename=f"{uuid.uuid4()}.jpg", status=status)
+    db_session.add_all([active, other])
+    await db_session.flush()
+
+    rows = await RecommendationsRepository(db_session).get_recommendations(q=None, seed=1, last_hash=None, limit=50)
+
+    ids = {r.id for r in rows}
+    assert active.id in ids
+    assert other.id not in ids
 
 
 @pytest.mark.asyncio(loop_scope="session")

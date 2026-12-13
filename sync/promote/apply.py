@@ -444,7 +444,7 @@ def analyze_tables(prod: Any, tables: list) -> int:
 # ---------------------------------------------------------------------------------------------------------------------------------
 # global sets (T7)
 
-SETS = {"popularity_absorptions": "absorptions"}  # every other global table belongs to the "concepts" set of committed.json
+SETS = {"popularity_absorptions": "absorptions"}  # every other global table (concepts and contribution decisions) belongs to the "concepts" set of committed.json
 DEV_SNAPSHOT = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
 
 

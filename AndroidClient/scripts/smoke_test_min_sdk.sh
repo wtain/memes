@@ -9,8 +9,9 @@
 set -euo pipefail
 
 APK_DIR="${1:?usage: smoke_test_min_sdk.sh <dir-containing-apk>}"
-PACKAGE="com.memebrowser.app"
-LAUNCH_ACTIVITY="$PACKAGE/.MainActivity"
+# The debug build installs as com.memebrowser.app.debug (applicationIdSuffix); the activity class keeps its namespace.
+PACKAGE="com.memebrowser.app.debug"
+LAUNCH_ACTIVITY="$PACKAGE/com.memebrowser.app.MainActivity"
 
 APK_PATH=$(find "$APK_DIR" -name '*.apk' | head -n 1)
 if [ -z "$APK_PATH" ]; then

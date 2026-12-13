@@ -1,12 +1,43 @@
 
-from sqlalchemy import select, delete, update, or_, func
+import uuid
+
+from sqlalchemy import select, delete, update, or_, func, and_
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.functions import count
 
 from repository.image_descriptions import description_not_rejected
-from Storage.models import OCRText, Image, ImageDescription, ImageTag, ImageProcessingStatus, DescriptionNote, ImageExtras
+from Storage.models import (
+    OCRText, Image, ImageDescription, ImageTag, ImageProcessingStatus, DescriptionNote, ImageExtras, IngestionBulk,
+)
 
 OCR_LEMMAS_PIPELINE = "ocr_lemmas"
+
+# A bulk still in hash_dedup is never read by a `--status pending` job: format validation renames and converts its files.
+PENDING_SCOPE_STAGES = ("format_validation", "tier_a_review", "tier_b_review", "promoted")
+
+
+def status_condition(status: str, bulk_id: uuid.UUID | None = None, image=Image):
+    """WHERE clause for `image.status == status`. For `pending` it is scoped to ingestion bulks: the pending images of
+    `bulk_id`, or with None those of every open bulk past hash_dedup. `bulk_id` only makes sense for `pending`."""
+    if status != "pending":
+        if bulk_id is not None:
+            raise ValueError("bulk_id applies to --status pending only")
+        return image.status == status
+    if bulk_id is not None:
+        return and_(image.status == "pending", image.ingestion_batch_id == bulk_id)
+    return and_(image.status == "pending", image.ingestion_batch_id.in_(_scope_bulks()))
+
+
+def _scope_bulks():
+    return select(IngestionBulk.id).where(
+        IngestionBulk.status == "open", IngestionBulk.stage.in_(PENDING_SCOPE_STAGES))
+
+
+async def pending_scope_bulk_ids(session, bulk_id: uuid.UUID | None = None) -> set[uuid.UUID]:
+    """The bulk ids `status_condition("pending", bulk_id)` covers, for callers that test images one at a time."""
+    if bulk_id is not None:
+        return {bulk_id}
+    return set((await session.execute(_scope_bulks())).scalars())
 
 
 class ImagesRepository:
@@ -53,7 +84,7 @@ class ImagesRepository:
         result = await self.session.execute(query)
         return result.fetchall()
 
-    async def get_images_and_ocr_texts_with_language(self, status: str = "active"):
+    async def get_images_and_ocr_texts_with_language(self, status: str = "active", bulk_id: uuid.UUID | None = None):
         query = (
             select(
                 self.img.filename,
@@ -64,12 +95,14 @@ class ImagesRepository:
                 self.ocr.lang_score,
             ).join(
                 self.ocr, self.ocr.image_id == self.img.id
-            ).where(self.img.status == status)
+            ).where(status_condition(status, bulk_id, self.img))
         )
         result = await self.session.execute(query)
         return result.fetchall()
 
-    async def get_images_and_ocr_texts_without_tags_with_language(self, source: str, status: str = "active"):
+    async def get_images_and_ocr_texts_without_tags_with_language(
+        self, source: str, status: str = "active", bulk_id: uuid.UUID | None = None,
+    ):
         already_tagged = (
             select(ImageTag.image_id)
             .where(ImageTag.source == source)
@@ -86,13 +119,15 @@ class ImagesRepository:
                 self.ocr.lang_score,
             )
             .join(self.ocr, self.ocr.image_id == self.img.id)
-            .where(self.img.id.not_in(already_tagged), self.img.status == status)
+            .where(self.img.id.not_in(already_tagged), status_condition(status, bulk_id, self.img))
         )
         result = await self.session.execute(query)
         return result.fetchall()
 
 
-    async def get_images_and_ocr_texts_without_lemmas_with_language(self, status: str = "active"):
+    async def get_images_and_ocr_texts_without_lemmas_with_language(
+        self, status: str = "active", bulk_id: uuid.UUID | None = None,
+    ):
         already_indexed = (
             select(ImageProcessingStatus.image_id)
             .where(
@@ -111,7 +146,7 @@ class ImagesRepository:
                 self.ocr.lang_score,
             )
             .join(self.ocr, self.ocr.image_id == self.img.id)
-            .where(self.img.id.not_in(already_indexed), self.img.status == status)
+            .where(self.img.id.not_in(already_indexed), status_condition(status, bulk_id, self.img))
         )
         result = await self.session.execute(query)
         return result.fetchall()
@@ -277,9 +312,9 @@ class ImagesRepository:
         print("DONE")
 
 
-    async def get_total_images(self, status: str = "active"):
+    async def get_total_images(self, status: str = "active", bulk_id: uuid.UUID | None = None):
         total_images = (await self.session.execute(
-            select(count(Image.id)).where(Image.status == status)
+            select(count(Image.id)).where(status_condition(status, bulk_id))
         )).scalar_one()
         return total_images
 

@@ -298,6 +298,19 @@ class TestDriverChildren:
         assert kwargs["since"] == created
         assert "process exited with code 1" in kwargs["error"]
 
+    async def test_ingest_post_promote_is_a_batch_name_and_its_children_are_failed_with_it(self, monkeypatch):
+        from batch.registry import BatchRegistry
+        from pathlib import Path
+        registry = BatchRegistry(base_dir=Path(__file__).resolve().parents[2] / "environments")
+        assert "ingest_post_promote" in registry.all_names()
+
+        repo, _ = await self._fail(monkeypatch, "ingest_post_promote")
+
+        repo.fail_started_of_kinds.assert_awaited_once()
+        children = repo.fail_started_of_kinds.await_args.args[0]
+        assert {"rebuild_duplicates", "detect_recut_crops", "description_pipeline",
+                "build_image_descriptions"} <= set(children)
+
     async def test_a_plain_batch_has_no_children_to_fail(self, monkeypatch):
         repo, _ = await self._fail(monkeypatch, "trends")
 

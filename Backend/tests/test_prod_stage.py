@@ -35,7 +35,11 @@ def _run(env_name: str, base_path: Path, extra_env: dict | None = None) -> subpr
         "BASE_PATH": str(base_path),
         "CORS__ORIGINS": json.dumps([HOSTILE_ORIGIN]),
         "PYTHONIOENCODING": "utf-8",
+        # auth A1: dummies, the startup only checks that they are set
+        "GOOGLE_OAUTH_CLIENT_ID": "probe-client-id", "GOOGLE_OAUTH_CLIENT_SECRET": "probe-client-secret",
+        "AUTH_STATE_SECRET": "probe-state-secret-" + "x" * 32,
     })
+    env.pop("AUTH_BOOTSTRAP_ADMIN_EMAIL", None)
     env.update(extra_env or {})
     return subprocess.run([sys.executable, str(PROBE)], cwd=REPO_ROOT, env=env, capture_output=True,
                           text=True, encoding="utf-8", timeout=180)
@@ -92,7 +96,10 @@ def test_stage_and_environment_are_what_the_probe_was_started_with(probe):
 def test_every_dev_only_route_answers_404_exactly_like_a_missing_path(probe):
     _, out = probe
     calls = out["dev_only_calls"]
-    assert len(calls) == 69
+    assert len(calls) == 76
+    for review in ("GET /api/admin/contributions", "GET /api/admin/contributions/contributors",
+                   "POST /api/admin/contributions/{contribution_id}/decide"):   # auth A5: the owner's review is dev only
+        assert calls[review]["status"] == 404, review
     for key, result in calls.items():
         assert result["status"] == 404 and result["body"] == NOT_FOUND, key
         assert result["allow"] is None, key
@@ -141,6 +148,15 @@ def test_slashes_case_encoding_and_method_cases(probe):
     assert calls["wrong_method_reader"]["status"] == 405 and calls["wrong_method_reader"]["allow"] == "GET"
 
 
+def test_anonymous_caller_on_a_user_route_is_not_authenticated(probe):
+    """Closed mode (the default): the resolver hook answers anonymous, a USER route answers 401 (auth A1)."""
+    _, out = probe
+    for name in ("anonymous_on_user_route", "anonymous_wrong_method_user_path"):
+        result = out["extra_calls"][name]
+        assert result["status"] == 401 and result["body"] == {"detail": "Not authenticated"}, name
+        assert result["allow"] is None, name
+
+
 def test_cors_allows_only_the_configured_origin_without_credentials(probe):
     _, out = probe
     cors = out["cors"]
@@ -166,8 +182,12 @@ def test_capabilities_payload_on_prod(probe):
     assert out["capabilities"]["status"] == 200
     assert out["capabilities"]["body"] == {
         "stage": "prod", "environment": env_name,
-        "features": {"memeFromText": False, "concepts": True, "trends": False, "comics": False, "ratings": False,
-                     "statistics": False, "uploads": False, "history": False, "admin": False},
+        # the probe is anonymous on a closed server: every group needs a signed-in role, so every flag is false
+        "features": {"memeFromText": False, "concepts": False, "trends": False, "comics": False, "ratings": False,
+                     "statistics": False, "uploads": False, "history": False, "admin": False,
+                     "contribute": False, "managePeople": False},
+        "auth": {"googleWebClientId": "probe-client-id", "anonymousAccess": "closed"},
+        "role": "anonymous",
     }
 
 
@@ -188,10 +208,22 @@ def test_overlay_switches_scheduler_and_parser_off(probe):
 
 def test_lifespan_skips_the_scheduler_and_checks_the_environment_marker(probe):
     env_name, out = probe
-    assert out["lifespan_match"] == {"started": True, "scheduler_calls": 0}
+    assert out["lifespan_match"] == {"started": True, "scheduler_calls": 0, "bootstrap": [None]}
     for key in ("lifespan_wrong_marker", "lifespan_no_marker"):
         assert out[key]["started"] is False and out[key]["scheduler_calls"] == 0
         assert f"APP_ENV '{env_name}'" in out[key]["error"]
+        assert out[key]["bootstrap"] == []
+
+
+def test_lifespan_requires_the_auth_secrets_and_runs_the_bootstrap(probe):
+    _, out = probe
+    assert out["lifespan_bootstrap_email"] == {"started": True, "scheduler_calls": 0,
+                                               "bootstrap": ["owner@example.invalid"]}
+    missing = out["lifespan_no_client_id"]
+    assert missing["started"] is False and "GOOGLE_OAUTH_CLIENT_ID" in missing["error"]
+    assert missing["bootstrap"] == [] and missing["scheduler_calls"] == 0
+    short = out["lifespan_short_state_secret"]
+    assert short["started"] is False and "AUTH_STATE_SECRET" in short["error"] and "short" not in short["error"]
 
 
 def test_hostile_image_file_names_are_never_served_through_the_prod_app(probe, images_dir):

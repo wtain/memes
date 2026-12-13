@@ -3,6 +3,7 @@ import type {
   TrendEntry, TrendHistoryEntry, TrendsRun, StatisticsResponse,
   IngestionRunStatus, IngestionPendingImage, IngestionClusterPage, IngestionDecision,
   IngestionResolveResponse, IngestionUndoRejectResponse, IngestionTierBReviewPage,
+  IngestionBulk, IngestionBulkList, IngestionBulkStartRequest, RunTriggerRequest,
   RunTriggerResponse, RunListResponse, BatchNamesResponse, BatchMetricsResponse,
   DuplicatePair, DuplicateDismissResponse, DuplicateDecisionListResponse, ClusterSimilarityResponse,
   MemeFromTextRequest, MemeFromTextResponse, TaxonomyResponse,
@@ -10,6 +11,9 @@ import type {
   CuratedProfile, CuratedProfileSaveRequest, ProfileCoverage, ProfileCoverageImages,
   RecutAdjustRequest, RecutDecision, RecutProposalDetail, RecutProposalPage, RecutStats, MemePopularity, MemeSaves, MemeImpressions, TrendingMemesResponse,
   ComicsPage, ComicsDetail, ComicsAddability, ComicsByImage, ComicsBuildResult, ComicsCandidatePage,
+  PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
+  Contribution, ContributionContext, ContributionFlagRequest, ContributionNoteRequest, ContributionPage,
+  ContributionContributor, ContributionDecideRequest, ContributionReviewItem, ContributionReviewPage,
 } from "../types/generated/all";
 import type { Category } from "../curator/types";
 import type {
@@ -17,6 +21,14 @@ import type {
 } from "../discovery/types";
 
 export type IngestionTier = "tier_a" | "tier_b"
+
+/** A review call answered 409 "bulk_required": several bulks are open and none was named. */
+export class BulkRequiredError extends Error {
+  constructor() {
+    super("bulk_required")
+    this.name = "BulkRequiredError"
+  }
+}
 
 /** Server-side filters of the admin run history: status is one of the run statuses, name a part of the batch name. */
 export type BatchRunFilters = { status?: string; name?: string }
@@ -96,20 +108,31 @@ export interface MemesApi {
   getTrendsRun(runId: string, minValue?: number): Promise<TrendEntry[]>;
   getTrendsHistory(label: string, name: string): Promise<TrendHistoryEntry[]>;
 
+  /** Dev only: POST /api/uploads into the ingestion inbox. */
   uploadMemes(files: File[]): Promise<UploadResponse>;
+  /** A contributor's upload on prod (auth A6): POST /api/contributions/uploads, the same answer shape. A refusal throws
+   *  ContributionRequestError with the status and the reason code only (none for the edge's bare 413). */
+  uploadContributions(files: File[]): Promise<UploadResponse>;
 
   getStatistics(options?: { live?: boolean }): Promise<StatisticsResponse>;
 
   /** Resolves to null (not a rejection) when no ingestion run is currently in progress. */
-  getIngestionRunStatus(): Promise<IngestionRunStatus | null>;
-  getIngestionPending(): Promise<IngestionPendingImage[]>;
-  getIngestionClusters(tier: IngestionTier, cursor?: string): Promise<IngestionClusterPage>;
-  getIngestionTierBReview(cursor?: string): Promise<IngestionTierBReviewPage>;
-  resolveIngestionCluster(tier: IngestionTier, decisions: IngestionDecision[]): Promise<IngestionResolveResponse>;
+  getIngestionRunStatus(bulkId?: string): Promise<IngestionRunStatus | null>;
+  getIngestionPending(bulkId?: string): Promise<IngestionPendingImage[]>;
+  getIngestionClusters(tier: IngestionTier, cursor?: string, bulkId?: string): Promise<IngestionClusterPage>;
+  getIngestionTierBReview(cursor?: string, bulkId?: string): Promise<IngestionTierBReviewPage>;
+  resolveIngestionCluster(tier: IngestionTier, decisions: IngestionDecision[], bulkId?: string): Promise<IngestionResolveResponse>;
+  /** Open bulks by default; includeClosed adds completed, aborted and merged ones. */
+  listIngestionBulks(includeClosed?: boolean): Promise<IngestionBulkList>;
+  getIngestionBulk(bulkId: string): Promise<IngestionBulk>;
+  /** Triggers ingest_auto_prep; the new bulk shows up in listIngestionBulks a moment later. */
+  startIngestionBulk(request: IngestionBulkStartRequest): Promise<RunTriggerResponse>;
+  /** Folds the bulk into `into`; rejects with the server's reason as the message when refused (409). */
+  mergeIngestionBulk(bulkId: string, into: string): Promise<IngestionBulk>;
   undoIngestionReject(imageId: string): Promise<IngestionUndoRejectResponse>;
 
   listBatchNames(): Promise<BatchNamesResponse>;
-  triggerBatchRun(batchName: string): Promise<RunTriggerResponse>;
+  triggerBatchRun(batchName: string, body?: RunTriggerRequest): Promise<RunTriggerResponse>;
   listBatchRuns(limit?: number, offset?: number, filters?: BatchRunFilters): Promise<RunListResponse>;
   getBatchMetrics(process: string, limit?: number): Promise<BatchMetricsResponse>;
 
@@ -151,4 +174,26 @@ export interface MemesApi {
   acceptComicsCandidate(id: string, imageIds?: string[]): Promise<ComicsDetail>
   dismissComicsCandidate(id: string): Promise<void>
   comicsPreviewUrl(id: string, maxWidth: number, version: string): string
+
+  /** Admin people management (auth A2). A refusal throws PeopleRequestError with the reason code. */
+  listPeopleUsers(): Promise<PeopleUsersResponse>
+  listPeopleInvites(): Promise<PeopleInvitesResponse>
+  createPeopleInvite(request: CreateInviteRequest): Promise<PeopleInvite>
+  revokePeopleInvite(id: string): Promise<void>
+  changePersonRole(id: string, role: ChangeRoleRequest["role"]): Promise<PeopleUser>
+  disablePerson(id: string): Promise<PeopleUser>
+  enablePerson(id: string): Promise<PeopleUser>
+  revokePersonSessions(id: string): Promise<PeopleRevokedResponse>
+
+  /** Contributions on prod (auth A4). A refusal throws ContributionRequestError with the status and the reason code only. */
+  getContributionContext(imageId: string): Promise<ContributionContext>
+  suggestNote(request: ContributionNoteRequest): Promise<Contribution>
+  suggestFlag(request: ContributionFlagRequest): Promise<Contribution>
+  listMyContributions(cursor?: string): Promise<ContributionPage>
+  withdrawContribution(id: string): Promise<Contribution>
+
+  /** The owner's review of pulled contributions (auth A5, dev only). A refusal throws ContributionRequestError with the status and code only. */
+  listContributionReview(params: { kind?: "note" | "flag" | "upload"; user?: string; state?: "pending" | "decided" | "all"; cursor?: string }): Promise<ContributionReviewPage>
+  listContributionContributors(): Promise<ContributionContributor[]>
+  decideContribution(id: string, request: ContributionDecideRequest): Promise<ContributionReviewItem>
 }

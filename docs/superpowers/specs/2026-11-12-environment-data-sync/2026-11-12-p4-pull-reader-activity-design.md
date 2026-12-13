@@ -122,7 +122,7 @@ owner rates results on dev: a plain mirror would delete every dev rating at each
 
 ## Pull-state file (consumed by P6 and P7; by the retire once it is built)
 
-`<state dir>/pull_state.json`, written atomically **right after the dev transaction commits**, and updated atomically again after the bug-report step (so a bug-report problem does not block a retire):
+`<state dir>/pull_state.json`, written atomically **right after the dev transaction commits**, and updated atomically again after the bug-report step and, since auth A6, after the contribution-inbox step (so a bug-report problem does not block a retire):
 
 ```json
 { "env": "general", "run_id": "...", "finished_at": "2026-11-12T19:55:00Z",

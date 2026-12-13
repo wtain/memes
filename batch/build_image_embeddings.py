@@ -12,6 +12,7 @@ import uuid
 from sqlalchemy import delete, select
 from sqlalchemy.sql.functions import count
 
+from repository.images import status_condition
 from batch.run_tracking import finish_existing_run, tracked_run
 from batch.utils.progress import ProgressTracker
 from config.settings import load_env, settings
@@ -23,23 +24,23 @@ from Storage.models import Embedding
 from Storage.models import Image as Img
 
 
-def _status_filter(target_status: str):
-    return () if target_status == "all" else (Img.status == target_status,)
+def _status_filter(target_status: str, bulk_id: uuid.UUID | None = None):
+    return () if target_status == "all" else (status_condition(target_status, bulk_id, Img),)
 
 
-async def select_images_to_embed(session, incremental: bool, target_status: str):
+async def select_images_to_embed(session, incremental: bool, target_status: str, bulk_id: uuid.UUID | None = None):
     """(filename, id) rows of the images to embed: every image of the status, or with `incremental` only those that
-    have no vector yet."""
-    stmt = select(Img.filename, Img.id).where(*_status_filter(target_status))
+    have no vector yet. `pending` covers the pending images of `bulk_id`, or of every open bulk past hash_dedup."""
+    stmt = select(Img.filename, Img.id).where(*_status_filter(target_status, bulk_id))
     if incremental:
         has_embedding = select(Embedding.image_id).distinct().scalar_subquery()
         stmt = stmt.where(Img.id.not_in(has_embedding))
     return (await session.execute(stmt)).all()
 
 
-async def _process(incremental: bool, target_status: str = "active") -> None:
+async def _process(incremental: bool, target_status: str = "active", bulk_id: uuid.UUID | None = None) -> None:
 
-    status_filter = _status_filter(target_status)
+    status_filter = _status_filter(target_status, bulk_id)
 
     async with AsyncSessionLocal() as session:
         if not incremental:
@@ -56,7 +57,7 @@ async def _process(incremental: bool, target_status: str = "active") -> None:
         )).scalar_one()
         print(f"Total images (status={target_status}): {total_images}")
 
-        rows = await select_images_to_embed(session, incremental, target_status)
+        rows = await select_images_to_embed(session, incremental, target_status, bulk_id)
         print(f"Found {len(rows)} image(s) needing embeddings")
 
         # Imported here, not at module level: ai.clip pulls in torch and open_clip, which the
@@ -105,15 +106,15 @@ async def _process(incremental: bool, target_status: str = "active") -> None:
 
 
 async def main(trigger: str = "manual", run_id: uuid.UUID | None = None,
-               incremental: bool = True, target_status: str = "active") -> None:
+               incremental: bool = True, target_status: str = "active", bulk_id: uuid.UUID | None = None) -> None:
     # incremental defaults to True: a scheduled or admin-triggered run (which cannot pass flags) must
     # never silently delete and rebuild every embedding. The CLI passes its own --incremental value.
     if run_id is not None:
         async with finish_existing_run(run_id):
-            await _process(incremental, target_status)
+            await _process(incremental, target_status, bulk_id)
     else:
         async with tracked_run(kind="build_image_embeddings", trigger=trigger):
-            await _process(incremental, target_status)
+            await _process(incremental, target_status, bulk_id)
 
 
 if __name__ == "__main__":
@@ -124,6 +125,8 @@ if __name__ == "__main__":
     parser.add_argument("--status", choices=["pending", "active", "cut_proposed", "all"], default="active",
                         help="Only embed images with this registration status (default: active). "
                              "Ingestion's own duplicate-review stage calls this with --status pending.")
+    parser.add_argument("--bulk-id", type=uuid.UUID, default=None,
+                        help="With --status pending: only this ingestion bulk (default: every open bulk past hash_dedup)")
     args = parser.parse_args()
     load_env(args.env)
-    asyncio.run(main(incremental=args.incremental, target_status=args.status))
+    asyncio.run(main(incremental=args.incremental, target_status=args.status, bulk_id=args.bulk_id))

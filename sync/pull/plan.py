@@ -17,7 +17,7 @@ Guards (id, value, limit, lifting flag). `Guard.tripped` is the raw condition an
 the plan hash, so a dry run's hash stays valid for an apply that lifts a guard; `effective_blocking` applies the lifts.
 
 Plan hash (owner decision A, 2026-11-14): the section is `structural`, so its hash covers only the tables in scope, the ratings mode, the
-flags (`skip_files`, `bug_reports`, `text_cap`) and each guard's id and tripped state. It does not cover prod row ids, row digests or the
+flags (`skip_files`, `bug_reports`, `contribution_inbox`, `text_cap`) and each guard's id and tripped state. It does not cover prod row ids, row digests or the
 bug-report lists: readers write to prod every minute, so a content-bound hash could never survive the time between a dry run and its apply.
 The ids and counts stay in `report.json` / `report.md`, which the owner reads.
 """
@@ -36,20 +36,24 @@ SECTION = "pull"
 RATINGS = "meme_text_ratings"
 MODES = ("skip", "mirror")
 
-# The six class P tables (the registry is checked against this list by `check_registry`).
-EXPECTED_TABLES = ("meme_impressions", "meme_saves", "meme_text_ratings", "search_history", "search_history_tags", "search_not_found")
+# The eight class P tables (the registry is checked against this list by `check_registry`). `users` (auth epic A1): the prod accounts,
+# pulled so dev can show who contributed; the prod-only class Q tables that reference it are never pulled.
+EXPECTED_TABLES = ("meme_impressions", "meme_saves", "meme_text_ratings", "search_history", "search_history_tags", "search_not_found",
+                   "users", "contributions")
 INT_ID_TABLES = ("meme_impressions",)  # bigint ids; every other class P table has uuid ids
-APPEND_ONLY = ("meme_impressions", "meme_saves", "search_not_found")  # prod never prunes them: any shrink is a refusal
-LOSSY = ("search_history", "search_history_tags", RATINGS)  # "Forget text" can remove rows on prod: a drop over 50 % is a refusal
-FK_FREE = ("meme_impressions", "meme_saves", "search_not_found")  # TRUNCATE is allowed above the threshold
+APPEND_ONLY = ("meme_impressions", "meme_saves", "search_not_found", "contributions")  # prod never prunes them: any shrink is a refusal
+LOSSY = ("search_history", "search_history_tags", RATINGS, "users")  # rows can be removed on prod ("Forget text", an account removed):
+# a drop over 50 % is a refusal
+FK_FREE = ("meme_impressions", "meme_saves", "search_not_found")  # TRUNCATE is allowed above the threshold (not users: class Q references it)
 SHRINK_FRACTION = 0.5
 
 # Free-text columns, cut by `left()` in the source SELECT (anonymous readers write them; design "Untrusted text"). Every unbounded text
-# column of the six tables must be listed; tests/sync/test_pull_plan.py compares this with Storage.models.
+# column of the eight tables must be listed; tests/sync/test_pull_plan.py compares this with Storage.models.
 TEXT_COLUMNS = {
     "search_history": ("query", "situation"),
     "search_history_tags": ("category", "value"),
     RATINGS: ("query_text", "fallback", "parser_version"),
+    "users": ("email", "display_name"),
 }
 
 DEFAULT_TEXT_CAP = 2000
@@ -70,7 +74,7 @@ LIFT_DEV_DISCARD = "--allow-dev-discard"
 
 
 def mirror_tables() -> list:
-    """The five simple tables in dev copy order (parents first); `meme_text_ratings` has its own path."""
+    """The six simple tables in dev copy order (parents first); `meme_text_ratings` has its own path."""
     return [t for level in registry.load_order(Klass.P) for t in level if t != RATINGS]
 
 
@@ -137,7 +141,7 @@ class RatingRow:
 class PlanInput:
     env: str
     mode: str  # skip | mirror
-    prod: dict  # table -> TableRead (all six; the ratings entry holds only the count in skip mode)
+    prod: dict  # table -> TableRead (all seven; the ratings entry holds only the count in skip mode)
     dev: dict  # table -> TableRead
     prod_ratings: dict = field(default_factory=dict)  # (image_id, query_hash) -> RatingRow; filled in mirror mode
     dev_ratings: dict = field(default_factory=dict)
@@ -329,6 +333,7 @@ def build_plan(inp: PlanInput) -> Plan:
     guards = build_guards(inp)
     flags = {"ratings_mode": inp.mode, "skip_files": bool(inp.skip_files), "text_cap": inp.limits.text_cap}
     flags["bug_reports"] = "off" if inp.skip_files else "on"  # the cli sets "off" too when it has no gate transport
+    flags["contribution_inbox"] = "off" if inp.skip_files else "on"  # the cli sets "off" too without a transport or with a gate below 2
     section = report.Section(SECTION, TOOL, entries=entries, guards=guards, flags=flags, estimate=estimate(entries, inp.mode),
                              structural=True)
     return Plan(section, inp.mode, inp.previous is None, part,

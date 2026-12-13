@@ -133,8 +133,8 @@ def dev_only(world, tmp_path):
 
 def test_first_apply_copies_every_table_and_prod_digests_equal_dev(world, command, tmp_path, dev_only):
     dev_only(7)
-    world.dev_side.x("insert into batch_runs (run_id, kind, trigger, status) values (%s, 'k', 'manual', 'completed')", (str(uuid.uuid4()),))
-    run = world.dev_side.scalar("select run_id::text from batch_runs")
+    world.dev_side.x("insert into ingestion_bulks (id, stage, status) values (%s, 'hash_dedup', 'completed')", (str(uuid.uuid4()),))
+    run = world.dev_side.scalar("select id::text from ingestion_bulks")
     world.dev_side.x("update images set ingestion_batch_id = %s where id = %s", (run, uid(1)))
     code, out, err, folder = command("--apply", "--yes", "--batch-size", "3", run_id=rid(1))
     assert code == 0, (out, err)

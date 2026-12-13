@@ -3,7 +3,9 @@ Rule-based tags from OCR text with ConceptTagger, source "OCR". Texts failing th
 language-plausibility filters are skipped. --incremental processes only images with no OCR tags yet; a full run
 deletes every OCR tag first. Run-tracked (kind build_tags_from_ocr); main() defaults to incremental; admin-triggerable,
 manual only; needs the tagging YAML of the environment profile (not available for it). --refresh-stale replaces the
-stale OCR tags of recut cuts (cut_proposed) with tags of their refreshed OCR.
+stale OCR tags of recut cuts (cut_proposed) with tags of their refreshed OCR. --status pending (with --incremental; a
+full run deletes every OCR tag) tags the pending images of --bulk-id, or of every open ingestion bulk past hash_dedup;
+ingest_auto_prep runs it that way as an enrichment step.
 """
 import argparse
 import asyncio
@@ -52,7 +54,8 @@ async def refresh_stale_ocr_tags(session, engine, ocr_confidence_min, ocr_lang_s
     return refresh_stats(selected=len(selected), refreshed=len(ready), skipped_upstream_stale=len(blocked))
 
 
-async def _process(incremental: bool, refresh_stale: bool = False) -> dict | None:
+async def _process(incremental: bool, refresh_stale: bool = False, status: str = "active",
+                   bulk_id: uuid.UUID | None = None) -> dict | None:
     data_dir = settings.get("RULES.TAGGING_DATA_DIR") or str(_SCRIPT_DIR / "data" / "tagging")
     profile = settings.get("GENERAL.TAGGING_PROFILE")
     ocr_confidence_min = settings.OCR.CONFIDENCE_MIN
@@ -72,16 +75,17 @@ async def _process(incremental: bool, refresh_stale: bool = False) -> dict | Non
         if not incremental:
             await tags_repo.delete_tags("OCR")
 
-        total_images = await images_repo.get_total_images()
+        total_images = await images_repo.get_total_images(status, bulk_id)
         print(f"Total images: {total_images}")
         print(f"Tagging with profile '{profile}' from {data_dir} ...")
         print(f"Mode: {'incremental' if incremental else 'full'}")
         print(f"OCR_CONFIDENCE_MIN={ocr_confidence_min}, OCR_LANG_SCORE_MIN={ocr_lang_score_min}")
 
         if incremental:
-            images_and_texts_results = await images_repo.get_images_and_ocr_texts_without_tags_with_language("OCR")
+            images_and_texts_results = await images_repo.get_images_and_ocr_texts_without_tags_with_language(
+                "OCR", status=status, bulk_id=bulk_id)
         else:
-            images_and_texts_results = await images_repo.get_images_and_ocr_texts_with_language()
+            images_and_texts_results = await images_repo.get_images_and_ocr_texts_with_language(status=status, bulk_id=bulk_id)
 
         metrics = SimpleMetricsListener()
         tracker = ProgressTracker(
@@ -112,15 +116,20 @@ async def _process(incremental: bool, refresh_stale: bool = False) -> dict | Non
 
 
 async def main(trigger: str = "manual", run_id: uuid.UUID | None = None, incremental: bool = True,
-               refresh_stale: bool = False) -> None:
+               refresh_stale: bool = False, status: str = "active", bulk_id: uuid.UUID | None = None) -> None:
+    if status == "pending" and not incremental and not refresh_stale:
+        raise ValueError(
+            "build_tags_from_ocr: --status pending requires incremental mode. A full run deletes every OCR "
+            "tag first, active images' included."
+        )
     if run_id is not None:
         async with finish_existing_run(run_id):
-            stats = await _process(incremental=incremental, refresh_stale=refresh_stale)
+            stats = await _process(incremental=incremental, refresh_stale=refresh_stale, status=status, bulk_id=bulk_id)
             if refresh_stale and stats:
                 await record_stats(run_id, stats)
     else:
         async with tracked_run(kind="build_tags_from_ocr", trigger=trigger) as new_run_id:
-            stats = await _process(incremental=incremental, refresh_stale=refresh_stale)
+            stats = await _process(incremental=incremental, refresh_stale=refresh_stale, status=status, bulk_id=bulk_id)
             if refresh_stale and stats:
                 await record_stats(new_run_id, stats)
 
@@ -132,7 +141,12 @@ if __name__ == "__main__":
                         help="Only process images that have no OCR tags yet (default: clear all and reprocess)")
     parser.add_argument("--refresh-stale", action="store_true",
                         help="Replace the stale OCR tags of cut_proposed images (recut) with tags of their refreshed OCR")
+    parser.add_argument("--status", choices=["active", "pending"], default="active",
+                        help="Which images to tag (default: active). --status pending requires --incremental")
+    parser.add_argument("--bulk-id", type=uuid.UUID, default=None,
+                        help="With --status pending: only this ingestion bulk (default: every open bulk past hash_dedup)")
     args = parser.parse_args()
     reject_conflicts(parser, args.refresh_stale, incremental=args.incremental)
     load_env(args.env)
-    asyncio.run(main(incremental=args.incremental, refresh_stale=args.refresh_stale))
+    asyncio.run(main(incremental=args.incremental, refresh_stale=args.refresh_stale, status=args.status,
+                     bulk_id=args.bulk_id))

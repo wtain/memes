@@ -172,6 +172,28 @@ Design: `docs/superpowers/specs/2026-11-08-android-ingestion-sync/2026-11-08-a3-
   A backend without per-file `index` -> `Failed(SERVER)` "backend too old". After `stop` a run always ends `Stopped`. Foreground-only here; the foreground service that keeps a run alive in the background is A6 (see "Background sync (A6)").
 - Uploads use their own OkHttp client (long timeouts) and the SYNCED environment's base URL, not the selected one. `EngineSyncGate` is the `SyncGate` bound in `AlbumModule`.
 
+### Album sync to prod (A7b)
+Plan: `docs/superpowers/plans/2026-12-06-a7b-android-contributor-actions.md` (Revalidation D5-D10). Code in `data/sync/` and `data/repository/BatchUploader.kt`, wiring in `di/SyncModule`.
+- Route per run attempt (`BatchUploader.route`): right before the first batch the engine fetches `GET api/diagnostics/capabilities` through the SYNCED environment's
+  upload client. Stage `dev` or a 404 (old backend) -> `UploadRoute.DEV` (`POST /api/uploads`, unchanged); stage `prod` with `features.uploads` -> `UploadRoute.PROD`
+  (`POST /api/contributions/uploads`, `MemeApiService.uploadContributions`); prod without uploads sends nothing: role `anonymous` -> `Failed(SIGNED_OUT)`, else
+  `Failed(NOT_ALLOWED)`; a 401 -> `SIGNED_OUT`; no answer, a 5xx or an unreadable body -> `Failed(NETWORK)` (retryable); another stage -> `UNEXPECTED`. No route is guessed.
+  So every sync attempt, dev included, now starts with this capabilities GET: a 5xx, a redirect or a timeout there ends the attempt `NETWORK` (retryable)
+  before any file is sent, and a stage other than `dev`/`prod` ends it `UNEXPECTED`. The upload client follows no redirect (a 3xx on an upload is `UNEXPECTED`).
+- Bearer: `SyncAuthInterceptor` (one per environment id, built in `SyncModule.uploadClient`, cache key environment id + base URL) sends that environment's session
+  only under `bearerFor` (https, exact origin, unexpired) and clears the sent token on a 401 (`clearIfToken`). Never `AuthInterceptor` (it reads the SELECTED environment).
+  It sits before the upload logging interceptor (BASIC in debug, nothing in release: no headers, no file names).
+- Prod batches (`ProdBatch.kt`): at most `min(batch size, 10)` files and the longest prefix whose estimate (1,024 + per file size + 512 + 4 x name length) stays within
+  47,185,920 bytes. A 413 resends that batch one file at a time without rejecting anything; a single file still 413 -> `Failed(UNEXPECTED)`, file pending.
+- Prod answers (`SyncEngine.prodTerminal`): never the dev route's 500 isolate pass and never a per-file rejection; a code is only the JSON `detail` string
+  (`UploadAttempt.HttpError.detail` on the prod route, else null). 401 `SIGNED_OUT`, 404 `NOT_ALLOWED`, 409/422/other 4xx `UNEXPECTED`, 429 `daily_cap` `DAILY_CAP`
+  (no wait), other 429 the usual rate-limit wait, 503 `inbox_unavailable` `UPLOADS_UNAVAILABLE`, 503 `duplicate_check_unavailable` `UPLOADS_UNAVAILABLE` (retryable),
+  507 `INBOX_FULL`, 500 `inbox_write_failed` and other 5xx `SERVER` with `SyncEngine.PROD_SERVER_MESSAGE` (retryable). Not auto-retried: `SIGNED_OUT`, `NOT_ALLOWED`,
+  `DAILY_CAP`, `INBOX_FULL`, `UPLOADS_UNAVAILABLE` for `inbox_unavailable`, `UNEXPECTED`. Texts (`syncErrorMessage`, screen and notification) are the web's `upload/messages.ts`.
+- Per-file `index` contract unchanged. On prod an UPLOADED row means the file reached the contributions inbox (or was a duplicate there); the owner may still reject it
+  in review, so "Move synced photos to the trash" moves photos the owner has not accepted yet (plan D25, no code change).
+- "Upload individual files..." and the `upload` route are dev only (`FeatureVisibility.showUploadFiles`); prod uses the web Upload page.
+
 ### Background sync (A6)
 Design: `docs/superpowers/specs/2026-11-08-android-ingestion-sync/2026-11-23-a6-background-sync-and-auto-retry-design.md`. Code in `data/sync/` and `service/`.
 - Seams: `NetworkGate` (`status(wifiOnly)` -> `OK | NEEDS_WIFI | NONE`, `awaitChange()`; real `AndroidNetworkGate`, test default `AlwaysOnline`), `SyncServiceStarter` (`ensureRunning()`; real `AndroidServiceStarter`,
@@ -196,7 +218,7 @@ Design: `docs/superpowers/specs/2026-11-08-android-ingestion-sync/2026-11-23-a6-
 
 ### Sync screen (A4)
 Design: `docs/superpowers/specs/2026-11-08-android-ingestion-sync/2026-11-08-a4-sync-screen-design.md`. Code in `ui/sync/` (`SyncViewModel`, `SyncScreen`, `SyncMappers`), route `sync`.
-- The drawer entry (now "Album sync") opens it; it links to the unchanged manual `UploadScreen` (route `upload`) with "Upload individual files...".
+- The drawer entry (now "Album sync") opens it; it links to the unchanged manual `UploadScreen` (route `upload`) with "Upload individual files..." (dev only since A7b).
 - `SyncViewModel` exposes ONE `SyncUiState`; `flatMapLatest` on the selected environment id re-binds album, counts, scan, sync state and rejected list. The change-album plan
   lives in the ViewModel (the picker's temporary grant is process-bound; never recompute it from the Uri). Texts and button enablement are pure functions in `SyncMappers.kt`.
 - `SyncContent` is stateless (`SyncActions` callbacks); `SyncScreen` owns the `OpenDocumentTree` launcher, the ON_START refresh (throttled 30 s per environment in the ViewModel)
@@ -215,6 +237,8 @@ Design: `docs/superpowers/specs/2026-11-08-android-ingestion-sync/2026-11-08-a4-
   `gridMinSizeDp` (100..300, default 160), `skippedUpdateTag`. The album-sync batch size stays in `TrackerSettingsStore` (the engine reads it); the settings screen
   (route `settings`, drawer entry "Settings") and the sync screen both edit that one value.
 - `UpdateManager` (singleton, `data/update/`) owns the GitHub check, download and install and one `status` flow; `AboutViewModel` and `StartupUpdateViewModel` share it.
+  It follows one channel, `BuildConfig.UPDATE_TAG_PREFIX`: `android-v` (release) or `android-debug-v` (debug, the pre-releases `android-release.yml`
+  publishes next to each release); `latestFor` / `isNewer` never match the other channel's tags. Debug builds are package `com.memebrowser.app.debug`.
 - `StartupUpdateDialogHost` (in `NavGraph`) + the activity-scoped `StartupUpdateViewModel` check once per launch when enabled and offer Yes/No. A silent failed check;
   "No" stores the tag in `skippedUpdateTag` (not offered again at startup; About still offers it).
 

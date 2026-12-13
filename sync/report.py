@@ -63,6 +63,10 @@ _DETAIL = re.compile(r"^[a-z0-9_.:=,-]{0,80}$")  # code-like detail: lower-case 
 _HEX = re.compile(r"^[0-9a-f]{8,128}$")
 
 
+LIST_NAMES = ("to_fetch", "to_delete_on_prod_after_verified_pull",  # sync.pull: bug reports (uuid part of each name)
+              "contribution_inbox_to_fetch", "contribution_inbox_to_delete_on_prod_after_verified_pull")  # auth A6: uploads (contribution ids)
+
+
 class ReportError(ValueError):
     """Something that must not appear in a report (or a malformed report) was supplied."""
 
@@ -260,7 +264,7 @@ class Section:
     flags: dict = field(default_factory=dict)  # flags that change the plan -> part of the plan hash
     manifest_hash: str | None = None
     estimate: dict = field(default_factory=dict)  # {duration_s, wire_bytes}: measurements, not part of the hash
-    lists: dict = field(default_factory=dict)  # pull: to_fetch, to_delete_on_prod_after_verified_pull -> ids
+    lists: dict = field(default_factory=dict)  # pull: LIST_NAMES -> ids (bug reports; contribution_inbox_* the uploads, auth A6)
     checks: list = field(default_factory=list)  # verify: {id, status, severity, detail}
     table_rows: dict = field(default_factory=dict)  # data: table -> row and byte counts of the image-scoped tables (measurements, not hashed)
     structural: bool = False  # the plan hash covers only the structure (tables in scope, flags, guard states), not ids (sync.pull, owner decision A)
@@ -275,7 +279,7 @@ class Section:
         if self.manifest_hash is not None and not _HEX.match(self.manifest_hash):
             raise ReportError("manifest hash must be hex")
         self.estimate = {k: check_number(self.estimate.get(k), k) for k in ("duration_s", "wire_bytes") if k in self.estimate}
-        self.lists = {check_member(k, ("to_fetch", "to_delete_on_prod_after_verified_pull"), "list name"): sorted_ids(v)
+        self.lists = {check_member(k, LIST_NAMES, "list name"): sorted_ids(v)
                       for k, v in self.lists.items()}
         self.checks = [{"id": check_token(c["id"], "check id"), "status": check_token(c.get("status", "ok"), "status"),
                         "severity": check_token(c.get("severity", "info"), "severity"),
@@ -464,13 +468,35 @@ def apply_command(tool: str, env: str, plan_hash: str | None, flags: Iterable[st
     check_member(env, ENVS, "environment")
     if not _HEX.match(plan_hash):
         raise ReportError("plan hash must be hex")
-    parts = [TOOL_COMMANDS[tool], "--env", env]
-    for f in flags:
-        if not (_FLAG.match(f) or re.match(r"^[A-Za-z0-9_,.]+$", f)):
-            raise ReportError("apply command flags must be flags or plain values")
-        parts.append(f)
+    parts = [TOOL_COMMANDS[tool], "--env", env, *command_tokens(flags)]
     parts += ["--apply", "--plan-hash", plan_hash]
     return " ".join(parts)
+
+
+_PLAIN_VALUE = re.compile(r"^[A-Za-z0-9_,.]+$")
+# The one value that may be a path: a drive letter, either slash, spaces (quoted when printed). Every other value stays plain.
+PATH_VALUE_FLAGS = frozenset({"--live-env-dir"})
+_PATH_VALUE = re.compile(r"^[A-Za-z0-9_,.:/\\ -]+$")
+
+
+def command_tokens(flags: Iterable[str]) -> list[str]:
+    """The flag tokens of a printed command (apply, resume, hint), checked and ready to join with spaces: each is a flag or a plain
+    value, except the value right after a flag of PATH_VALUE_FLAGS, which may be a path and is double-quoted when it holds a space
+    (the command is printed for copy and paste). Anything else raises ReportError."""
+    out: list[str] = []
+    previous = None
+    for f in flags:
+        f = str(f)
+        if previous in PATH_VALUE_FLAGS:
+            if not _PATH_VALUE.match(f):
+                raise ReportError(f"command value of {previous} must be a plain path")
+            out.append(f'"{f}"' if " " in f else f)
+        elif _FLAG.match(f) or _PLAIN_VALUE.match(f):
+            out.append(f)
+        else:
+            raise ReportError("apply command flags must be flags or plain values")
+        previous = f
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------

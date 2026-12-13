@@ -1,11 +1,21 @@
 import { createContext, useContext } from "react"
-import type { CapabilitiesFeatures } from "../types/generated/all"
+import type { CapabilitiesAuth, CapabilitiesFeatures } from "../types/generated/all"
+import type { Role } from "./capabilities"
 import { buildStage, isFeatureVisible, type Feature, type Stage } from "./visibility"
 
-export type FeaturesValue = { stage: Stage; capabilities: CapabilitiesFeatures | null }
+export type FeaturesValue = {
+  stage: Stage
+  capabilities: CapabilitiesFeatures | null
+  role: Role | null
+  auth: CapabilitiesAuth | null
+  status: "loading" | "ready" | "failed"
+  reload(): void
+}
 
 // Without a provider (unit tests of single components) the build stage applies: nothing is hidden on dev.
-export const FeaturesContext = createContext<FeaturesValue>({ stage: buildStage(), capabilities: null })
+export const FeaturesContext = createContext<FeaturesValue>({
+  stage: buildStage(), capabilities: null, role: null, auth: null, status: "ready", reload: () => undefined,
+})
 
 export function useFeature(feature: Feature): boolean {
   const { stage, capabilities } = useContext(FeaturesContext)

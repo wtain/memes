@@ -1,7 +1,10 @@
+import uuid
+
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import aliased
 
+from repository.images import status_condition
 from Storage.models import Image, ImageClassification, OCRText
 
 
@@ -23,7 +26,9 @@ class ImageClassificationsRepository:
         )
         await self.session.execute(stmt)
 
-    async def get_candidate_regions(self, classifier: str, confidence_min: float, status: str = "active"):
+    async def get_candidate_regions(
+        self, classifier: str, confidence_min: float, status: str = "active", bulk_id: uuid.UUID | None = None,
+    ):
         """Returns (image_id, filename, width, height, bbox, confidence) rows, ordered by
         image_id, for images with real dimensions and at least one OCR region at or above
         confidence_min, excluding images that already have a row for `classifier`. Callers group
@@ -38,7 +43,7 @@ class ImageClassificationsRepository:
                    self.ocr.bbox, self.ocr.confidence)
             .join(self.ocr, self.ocr.image_id == self.img.id)
             .where(
-                self.img.status == status,
+                status_condition(status, bulk_id, self.img),
                 self.img.width.isnot(None), self.img.height.isnot(None),
                 self.ocr.confidence >= confidence_min, self.ocr.bbox.isnot(None),
                 self.img.id.not_in(already_classified),

@@ -12,12 +12,13 @@ import pytest
 from batch import ingest_text_filter as job
 from batch.ingest_text_filter import PlanMismatch, apply_plan, build_plan, plan_hash, undo, write_dry_run
 from repository.batch_runs import BatchRunRepository
+from tests.integration.conftest import make_run_bulk
 from repository.ingestion_text_filter import FilterParams
 from Storage.models import Image, OCRLemma, OCRText, TmpDuplicates
 
 
 async def _run(session) -> uuid.UUID:
-    return await BatchRunRepository(session).create_run(kind="ingestion", trigger="manual", stage="tier_b_review")
+    return await make_run_bulk(session, kind="ingestion", trigger="manual", stage="tier_b_review")
 
 
 async def _image(session, status="pending", batch=None, prefix="w", n=4, text=None) -> uuid.UUID:

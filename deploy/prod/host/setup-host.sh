@@ -7,8 +7,8 @@
 #
 # It creates (all idempotent): the Grafana tunnel account memesync-obs (--obs-key; one for all environments), the log directories under
 # /srv/memes/<env>/logs and /srv/memes/edge/logs/caddy; group memesync-<env>; users memesync-<env> (verb and tunnel keys) and memeup-<env> (upload only, chrooted);
-# /srv/memes/<env>/{images,bug-reports,work,retired,staging/incoming,pgdata,backups,web} with the owners and modes of interfaces.md d;
-# /opt/memes (gate, facts writer, backup, restore); /etc/memes/gate.conf (section of this environment, secrets: none) and /etc/memes/<env>/
+# /srv/memes/<env>/{images,bug-reports,contributions-inbox,work,retired,staging/incoming,pgdata,backups,web} with the owners and modes of interfaces.md d;
+# /opt/memes (gate, facts writer, backup, restore, install-web); /etc/memes/gate.conf (section of this environment, secrets: none) and /etc/memes/<env>/
 # (0700, where the owner puts backup.env and restore.env by hand); /var/lib/memes/<env> (the facts files); the sshd drop-in and the key files;
 # the systemd units and timers; XFS project quotas when asked and possible; the docker network memes-edge when absent.
 # Nothing here holds a password or a private key. Public keys come from files given on the command line.
@@ -117,6 +117,9 @@ mk() { # mode owner group path
 }
 mk 2755 "$SYNC_USER" "$GROUP" "$ENV_ROOT/images"
 mk 2775 "$BACKEND_UID" "$GROUP" "$ENV_ROOT/bug-reports"
+# contributor uploads (auth A6): the backend writes <contribution id>.<ext>, the gate account deletes through the group (the backend's
+# umask 002 keeps the files group-writable), like bug-reports
+mk 2775 "$BACKEND_UID" "$GROUP" "$ENV_ROOT/contributions-inbox"
 mk 0700 "$SYNC_USER" "$GROUP" "$ENV_ROOT/work"
 mk 0700 "$SYNC_USER" "$GROUP" "$ENV_ROOT/retired"
 mk 0755 root root "$ENV_ROOT/staging"
@@ -125,7 +128,7 @@ mk 0700 "$PG_UID" "$PG_UID" "$ENV_ROOT/pgdata"
 # backups/ is root-owned: backup.sh and restore.sh run as root and must not trust anything a less privileged account could plant
 # there (symlinks, swapped files). The gate account only READS it (group r-x, fetch-backup); it cannot create, rename or delete in it.
 mk 0750 root "$GROUP" "$ENV_ROOT/backups"
-mk 0755 "$SYNC_USER" "$GROUP" "$ENV_ROOT/web"
+mk 0755 root root "$ENV_ROOT/web"   # root-owned: install-web.sh (root) writes into it, Caddy only reads it
 # Log directories (observability spec 6 and 9a-7). The parents are root-owned and not writable; each service writes only its own
 # subdirectory and none of them holds a symlink. backend: owned by the backend container's uid (BACKEND_UID, compose SVC_UID), which
 # writes its own files as owner; the group $GROUP only reads (2750: with the container's umask 002 a group-writable directory would let
@@ -150,6 +153,7 @@ install -m 0755 -o root -g root "$HERE/memes-facts.py" "$OPT/memes-facts.py"
 install -m 0755 -o root -g root "$DEPLOY/postgres/prune_logs.py" "$OPT/prune_logs.py"
 install -m 0755 -o root -g root "$DEPLOY/backup.sh" "$OPT/backup.sh"
 install -m 0755 -o root -g root "$DEPLOY/restore.sh" "$OPT/restore.sh"
+install -m 0755 -o root -g root "$HERE/install-web.sh" "$OPT/install-web.sh"
 install -m 0644 -o root -g root "$DEPLOY/backup.tables" "$OPT/backup.tables"
 
 install -d -m 0700 -o root -g root "$ETC/$ENV_NAME"   # backup.env / restore.env (passwords) are put here by hand
@@ -192,7 +196,8 @@ apply_quota() { # name dir size
   say "quota $name=$size applied (project $pname, id $projid)"
 }
 qi=0
-for name in images bug-reports backups incoming pgdata; do
+# contributions-inbox last: the project id of a target is its position here, so the earlier ids never move
+for name in images bug-reports backups incoming pgdata contributions-inbox; do
   qi=$((qi + 1))
   if [ -n "${QUOTA[$name]:-}" ]; then
     case "$name" in
@@ -203,7 +208,7 @@ for name in images bug-reports backups incoming pgdata; do
   fi
 done
 for name in "${!QUOTA[@]}"; do
-  case "$name" in images|bug-reports|backups|incoming|pgdata) ;; *) die "unknown quota target '$name'" ;; esac
+  case "$name" in images|bug-reports|backups|incoming|pgdata|contributions-inbox) ;; *) die "unknown quota target '$name'" ;; esac
 done
 if [ "${#QUOTA[@]}" = 0 ]; then
   say "NOTE no --quota given: no XFS project quota set; free-space alarms (disk.json, verify A3) are the only guard against a full disk"

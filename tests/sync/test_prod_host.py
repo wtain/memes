@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from sync import backup as backup_tables
+from tests.sync.caddy_helpers import effective_prod_caddyfile
 from sync import registry
 from sync.model import Klass
 from sync.verify import runtime
@@ -204,10 +205,12 @@ def test_setup_host_refuses_unknown_environment_and_non_root():
 def test_setup_host_sets_the_documented_modes_and_network():
     text = (DEPLOY / "host" / "setup-host.sh").read_text(encoding="utf-8")
     for expected in ('mk 2755 "$SYNC_USER" "$GROUP" "$ENV_ROOT/images"', 'mk 2775 "$BACKEND_UID" "$GROUP" "$ENV_ROOT/bug-reports"',
+                     'mk 2775 "$BACKEND_UID" "$GROUP" "$ENV_ROOT/contributions-inbox"',   # auth A6
+                     "for name in images bug-reports backups incoming pgdata contributions-inbox; do",
                      'mk 0700 "$SYNC_USER" "$GROUP" "$ENV_ROOT/work"', 'mk 0700 "$SYNC_USER" "$GROUP" "$ENV_ROOT/retired"',
                      'mk 0755 root root "$ENV_ROOT/staging"', 'mk 2770 "$UP_USER" "$GROUP" "$ENV_ROOT/staging/incoming"',
                      'mk 0700 "$PG_UID" "$PG_UID" "$ENV_ROOT/pgdata"', 'mk 0750 root "$GROUP" "$ENV_ROOT/backups"',
-                     'mk 0755 "$SYNC_USER" "$GROUP" "$ENV_ROOT/web"',
+                     'mk 0755 root root "$ENV_ROOT/web"',
                      "docker network create --subnet 172.30.0.0/24 memes-edge"):
         assert expected in text, expected
     assert "docker network inspect memes-edge" in text  # created only if absent
@@ -362,7 +365,7 @@ def test_log_bounds_are_the_documented_arithmetic_and_match_their_sources():
     assert "max_bytes: 10485760" in prod and "backup_count: 4" in prod
     gun = (DEPLOY / "gunicorn.conf.py").read_text(encoding="utf-8")
     assert "MASTER_MAX_BYTES = 5 * 1024 * 1024" in gun and "MASTER_BACKUPS = 2" in gun
-    caddy = (DEPLOY / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    caddy = effective_prod_caddyfile()
     assert "roll_size 10MiB" in caddy and "roll_keep 5" in caddy
 
 
@@ -506,8 +509,25 @@ def test_sweep_unit_runs_a_verb_the_gate_has():
 def test_backup_tables_file_is_current_and_is_class_p():
     assert backup_tables.main(["sync.backup", "--check"]) == 0
     listed = [ln for ln in (DEPLOY / "backup.tables").read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
-    assert listed == registry.names(Klass.P) == registry.prod_write_set("backend_app")
-    assert len(listed) == 6
+    assert set(registry.names(Klass.P)) <= set(listed) <= set(registry.prod_write_set("backend_app"))
+    assert len(listed) == 11
+
+
+def test_backup_includes_q_except_sessions():
+    listed = [ln for ln in (DEPLOY / "backup.tables").read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
+    assert listed == backup_tables.tables()
+    assert {"user_identities", "invites", "auth_audit"} <= set(listed) and "auth_sessions" not in listed
+    assert set(listed) == set(registry.names(Klass.P)) | (set(registry.names(Klass.Q)) - {"auth_sessions"})
+
+
+def test_restore_truncate_also_empties_exactly_the_class_q_tables_left_out_of_the_backup():
+    """--truncate must empty auth_sessions with the restored tables (it references users), by name, never through CASCADE."""
+    code = "\n".join(ln for ln in script_text("restore.sh").splitlines() if not ln.lstrip().startswith("#"))
+    also = re.search(r"^TRUNCATE_ALSO=\(([^)]*)\)$", code, re.M)
+    assert also, "restore.sh lost its TRUNCATE_ALSO list"
+    assert also.group(1).split() == [t for t in registry.names(Klass.Q) if not registry.get(t).backup] == ["auth_sessions"]
+    assert 'echo "TRUNCATE TABLE $truncate_list RESTART IDENTITY;"' in code
+    assert "CASCADE" not in code.upper().replace("ON DELETE CASCADE", "")
 
 
 def test_backup_tables_check_detects_drift(tmp_path, monkeypatch):

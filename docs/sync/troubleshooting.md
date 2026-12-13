@@ -26,7 +26,7 @@ Any failure is exit 2 with `handshake H<n> failed: <detail>`. The detail is a co
 | H2 | tunnel and prod database name | `not_via_tunnel` (the connection is not `127.0.0.1:<sync.prod.local_port>`); `prod_db_mismatch` (`current_database()` differs from `sync.prod.database`). Tunnel start problems are exit 2 with the ssh failure (see "Tunnel") |
 | H3 | the prod role | `prod_connection_kind_wrong`; `wrong_current_user` (the password file logs in as another role); `role_attr_*` (superuser, createrole, createdb, replication or bypassrls set); `member_of_table_owner`, `member_of_<x>_role` (the role is the owner, app, writer or reader in disguise); `missing_tables=N` (the schema lacks registry tables); `write_on_class_p_or_x=N`, `select_on_class_p_or_x=N`, `select_on_class_d_or_x=N`, `missing_write_on_class_d=N`, `missing_select_on_class_p=N`, `write_privilege=N` (grants differ from the registry: run `sync.release grants` on the VPS); `ratings_column_select_wrong` / `images_column_select_wrong` (column-level grants differ); `alembic_version_unreadable|writable`; `reader:...` the same for the reader role; `reader_connection_missing` |
 | H4 | database marker `memes.environment` equals `--env` | `prod_environment_mismatch`: wrong database for this environment, or the marker was never set (`provision.sh apply`) |
-| H5 | `GET <sync.prod.api_url>/api/diagnostics/capabilities` | `capabilities:<code>` (`api_url_invalid`, `api_url_not_https`, `unreachable`, `http_<status>`, `not_json`, `body_too_large`); `environment_mismatch`; `stage_not_prod` (the backend there does not run with `APP_STAGE=prod`). `sync.prod.api_url` is empty until the real hostname is known |
+| H5 | `GET <sync.prod.api_url>/api/diagnostics/capabilities` | `capabilities:<code>` (`api_url_invalid`, `api_url_not_https`, `unreachable`, `http_<status>`, `not_json`, `body_too_large`, `ca_file_missing` / `ca_file_invalid` when the optional `sync.prod.ca_file` is set but the file is absent or not a certificate: the staging profile sets it to `deploy/staging/state/caddy-root.crt`, which `python -m tools.staging export-ca` writes); `environment_mismatch`; `stage_not_prod` (the backend there does not run with `APP_STAGE=prod`). `sync.prod.api_url` is empty until the real hostname is known |
 | H6 | the gate says the same environment | `gate:<code>` (ssh refused, key not installed, device mismatch, free space under the floor, unreadable probe); `gate_environment_mismatch`; `transport_missing`. Not run by `sync.promote`; shows `skipped:no_transport` in the doctor |
 | H7 | not the same server as dev | `same_server`: the prod alias points at your own dev Postgres (tunnel pointed at localhost's real port, or an alias on the wrong host) |
 | H8 | id overlap (never liftable) | `overlap_low=<found>/<prod images>`: fewer than half of prod's images exist on dev, so this prod is not this environment's (a metal prod against a general dev has overlap 0). An empty prod passes (`prod_empty`) |
@@ -90,7 +90,7 @@ Run the same command again.
   `--verify-only` still finds it (it scans run folders newest first). The plain re-run is safe either way: the next plan sees committed images as unchanged.
   A resume with different `--only` tables than the first run is refused (`committed_json_tables_differ`).
 - **Pull:** one dev transaction, so a failure leaves dev unchanged; a lock timeout on dev (`lock_timeout` 10 s, a dev writer holds a class P
-  table) is exit 1 "retry". `pull_state.json` is written after the commit and again after the bug-report step.
+  table) is exit 1 "retry". `pull_state.json` is written three times: after the commit, after the bug-report step and after the contribution-inbox step.
 - **`sync.run`:** stops at the first failing step, prints the completed and not-run steps; run again.
 - **First seed:** the same command resumes it; there is no wipe mode.
 
@@ -128,6 +128,12 @@ file, not the log. Do not open a tunnel by hand: the tool owns it (decision 18).
   read by kind in [deploy/prod/README.md](../../deploy/prod/README.md), section "When verify-grants fails" (`missing`: run `grants`; `extra`: run `grants`
   then find who granted; `unclassified table`: add it to `sync/registry.py`, `python -m sync.render --write`, `python -m sync.roles --env <env>`, release
   again; `missing table`: the migration did not create it; `missing role`: `provision.sh apply`). Never grant by hand.
+- **S4 `gate_version_differs`** right after the A6 (contributor uploads) release: the VPS still runs gate version 1. `sync.run --apply` then
+  ends with exit 4 **after** its pull, files and data steps ran (only the verify step failed; the pull's inbox step was skipped with
+  `contribution_inbox_gate_old`). Not data loss. Fix: re-run `host/setup-host.sh <env>` on the VPS for each environment that reports it
+  (`metal`, `general`, `it` separately), then run the sync again; see [deploy/prod/README.md](../../deploy/prod/README.md), "Releasing
+  contributor uploads". A pull dry run whose report shows `contribution_inbox_listing_failed` has a v2 gate without its inbox directory:
+  the same `setup-host.sh` run fixes it.
 - **S5**: indexes missing or invalid after a first seed that has not been rebuilt yet (relaxed while `memes.state` is `seeding`).
 - **S6 / A1 / A3 / S3 / S7 / S8 / A4**: backup age, growth alarm, disk, HTTP and containment checks. A check that cannot run is `skipped` with
   a reason code (`facts_unusable`, `gate_facts_missing`, `no_backup`, `account_probe_unavailable`), never an error.

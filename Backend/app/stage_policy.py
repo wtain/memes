@@ -2,13 +2,26 @@
 
 Design: docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md (P5a).
 
-The production backend is this same code base started with APP_STAGE=prod. On prod a route whose verdict is
-not READER answers 404 {"detail": "Not Found"}, exactly what the router answers for a path that does not exist.
+Roles (auth A1): docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md.
+
+The production backend is this same code base started with APP_STAGE=prod. A verdict is either the minimum role a
+route needs (ANON, USER, CONTRIBUTOR, ADMIN; roles in Backend/app/auth/roles.py) or DEV_ONLY. On prod:
+- DEV_ONLY answers 404 {"detail": "Not Found"}, exactly what the router answers for a path that does not exist;
+- otherwise the gate first applies the database-free CSRF origin rule (`sessions.check_origin`, 403 "Bad origin"
+  for a cross-site cookie write) on every route, ANON included. On a route needing a role it then resolves the caller
+  (`caller_resolver`), stores it on `request.state.caller`, and answers 401 {"detail": "Not authenticated"} to an
+  anonymous caller and 404 {"detail": "Not Found"} to a signed-in caller whose role is below the verdict; a caller
+  with enough role gets the stock handler. On an ANON route the gate does not look the session up: the async
+  dependency `current_caller` resolves it on first use (ruling R9), so an image request with a cookie costs no query.
+`auth.anonymous_access: browse` lowers every USER verdict to ANON (`effective_verdict`); the setting is read once, the
+first time a route's verdict is looked up (at import on prod), and memoised with the verdict.
+A wrong method on a served path answers like the gate for a caller below the path's lowest role, else 405 + Allow.
 The gate is the route itself (`StageRoute.get_route_handler`), not a middleware: the router decides which route
 matched, so a literal path declared before a parameter path (`/images/flagged` vs `/images/{image_id}`) cannot
 fall through to the parameter route, and a CORS preflight is answered by CORSMiddleware before routing.
 
-With APP_STAGE unset or `dev` nothing here changes behaviour: `get_route_handler` returns the stock handler.
+With APP_STAGE unset or `dev` nothing here changes behaviour: `get_route_handler` returns the stock handler, nothing
+is resolved and `current_caller` returns DEV_CALLER (an admin).
 
 How to add a route: create it on a router made with `make_router(...)` and add one line to ROUTE_POLICY. On prod
 a route without a verdict makes the import raise (default deny); on dev `Backend/tests/test_stage_policy.py`
@@ -18,26 +31,62 @@ import logging
 from functools import lru_cache
 from typing import Awaitable, Callable
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
+from Backend.app.auth.roles import DEV_CALLER, Caller, Role
 from Backend.app.observability.logfiles import log_sampled
+from config.settings import settings
 from config.stage import is_prod
 
-READER = "reader"        # served on prod
-DEV_ONLY = "dev_only"    # 404 on prod (and, for the fully dev-only routers, not even imported there)
+ANON = "anon"                  # served on prod to everyone, signed in or not
+USER = "user"                  # served on prod to a signed-in user or higher
+CONTRIBUTOR = "contributor"    # served on prod to a contributor or an admin
+ADMIN = "admin"                # served on prod to an admin
+DEV_ONLY = "dev_only"          # 404 on prod (and, for the fully dev-only routers, not even imported there)
+
+MIN_ROLE: dict[str, Role] = {ANON: Role.ANONYMOUS, USER: Role.USER, CONTRIBUTOR: Role.CONTRIBUTOR, ADMIN: Role.ADMIN}
+
+ANONYMOUS_ACCESS_MODES = ("closed", "browse")
 
 API_PREFIX = "/api"      # the prefix main.py includes every router under (a guard test checks it)
 
 # (method, full path including "/api" and the router prefix) -> verdict. One line per route, grouped by file.
 ROUTE_POLICY: dict[tuple[str, str], str] = {
+    # auth.py (sign-in; the caller is resolved lazily, only by logout and me)
+    ("GET", "/api/auth/login/google"): ANON,
+    ("GET", "/api/auth/callback/google"): ANON,
+    ("POST", "/api/auth/token/google"): ANON,
+    ("GET", "/api/auth/nonce"): ANON,
+    ("POST", "/api/auth/logout"): ANON,
+    ("GET", "/api/auth/me"): ANON,
+    # people.py (auth A2; on dev the GETs read the pulled users and every POST answers 409 people_are_managed_on_prod)
+    ("GET", "/api/people/users"): ADMIN,
+    ("GET", "/api/people/invites"): ADMIN,
+    ("POST", "/api/people/invites"): ADMIN,
+    ("POST", "/api/people/invites/{invite_id}/revoke"): ADMIN,
+    ("POST", "/api/people/users/{user_id}/role"): ADMIN,
+    ("POST", "/api/people/users/{user_id}/disable"): ADMIN,
+    ("POST", "/api/people/users/{user_id}/enable"): ADMIN,
+    ("POST", "/api/people/users/{user_id}/revoke-sessions"): ADMIN,
+    # contributions.py (auth A4; on dev the POSTs answer 409 contributions_are_made_on_prod, mine is empty, context is the live note)
+    ("POST", "/api/contributions/notes"): CONTRIBUTOR,
+    ("POST", "/api/contributions/flags"): CONTRIBUTOR,
+    ("POST", "/api/contributions/{contribution_id}/withdraw"): CONTRIBUTOR,
+    ("GET", "/api/contributions/mine"): CONTRIBUTOR,
+    ("GET", "/api/contributions/context/{image_id}"): CONTRIBUTOR,
+    ("POST", "/api/contributions/uploads"): CONTRIBUTOR,   # auth A6: files into the prod contributions inbox (dev: 409)
     # admin.py
     ("GET", "/api/admin/batches/metrics"): DEV_ONLY,
     ("GET", "/api/admin/batches/names"): DEV_ONLY,
     ("GET", "/api/admin/batches/runs"): DEV_ONLY,
     ("GET", "/api/admin/batches/runs/{run_id}"): DEV_ONLY,
     ("POST", "/api/admin/batches/{batch_name}/run"): DEV_ONLY,
+    # admin_contributions.py (auth A5: the owner's review of pulled contributions)
+    ("GET", "/api/admin/contributions"): DEV_ONLY,
+    ("GET", "/api/admin/contributions/contributors"): DEV_ONLY,
+    ("POST", "/api/admin/contributions/{contribution_id}/decide"): DEV_ONLY,
     # admin_discovery.py
     ("GET", "/api/admin/discovery/memes"): DEV_ONLY,
     ("GET", "/api/admin/discovery/misses"): DEV_ONLY,
@@ -46,9 +95,9 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/admin/profile-coverage"): DEV_ONLY,
     ("GET", "/api/admin/profile-coverage/images"): DEV_ONLY,
     # telemetry.py
-    ("POST", "/api/telemetry/pageview"): READER,
+    ("POST", "/api/telemetry/pageview"): USER,
     # bug_reports.py
-    ("POST", "/api/bug-reports"): READER,
+    ("POST", "/api/bug-reports"): USER,
     # comics.py (decision 22: comics are not shipped)
     ("GET", "/api/comics"): DEV_ONLY,
     ("POST", "/api/comics"): DEV_ONLY,
@@ -66,47 +115,51 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("DELETE", "/api/comics/{comics_id}/panels/{panel_id}"): DEV_ONLY,
     ("GET", "/api/comics/{comics_id}/preview"): DEV_ONLY,
     # concepts.py
-    ("GET", "/api/concepts"): READER,
-    ("GET", "/api/concepts/for-image"): READER,
-    ("GET", "/api/concepts/top-images"): READER,
-    ("GET", "/api/concepts/{concept_id}"): READER,
+    ("GET", "/api/concepts"): USER,
+    ("GET", "/api/concepts/for-image"): USER,
+    ("GET", "/api/concepts/top-images"): USER,
+    ("GET", "/api/concepts/{concept_id}"): USER,
     # diagnostics.py
-    ("GET", "/api/diagnostics/capabilities"): READER,
-    ("GET", "/api/diagnostics/health"): READER,
+    ("GET", "/api/diagnostics/capabilities"): ANON,
+    ("GET", "/api/diagnostics/health"): ANON,
     ("GET", "/api/diagnostics/statistics"): DEV_ONLY,       # decision 25
     # history.py
     ("GET", "/api/history"): DEV_ONLY,                      # decision 10
-    ("POST", "/api/history/{search_id}/not-found"): READER,
+    ("POST", "/api/history/{search_id}/not-found"): USER,
     # images.py
-    ("GET", "/api/images"): READER,
+    ("GET", "/api/images"): USER,
     ("GET", "/api/images/duplicates"): DEV_ONLY,
     ("POST", "/api/images/duplicates/clusters/{cluster_id}/dismiss"): DEV_ONLY,
     ("GET", "/api/images/duplicates/clusters/{cluster_id}/similarity"): DEV_ONLY,
     ("GET", "/api/images/duplicates/decisions"): DEV_ONLY,
     ("POST", "/api/images/duplicates/pairs/undo-dismiss"): DEV_ONLY,
     ("GET", "/api/images/flagged"): DEV_ONLY,
-    ("GET", "/api/images/meme/{image_id}"): READER,
+    ("GET", "/api/images/meme/{image_id}"): USER,
     ("GET", "/api/images/meme/{image_id}/get_flagged"): DEV_ONLY,
-    ("GET", "/api/images/meme/{image_id}/impressions"): READER,
+    ("GET", "/api/images/meme/{image_id}/impressions"): USER,
     ("PUT", "/api/images/meme/{image_id}/mark_flagged"): DEV_ONLY,
-    ("GET", "/api/images/meme/{image_id}/popularity"): READER,
+    ("GET", "/api/images/meme/{image_id}/popularity"): USER,
     ("PUT", "/api/images/meme/{image_id}/popularity"): DEV_ONLY,
-    ("GET", "/api/images/meme/{image_id}/saves"): READER,
-    ("POST", "/api/images/meme/{image_id}/saves"): READER,
+    ("GET", "/api/images/meme/{image_id}/saves"): USER,
+    ("POST", "/api/images/meme/{image_id}/saves"): USER,
     ("PUT", "/api/images/meme/{image_id}/unmark_flagged"): DEV_ONLY,
     ("GET", "/api/images/no-ocr"): DEV_ONLY,
-    ("GET", "/api/images/trending"): READER,
+    ("GET", "/api/images/trending"): USER,
     ("GET", "/api/images/untagged"): DEV_ONLY,
-    ("GET", "/api/images/{image_id}"): READER,
+    ("GET", "/api/images/{image_id}"): ANON,
     ("PUT", "/api/images/{image_id}/description-note"): DEV_ONLY,
     ("DELETE", "/api/images/{image_id}/description-note"): DEV_ONLY,
-    ("GET", "/api/images/{image_id}/descriptions"): READER,
+    ("GET", "/api/images/{image_id}/descriptions"): USER,
     ("PUT", "/api/images/{image_id}/descriptions/{prompt_key}/approve"): DEV_ONLY,
     ("PUT", "/api/images/{image_id}/descriptions/{prompt_key}/reject"): DEV_ONLY,
-    ("GET", "/api/images/{image_id}/similar"): READER,
+    ("GET", "/api/images/{image_id}/similar"): USER,
     # share.py
-    ("GET", "/api/share/{image_id}"): READER,
+    ("GET", "/api/share/{image_id}"): ANON,
     # ingestion.py
+    ("GET", "/api/ingestion/bulks"): DEV_ONLY,
+    ("POST", "/api/ingestion/bulks"): DEV_ONLY,
+    ("GET", "/api/ingestion/bulks/{bulk_id}"): DEV_ONLY,
+    ("POST", "/api/ingestion/bulks/{bulk_id}/merge"): DEV_ONLY,
     ("GET", "/api/ingestion/clusters/{tier}"): DEV_ONLY,
     ("POST", "/api/ingestion/clusters/{tier}/resolve"): DEV_ONLY,
     ("POST", "/api/ingestion/images/{image_id}/undo-reject"): DEV_ONLY,
@@ -114,8 +167,8 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/ingestion/review/tier_b"): DEV_ONLY,
     ("GET", "/api/ingestion/run"): DEV_ONLY,
     # meme_from_text.py
-    ("POST", "/api/meme-from-text/search"): READER,
-    ("GET", "/api/meme-from-text/taxonomy"): READER,
+    ("POST", "/api/meme-from-text/search"): USER,
+    ("GET", "/api/meme-from-text/taxonomy"): USER,
     # meme_profiles.py
     ("GET", "/api/meme-from-text/profiles/{image_id}"): DEV_ONLY,
     ("PUT", "/api/meme-from-text/profiles/{image_id}"): DEV_ONLY,
@@ -127,7 +180,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("DELETE", "/api/meme-from-text/ratings"): DEV_ONLY,
     ("DELETE", "/api/meme-from-text/ratings/text"): DEV_ONLY,
     # recommendations.py
-    ("GET", "/api/recommendations"): READER,
+    ("GET", "/api/recommendations"): USER,
     # recut.py
     ("GET", "/api/recut/proposals"): DEV_ONLY,
     ("GET", "/api/recut/proposals/{proposal_id}"): DEV_ONLY,
@@ -144,14 +197,14 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     # uploads.py
     ("POST", "/api/uploads"): DEV_ONLY,
     # main.py (root router, mounted without a prefix)
-    ("GET", "/health"): READER,
+    ("GET", "/health"): ANON,
 }
 
 # Routers that exist only on dev: main.py neither imports nor mounts them on prod (their modules pull batch code
 # the prod image does not carry), so their routes are 404 there because no route matches at all. Their routes also
 # carry DEV_ONLY verdicts above, as a second layer in case a module is ever mounted by mistake.
 DEV_ONLY_ROUTER_MODULES = frozenset({
-    "admin", "admin_discovery", "admin_profiles", "ingestion", "recut", "comics",
+    "admin", "admin_contributions", "admin_discovery", "admin_profiles", "ingestion", "recut", "comics",
     "meme_profiles", "trends", "uploads", "meme_text_ratings",
 })
 
@@ -160,8 +213,81 @@ def verdict_for(method: str, full_path: str) -> str | None:
     return ROUTE_POLICY.get((method.upper(), full_path))
 
 
+def _check_mode(mode: str) -> str:
+    if mode not in ANONYMOUS_ACCESS_MODES:
+        raise RuntimeError(f"auth.anonymous_access must be one of {', '.join(ANONYMOUS_ACCESS_MODES)} (got {mode!r})")
+    return mode
+
+
+def anonymous_access() -> str:
+    """The configured `auth.anonymous_access` mode (default closed); RuntimeError for an unknown value."""
+    return _check_mode(str(settings.get("auth.anonymous_access", "closed")))
+
+
+def effective_verdict(verdict: str, mode: str | None = None) -> str:
+    """The verdict enforced on prod: `auth.anonymous_access` `browse` lowers USER to ANON; `closed` keeps it."""
+    mode = anonymous_access() if mode is None else _check_mode(mode)
+    return ANON if mode == "browse" and verdict == USER else verdict
+
+
+async def _session_resolver(request: Request) -> Caller:
+    """The session-backed resolver (Backend/app/auth/caller.py), imported on first use.
+
+    Installed here, as the module's default, so no prod process can serve a gated route without it (nothing has to
+    remember to install it). The import is lazy because caller.py pulls the database layer and the auth repository,
+    while this module is imported by every router: importing them here would tie every router import to them.
+    """
+    from Backend.app.auth.caller import resolve_caller
+
+    return await resolve_caller(request)
+
+
+# Resolves the caller of a prod request; looked up on every request, so tests can replace it. It may raise an
+# HTTPException (403 {"detail": "Bad origin"} for a cross-site cookie write); any other exception becomes a 503.
+caller_resolver: Callable[[Request], Awaitable[Caller]] = _session_resolver
+
+
+def _template_of(request: Request) -> str:
+    route = request.scope.get("route")
+    return getattr(route, "mount_prefix", "") + getattr(route, "path", "?")
+
+
+async def _resolve(request: Request, template: str) -> Caller:
+    """The caller of a prod request, resolved once per request and cached on `request.state.caller`.
+
+    A resolver failure other than an HTTPException (the database is down, ...) becomes 503 {"detail": "Service
+    unavailable"}: the request carried a token whose session cannot be checked, so it is neither served as that user nor
+    downgraded to anonymous (a 401 would make a client drop a session that is still valid).
+    """
+    cached = getattr(request.state, "caller", None)
+    if cached is not None:
+        return cached
+    try:
+        caller = await caller_resolver(request)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.getLogger(__name__).warning("caller resolution failed route=%s type=%s", template, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Service unavailable") from None
+    request.state.caller = caller
+    return caller
+
+
+async def current_caller(request: Request) -> Caller:
+    """Dependency for handlers: the caller on prod (resolved by the gate, or here on first use), DEV_CALLER on dev.
+
+    On a route needing a role the gate has already resolved it; on an ANON route this is the first and only lookup.
+    """
+    if not is_prod():
+        return DEV_CALLER
+    from Backend.app.auth.sessions import check_origin
+
+    check_origin(request, request.method)   # already done by the gate; cheap, and keeps this safe on its own
+    return await _resolve(request, _template_of(request))
+
+
 def _log_denied(template: str) -> None:
-    """Sampled line for a prod request to a dev-only route: the route template only, never the raw path."""
+    """Sampled line for a prod request the gate refuses with 404: the route template only, never the raw path."""
     log_sampled(logging.getLogger(__name__), "denied:" + template, "stage policy denied route=%s", template)
 
 
@@ -170,13 +296,88 @@ async def _not_found(_request: Request) -> Response:
     return JSONResponse({"detail": "Not Found"}, status_code=404)
 
 
-# Full paths on which at least one method is served on prod. A wrong method on such a path keeps the router's own answer
-# (405 + Allow); on any other path of ROUTE_POLICY (dev-only everywhere) every method answers like a missing path.
-READER_PATHS = frozenset(path for (_method, path), verdict in ROUTE_POLICY.items() if verdict == READER)
+def _not_authenticated() -> Response:
+    return JSONResponse({"detail": "Not authenticated"}, status_code=401)
+
+
+# Full paths on which at least one method is served on prod (any verdict but DEV_ONLY). A wrong method on such a path
+# answers like the gate for a caller below the path's lowest role, else the router's own 405 + Allow; on any other path
+# of ROUTE_POLICY (dev-only everywhere) every method answers like a missing path.
+SERVED_PATHS = frozenset(path for (_method, path), verdict in ROUTE_POLICY.items() if verdict != DEV_ONLY)
+
+
+# FastAPI rebuilds an included route's handler on every request (APIRoute.handle calls get_route_handler), so the
+# verdict lookups are memoised: computed once per route template, reading ROUTE_POLICY and auth.anonymous_access the
+# first time. A missing verdict raises and is not cached (default deny).
+@lru_cache(maxsize=None)
+def _route_min_role(template: str, methods: tuple[str, ...]) -> Role | None:
+    """Minimum role of the route (template, methods) on prod; None for DEV_ONLY."""
+    verdicts = set()
+    for method in methods:
+        verdict = verdict_for(method, template)
+        if verdict is None:
+            raise RuntimeError(
+                f"route {method} {template} has no verdict in Backend/app/stage_policy.py "
+                "(default deny: add a line to ROUTE_POLICY)"
+            )
+        verdicts.add(verdict)
+    if len(verdicts) > 1:
+        raise RuntimeError(f"route {template} has different verdicts for its methods")
+    verdict = effective_verdict(verdicts.pop())
+    return None if verdict == DEV_ONLY else MIN_ROLE[verdict]
+
+
+@lru_cache(maxsize=None)
+def _path_min_role(template: str) -> Role | None:
+    """Lowest role any method of the path needs on prod; None when no method of it is served (DEV_ONLY or unknown)."""
+    roles = [MIN_ROLE[effective_verdict(verdict)] for (_method, path), verdict in ROUTE_POLICY.items()
+             if path == template and effective_verdict(verdict) != DEV_ONLY]
+    return min(roles) if roles else None
+
+
+def clear_policy_cache() -> None:
+    """For tests that add ROUTE_POLICY lines or change auth.anonymous_access after routes were built."""
+    _route_min_role.cache_clear()
+    _path_min_role.cache_clear()
+
+
+async def _gate(request: Request, min_role: Role, template: str) -> Response | None:
+    """CSRF origin rule on every route; then, when `min_role` is above ANONYMOUS, resolve the caller (stored on the
+    request) and return the refusal for a caller below `min_role`. None means: go on to the handler.
+
+    Raises HTTPException 403 (bad origin) or 503 (the caller cannot be established).
+    """
+    from Backend.app.auth.sessions import check_origin
+
+    check_origin(request, request.method)
+    if min_role == Role.ANONYMOUS:
+        return None   # ANON: no lookup here; `current_caller` resolves on first use if the handler asks (R9)
+    caller = await _resolve(request, template)
+    if caller.role >= min_role:
+        return None
+    if caller.role == Role.ANONYMOUS:
+        return _not_authenticated()
+    _log_denied(template)
+    return await _not_found(request)
+
+
+def _renew_session_cookie(request: Request, response: Response) -> None:
+    """Response hook of the sliding session: the resolver asked to re-set the cookie (same token, fresh Max-Age).
+
+    Never overrides a session cookie the handler set or cleared itself (sign-in, sign-out).
+    """
+    renewal = getattr(request.state, "renew_cookie", None)
+    if renewal is None:
+        return
+    from Backend.app.auth.sessions import has_session_cookie, set_session_cookie
+
+    if not has_session_cookie(response):
+        token, max_age_s = renewal
+        set_session_cookie(response, token, max_age_s)
 
 
 class StageRoute(APIRoute):
-    """APIRoute that, on prod, answers 404 unless the policy says READER; a route without a verdict is an import error.
+    """APIRoute that, on prod, enforces the route's verdict (minimum role or DEV_ONLY); no verdict is an import error.
 
     `mount_prefix` is the prefix main.py includes the router under; the route itself only knows its path inside
     the router.
@@ -186,38 +387,49 @@ class StageRoute(APIRoute):
 
     async def handle(self, scope, receive, send) -> None:
         # The router calls handle() of the first route that matches the path but not the method (a "partial" match) and
-        # Route.handle answers 405 + Allow, which would reveal that a dev-only path exists. On prod such a path answers
-        # 404 for every method, exactly like a missing one.
-        if is_prod() and (self.mount_prefix + self.path) not in READER_PATHS                 and scope["method"] not in (self.methods or ()):
-            _log_denied(self.mount_prefix + self.path)
-            response = await _not_found(None)
-            await response(scope, receive, send)
-            return
+        # Route.handle answers 405 + Allow, which would reveal that the path exists. On prod a path with no served method
+        # answers 404 for every method, exactly like a missing one; on a served path a caller below the path's lowest
+        # role gets the gate's answer (401 anonymous, 404 signed in), so a wrong method reveals no more than a right one.
+        if is_prod() and scope["method"] not in (self.methods or ()):
+            template = self.mount_prefix + self.path
+            path_role = _path_min_role(template)
+            if path_role is None:
+                _log_denied(template)
+                response = await _not_found(None)
+                await response(scope, receive, send)
+                return
+            if path_role > Role.ANONYMOUS:
+                refusal = await _gate(Request(scope, receive), path_role, template)
+                if refusal is not None:
+                    await refusal(scope, receive, send)
+                    return
         await super().handle(scope, receive, send)
 
     def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
         if not is_prod():
             return super().get_route_handler()
-        verdicts = set()
-        for method in sorted(self.methods or ()):
-            verdict = verdict_for(method, self.mount_prefix + self.path)
-            if verdict is None:
-                raise RuntimeError(
-                    f"route {method} {self.mount_prefix + self.path} has no verdict in Backend/app/stage_policy.py "
-                    "(default deny: add a line to ROUTE_POLICY)"
-                )
-            verdicts.add(verdict)
-        if len(verdicts) > 1:
-            raise RuntimeError(f"route {self.mount_prefix + self.path} has different verdicts for its methods")
-        if verdicts == {READER}:
-            return super().get_route_handler()
         template = self.mount_prefix + self.path
+        min_role = _route_min_role(template, tuple(sorted(self.methods or ())))
+        if min_role is None:
+            async def denied(request: Request) -> Response:
+                _log_denied(template)
+                return await _not_found(request)
 
-        async def denied(request: Request) -> Response:
-            _log_denied(template)
-            return await _not_found(request)
+            return denied
+        stock = super().get_route_handler()
 
-        return denied
+        async def gated(request: Request) -> Response:
+            # Inside the route handler, so the router has already chosen this route (no middleware).
+            refusal = await _gate(request, min_role, template)
+            response = refusal if refusal is not None else await stock(request)
+            # Renewal, wherever the lookup ran (the gate or `current_caller` inside the handler). Not applied when the
+            # handler raises an HTTPException after a renewal (the exception handler builds that response), nor on the
+            # wrong-method branch of `handle`: the database expiry then slid without the cookie being re-set. Harmless:
+            # the browser cookie still has most of its 30 days, and the next renewal (24 hours on) re-sets it.
+            _renew_session_cookie(request, response)
+            return response
+
+        return gated
 
 
 @lru_cache(maxsize=None)

@@ -14,18 +14,29 @@ KNOWN_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPT
 UNMATCHED = "unmatched"
 DURATION_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
 _NAMES = ("HTTP_REQUESTS", "HTTP_DURATION", "HTTP_IN_FLIGHT", "BUILD_INFO", "IMAGE_SERVED", "IMAGE_BYTES", "IMAGE_READ_SECONDS",
-          "SEARCH_SECONDS", "SEARCH_DEGRADED", "POOL_CHECKED_OUT", "POOL_OVERFLOW", "POOL_WAIT_SECONDS", "RATE_LIMITED", "PAGEVIEWS")
+          "SEARCH_SECONDS", "SEARCH_DEGRADED", "POOL_CHECKED_OUT", "POOL_OVERFLOW", "POOL_WAIT_SECONDS", "RATE_LIMITED", "PAGEVIEWS",
+          "AUTH_SIGNIN", "PEOPLE_COUNTER", "CONTRIBUTIONS_COUNTER")
 SEARCH_KINDS = frozenset({"smart", "clip", "meme_from_text"})
 SEARCH_STAGES = frozenset({"total", "parse", "embed", "retrieve"})
 DEGRADED_REASONS = frozenset({"unavailable", "timeout", "invalid_output", "breaker_open", "embed_unavailable", "empty_input"})
-RATE_LIMITED_SCOPES = frozenset({"saves", "not_found", "bug_reports", "recording", "telemetry", "meme_search", "body_limit"})
+RATE_LIMITED_SCOPES = frozenset({"saves", "not_found", "bug_reports", "recording", "telemetry", "meme_search", "body_limit",
+                                 "auth", "contributions"})
+# Outcome of a sign-in attempt (web callback or Android token exchange; auth A1). Never an email, name, token, code or state.
+SIGNIN_OUTCOMES = frozenset({"ok", "not_invited", "disabled", "invalid_token", "unverified_email", "rate_limited", "other"})
+# People actions of the admin page (auth A2): the audit actions, a fixed set. Never an email, a name or an id.
+PEOPLE_ACTIONS = frozenset({"invite_created", "invite_revoked", "role_changed", "user_disabled", "user_enabled", "sessions_revoked"})
+# Contributions (auth A4): kind and outcome of one submission or withdrawal. Never a text, a comment, an id or a user.
+# Uploads (auth A6): created per stored file, duplicate per file already known, refused per failed file and per refused request.
+# Never a file name or a digest.
+CONTRIBUTION_KINDS = frozenset({"note", "flag", "upload"})
+CONTRIBUTION_OUTCOMES = frozenset({"created", "superseded", "withdrawn", "refused", "duplicate"})
 PAGEVIEW_CLIENTS = frozenset({"web", "android"})
 # Web route templates of Frontend/memes-frontend/src/app/router.tsx (every non-admin one) and the Android destination names of
 # AndroidClient/.../ui/NavGraph.kt (route without its arguments). Anything else is counted as "other".
 PAGE_ALLOWLIST = frozenset({
     "/", "/explore", "/untagged", "/duplicates", "/no-ocr", "/flagged", "/trending-memes", "/trends", "/trends/date/:date",
     "/trends/history/:label/:name", "/reply", "/search", "/recommendations", "/concepts", "/upload", "/statistics", "/ingestion",
-    "/memes/:id", "/concepts/:id",
+    "/memes/:id", "/concepts/:id", "/my-suggestions",
     "search", "detail", "flagged", "environments", "sync", "upload", "settings", "about", "trends", "statistics", "recommendations",
 })
 SEARCH_BUCKETS = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30)
@@ -100,6 +111,11 @@ def _create_all() -> None:
     g["RATE_LIMITED"] = Counter("rate_limited_total", "Requests refused by an abuse limit, by scope", ["scope"])
     g["PAGEVIEWS"] = Counter("pageviews_total", "Page visits reported by the clients, by client and page template",
                              ["client", "page"])
+    g["AUTH_SIGNIN"] = Counter("auth_signin_total", "Sign-in attempts (web callback, Android token exchange) by outcome",
+                               ["outcome"])
+    g["PEOPLE_COUNTER"] = Counter("people_actions_total", "People actions of the admin page, by action", ["action"])
+    g["CONTRIBUTIONS_COUNTER"] = Counter("contributions_total", "Contributions made on prod, by kind and outcome",
+                                         ["kind", "outcome"])
     globals().update(g)   # all or nothing: a half-built set is never visible
 
 
@@ -144,6 +160,35 @@ def record_rate_limited(scope: str) -> None:
     try:
         if scope in RATE_LIMITED_SCOPES and _on():
             RATE_LIMITED.labels(scope).inc()  # noqa: F821 (created lazily by _create_all)
+    except Exception:
+        pass
+
+
+def record_signin(outcome) -> None:
+    """Counts one sign-in attempt; an outcome outside SIGNIN_OUTCOMES is counted as "other"."""
+    try:
+        if _on():
+            AUTH_SIGNIN.labels(outcome if isinstance(outcome, str) and outcome in SIGNIN_OUTCOMES else "other").inc()  # noqa: F821
+    except Exception:
+        pass
+
+
+def record_people_action(action) -> None:
+    """Counts one people action; an action outside PEOPLE_ACTIONS is counted as "other"."""
+    try:
+        if _on():
+            PEOPLE_COUNTER.labels(action if isinstance(action, str) and action in PEOPLE_ACTIONS else "other").inc()  # noqa: F821
+    except Exception:
+        pass
+
+
+def record_contribution(kind, outcome) -> None:
+    """Counts one contribution event; a kind or outcome outside the fixed sets is counted as "other"."""
+    try:
+        if _on():
+            CONTRIBUTIONS_COUNTER.labels(  # noqa: F821 (created lazily by _create_all)
+                kind if isinstance(kind, str) and kind in CONTRIBUTION_KINDS else "other",
+                outcome if isinstance(outcome, str) and outcome in CONTRIBUTION_OUTCOMES else "other").inc()
     except Exception:
         pass
 

@@ -34,6 +34,7 @@ from batch.ingest_hash_dedup import (
     dedupe_cross_corpus, dedupe_in_batch, hash_incoming_files, register_and_move_to_base_path, run,
 )
 from repository.batch_runs import BatchRunRepository
+from tests.integration.conftest import make_run_bulk
 from Storage.models import Image, PopularityAbsorption
 
 MIME = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "BMP": "image/bmp"}
@@ -100,7 +101,7 @@ async def api(inbox, base, db_session):
 
 
 async def _start_run(db_session):
-    return await BatchRunRepository(db_session).create_run(kind="ingestion", trigger="manual", stage="hash_dedup")
+    return await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
 
 
 async def _images_of(db_session, batch_id):

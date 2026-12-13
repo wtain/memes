@@ -90,9 +90,11 @@ def a_state(**over):
 
 def test_state_has_exactly_the_fields_of_the_interface_in_order():
     doc = a_state()
-    assert list(doc) == ["env", "run_id", "finished_at", "snapshot_at", "snapshot", "applied", "ratings", "prod_image_ids", "tables", "bug_reports"]
+    assert list(doc) == ["env", "run_id", "finished_at", "snapshot_at", "snapshot", "applied", "ratings", "prod_image_ids", "tables", "bug_reports",
+                         "contribution_inbox"]
     assert list(doc["ratings"]) == ["mode", "prod_count", "max_updated_at", "keys_sha256"]
     assert doc["bug_reports"] == {"status": "skipped", "pulled": 0, "deleted_on_prod": 0, "failed": 0}
+    assert doc["contribution_inbox"] == {"status": "skipped", "pulled": 0, "deleted_on_prod": 0, "failed": 0}
     assert doc["applied"] is True and doc["finished_at"] == "2026-11-13T12:00:00Z"
     assert state.state_problems(doc) == []
 

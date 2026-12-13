@@ -51,14 +51,14 @@ async def _finish(run_id: uuid.UUID, ctx: _RunContext, error: Exception | None) 
 
 
 @asynccontextmanager
-async def tracked_run(kind: str, trigger: str):
+async def tracked_run(kind: str, trigger: str, bulk_id: uuid.UUID | None = None):
     """Self-creates a run, yields its run_id, commits/fails it around the wrapped work.
     Used by each script's own main() for direct-CLI/self-tracked use, and by the wrapper
     when no run_id was pre-created (the scheduler's case). Inside the block
     current_run_id.get() is this run's id (progress reporting)."""
     async with AsyncSessionLocal() as session:
         repo = BatchRunRepository(session)
-        run_id = await repo.create_run(kind=kind, trigger=trigger)
+        run_id = await repo.create_run(kind=kind, trigger=trigger, bulk_id=bulk_id)
         await session.commit()
     ctx = _RunContext(run_id)
     try:

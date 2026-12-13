@@ -38,15 +38,19 @@ from config.settings import load_env, settings
 from metrics.listener import SimpleMetricsListener
 from Storage.db import AsyncSessionLocal
 from repository.image_procesing_status import ImageProcessingStatusRepository
-from repository.images import ImagesRepository
+from repository.images import ImagesRepository, pending_scope_bulk_ids
 
 PIPELINE = "easyocr:en"
 
 
-async def io_producer(path, io_queue, pipeline, metrics_listener, tracker: ProgressTracker, target_status: str = "active"):
+async def io_producer(path, io_queue, pipeline, metrics_listener, tracker: ProgressTracker, target_status: str = "active",
+                      bulk_id: uuid.UUID | None = None):
     async with AsyncSessionLocal() as session:
         status_repo = ImageProcessingStatusRepository(session, pipeline)
         image_repo = ImagesRepository(session)
+        # `pending` is scoped to ingestion bulks (see repository.images.status_condition), so a bulk still in
+        # hash_dedup, whose files format validation may yet rename, is left alone.
+        scope = await pending_scope_bulk_ids(session, bulk_id) if target_status == "pending" else None
         for file in os.listdir(path):
             # Hidden files (e.g. a leftover .comics-build-* temp file) are never memes.
             if file.startswith("."):
@@ -75,6 +79,9 @@ async def io_producer(path, io_queue, pipeline, metrics_listener, tracker: Progr
                 metrics_listener.increment("new.registered")
             elif target_status != "all" and image.status != target_status:
                 metrics_listener.increment("skipped.status_mismatch")
+                continue
+            elif scope is not None and image.ingestion_batch_id not in scope:
+                metrics_listener.increment("skipped.bulk_out_of_scope")
                 continue
 
             if not await status_repo.should_process(image.id):
@@ -226,7 +233,7 @@ async def gpu_consumer(
 
 
 async def run(path: str, batch_size: int = 100, progress_every: int = 10, target_status: str = "active",
-              refresh_stale: bool = False) -> dict:
+              refresh_stale: bool = False, bulk_id: uuid.UUID | None = None) -> dict:
     # Seed the tracker with the number of images that actually need OCR for this run's
     # --status scope, not a raw file count of BASE_PATH (which spans every status and
     # every already-processed image -- see the progress denominator being ~4x the real
@@ -239,7 +246,7 @@ async def run(path: str, batch_size: int = 100, progress_every: int = 10, target
         else:
             status_repo = ImageProcessingStatusRepository(session, PIPELINE)
             total = await status_repo.count_unprocessed(
-                None if target_status == "all" else target_status
+                None if target_status == "all" else target_status, bulk_id
             )
     if refresh_stale and not refresh_images:
         # Nothing stale: do not pay for loading the OCR models (EasyOCR x3, Tesseract, TrOCR on CUDA).
@@ -268,7 +275,7 @@ async def run(path: str, batch_size: int = 100, progress_every: int = 10, target
         try:
             producer = (
                 guarded_refresh_producer() if refresh_stale
-                else io_producer(path, io_queue, PIPELINE, metrics_listener, tracker, target_status)
+                else io_producer(path, io_queue, PIPELINE, metrics_listener, tracker, target_status, bulk_id)
             )
             await asyncio.gather(
                 producer,
@@ -291,26 +298,28 @@ async def run(path: str, batch_size: int = 100, progress_every: int = 10, target
                             failed=len(refresh_images) - refreshed)}
 
 
-async def _process(path: str, target_status: str, refresh_stale: bool = False) -> dict:
+async def _process(path: str, target_status: str, refresh_stale: bool = False,
+                   bulk_id: uuid.UUID | None = None) -> dict:
     batch_size = settings.GENERAL.BATCH_SIZE
     progress_every = settings.GENERAL.PROGRESS_EVERY
     return await run(path, batch_size=batch_size, progress_every=progress_every, target_status=target_status,
-                     refresh_stale=refresh_stale)
+                     refresh_stale=refresh_stale, bulk_id=bulk_id)
 
 
 async def main(trigger: str = "manual", run_id: uuid.UUID | None = None,
-               path: str | None = None, target_status: str = "active", refresh_stale: bool = False) -> None:
+               path: str | None = None, target_status: str = "active", refresh_stale: bool = False,
+               bulk_id: uuid.UUID | None = None) -> None:
     # path defaults to settings.BASE_PATH so the wrapper (scheduler/admin), which passes no
     # arguments beyond trigger/run_id, scans the same directory the CLI does.
     resolved_path = path if path is not None else settings.BASE_PATH
     if run_id is not None:
         async with finish_existing_run(run_id):
-            stats = await _process(resolved_path, target_status, refresh_stale)
+            stats = await _process(resolved_path, target_status, refresh_stale, bulk_id)
             if refresh_stale and stats:
                 await record_stats(run_id, stats)
     else:
         async with tracked_run(kind="extract_text_from_memes", trigger=trigger) as new_run_id:
-            stats = await _process(resolved_path, target_status, refresh_stale)
+            stats = await _process(resolved_path, target_status, refresh_stale, bulk_id)
             if refresh_stale and stats:
                 await record_stats(new_run_id, stats)
 
@@ -331,8 +340,11 @@ if __name__ == "__main__":
     parser.add_argument("--refresh-stale", action="store_true",
                         help="Re-run OCR on the cut_proposed images (recut) that still carry the stale OCR copied "
                              "from their source; ignores --status")
+    parser.add_argument("--bulk-id", type=uuid.UUID, default=None,
+                        help="With --status pending: only this ingestion bulk (default: every open bulk past hash_dedup)")
     args = parser.parse_args()
     load_env(args.env)
     source_path = settings.BASE_PATH
     print(f"Base path: {source_path}")
-    asyncio.run(main(path=source_path, target_status=args.status, refresh_stale=args.refresh_stale))
+    asyncio.run(main(path=source_path, target_status=args.status, refresh_stale=args.refresh_stale,
+                     bulk_id=args.bulk_id))

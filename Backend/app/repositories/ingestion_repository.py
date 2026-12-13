@@ -7,7 +7,7 @@ from sqlalchemy.orm import aliased
 
 from repository.ocr_text import concatenate_ocr_rows
 from rules.text_heavy_result import CLASSIFIER_NAME, TEXT_HEAVY
-from Storage.models import BatchRun, Image, ImageClassification, OCRText, RunStatus, TmpDuplicates
+from Storage.models import Image, ImageClassification, OCRText, TmpDuplicates
 
 # Ids per IN list: asyncpg caps a statement at 32,767 bind parameters and a batch can hold ~23k images.
 _ID_CHUNK = 10_000
@@ -16,19 +16,6 @@ _ID_CHUNK = 10_000
 class IngestionRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
-
-    async def get_active_run(self) -> Optional[BatchRun]:
-        result = await self.session.execute(
-            select(BatchRun)
-            .where(BatchRun.kind == "ingestion", BatchRun.status == str(RunStatus.started))
-            .order_by(BatchRun.created_at.desc())
-            .limit(1)
-        )
-        return result.scalar_one_or_none()
-
-    async def get_run(self, run_id) -> Optional[BatchRun]:
-        result = await self.session.execute(select(BatchRun).where(BatchRun.run_id == run_id))
-        return result.scalar_one_or_none()
 
     async def list_pending_images(self, batch_id):
         result = await self.session.execute(

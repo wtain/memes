@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 
 from batch.ingest_hash_dedup import plan_dropped_copies, run
 from repository.batch_runs import BatchRunRepository
+from tests.integration.conftest import make_run_bulk
 from repository.popularity import PopularityRepository
 from Storage.models import Image, PopularityAbsorption
 
@@ -24,7 +25,7 @@ async def _setup(tmp_path, db_session):
     source, base = tmp_path / "source", tmp_path / "base"
     source.mkdir()
     base.mkdir()
-    batch_id = await BatchRunRepository(db_session).create_run(
+    batch_id = await make_run_bulk(db_session, 
         kind="ingestion", trigger="manual", stage="hash_dedup")
     return source, base, batch_id
 
