@@ -1,13 +1,13 @@
 import { useState } from "react"
-import { Link } from "react-router-dom"
 import type { MemesApi } from "../../api/MemesApi"
-import { searchLink, stampText } from "../../discovery/format"
+import { stampText } from "../../discovery/format"
 import type { DiscoveryMisses, Kind, MissesParams, MissSort } from "../../discovery/types"
 import { useDiscoveryData } from "../../discovery/useDiscoveryData"
 import { CheckField, NumberField, SelectField, SIZES } from "./fields"
+import { QueryCells, SearchLinkCell } from "./queryCells"
+import { KINDS, queryRowKey } from "./queryRows"
 import ResultState from "./ResultState"
 
-const KINDS: readonly Kind[] = ["search", "meme_text", "all"]
 const SORTS: readonly MissSort[] = ["times", "explicit", "last"]
 
 export default function MissesTab({ memesApi }: { memesApi: MemesApi }) {
@@ -64,28 +64,19 @@ export default function MissesTab({ memesApi }: { memesApi: MemesApi }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {data.items.map((item) => {
-                        const link = item.query !== "" || item.tags.length > 0 ? searchLink(item.query, item.tags, item.kind) : null
-                        return (
-                          <tr key={`${item.kind}|${item.query}|${item.tags.join(",")}`} className="border-b align-top">
-                            <td className="p-2">{item.query || "(no text)"}</td>
-                            <td className="p-2">
-                              <div className="flex flex-wrap gap-1">
-                                {item.tags.map((tag) => <span key={tag} className="rounded bg-gray-100 px-1.5 text-xs">{tag}</span>)}
-                              </div>
-                            </td>
-                            <td className="p-2">{item.kind}</td>
-                            <td className="p-2">{item.times}</td>
-                            <td className="p-2">{item.explicit}</td>
-                            <td className="p-2">{item.searches.toFixed(1)}</td>
-                            <td className="p-2">{stampText(item.firstAt)}</td>
-                            <td className="p-2">{stampText(item.lastAt)}</td>
-                            <td className="p-2">{item.web}</td>
-                            <td className="p-2">{item.android}</td>
-                            <td className="p-2">{link && <Link to={link} className="underline">Search this</Link>}</td>
-                          </tr>
-                        )
-                      })}
+                      {data.items.map((item) => (
+                        <tr key={queryRowKey(item)} className="border-b align-top">
+                          <QueryCells item={item} />
+                          <td className="p-2">{item.times}</td>
+                          <td className="p-2">{item.explicit}</td>
+                          <td className="p-2">{item.searches.toFixed(1)}</td>
+                          <td className="p-2">{stampText(item.firstAt)}</td>
+                          <td className="p-2">{stampText(item.lastAt)}</td>
+                          <td className="p-2">{item.web}</td>
+                          <td className="p-2">{item.android}</td>
+                          <SearchLinkCell item={item} />
+                        </tr>
+                      ))}
                     </tbody>
                   </table>
                 </div>
