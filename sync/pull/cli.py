@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sync import connect, registry, report
+from sync.cli_output import emit, failed_report
 from sync.config import (ENVIRONMENTS, EXIT_GUARD, EXIT_OK, ConfigError, PreconditionError, SyncError, SyncSettings, exclusive_lock,
                          add_profile_argument, load_cli_settings, mark_dry, new_run_id, profile_flags, run_dir, state_dir)
 from sync.model import Klass
@@ -272,28 +273,6 @@ def _now() -> _dt.datetime:
     return _dt.datetime.now(_dt.timezone.utc)
 
 
-def _emit(doc: report.Document, folder: Path, args: argparse.Namespace, settings: SyncSettings, out, echo: bool = True) -> None:
-    sink = getattr(args, "document_sink", None)  # sync.run collects each child's document for the combined report
-    if sink is not None:
-        sink(doc)
-    top = args.top if args.top is not None else int(settings.get("report.top_n", report.DEFAULT_TOP_N))
-    max_ids = int(settings.get("report.max_ids", report.DEFAULT_MAX_IDS))
-    json_copy = args.json_path if args.json_path not in (None, "-") else None
-    written = report.write_report(doc, folder, top_n=top, max_ids=max_ids, json_copy=json_copy)
-    if not echo:
-        return
-    if args.json_path == "-":
-        out.write(report.render_json(doc, max_ids))
-    else:
-        out.write(written["summary"])
-
-
-def _failed_report(settings, args, run_id, folder, handshake=(), preconditions=(), out=None) -> None:
-    doc = report.Document(env=settings.env, run_id=run_id, tool=TOOL, dry=not args.apply, handshake=list(handshake),
-                          preconditions=list(preconditions))
-    _emit(doc, folder, args, settings, out or sys.stdout)
-
-
 def run_pull(args: argparse.Namespace, *, settings: SyncSettings | None = None, session_opener: Callable | None = None,
              capabilities: Callable | None = None, transport: Any = None, git_sha: str | None = None, now: _dt.datetime | None = None,
              lock: bool = True, out=None, err=None, ask: Callable[[str], str] | None = None) -> int:
@@ -310,7 +289,7 @@ def run_pull(args: argparse.Namespace, *, settings: SyncSettings | None = None, 
                 try:
                     stack.enter_context(exclusive_lock(settings))
                 except SyncError as exc:
-                    _failed_report(settings, args, run_id, folder, preconditions=[result("lock", False, "held")], out=out)
+                    failed_report(TOOL, settings, args, run_id, folder, preconditions=[result("lock", False, "held")], out=out)
                     raise exc
             return _locked(args, settings, mode, limits, run_id, folder, session_opener or connect.open_session, capabilities, transport,
                            git_sha, now, out, ask or input)
@@ -337,12 +316,12 @@ def _locked(args, settings: SyncSettings, mode: str, limits, run_id: str, folder
             hs = connect.handshake(env, "L", "normal", settings=settings, dev=dev, prod=prod, capabilities=caps, transport=transport,
                                    git_sha=git_sha, fail_fast=True, steps=handshake_steps(transport))
         except connect.HandshakeError as exc:
-            _failed_report(settings, args, run_id, folder, handshake=exc.results, out=out)
+            failed_report(TOOL, settings, args, run_id, folder, handshake=exc.results, out=out)
             raise
         directory = state_dir(settings, create=True)
         pre, previous = run_preconditions(settings, dev, prod, directory)
         if not all(p["ok"] for p in pre):
-            _failed_report(settings, args, run_id, folder, handshake=hs, preconditions=pre, out=out)
+            failed_report(TOOL, settings, args, run_id, folder, handshake=hs, preconditions=pre, out=out)
             raise PreconditionsFailed("precondition failed: " + ", ".join(p["id"] for p in pre if not p["ok"]), pre)
         ledger = state.load_ledger(directory) if mode == "mirror" else frozenset()
         with snap.snapshot(prod):
@@ -378,7 +357,7 @@ def _after_plan(args, settings, run_id, folder, inp, p: plan_mod.Plan, hs, pre, 
         doc = report.Document(env=env, run_id=run_id, tool=TOOL, dry=True, sections=[p.section], handshake=hs, preconditions=pre)
         doc.apply_command = report.apply_command(TOOL, env, doc.plan_hash, apply_flags(args))
         mark_dry(folder)
-        _emit(doc, folder, args, settings, out)
+        emit(doc, folder, args, settings, out)
         _print_notes(p, args, out)
         return EXIT_OK
 
@@ -392,7 +371,7 @@ def _after_plan(args, settings, run_id, folder, inp, p: plan_mod.Plan, hs, pre, 
         if blocking:
             refusal = "guard tripped before any write: " + ", ".join(blocking)
     if refusal:
-        _emit(doc, folder, args, settings, out)
+        emit(doc, folder, args, settings, out)
         raise Refusal(refusal)
 
     if not args.yes:
@@ -403,12 +382,12 @@ def _after_plan(args, settings, run_id, folder, inp, p: plan_mod.Plan, hs, pre, 
             typed = ""
         if typed != expected:
             raise Refusal("typed confirmation did not match; nothing was written")
-    _emit(doc, folder, args, settings, out, echo=False)  # the plan as read, on disk before the first write
+    emit(doc, folder, args, settings, out, echo=False)  # the plan as read, on disk before the first write
     outcome = apply_mod.run_apply(inp=inp, dev=dev, prod=prod, directory=directory, run_id=run_id, now=(now or _now()), out=out)
     if not outcome.ok:
         failed = report.Document(env=env, run_id=run_id, tool=TOOL, dry=False, sections=[p.section], handshake=hs, preconditions=pre,
                                  result={plan_mod.SECTION: {e.name: report.ResultEntry(failure=outcome.failure) for e in p.section.entries}})
-        _emit(failed, folder, args, settings, out)
+        emit(failed, folder, args, settings, out)
         raise ApplyFailed(f"the pull was rolled back, dev is unchanged ({outcome.failure}); run it again")
 
     finished = now or _now()
@@ -428,7 +407,7 @@ def _after_plan(args, settings, run_id, folder, inp, p: plan_mod.Plan, hs, pre, 
 
     done = report.Document(env=env, run_id=run_id, tool=TOOL, dry=False, sections=[p.section], handshake=hs, preconditions=pre,
                            result=result_of(p, outcome, inp))
-    _emit(done, folder, args, settings, out)
+    emit(done, folder, args, settings, out)
     _print_result(p, outcome, out)
     problems = []
     if bug.get("failed"):
