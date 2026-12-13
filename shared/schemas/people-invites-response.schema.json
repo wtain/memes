@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "people-invites-response.schema.json",
+  "title": "PeopleInvitesResponse",
+  "description": "GET /api/people/invites: every invite, newest first",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "invites"
+  ],
+  "properties": {
+    "invites": {
+      "type": "array",
+      "items": {
+        "$ref": "./people-invite.schema.json"
+      }
+    }
+  }
+}

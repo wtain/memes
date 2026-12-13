@@ -1,13 +1,16 @@
 import logging
 import mimetypes
+import time
 import uuid
 from datetime import datetime
 from typing import Optional, AsyncGenerator, Literal
 from urllib.parse import quote
 
 import unicodedata
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel
+from fastapi import Depends, HTTPException, Query, Request, Response
+from Backend.app.observability.logfiles import log_sampled
+from Backend.app.stage_policy import make_router
+from pydantic import BaseModel, model_serializer
 
 logger = logging.getLogger(__name__)
 from fastapi.responses import FileResponse
@@ -17,15 +20,39 @@ from Storage.db import get_async_db, AsyncSessionLocal
 from Backend.app.repositories.duplicate_decisions_repository import DuplicateDecisionsRepository
 from Backend.app.repositories.image_repository import ImageRepository
 from repository.ocr_lemmas import OCRLemmasRepository
+from Backend.app.services.abuse import check_search_inputs, enforce
 from Backend.app.services.cache import image_cache_headers, no_cache_headers
 from Backend.app.services.image_service import ImageService
 from Backend.app.services.image_store import get_image_path, image_exists
 from Backend.app.types.generated.meme import Schema as Meme
+from Backend.app.types.generated.memepopularity import Schema as MemePopularity
+from Backend.app.types.generated.memepopularityupdate import Schema as MemePopularityUpdate
+from Backend.app.types.generated.memeimpressions import Schema as MemeImpressions
+from Backend.app.types.generated.memesaves import Schema as MemeSaves
 from Backend.app.types.generated.imagedescription import Schema as ImageDescription
+from Backend.app.types.generated.trendingmemeitem import Schema as TrendingMemeItem
+from Backend.app.types.generated.trendingmemesresponse import Schema as TrendingMemesResponse
 from Backend.app.types.generated.memesearchresponse import Schema as MemeSearchResponse
 from Backend.app.types.generated.descriptionfeedbackresponse import Schema as DescriptionFeedbackResponse
 
-router = APIRouter(prefix="/images", tags=["images"])
+router = make_router(prefix="/images", tags=["images"])
+
+
+# Names without a leading underscore on purpose: they become OpenAPI schema names.
+class TrendingItemWire(TrendingMemeItem):
+    """Wire form of a trending item: the all-time view has no windowGain, so a None one is left out of the
+    JSON instead of being sent as null (keeps the all-time response unchanged)."""
+
+    @model_serializer(mode="wrap")
+    def _drop_empty_window_gain(self, handler):
+        data = handler(self)
+        if data.get("windowGain") is None:
+            data.pop("windowGain", None)
+        return data
+
+
+class TrendingPageWire(TrendingMemesResponse):
+    items: list[TrendingItemWire]
 
 
 class DuplicatePairModel(BaseModel):
@@ -45,14 +72,21 @@ class DuplicateDismissRequestModel(BaseModel):
     member_ids: list[uuid.UUID] | None = None
 
 
+class ClusterSimilarityCandidateModel(BaseModel):
+    distance: float
+    source: Literal["clip", "ocr_text"]
+
+
 class ClusterSimilarityPairModel(BaseModel):
     image_id1: str
     image_id2: str
-    overlap: float
+    overlap: float | None
+    candidates: list[ClusterSimilarityCandidateModel]
 
 
 class ClusterSimilarityResponseModel(BaseModel):
     pairs: list[ClusterSimilarityPairModel]
+    capped: bool
 
 
 class DescriptionNoteRequest(BaseModel):
@@ -70,6 +104,20 @@ class DuplicateDecisionItemModel(BaseModel):
 class DuplicateDecisionListResponseModel(BaseModel):
     items: list[DuplicateDecisionItemModel]
     total: int
+
+
+def metrics_enabled() -> bool:
+    from Backend.app.observability import enabled
+    return enabled()
+
+
+def _record_search_total(kind: str, started: float) -> None:
+    if metrics_enabled():
+        try:
+            from Backend.app.observability.metrics import record_search
+            record_search(kind, "total", time.perf_counter() - started)
+        except Exception:
+            pass
 
 
 # dependencies.py
@@ -96,11 +144,19 @@ async def get_images(
     limit: int = Query(20, ge=1, le=100),
     facets: Optional[str] = None,
     cursor: Optional[str] = None,
+    record: bool = True,
     service: ImageService = Depends(get_image_service),
 ):
+    check_search_inputs(q, facets)     # abuse.max_q_chars / max_facets / max_facet_value_chars (422), off on dev
     response.headers.update(no_cache_headers())
     ua = request.headers.get("user-agent", "")
-    return await service.search(q=q, raw_facets=facets, cursor=cursor, limit=limit, user_agent=ua)
+    started = time.perf_counter()
+    try:
+        return await service.search(
+            q=q, raw_facets=facets, cursor=cursor, limit=limit, user_agent=ua, record=record)
+    finally:
+        if (q or "").strip() or facets:     # the unfiltered browse feed is not a search
+            _record_search_total("smart", started)
 
 
 @router.get("/{image_id}/similar", response_model=MemeSearchResponse)
@@ -109,10 +165,16 @@ async def get_similar_images(
     response: Response,
     limit: int = Query(10, ge=1, le=100),
     source: Literal["image", "description", "description_note", "description_all"] = "image",
+    record: bool = True,
     service: ImageService = Depends(get_image_service),
 ):
     response.headers.update(no_cache_headers())
-    return await service.get_similar(image_id, limit=limit, source=source)
+    started = time.perf_counter()
+    try:
+        return await service.get_similar(image_id, limit=limit, source=source, record=record)
+    finally:
+        if source == "image":      # the CLIP image-embedding similarity; the description sources are not CLIP
+            _record_search_total("clip", started)
 
 
 @router.get("/{image_id}/descriptions", response_model=list[ImageDescription])
@@ -180,14 +242,68 @@ async def get_meme(
     return await service.get_meme(image_id)
 
 
+@router.get("/meme/{image_id}/popularity", response_model=MemePopularity)
+async def get_meme_popularity(
+    image_id: str,
+    response: Response,
+    service: ImageService = Depends(get_image_service),
+):
+    response.headers.update(no_cache_headers())
+    return await service.get_popularity(image_id)
+
+
+@router.put("/meme/{image_id}/popularity", response_model=MemePopularity)
+async def set_meme_popularity(
+    image_id: str,
+    body: MemePopularityUpdate,
+    response: Response,
+    service: ImageService = Depends(get_image_service),
+):
+    response.headers.update(no_cache_headers())
+    return await service.set_popularity(image_id, body.popularity)
+
+
+@router.post("/meme/{image_id}/saves", status_code=204)
+async def record_meme_save(
+    request: Request,
+    image_id: str,
+    searchId: Optional[str] = Query(None, max_length=64),
+    service: ImageService = Depends(get_image_service),
+):
+    enforce("saves", request)          # abuse.saves_per_min: 429 over the limit, off on dev
+    await service.record_save(image_id, searchId)
+    return Response(status_code=204, headers=no_cache_headers())
+
+
+@router.get("/meme/{image_id}/saves", response_model=MemeSaves)
+async def get_meme_saves(
+    image_id: str,
+    response: Response,
+    service: ImageService = Depends(get_image_service),
+):
+    response.headers.update(no_cache_headers())
+    return await service.get_saves(image_id)
+
+
+@router.get("/meme/{image_id}/impressions", response_model=MemeImpressions)
+async def get_meme_impressions(
+    image_id: str,
+    response: Response,
+    service: ImageService = Depends(get_image_service),
+):
+    response.headers.update(no_cache_headers())
+    return await service.get_impressions(image_id)
+
+
 @router.put("/meme/{image_id}/mark_flagged")
 async def mark_flagged(
     image_id: str,
     response: Response,
     reason: str | None = Query(None, max_length=50),
+    duplicateOf: str | None = Query(None, max_length=36),
     service: ImageService = Depends(get_image_service),
 ):
-    await service.mark_flagged(image_id, reason)
+    await service.mark_flagged(image_id, reason, duplicateOf)
 
 
 @router.put("/meme/{image_id}/unmark_flagged")
@@ -230,6 +346,19 @@ async def get_untagged_images(
 ):
     response.headers.update(no_cache_headers())
     return await service.get_untagged(cursor=cursor, limit=limit)
+
+
+# Must be before /{image_id} endpoint
+@router.get("/trending", response_model=TrendingPageWire)
+async def get_trending_images(
+    response: Response,
+    limit: int = Query(36, ge=1, le=100),
+    cursor: Optional[str] = None,
+    window: Literal["all", "30d"] = "all",
+    service: ImageService = Depends(get_image_service),
+):
+    response.headers.update(no_cache_headers())
+    return await service.get_trending(cursor=cursor, limit=limit, window=window)
 
 
 # Must be before /{image_id} endpoint
@@ -279,12 +408,21 @@ async def get_cluster_similarity(
     service: ImageService = Depends(get_image_service),
 ):
     response.headers.update(no_cache_headers())
-    pairs = await service.get_cluster_overlap_coefficients(cluster_id)
+    details = await service.get_cluster_pair_details(cluster_id)
     return ClusterSimilarityResponseModel(
         pairs=[
-            ClusterSimilarityPairModel(image_id1=str(a), image_id2=str(b), overlap=coeff)
-            for (a, b), coeff in pairs.items()
-        ]
+            ClusterSimilarityPairModel(
+                image_id1=str(pair.image_id1),
+                image_id2=str(pair.image_id2),
+                overlap=pair.overlap,
+                candidates=[
+                    ClusterSimilarityCandidateModel(distance=distance, source=source)
+                    for distance, source in pair.candidates
+                ],
+            )
+            for pair in details.pairs
+        ],
+        capped=details.capped,
     )
 
 
@@ -332,17 +470,28 @@ def content_disposition(filename: str) -> str:
     return f"inline; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
 
 
+def _record_image_miss() -> None:
+    if metrics_enabled():
+        try:
+            from Backend.app.observability.metrics import record_image
+            record_image(404)
+        except Exception:
+            pass
+
+
 @router.get("/{image_id}")
 async def get_image(image_id: str, response: Response, db: AsyncSession = Depends(get_async_db)):
     repo = ImageRepository(db)
     filename = await repo.get_filename(image_id)
 
     if not filename:
-        logger.warning("get_image 404: id=%s not in DB", image_id)
+        log_sampled(logger, "get_image_404:not_in_db", "get_image 404: image not in DB")
+        _record_image_miss()
         raise HTTPException(status_code=404, detail="Image not found")
 
     if not image_exists(filename):
-        logger.warning("get_image 404: id=%s filename=%r not on disk", image_id, filename)
+        log_sampled(logger, "get_image_404:file_missing", "get_image 404: image file not on disk")
+        _record_image_miss()
         raise HTTPException(status_code=404, detail="Image file missing")
 
     mime_type, _ = mimetypes.guess_type(filename)
@@ -351,6 +500,12 @@ async def get_image(image_id: str, response: Response, db: AsyncSession = Depend
     cd = content_disposition(filename)
     headers['Content-Disposition'] = cd
     headers['Access-Control-Allow-Origin'] = '*'
+    if metrics_enabled():
+        try:
+            from Backend.app.observability.metrics import timed_file_response
+            return timed_file_response(get_image_path(filename), headers)
+        except Exception:
+            pass
     return FileResponse(
         get_image_path(filename),
         headers=headers,

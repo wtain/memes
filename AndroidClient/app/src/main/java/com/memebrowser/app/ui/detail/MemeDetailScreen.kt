@@ -35,6 +35,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -53,12 +54,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.memebrowser.app.data.capabilities.FeatureVisibility
 import com.memebrowser.app.data.model.Meme
 import com.memebrowser.app.data.model.MemeTag
+import com.memebrowser.app.ui.suggestions.SuggestionTexts
 import me.saket.telephoto.zoomable.coil.ZoomableAsyncImage
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,6 +72,7 @@ fun MemeDetailScreen(
     onBack: () -> Unit,
     onNavigateToMeme: (id: String, source: String) -> Unit,
     onTagClick: (category: String, value: String) -> Unit = { _, _ -> },
+    visibility: FeatureVisibility = FeatureVisibility.ALL,
     viewModel: MemeDetailViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -81,6 +86,15 @@ fun MemeDetailScreen(
             snackbarHostState.showSnackbar(state.error!!)
             viewModel.dismissError()
         }
+    }
+    // D18: the context is fetched only while the contributor actions are visible; losing them closes any sheet (D4).
+    LaunchedEffect(visibility.contribute) {
+        viewModel.setContributeVisible(visibility.contribute)
+    }
+    LaunchedEffect(state.contribute.message) {
+        val message = state.contribute.message ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.dismissContributeMessage()
     }
     LaunchedEffect(state.saveSuccess) {
         if (state.saveSuccess) {
@@ -133,6 +147,7 @@ fun MemeDetailScreen(
                     isSaving = state.isSaving,
                     onSave = { viewModel.saveToGallery(context) },
                     onShare = { viewModel.share(context) },
+                    showFlagToggle = visibility.showFlagToggle,
                     onToggleFlagged = { viewModel.toggleFlagged() },
                     similarMemes = state.similarMemes,
                     isLoadingSimilar = state.isLoadingSimilar,
@@ -140,7 +155,10 @@ fun MemeDetailScreen(
                     onSimilarSourceChange = { viewModel.setSimilarSource(it) },
                     onSimilarMemeClick = onNavigateToMeme,
                     onTagClick = onTagClick,
-                    onInfoClick = { showDescriptions = true }
+                    onInfoClick = { showDescriptions = true },
+                    contribute = state.contribute,
+                    onSuggestNote = viewModel::openNoteSheet,
+                    onSuggestFlag = viewModel::openFlagSheet,
                 )
             }
         }
@@ -149,8 +167,27 @@ fun MemeDetailScreen(
             DescriptionsBottomSheet(
                 descriptions = state.descriptions,
                 onDismiss = { showDescriptions = false },
-                onFeedback = { promptKey, action -> viewModel.setDescriptionFeedback(promptKey, action) }
+                onFeedback = { promptKey, action -> viewModel.setDescriptionFeedback(promptKey, action) },
+                showFeedback = visibility.showDescriptionFeedback
             )
+        }
+
+        when (val sheet = state.contribute.sheet) {
+            is NoteSheetState -> SuggestNoteSheet(
+                state = sheet,
+                onTextChange = viewModel::onNoteTextChange,
+                onSend = viewModel::sendNote,
+                onDismiss = viewModel::closeSheet,
+            )
+            is FlagSheetState -> SuggestFlagSheet(
+                state = sheet,
+                onReasonChange = viewModel::onFlagReasonChange,
+                onCommentChange = viewModel::onFlagCommentChange,
+                onOtherChange = viewModel::onFlagOtherChange,
+                onSend = viewModel::sendFlag,
+                onDismiss = viewModel::closeSheet,
+            )
+            null -> Unit
         }
 
         SnackbarHost(
@@ -168,6 +205,7 @@ private fun BottomActionBar(
     isSaving: Boolean,
     onSave: () -> Unit,
     onShare: () -> Unit,
+    showFlagToggle: Boolean,
     onToggleFlagged: () -> Unit,
     similarMemes: List<Meme>,
     isLoadingSimilar: Boolean,
@@ -175,7 +213,10 @@ private fun BottomActionBar(
     onSimilarSourceChange: (String) -> Unit,
     onSimilarMemeClick: (id: String, source: String) -> Unit,
     onTagClick: (category: String, value: String) -> Unit,
-    onInfoClick: () -> Unit
+    onInfoClick: () -> Unit,
+    contribute: ContributeState = ContributeState(),
+    onSuggestNote: () -> Unit = {},
+    onSuggestFlag: () -> Unit = {},
 ) {
     val visibleTags = remember(meme.tags) {
         meme.tags.orEmpty().filter { it.score == null || it.score > 0.3f }
@@ -241,6 +282,10 @@ private fun BottomActionBar(
             TagsRow(tags = visibleTags, onTagClick = onTagClick)
         }
 
+        if (contribute.showActions) {
+            ContributeActions(enabled = contribute.actionsEnabled, onSuggestNote = onSuggestNote, onSuggestFlag = onSuggestFlag)
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly
@@ -255,20 +300,41 @@ private fun BottomActionBar(
             IconButton(onClick = onShare) {
                 Icon(Icons.Default.Share, contentDescription = "Share", tint = Color.White)
             }
-            IconButton(onClick = onToggleFlagged) {
-                if (meme.flagged == true) {
-                    Icon(
-                        Icons.Default.CheckCircle,
-                        contentDescription = "Unmark flagged",
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                } else {
-                    Icon(Icons.Default.Block, contentDescription = "Mark flagged", tint = Color.White)
+            if (showFlagToggle) {
+                IconButton(onClick = onToggleFlagged) {
+                    if (meme.flagged == true) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = "Unmark flagged",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    } else {
+                        Icon(Icons.Default.Block, contentDescription = "Mark flagged", tint = Color.White)
+                    }
                 }
             }
             IconButton(onClick = onInfoClick) {
                 Icon(Icons.Default.Info, contentDescription = "Description", tint = Color.White)
             }
+        }
+    }
+}
+
+/** "Suggest a note" and "Suggest a flag" (prod contributors only); disabled until the meme's context is known. */
+@Composable
+private fun ContributeActions(enabled: Boolean, onSuggestNote: () -> Unit, onSuggestFlag: () -> Unit) {
+    val textColor = if (enabled) Color.White else Color.White.copy(alpha = 0.5f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+    ) {
+        OutlinedButton(onClick = onSuggestNote, enabled = enabled, modifier = Modifier.testTag("suggest_note_button")) {
+            Text(SuggestionTexts.SUGGEST_NOTE, color = textColor)
+        }
+        OutlinedButton(onClick = onSuggestFlag, enabled = enabled, modifier = Modifier.testTag("suggest_flag_button")) {
+            Text(SuggestionTexts.SUGGEST_FLAG, color = textColor)
         }
     }
 }

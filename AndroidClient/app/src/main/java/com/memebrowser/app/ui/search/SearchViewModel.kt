@@ -1,18 +1,22 @@
 package com.memebrowser.app.ui.search
 
 import androidx.lifecycle.SavedStateHandle
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.memebrowser.app.data.model.Facet
 import com.memebrowser.app.data.model.Meme
 import com.memebrowser.app.data.repository.EnvironmentRepository
 import com.memebrowser.app.data.repository.MemeRepository
+import com.memebrowser.app.data.settings.AppSettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -33,14 +37,18 @@ data class SearchUiState(
     val error: String? = null,
     val nextCursor: String? = null,
     val hasNext: Boolean = false,
-    val healthStatus: HealthStatus = HealthStatus.Unknown
+    /** Id of the latest search_history row the server returned for this list; sent with a save (S6). */
+    val searchId: String? = null,
+    val healthStatus: HealthStatus = HealthStatus.Unknown,
+    val gridMinSizeDp: Int = AppSettingsStore.DEFAULT_GRID_MIN_SIZE_DP
 )
 
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val repo: MemeRepository,
-    private val envRepo: EnvironmentRepository
+    private val envRepo: EnvironmentRepository,
+    private val settings: AppSettingsStore
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SearchUiState())
@@ -52,6 +60,9 @@ class SearchViewModel @Inject constructor(
 
     init {
         checkHealth()
+        viewModelScope.launch {
+            settings.gridMinSizeDp.collect { dp -> _state.update { it.copy(gridMinSizeDp = dp) } }
+        }
         // Consume a pending tag filter written by the detail screen before navigating back.
         viewModelScope.launch {
             savedStateHandle.getStateFlow<String?>("pending_tag", null).collect { raw ->
@@ -65,6 +76,7 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch {
             envRepo.selectedEnvironmentId.collect { envId ->
                 val isSwitch = currentEnvId != null && currentEnvId != envId
+                Log.i(TAG, "Selected environment changed (switch=$isSwitch); searching again")
                 currentEnvId = envId
                 val restoredQuery = queryPerEnv[envId] ?: ""
                 if (isSwitch) {
@@ -116,12 +128,14 @@ class SearchViewModel @Inject constructor(
             repo.search(
                 query = s.query.takeIf { it.isNotBlank() },
                 facets = s.activeFacets.joinToString(",").takeIf { it.isNotEmpty() },
-                cursor = s.nextCursor
+                cursor = s.nextCursor,
+                limit = settings.resultsPerPage.first()
             ).onSuccess { response ->
                 _state.update { it.copy(
                     items = (it.items + (response.items ?: emptyList())).distinctBy { m -> m.id },
                     nextCursor = response.nextCursor,
                     hasNext = response.hasNext ?: false,
+                    searchId = response.searchId ?: it.searchId,
                     isLoadingMore = false
                 )}
             }.onFailure { e ->
@@ -145,22 +159,32 @@ class SearchViewModel @Inject constructor(
         searchJob?.cancel()
         val s = _state.value
         searchJob = viewModelScope.launch {
-            _state.update { it.copy(isLoading = true, error = null, items = emptyList(), nextCursor = null, hasNext = false) }
+            _state.update { it.copy(isLoading = true, error = null, items = emptyList(), nextCursor = null, hasNext = false, searchId = null) }
             repo.search(
                 query = s.query.takeIf { it.isNotBlank() },
                 facets = s.activeFacets.joinToString(",").takeIf { it.isNotEmpty() },
-                cursor = null
+                cursor = null,
+                limit = settings.resultsPerPage.first()
             ).onSuccess { response ->
+                Log.i(TAG, "Search returned ${response.items?.size ?: 0} items")
                 _state.update { it.copy(
                     items = response.items ?: emptyList(),
                     facets = response.facets ?: emptyList(),
                     nextCursor = response.nextCursor,
                     hasNext = response.hasNext ?: false,
+                    searchId = response.searchId,
                     isLoading = false
                 )}
             }.onFailure { e ->
+                // A search replaced by a newer one is cancelled; it must not clear the newer one's loading state.
+                if (e is CancellationException) throw e
+                Log.w(TAG, "Search failed", e)
                 _state.update { it.copy(error = e.message, isLoading = false) }
             }
         }
+    }
+
+    private companion object {
+        const val TAG = "SearchViewModel"
     }
 }

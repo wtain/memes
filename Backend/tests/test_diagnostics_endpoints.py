@@ -9,11 +9,12 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 from unittest.mock import AsyncMock
 
 from Backend.app.api import diagnostics as diagnostics_module
+from Backend.app.auth.roles import ANONYMOUS_CALLER
 from Backend.app.api.diagnostics import router as diagnostics_router
 from Backend.app.services.statistics_snapshot_service import statistics_payload
 
@@ -62,6 +63,8 @@ def _fake_stats_row(**overrides):
         trends_runs=4, trend_sources=2,
         descriptions_approved=21, descriptions_rejected=3, descriptions_feedback_total=24,
         ocr_missing_text_heavy_classification=7, text_heavy_missing_embeddings=4, embeddings_missing_lemmas=2,
+        comics_draft=2, comics_built=5, comics_panels_kept=9, comics_panels_retired=11,
+        comics_built_unprocessed=1,
     )
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
@@ -106,6 +109,29 @@ class TestStatistics:
         assert data["memes"]["ocr_missing_text_heavy_classification"] == 7
         assert data["memes"]["text_heavy_missing_embeddings"] == 4
         assert data["memes"]["embeddings_missing_lemmas"] == 2
+
+    def test_statistics_includes_comics_block(self, client, mock_diagnostics_repo):
+        mock_diagnostics_repo.get_statistics.return_value = _fake_stats_row()
+
+        response = client.get("/api/diagnostics/statistics")
+
+        assert response.status_code == 200
+        assert response.json()["comics"] == {
+            "draft": 2, "built": 5, "panelsKept": 9, "panelsRetired": 11, "builtUnprocessed": 1,
+        }
+
+    def test_snapshot_without_comics_block_is_recomputed(self, client, mock_diagnostics_repo, mock_snapshots_repo):
+        # a snapshot stored before the comics block existed
+        old_payload = statistics_payload(_fake_stats_row())
+        del old_payload["comics"]
+        mock_snapshots_repo.get.return_value = SimpleNamespace(payload=old_payload, computed_at=_fresh_time())
+        mock_diagnostics_repo.get_statistics.return_value = _fake_stats_row(comics_built=42)
+
+        response = client.get("/api/diagnostics/statistics")
+
+        assert response.status_code == 200
+        assert response.json()["comics"]["built"] == 42
+        mock_snapshots_repo.upsert.assert_awaited_once()
 
     def test_statistics_zero_feedback(self, client, mock_diagnostics_repo):
         mock_diagnostics_repo.get_statistics.return_value = _fake_stats_row(
@@ -255,3 +281,47 @@ class TestStatistics:
 
         assert response.status_code == 500
         mock_snapshots_repo.upsert.assert_not_awaited()
+
+
+# --- capabilities: the auth block (auth A7a) ------------------------------------------------------------------------------------
+
+def _capabilities_auth(monkeypatch, stage, client_id=None, anonymous_access="closed"):
+    import asyncio
+
+    import config.stage
+    from Backend.app import stage_policy
+
+    monkeypatch.setattr(config.stage, "STAGE", stage)
+    if client_id is None:
+        monkeypatch.delenv("GOOGLE_OAUTH_CLIENT_ID", raising=False)
+    else:
+        monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", client_id)
+    real_get = stage_policy.settings.get
+    monkeypatch.setattr(stage_policy, "settings", SimpleNamespace(
+        get=lambda key, default=None: anonymous_access if key == "auth.anonymous_access" else real_get(key, default)))
+    body = asyncio.run(diagnostics_module.capabilities(Response(), ANONYMOUS_CALLER)).model_dump(mode="json")
+    return body["auth"]
+
+
+def test_capabilities_auth_on_prod(monkeypatch):
+    assert _capabilities_auth(monkeypatch, "prod", "web-client.apps.example") == {
+        "googleWebClientId": "web-client.apps.example", "anonymousAccess": "closed"}
+    assert _capabilities_auth(monkeypatch, "prod", "web-client.apps.example", "browse") == {
+        "googleWebClientId": "web-client.apps.example", "anonymousAccess": "browse"}
+
+
+@pytest.mark.parametrize("value", ["not-configured", "", None])
+def test_capabilities_auth_placeholder_is_null(monkeypatch, value):
+    assert _capabilities_auth(monkeypatch, "prod", value) == {"googleWebClientId": None, "anonymousAccess": "closed"}
+
+
+def test_capabilities_auth_on_dev(monkeypatch):
+    """Dev enforces nothing: no Google sign-in to offer, and everything is browsable."""
+    assert _capabilities_auth(monkeypatch, "dev", "web-client.apps.example") == {
+        "googleWebClientId": None, "anonymousAccess": "browse"}
+
+
+def test_capabilities_route_carries_the_auth_block(client):
+    body = client.get("/api/diagnostics/capabilities").json()
+    assert set(body) == {"stage", "environment", "features", "auth", "role"}
+    assert set(body["auth"]) == {"googleWebClientId", "anonymousAccess"}

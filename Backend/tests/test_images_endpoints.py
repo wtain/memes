@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from fastapi import FastAPI
 
 from Backend.app.api.images import router as images_router
+from Backend.app.services.image_service import ClusterPairDetail, ClusterPairDetails
 from Backend.app.types.generated.meme import Schema as Meme
 from Backend.app.types.generated.memetag import Schema as MemeTag
 from Backend.app.types.generated.facet import Schema as Facet
@@ -100,6 +101,31 @@ class TestGetImages:
         assert call_kwargs["q"] is None
         assert call_kwargs["limit"] == 20
         assert call_kwargs["cursor"] is None
+
+    def test_endpoint_passes_record_through(self, client, mock_image_service):
+        mock_image_service.search.return_value = MemeSearchResponse(
+            items=[], nextCursor=None, hasNext=False, facets=[])
+
+        client.get("/api/images?record=false")
+        assert mock_image_service.search.call_args.kwargs["record"] is False
+
+        client.get("/api/images")
+        assert mock_image_service.search.call_args.kwargs["record"] is True
+
+    def test_endpoint_record_zero_is_false(self, client, mock_image_service):
+        mock_image_service.search.return_value = MemeSearchResponse(
+            items=[], nextCursor=None, hasNext=False, facets=[])
+
+        response = client.get("/api/images?record=0")
+        assert response.status_code == 200
+        assert mock_image_service.search.call_args.kwargs["record"] is False
+
+    def test_endpoint_record_garbage_is_422(self, client, mock_image_service):
+        mock_image_service.search.reset_mock()
+
+        response = client.get("/api/images?record=maybe")
+        assert response.status_code == 422
+        mock_image_service.search.assert_not_called()
 
     def test_get_images_with_search_query(self, client, mock_image_service):
         """Test getting images with search query."""
@@ -280,7 +306,7 @@ class TestMarkFlagged:
 
         # Assert
         assert response.status_code == 200
-        mock_image_service.mark_flagged.assert_called_once_with("123", None)
+        mock_image_service.mark_flagged.assert_called_once_with("123", None, None)
 
     def test_mark_flagged_with_reason(self, client, mock_image_service):
         mock_image_service.mark_flagged.return_value = None
@@ -288,7 +314,15 @@ class TestMarkFlagged:
         response = client.put("/api/images/meme/123/mark_flagged?reason=duplicate_review")
 
         assert response.status_code == 200
-        mock_image_service.mark_flagged.assert_called_once_with("123", "duplicate_review")
+        mock_image_service.mark_flagged.assert_called_once_with("123", "duplicate_review", None)
+
+    def test_mark_flagged_with_duplicate_of(self, client, mock_image_service):
+        mock_image_service.mark_flagged.return_value = None
+
+        response = client.put("/api/images/meme/123/mark_flagged?reason=agent_review&duplicateOf=456")
+
+        assert response.status_code == 200
+        mock_image_service.mark_flagged.assert_called_once_with("123", "agent_review", "456")
 
     def test_mark_flagged_multiple_times(self, client, mock_image_service):
         """Test marking the same image as flagged multiple times (should be idempotent)."""
@@ -315,7 +349,7 @@ class TestMarkFlagged:
 
         # Assert
         assert response.status_code == 200
-        mock_image_service.mark_flagged.assert_called_once_with(uuid_id, None)
+        mock_image_service.mark_flagged.assert_called_once_with(uuid_id, None, None)
 
     def test_mark_flagged_service_error(self, client, mock_image_service):
         """Test handling of service errors when marking flagged."""
@@ -341,6 +375,24 @@ class TestUnmarkFlagged:
         # Assert
         assert response.status_code == 200
         mock_image_service.unmark_flagged.assert_called_once_with("123")
+
+    def test_unmark_flagged_comics_source_is_409(self, client, mock_image_service):
+        from fastapi import HTTPException
+        mock_image_service.unmark_flagged.side_effect = HTTPException(409, detail={"code": "comics_source_flag"})
+
+        response = client.put("/api/images/meme/123/unmark_flagged")
+
+        assert response.status_code == 409
+        assert response.json() == {"detail": {"code": "comics_source_flag"}}
+
+    def test_mark_flagged_comics_source_is_409(self, client, mock_image_service):
+        from fastapi import HTTPException
+        mock_image_service.mark_flagged.side_effect = HTTPException(409, detail={"code": "comics_source_flag"})
+
+        response = client.put("/api/images/meme/123/mark_flagged?reason=duplicate_review")
+
+        assert response.status_code == 409
+        assert response.json() == {"detail": {"code": "comics_source_flag"}}
 
     def test_unmark_flagged_multiple_times(self, client, mock_image_service):
         """Test unmarking the same image as flagged multiple times (should be idempotent)."""
@@ -396,7 +448,7 @@ class TestMarkUnmarkFlaggedWorkflow:
         # Assert
         assert mark_response.status_code == 200
         assert unmark_response.status_code == 200
-        mock_image_service.mark_flagged.assert_called_once_with(image_id, None)
+        mock_image_service.mark_flagged.assert_called_once_with(image_id, None, None)
         mock_image_service.unmark_flagged.assert_called_once_with(image_id)
 
 
@@ -444,6 +496,76 @@ class TestGetFlagged:
         mock_image_service.get_is_flagged.assert_called_once_with(uuid_id)
 
 
+class TestGetPopularity:
+    """Tests for GET /api/images/meme/{image_id}/popularity."""
+
+    ID = "550e8400-e29b-41d4-a716-446655440000"
+
+    def test_returns_shape_and_no_cache_headers(self, client, mock_image_service):
+        from Backend.app.types.generated.memepopularity import Schema as MemePopularity
+        mock_image_service.get_popularity.return_value = MemePopularity(
+            popularity=3, status="normal",
+            breakdown=[{"source": "own", "count": 1}, {"source": "cluster_review", "count": 2}])
+
+        response = client.get(f"/api/images/meme/{self.ID}/popularity")
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "popularity": 3, "status": "normal",
+            "breakdown": [{"source": "own", "count": 1}, {"source": "cluster_review", "count": 2}]}
+        assert "no-cache" in response.headers["cache-control"]
+        mock_image_service.get_popularity.assert_called_once_with(self.ID)
+
+    def test_service_404_maps_to_404(self, client, mock_image_service):
+        from fastapi import HTTPException
+        mock_image_service.get_popularity.side_effect = HTTPException(status_code=404, detail="Image not found")
+        response = client.get("/api/images/meme/nope/popularity")
+        assert response.status_code == 404
+
+
+class TestPutPopularity:
+    """Tests for PUT /api/images/meme/{image_id}/popularity."""
+
+    ID = "550e8400-e29b-41d4-a716-446655440000"
+
+    def test_returns_shape_and_no_cache_headers(self, client, mock_image_service):
+        from Backend.app.types.generated.memepopularity import Schema as MemePopularity
+        mock_image_service.set_popularity.return_value = MemePopularity(
+            popularity=40, status="normal",
+            breakdown=[{"source": "own", "count": 1}, {"source": "adjustment", "count": 39}])
+
+        response = client.put(f"/api/images/meme/{self.ID}/popularity", json={"popularity": 40})
+
+        assert response.status_code == 200
+        assert response.json() == {
+            "popularity": 40, "status": "normal",
+            "breakdown": [{"source": "own", "count": 1}, {"source": "adjustment", "count": 39}]}
+        assert "no-cache" in response.headers["cache-control"]
+        mock_image_service.set_popularity.assert_called_once_with(self.ID, 40)
+
+    @pytest.mark.parametrize("body", [
+        {"popularity": 0}, {"popularity": -3}, {"popularity": 1000001},
+        {"popularity": 40.5}, {"popularity": "many"}, {},
+    ])
+    def test_invalid_body_is_422(self, client, mock_image_service, body):
+        response = client.put(f"/api/images/meme/{self.ID}/popularity", json=body)
+        assert response.status_code == 422
+        mock_image_service.set_popularity.assert_not_called()
+
+    def test_bounds_are_accepted(self, client, mock_image_service):
+        from Backend.app.types.generated.memepopularity import Schema as MemePopularity
+        mock_image_service.set_popularity.return_value = MemePopularity(popularity=1, status="normal", breakdown=[])
+        for value in (1, 1000000):
+            assert client.put(f"/api/images/meme/{self.ID}/popularity", json={"popularity": value}).status_code == 200
+
+    @pytest.mark.parametrize("code", [404, 409])
+    def test_service_errors_map_through(self, client, mock_image_service, code):
+        from fastapi import HTTPException
+        mock_image_service.set_popularity.side_effect = HTTPException(status_code=code, detail="x")
+        response = client.put(f"/api/images/meme/{self.ID}/popularity", json={"popularity": 5})
+        assert response.status_code == code
+
+
 class TestGetSimilarImages:
     """Tests for GET /api/images/{image_id}/similar endpoint."""
 
@@ -488,7 +610,7 @@ class TestGetSimilarImages:
         assert data["items"][0]["cosineDistance"] == 0.031
         assert data["items"][1]["id"] == "similar-2"
         assert data["items"][1]["cosineDistance"] == 0.089
-        mock_image_service.get_similar.assert_called_once_with("123", limit=10, source="image")
+        mock_image_service.get_similar.assert_called_once_with("123", limit=10, source="image", record=True)
 
     def test_get_similar_images_no_results(self, client, mock_image_service):
         """Test getting similar images when no similar images found."""
@@ -508,7 +630,7 @@ class TestGetSimilarImages:
         assert response.status_code == 200
         data = response.json()
         assert len(data["items"]) == 0
-        mock_image_service.get_similar.assert_called_once_with("456", limit=10, source="image")
+        mock_image_service.get_similar.assert_called_once_with("456", limit=10, source="image", record=True)
 
     def test_get_similar_images_with_uuid(self, client, mock_image_service):
         """Test getting similar images with UUID format."""
@@ -527,7 +649,7 @@ class TestGetSimilarImages:
 
         # Assert
         assert response.status_code == 200
-        mock_image_service.get_similar.assert_called_once_with(uuid_id, limit=10, source="image")
+        mock_image_service.get_similar.assert_called_once_with(uuid_id, limit=10, source="image", record=True)
 
     def test_get_similar_images_with_source_description(self, client, mock_image_service):
         """Test that the source query param is passed through to the service."""
@@ -537,7 +659,7 @@ class TestGetSimilarImages:
         response = client.get("/api/images/123/similar?source=description")
 
         assert response.status_code == 200
-        mock_image_service.get_similar.assert_called_once_with("123", limit=10, source="description")
+        mock_image_service.get_similar.assert_called_once_with("123", limit=10, source="description", record=True)
 
     def test_get_similar_images_with_description_note_source(self, client, mock_image_service):
         mock_image_service.get_similar.return_value = MemeSearchResponse(items=[], facets=[], hasNext=False)
@@ -545,7 +667,7 @@ class TestGetSimilarImages:
         response = client.get("/api/images/123/similar?source=description_note")
 
         assert response.status_code == 200
-        mock_image_service.get_similar.assert_called_once_with("123", limit=10, source="description_note")
+        mock_image_service.get_similar.assert_called_once_with("123", limit=10, source="description_note", record=True)
 
     def test_get_similar_images_with_description_all_source(self, client, mock_image_service):
         mock_image_service.get_similar.return_value = MemeSearchResponse(items=[], facets=[], hasNext=False)
@@ -553,7 +675,15 @@ class TestGetSimilarImages:
         response = client.get("/api/images/123/similar?source=description_all")
 
         assert response.status_code == 200
-        mock_image_service.get_similar.assert_called_once_with("123", limit=10, source="description_all")
+        mock_image_service.get_similar.assert_called_once_with("123", limit=10, source="description_all", record=True)
+
+    def test_get_similar_images_record_false_is_passed_through(self, client, mock_image_service):
+        mock_image_service.get_similar.return_value = MemeSearchResponse(items=[], facets=[], hasNext=False)
+
+        response = client.get("/api/images/123/similar?limit=60&record=false")
+
+        assert response.status_code == 200
+        mock_image_service.get_similar.assert_called_once_with("123", limit=60, source="image", record=False)
 
 
 class TestGetImageDescriptions:
@@ -1510,18 +1640,53 @@ class TestUndoDismissDuplicates:
 class TestClusterSimilarity:
     """Tests for GET /api/images/duplicates/clusters/{cluster_id}/similarity."""
 
+    A = uuid.UUID("11111111-1111-1111-1111-111111111111")
+    B = uuid.UUID("22222222-2222-2222-2222-222222222222")
+
     def test_similarity_success(self, client, mock_image_service):
-        a = uuid.UUID("11111111-1111-1111-1111-111111111111")
-        b = uuid.UUID("22222222-2222-2222-2222-222222222222")
-        mock_image_service.get_cluster_overlap_coefficients.return_value = {(a, b): 0.75}
+        mock_image_service.get_cluster_pair_details.return_value = ClusterPairDetails(
+            pairs=[ClusterPairDetail(self.A, self.B, 0.75, [(0.03, "clip"), (0.08, "ocr_text")])],
+            capped=False,
+        )
 
         response = client.get("/api/images/duplicates/clusters/141/similarity")
 
         assert response.status_code == 200
-        data = response.json()
-        assert data["pairs"] == [{
-            "image_id1": str(a), "image_id2": str(b), "overlap": 0.75,
-        }]
+        assert response.json() == {
+            "pairs": [{
+                "image_id1": str(self.A), "image_id2": str(self.B), "overlap": 0.75,
+                "candidates": [
+                    {"distance": 0.03, "source": "clip"},
+                    {"distance": 0.08, "source": "ocr_text"},
+                ],
+            }],
+            "capped": False,
+        }
+        mock_image_service.get_cluster_pair_details.assert_awaited_once_with(141)
+
+    def test_null_overlap_and_no_candidates(self, client, mock_image_service):
+        mock_image_service.get_cluster_pair_details.return_value = ClusterPairDetails(
+            pairs=[ClusterPairDetail(self.A, self.B, None, [])], capped=False,
+        )
+
+        data = client.get("/api/images/duplicates/clusters/141/similarity").json()
+
+        assert data["pairs"][0]["overlap"] is None
+        assert data["pairs"][0]["candidates"] == []
+
+    def test_capped_cluster_has_no_pairs(self, client, mock_image_service):
+        mock_image_service.get_cluster_pair_details.return_value = ClusterPairDetails(pairs=[], capped=True)
+
+        data = client.get("/api/images/duplicates/clusters/141/similarity").json()
+
+        assert data == {"pairs": [], "capped": True}
+
+    def test_response_is_not_cached(self, client, mock_image_service):
+        mock_image_service.get_cluster_pair_details.return_value = ClusterPairDetails(pairs=[], capped=False)
+
+        response = client.get("/api/images/duplicates/clusters/141/similarity")
+
+        assert "no-store" in response.headers["cache-control"]
 
 
 class TestListDuplicateDecisions:
@@ -1550,3 +1715,171 @@ class TestListDuplicateDecisions:
 
         assert response.status_code == 200
         mock_image_service.list_duplicate_decisions.assert_called_once_with(limit=5, offset=10)
+
+
+class TestGetTrendingImages:
+    """Tests for GET /api/images/trending endpoint."""
+
+    @staticmethod
+    def _response():
+        from Backend.app.types.generated.trendingmemeitem import Schema as TrendingMemeItem
+        from Backend.app.types.generated.trendingmemesresponse import Schema as TrendingMemesResponse
+        meme = Meme(id="t-1", imageUrl="/api/images/t-1", text=[], tags=[], originalFileName="t1.jpg", flagged=False)
+        return TrendingMemesResponse(items=[TrendingMemeItem(meme=meme, popularity=5)], nextCursor="c1", hasNext=True)
+
+    def test_success_shape_defaults_and_no_cache_headers(self, client, mock_image_service):
+        mock_image_service.get_trending.return_value = self._response()
+
+        response = client.get("/api/images/trending")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["items"][0]["meme"]["id"] == "t-1"
+        assert data["items"][0]["popularity"] == 5
+        assert data["nextCursor"] == "c1" and data["hasNext"] is True
+        assert "facets" not in data
+        assert "no-cache" in response.headers["cache-control"]
+        assert mock_image_service.get_trending.call_args.kwargs == {"cursor": None, "limit": 36, "window": "all"}
+        assert "windowGain" not in data["items"][0]
+
+    def test_passes_cursor_and_limit(self, client, mock_image_service):
+        mock_image_service.get_trending.return_value = self._response()
+
+        client.get("/api/images/trending", params={"limit": 100, "cursor": "abc"})
+
+        assert mock_image_service.get_trending.call_args.kwargs == {"cursor": "abc", "limit": 100, "window": "all"}
+
+    def test_all_window_response_keeps_null_next_cursor_and_omits_window_gain(self, client, mock_image_service):
+        from Backend.app.types.generated.trendingmemeitem import Schema as TrendingMemeItem
+        from Backend.app.types.generated.trendingmemesresponse import Schema as TrendingMemesResponse
+        meme = Meme(id="t-1", imageUrl="/api/images/t-1", text=[], tags=[], originalFileName="t1.jpg", flagged=False)
+        mock_image_service.get_trending.return_value = TrendingMemesResponse(
+            items=[TrendingMemeItem(meme=meme, popularity=5)], nextCursor=None, hasNext=False)
+
+        data = client.get("/api/images/trending").json()
+
+        assert set(data) == {"items", "nextCursor", "hasNext"} and data["nextCursor"] is None
+        assert set(data["items"][0]) == {"meme", "popularity"}
+        assert "clusterId" in data["items"][0]["meme"]   # nested nulls are still sent, as before
+
+    def test_30d_window_is_passed_and_items_carry_window_gain(self, client, mock_image_service):
+        from Backend.app.types.generated.trendingmemeitem import Schema as TrendingMemeItem
+        from Backend.app.types.generated.trendingmemesresponse import Schema as TrendingMemesResponse
+        meme = Meme(id="t-1", imageUrl="/api/images/t-1", text=[], tags=[], originalFileName="t1.jpg", flagged=False)
+        mock_image_service.get_trending.return_value = TrendingMemesResponse(
+            items=[TrendingMemeItem(meme=meme, popularity=5, windowGain=3)], nextCursor=None, hasNext=False)
+
+        response = client.get("/api/images/trending", params={"window": "30d"})
+
+        assert response.status_code == 200
+        assert response.json()["items"][0]["windowGain"] == 3
+        assert mock_image_service.get_trending.call_args.kwargs["window"] == "30d"
+
+    def test_trending_with_window_is_not_captured_by_image_id_route(self, client, mock_image_service):
+        mock_image_service.get_trending.return_value = self._response()
+
+        response = client.get("/api/images/trending?window=30d")
+
+        assert response.status_code == 200
+        mock_image_service.get_trending.assert_called_once()
+        mock_image_service.get_image_by_id.assert_not_called()
+
+    @pytest.mark.parametrize("window", ["7d", "", "ALL"])
+    def test_unknown_window_is_422(self, client, mock_image_service, window):
+        response = client.get("/api/images/trending", params={"window": window})
+
+        assert response.status_code == 422
+        mock_image_service.get_trending.assert_not_called()
+
+    @pytest.mark.parametrize("limit", [0, 101])
+    def test_limit_out_of_range_is_422(self, client, mock_image_service, limit):
+        response = client.get("/api/images/trending", params={"limit": limit})
+
+        assert response.status_code == 422
+        mock_image_service.get_trending.assert_not_called()
+
+
+class TestMemeImpressions:
+    """Tests for GET /api/images/meme/{image_id}/impressions."""
+
+    ID = "550e8400-e29b-41d4-a716-446655440000"
+
+    def test_get_returns_five_camel_case_keys(self, client, mock_image_service):
+        from Backend.app.types.generated.memeimpressions import Schema as MemeImpressions
+        mock_image_service.get_impressions.return_value = MemeImpressions(
+            imageId=self.ID, count=12, countWindow=5, windowDays=30,
+            lastShownAt=datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc))
+
+        response = client.get(f"/api/images/meme/{self.ID}/impressions")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert set(body) == {"imageId", "count", "countWindow", "windowDays", "lastShownAt"}
+        assert (body["count"], body["countWindow"], body["windowDays"]) == (12, 5, 30)
+        assert "no-cache" in response.headers["cache-control"]
+        mock_image_service.get_impressions.assert_called_once_with(self.ID)
+
+    def test_get_with_no_impressions_has_null_last_shown_at(self, client, mock_image_service):
+        from Backend.app.types.generated.memeimpressions import Schema as MemeImpressions
+        mock_image_service.get_impressions.return_value = MemeImpressions(
+            imageId=self.ID, count=0, countWindow=0, windowDays=30, lastShownAt=None)
+        assert client.get(f"/api/images/meme/{self.ID}/impressions").json()["lastShownAt"] is None
+
+    def test_service_404_maps_to_404(self, client, mock_image_service):
+        from fastapi import HTTPException
+        mock_image_service.get_impressions.side_effect = HTTPException(status_code=404, detail="Image not found")
+        assert client.get("/api/images/meme/nope/impressions").status_code == 404
+
+    def test_there_is_no_write_route(self, client, mock_image_service):
+        assert client.post(f"/api/images/meme/{self.ID}/impressions").status_code == 405
+
+
+class TestMemeSaves:
+    """Tests for POST/GET /api/images/meme/{image_id}/saves."""
+
+    ID = "550e8400-e29b-41d4-a716-446655440000"
+
+    def test_post_answers_204_empty_and_records_once(self, client, mock_image_service):
+        mock_image_service.record_save.return_value = None
+
+        response = client.post(f"/api/images/meme/{self.ID}/saves")
+
+        assert response.status_code == 204
+        assert response.content == b""
+        assert "no-cache" in response.headers["cache-control"]
+        mock_image_service.record_save.assert_called_once_with(self.ID, None)
+
+    def test_post_passes_the_search_id_query_parameter(self, client, mock_image_service):
+        mock_image_service.record_save.return_value = None
+
+        response = client.post(f"/api/images/meme/{self.ID}/saves?searchId=abc-123")
+
+        assert response.status_code == 204
+        mock_image_service.record_save.assert_called_once_with(self.ID, "abc-123")
+
+    def test_get_returns_three_camel_case_keys(self, client, mock_image_service):
+        from Backend.app.types.generated.memesaves import Schema as MemeSaves
+        mock_image_service.get_saves.return_value = MemeSaves(
+            imageId=self.ID, count=2, lastSavedAt=datetime(2026, 10, 30, 12, 0, tzinfo=timezone.utc))
+
+        response = client.get(f"/api/images/meme/{self.ID}/saves")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert set(body) == {"imageId", "count", "lastSavedAt"}
+        assert body["imageId"] == self.ID and body["count"] == 2 and body["lastSavedAt"] is not None
+        assert "no-cache" in response.headers["cache-control"]
+        mock_image_service.get_saves.assert_called_once_with(self.ID)
+
+    def test_get_with_no_saves_has_null_last_saved_at(self, client, mock_image_service):
+        from Backend.app.types.generated.memesaves import Schema as MemeSaves
+        mock_image_service.get_saves.return_value = MemeSaves(imageId=self.ID, count=0, lastSavedAt=None)
+        assert client.get(f"/api/images/meme/{self.ID}/saves").json() == {
+            "imageId": self.ID, "count": 0, "lastSavedAt": None}
+
+    def test_service_404_maps_to_404(self, client, mock_image_service):
+        from fastapi import HTTPException
+        mock_image_service.record_save.side_effect = HTTPException(status_code=404, detail="Image not found")
+        mock_image_service.get_saves.side_effect = HTTPException(status_code=404, detail="Image not found")
+        assert client.post("/api/images/meme/nope/saves").status_code == 404
+        assert client.get("/api/images/meme/nope/saves").status_code == 404

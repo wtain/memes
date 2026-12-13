@@ -2,6 +2,25 @@ ocr:
   confidence_min: 0.4
   lang_score_min: 0.3
 
+recut:                          # screenshot recut, crop detection (docs/superpowers/specs/2026-10-17-screenshot-recut/2026-10-24-r2-crop-detection-design.md)
+  min_removed_share: 0.07       # a proposal removes at least this share of the image area (spike floor)
+  max_removed_share: 0.75       # ... and at most this share
+  flat_tolerance: 7.0           # row/column intensity std-dev below this counts as flat margin
+  ocr_overlap_max: 1.0          # drop a proposal when more than this share of an OCR region falls outside the box; 1.0 = guard off (calibration 2026-10-25: 0.15 dropped 44 of 118 good cuts and no bad ones)
+  commit_interval: 200
+  # max_cuts_per_run: 500       # optional cap on proposals cut per recut_pipeline run (passed to create_recut_cuts as --limit); unset = unlimited
+  jpeg_quality: 95             # quality of a cut saved from a JPEG source (R3a); the source's subsampling is kept
+
+comics:                        # multi-image comics (docs/superpowers/specs/2026-11-02-multi-image-comics/2026-11-03-c2-tiling-composer-design.md)
+  jpeg_quality: 95             # quality of the tiled image when every panel is JPEG
+
+comics_candidates:             # suggested comics, detect_comics_candidates (docs/superpowers/specs/2026-11-02-multi-image-comics/2026-11-08-c9-candidate-queue-design.md)
+  gap_seconds: 5               # filename timestamps at most this far apart (same timestamp shape) can link two images
+  min_distance: 0.06           # CLIP cosine distance window; below this two images are duplicates (duplicates flow)
+  max_distance: 0.15           # ... and above this they do not look alike
+  max_group: 6                 # a linked group larger than this is a batch save and is dropped, not truncated
+  max_candidates_per_run: 500  # at most this many new candidates stored per run, strongest (smallest max distance) first
+
 rules:
   lemmatize: false
 
@@ -42,6 +61,10 @@ general:
   progress_every: 10
   profile: general
   frontend_origin: http://localhost:5173
+  # unregister_deleted_images aborts, deleting nothing, when at least min_guarded_count rows AND more than
+  # max_delete_fraction of the checked rows would go (unmounted BASE_PATH guard); --allow-mass-delete bypasses it.
+  unregister_max_delete_fraction: 0.2
+  unregister_min_guarded_count: 50
 
 search:
   fuzzy_min_lemma_length: 5
@@ -57,6 +80,68 @@ search:
     # Log a warning when one query matches more than this many images: the trigger to revisit
     # Python-side scoring (docs/adr/adr-2026-10-01-search-ranking-in-python.md).
     warn_match_count: 10000
+    # Capped popularity term added to a text query's score: weight * min(log2(popularity), max_log2).
+    # weight 0 switches it off. See docs/superpowers/specs/2026-10-26-meme-popularity/2026-10-29-p5-ranking-and-trending-design.md.
+    popularity: {weight: 0.03, max_log2: 5}
+  # Trending memes list (GET /api/images/trending): only memes with at least this many copies (images.popularity).
+  trending:
+    min_popularity: 2
+  # Meme from text retrieval and fusion (epic meme-from-text, P4; see
+  # docs/superpowers/specs/2026-10-02-meme-from-text/2026-10-07-p4-retrieval-fusion-and-api-design.md).
+  # A missing key is a startup error. The weights come from `python -m evaluation tune-weights` on the gold set
+  # (evaluation/gold/tuning/tune-1.json: cross-validated nDCG@10 0.386 against 0.355 for the former defaults, which
+  # had situation 0.40); lexical only matters on degraded requests.
+  meme_from_text:
+    weights: {situation: 0.10, emotion: 0.15, stance: 0.10, topic: 0.15, tone: 0.10, lexical: 0.10}
+    candidates: {situation_k: 300, axis_k: 300, lexical_k: 100, total_cap: 600}
+    neutral_score: 0.3            # score of an axis the meme has no value on (FR-15): neutral, not a mismatch
+    situation: {floor: 0.45, ceil: 0.85}   # cosine range rescaled to 0..1 (unrelated pairs 0.44-0.58, related 0.66-0.84)
+    similarity: {use_neighbours: true}
+    lexical: {enabled: true, max_tokens: 20, only_when_degraded: true}   # only the longest distinct tokens of a message are matched lexically; lexical matching costs ~250 ms p50 and over a second at p95 per request on the real library, so it runs only when the parse was degraded or the embedding failed, where it is the only signal left
+    cache_ttl_seconds: 120
+    embed_timeout_seconds: 2.0
+    warm_interval_minutes: 20     # below parse.keep_alive (30m) so the models stay loaded
+    parser_breaker: {failures: 3, open_seconds: 30}
+    page: {default_limit: 20, max_limit: 50}
+    query_log: {enabled: true}    # record each fresh message in search_history (kind meme_text); see docs/superpowers/specs/2026-10-02-meme-from-text/2026-10-10-query-log-and-gold-set-jobs-design.md
+
+# Search impressions (epic meme-popularity, S1; docs/superpowers/specs/2026-10-26-meme-popularity/2026-11-01-s1-search-impressions-design.md).
+# A missing key is a startup error. enabled false stops recording; window_days is the span of countWindow.
+popularity:
+  impressions: {enabled: true, window_days: 30, max_rows_per_call: 100}
+  # S6 (docs/superpowers/specs/2026-10-26-meme-popularity/2026-11-01-s6-failed-search-capture-design.md): saves link to
+  # their search and the web "didn't find it" press is stored. enabled false stops both and makes searchId null.
+  search_outcomes: {enabled: true}
+
+# Abuse bounds of the public paths (P5a-5; docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md).
+# Rates are per client per minute (token bucket, burst = the rate); 0 switches a limit off. These are the DEVELOPER defaults (everything off or
+# unchanged); settings.prod.yaml and settings.<env>.prod.yaml set the production values. State is process-local (limit x workers).
+abuse:
+  max_clients: 10000            # most client buckets held per limiter (the least recently used one is dropped beyond it)
+  saves_per_min: 0              # POST /api/images/meme/{id}/saves; over the limit: 429
+  not_found_per_min: 0          # POST /api/history/{id}/not-found; over the limit: 429
+  bug_reports_per_min: 20       # POST /api/bug-reports; over the limit: 429
+  telemetry_per_min: 0          # POST /api/telemetry/pageview; over the limit: 429 (0 = off)
+  meme_search_per_min: 0        # POST /api/meme-from-text/search (Ollama parse + embed per call); over the limit: 429 (0 = off)
+  auth_per_min: 10              # GET /api/auth/login/google, GET /api/auth/callback/google, POST /api/auth/token/google together; over the limit: 429
+  contributions_per_min: 30     # the four contribution POSTs (/notes, /flags, /{id}/withdraw, /uploads) together (per client address); over the limit: 429
+  recording_per_min: 0          # history rows + impression rows together; over the budget the recording is skipped and the response still served
+  max_q_chars: 0                # GET /api/images q longer than this: 422 (0 = no cap)
+  max_facets: 0                 # more facet values than this: 422 (0 = no cap)
+  max_facet_value_chars: 0      # a facet value longer than this: 422 (0 = no cap)
+
+history:
+  record_browse: true           # false: the browse feed (no q, no facets) writes no search_history row
+
+bug_reports:
+  max_body_mb: 0                # request body of POST /api/bug-reports over this many MB: 413 before multipart parsing (0 = no bound)
+  max_files: 0                  # bug-reports directory holds at most this many files; a new report beyond it answers 507 (0 = no cap)
+  max_total_mb: 0               # ... and at most this many MB in total (0 = no cap)
+
+# SQLAlchemy pool of Storage/db.py. Largest number of connections of one process = pool_size + max_overflow.
+database:
+  pool_size: 10
+  max_overflow: 20
 
 duplicates:
   # Candidate cutoff for rebuild_duplicates.py's KNN search -- cheap/loose, decides what's
@@ -114,12 +199,45 @@ clustering:
     # members so no candidate pair ever leaves the review queue.
     enabled: true
     max_group_size: 12
+    # Last-resort bound for groups the threshold ladder cannot shrink (near-identical images
+    # below `floor`): cut into pieces of at most this many, tightest matches kept together.
+    # Keep below IngestionService's CLUSTER_MEMBER_CAP (60) so a card is never read-only.
+    max_review_group_size: 30
     # Tier A candidate pairs are all < 0.05; Tier B's are 0.05-0.12. Each tier's ladder
     # starts at its band top -- derived by _split_params (0.05 for tier_a, and
     # settings.DUPLICATES.THRESHOLD for tier_b), not configured here -- and tightens by
     # `decrement` until a group is small enough or the next step would fall below `floor`.
     tier_a: { decrement: 0.01, floor: 0.01 }
     tier_b: { decrement: 0.05, floor: 0.05 }
+
+ingestion:
+  # Per-bulk ingestion pipeline (docs/superpowers/specs/2026-11-29-ingestion-bulks-design.md).
+  # enrichment_steps: batch registry names ingest_auto_prep runs on a bulk's pending images right after
+  # build_ocr_lemmas (a script without pending support is skipped; a failure never fails the prep).
+  enrichment_steps: [build_tags_from_ocr]
+  # Jobs that follow a promotion (named here, run by the promote flow; not part of the prep chain), and whether
+  # promotion starts them on its own.
+  post_promotion_steps: [rebuild_duplicates, detect_recut_crops, description_pipeline]
+  post_promotion_auto: false
+
+ingestion_text_filter:
+  # batch/ingest_text_filter.py: settles Tier B pairs whose OCR text is clearly different. A pair is
+  # auto-kept only when both images have at least min_lemmas lemmas, their shared/min lemma overlap is
+  # below max_overlap, and (where both have a text embedding) the embeddings are not within
+  # veto_distance. max_overlap and veto_distance reuse the OCR-text probe's constants
+  # (MIN_LEMMA_OVERLAP_COEFFICIENT, TEXT_EMBEDDING_LOOSE_THRESHOLD in batch/rebuild_duplicates.py).
+  # See docs/superpowers/specs/2026-11-26-ingestion-tier-b-text-filter-design.md.
+  min_lemmas: 3
+  max_overlap: 0.2
+  veto_distance: 0.10
+  # Far band: a pair at or beyond far_min_distance is ALSO settled unless the text strongly corroborates it
+  # (overlap of far_max_overlap or more, an embedding within veto_distance, or an OCR-text-probe pair).
+  # Basis: in earlier ingestion batches only 1.3% of images whose closest candidate was 0.10-0.12 away were
+  # rejected (11% at 0.08-0.10), so that band is most of the review volume and almost none of the duplicates.
+  far_min_distance: 0.10
+  far_max_overlap: 0.3
+  # Pairs per sample in the dry run report (would-be-kept, and the 0.2-0.3 overlap near misses).
+  sample_size: 100
 
 scheduler:
   # Opt-in per environment (see settings.metal.yaml / settings.general.yaml /
@@ -144,9 +262,166 @@ scheduler:
       interval_minutes: 60
       max_runtime_minutes: 10
       enabled: true
-    # ingest_auto_prep, build_tags_from_ocr, build_ocr_lemmas, build_tags_from_descriptions,
-    # build_concept_embeddings, detect_entities_and_tag, build_bow,
-    # ingest_find_duplicates_tier_b, ingest_promote, rebuild_duplicates, and clusterize are
-    # deliberately NOT scheduled -- manual trigger only, via the /admin/batches UI (each
-    # still has a batch_registry.yaml entry). See
+    # Every other job in environments/batch_registry.yaml (ingest_auto_prep, the tagging,
+    # lemma, description and meme-profile jobs, rebuild_duplicates, clusterize, ...) is
+    # deliberately NOT scheduled -- manual trigger only, via the /admin/batches UI. See
+    # docs/batches/inventory.md for the full list and
     # docs/superpowers/specs/2026-08-14-batch-scheduling-rollout-design.md.
+    # Exception: settings.general.yaml additionally schedules export_ratings (daily) and
+    # import_judgments (weekly), which are meaningful on general only.
+
+taxonomy:
+  embedding_model: bge-large   # chosen in P1 (spec 2026-10-02-p1-taxonomy-and-data-model-design.md, decision 6)
+  # Auto-neighbours from bge-large definition embeddings are effectively OFF: measured on
+  # 2026-10-02, definition cosines max out at 0.81 and at every usable threshold (0.60 -> median 6
+  # neighbours/key, 0.63 -> 3.5, 0.70 -> 0) they include opposites and unrelated keys. The
+  # near-synonym pairs that matter are curated in batch/data/taxonomy/similarity_overrides.yaml
+  # (editing it needs only a regenerated similarity.json: no version bump, no lock refresh,
+  # no re-extraction). Lower this only after P6 shows embedding neighbours help.
+  similarity_threshold: 0.9
+
+meme_profiles:
+  # Meme profile extraction (epic meme-from-text, P2; see
+  # docs/superpowers/specs/2026-10-02-meme-from-text/2026-10-03-p2-meme-profile-extraction-design.md).
+  # text_model is deliberately NOT here: it lives only in settings.metal.yaml / settings.general.yaml, and
+  # its absence is how `it` opts out (both jobs then exit cleanly with "not configured").
+  vision_model: qwen2.5vl:7b   # only candidate; pilot 2026-10-03: 6 of 10 runs valid, the 4 failures were 2 undecodable image files
+  num_ctx: 8192
+  batch_size: 50
+  concurrent_requests: 2   # Ollama VRAM headroom, same cap as build_image_descriptions
+  min_text_chars: 40       # below this much usable text the image takes the vision path
+  max_note_chars: 600
+  max_description_chars: 800
+  max_ocr_chars: 800
+  seed: 42
+  # max_per_run: 500       # optional cap per description_pipeline run; unset = unlimited
+
+profile_editor:
+  # Meme-profile curator (epic meme-from-text, P5c). Time budget of the inline situation-vector refresh on save;
+  # when it is exceeded the profile is still saved and the vector is refreshed by build_meme_profile_embeddings.
+  embed_timeout_seconds: 8
+
+parse:
+  # Query understanding (epic meme-from-text, P3; see
+  # docs/superpowers/specs/2026-10-02-meme-from-text/2026-10-05-p3-query-understanding-design.md).
+  # model is deliberately NOT here: it lives only in settings.metal.yaml / settings.general.yaml, and
+  # its absence is how `it` opts out.
+  timeout_seconds: 5.0     # total budget for one parse including queueing (NFR-1: p95 8 s with retrieval)
+  retry_min_seconds: 1.5   # retry an unusable answer only if at least this much of the budget remains
+  max_concurrent: 2
+  num_ctx: 8192            # keep equal to meme_profiles.num_ctx while both use the same model (Ollama reloads the model when num_ctx differs)
+  seed: 42
+  keep_alive: 30m          # keeps the model loaded between queries
+  cache_size: 500
+  max_input_chars: 600
+  ollama_url: http://127.0.0.1:11434   # OLLAMA_HOST in the environment wins
+
+sync:                           # dev/prod data sync (docs/superpowers/specs/2026-11-12-environment-data-sync/interfaces.md, section b)
+  state_dir: Storage/sync-state/{env}   # {env} is replaced by the active environment; git-ignored
+  ssh_bin: C:\Windows\System32\OpenSSH\ssh.exe
+  sftp_bin: C:\Windows\System32\OpenSSH\sftp.exe
+  dev:
+    database: ""                # expected dev current_database(); EMPTY on purpose until P2-T3 fills it per environment (sync fails loudly while unset)
+  prod:
+    database: ""                # per environment: memes_<env>
+    writer_role: ""
+    reader_role: ""
+    ssh_alias: ""               # tunnel key alias
+    gate_alias: ""              # verb key alias
+    upload_alias: ""            # sftp-only upload alias
+    local_port: 0
+    pg_host: 127.0.0.1
+    pg_port: 0
+    api_url: ""                 # public base URL; owner item, not yet known
+    ca_file: ""                 # optional CA bundle the https checks trust instead of the system store (repo-relative or absolute);
+                                # empty = the system store. Only the staging profile sets it (its Caddy's local CA, tools.staging up)
+  tunnel:
+    connect_timeout_s: 20       # seconds to wait for the local port to accept connections
+    keepalive_interval_s: 15
+    keepalive_count_max: 3
+  files:
+    batch_mb: 300               # tar batch target, 150 to 500
+  promote:
+    required_tables: [embeddings, ocr_texts]   # completeness floor: a new image without a row in each is skipped, not shipped
+    batch_size: 500             # images per prod transaction
+    digest_workers: 2           # parallel digest workers (reserved; the plan reads sequentially today)
+  pull:                         # P4 (sync.pull): reader activity from prod to dev
+    ratings_mode: skip          # skip (default: prod's ratings routes are off, dev ratings untouched) or mirror (set together with enabling the routes on prod)
+    max_growth_factor: 5        # growth guard: a table more than this many times its previous pull size ...
+    min_growth_rows: 100000     # ... and grown by at least this many rows is refused without --allow-growth
+    max_rows_per_pull: 5000000  # absolute row ceiling per table (refused without --allow-growth)
+    max_dev_discard_rows: 1000  # dev_only_discarded guard: a table whose pull would delete more dev-only rows than this ...
+    max_dev_discard_ratio: 0.25 # ... or more than this share of its dev rows is refused without --allow-dev-discard (any discard on a first pull too)
+    truncate_threshold: 200000  # TRUNCATE instead of DELETE once a dev table passes this many rows (FK-less tables only)
+    text_cap: 2000              # left() cap on free-text columns copied from prod
+    bug_reports:                # bug-report pull caps (T6)
+      allowed_extensions: [.txt, .json, .png, .jpg, .log, .zip]
+      max_file_mb: 10
+      max_files: 200
+      max_total_mb: 200
+    contribution_inbox:         # auth A6: contributors' uploads, prod inbox -> dev ingestion inbox (sync/pull/inbox.py), every environment
+      allowed_extensions: [.jpg, .jpeg, .png, .gif, .webp, .bmp, .tif, .tiff]   # the eight upload extensions (the gate's name rule)
+      max_file_mb: 20           # the upload limit per file
+      max_files: 2000           # per pull; the rest waits for the next one (the prod inbox holds at most 2000 files, 2048 MB)
+      max_total_mb: 2048
+      # dev_dir: not set on purpose: a live pull publishes into the shell's PATH_INGESTION_SOURCE (dev's ingestion inbox); the staging
+      # profile sets its own (deploy/staging/sync.it.yaml) and never takes the shell's
+  report:
+    max_ids: 100000             # ids per category kept in report.json for large pulled tables
+    top_n: 50                   # ids listed per category in report.md
+  verify:                       # P6 (sync.verify): thresholds of the read-only drift and health report
+    growth:                     # A1/A2: a daily growth above `factor` times the trailing median (and above the floor) warns; above the hard ceiling it is an error
+      factor: 5
+      window_days: 7
+      min_samples: 3            # earlier verify.json files needed before a trend is judged
+      min_daily_rows: 1000
+      min_daily_bytes: 52428800
+      hard_rows: 5000000
+      hard_bytes: 2147483648
+    disk:                       # A3: free space per mount
+      warn_free_pct: 20
+      error_free_pct: 10
+    bug_reports:
+      alarm_pct: 80             # A2: warn at this percent of the bug-report caps (sync.pull.bug_reports.*)
+    files:
+      modes: ["644"]            # F4: accepted octal modes of the regular files in the images directory (empty list: not checked)
+    backup_max_age_h: 36        # S6
+    pull_stale_days: 7          # P1
+
+# Observability (docs/superpowers/specs/2026-11-19-observability/). metrics.enabled false: no metrics middleware, no prometheus_client import.
+observability:
+  metrics: {enabled: false}
+  slow_request_ms: 0            # 0 = no slow-request line (dev); prod sets 2000
+  log_file:                     # size-bounded files next to stdout; no dir = stdout only (dev). Prod: backend-w0/w1.log and backend-master.log
+    dir: null
+    max_bytes: 10485760         # 10 MB per worker slot file, 4 backups (the gunicorn master file: 5 MB x 2, see deploy/prod/gunicorn.conf.py)
+    backup_count: 4
+
+# Live batch progress on batch_runs.progress (batch/utils/run_progress.py; every key required). See
+# docs/superpowers/specs/2026-11-23-batch-progress-reporting-design.md. enabled false: report_progress is a no-op.
+batch_progress:
+  enabled: true
+  min_interval_seconds: 10      # at most one progress write per run per interval (first, final and step reports always pass)
+
+# Accounts and roles (auth A1; docs/superpowers/specs/2026-12-03-auth-and-roles/). Prod only: dev enforces nothing.
+# anonymous_access: closed = every route needs at least a signed-in user except the ANON ones of
+# Backend/app/stage_policy.py; browse = USER routes are lowered to ANON at startup (anonymous browsing).
+auth:
+  anonymous_access: closed
+  session_days: 30                # session cookie lifetime
+  session_renew_after_hours: 24   # sliding renewal of the cookie once the session is older than this
+  last_seen_write_minutes: 60     # auth_sessions.last_seen_at written at most this often
+  invite_days: 14                 # default invite lifetime
+
+# Contributions made on prod (auth A4): suggestions of readers with the contributor role, and their uploaded files (auth A6, reviewed
+# on dev as kind `upload`; the files reach dev's ingestion inbox with the pull).
+contributions:
+  daily_cap: 200                  # notes and flags together, per user and UTC day; over it: 429 daily_cap
+  note_max_chars: 1000            # longest note text (after trimming); over it: 422 too_long
+  # Uploads (auth A6, POST /api/contributions/uploads into CONTRIBUTIONS_INBOX_PATH; settings.prod.yaml sets the prod bounds)
+  upload_daily_cap: 200           # stored files per user and UTC day (separate from daily_cap); a request over the rest: 429 daily_cap
+  upload_max_files: 50            # files per request; more: 422 too_many_files
+  upload_max_body_mb: 0           # request body over this many MB: 413 too_large before multipart parsing (0 = no bound)
+  upload_inbox_max_files: 0       # the contributions inbox holds at most this many files; beyond: 507 inbox_full (0 = no cap)
+  upload_inbox_max_total_mb: 0    # ... and at most this many MB in total (0 = no cap)
+  upload_lock_timeout_seconds: 30 # wait at most this long for another request's duplicate-check locks; then 503 duplicate_check_unavailable

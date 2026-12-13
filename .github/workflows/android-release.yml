@@ -85,3 +85,32 @@ jobs:
           files: AndroidClient/app/build/outputs/apk/release/*.apk
           generate_release_notes: true
           fail_on_unmatched_files: true
+
+      # Debug channel: the same commit built as the debug app (package com.memebrowser.app.debug, committed debug key), published
+      # as a pre-release tagged android-debug-vX.Y.Z. The debug app's update check follows only these tags and the release app
+      # only android-v tags (UpdateManager, BuildConfig.UPDATE_TAG_PREFIX), so neither ever offers the other's APK.
+      - name: Debug tag
+        id: debug_tag
+        env:
+          NEW_TAG: ${{ needs.bump-version.outputs.new_tag }}
+        run: |
+          echo "tag=android-debug-v${NEW_TAG#android-v}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Build debug APK
+        working-directory: AndroidClient
+        env:
+          ANDROID_VERSION: ${{ steps.debug_tag.outputs.tag }}
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Create GitHub debug pre-release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.debug_tag.outputs.tag }}
+          target_commitish: ${{ steps.debug_tag.outputs.sha }}
+          name: ${{ steps.debug_tag.outputs.tag }}
+          body: Debug build of ${{ needs.bump-version.outputs.new_tag }} (installs as "Meme Browser (debug)", package com.memebrowser.app.debug, next to the release app).
+          prerelease: true
+          make_latest: false
+          files: AndroidClient/app/build/outputs/apk/debug/*.apk
+          fail_on_unmatched_files: true

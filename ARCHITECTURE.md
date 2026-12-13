@@ -129,8 +129,14 @@ Database (Images + Embeddings + Clusters)
        ├─→ (batch/build_description_lemmas.py)
        │   └─→ Description lemmas (smart search)
        │
-       └─→ (batch/build_tags_from_notes.py)
-           └─→ ConceptTagger tagging from description notes (source "Note")
+       ├─→ (batch/build_tags_from_notes.py)
+       │   └─→ ConceptTagger tagging from description notes (source "Note")
+       │
+       ├─→ (batch/build_meme_profiles.py)
+       │   └─→ Meme profiles (situation, emotion, stance, topic, tone; metal and general only)
+       │
+       └─→ (batch/build_meme_profile_embeddings.py)
+           └─→ Situation embeddings of the meme profiles (needs build_meme_profiles)
            (see docs/data-flow.md for the full signal/consumer matrix)
        │
        ▼
@@ -883,7 +889,7 @@ Combined Result: Consensus across 3 paths → High confidence
 **Recommended**:
 - CPU: 8+ core
 - RAM: 16GB
-- GPU: NVIDIA (CUDA 12.1+) for 5-10x speedup
+- GPU: NVIDIA (CUDA 13.2 build of PyTorch; RTX 50-series requires CUDA 12.8+) for 5-10x speedup
 
 **Production**:
 - CPU: 16+ core

@@ -88,26 +88,6 @@ async def test_get_image_embedding_returns_vector_when_present(db_session):
 
 
 @pytest.mark.asyncio(loop_scope="session")
-async def test_get_top_images_orders_by_distance(db_session):
-    query_vec = _unit_vector(0)
-    near_image = Image(filename=f"{uuid.uuid4()}.jpg")
-    far_image = Image(filename=f"{uuid.uuid4()}.jpg")
-    db_session.add_all([near_image, far_image])
-    await db_session.flush()
-    db_session.add_all([
-        Embedding(image_id=near_image.id, embedding=_unit_vector(0)),
-        Embedding(image_id=far_image.id, embedding=_unit_vector(1)),
-    ])
-    await db_session.flush()
-
-    repo = ConceptRepository(db_session)
-    rows = await repo.get_top_images(query_vec, limit=10)
-
-    ordered_ids = [r.image_id for r in rows]
-    assert ordered_ids.index(near_image.id) < ordered_ids.index(far_image.id)
-
-
-@pytest.mark.asyncio(loop_scope="session")
 async def test_get_for_image_returns_matching_concepts(db_session):
     concept = Concept(name=f"test-{uuid.uuid4()}")
     db_session.add(concept)

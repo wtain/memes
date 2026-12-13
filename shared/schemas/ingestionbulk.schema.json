@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "ingestionbulk.schema.json",
+  "title": "IngestionBulk",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "description": "The bulk's id (an image's ingestion_batch_id)." },
+    "name": { "type": "string" },
+    "status": { "type": "string", "description": "open | completed | aborted | merged" },
+    "stage": { "type": "string", "description": "hash_dedup | format_validation | tier_a_review | tier_b_review | promoted" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "completed_at": { "type": ["string", "null"], "format": "date-time" },
+    "merged_into": { "type": ["string", "null"], "description": "The target bulk id when status is merged." },
+    "stats": { "type": ["object", "null"], "additionalProperties": true },
+    "pending_count": { "type": "integer", "description": "Images of the bulk with status pending." },
+    "tier_remaining": { "type": ["integer", "null"], "description": "Pending images still needing review in the CURRENT stage's tier (same as GET /api/ingestion/run); null when the stage has no tier." },
+    "job_running": { "type": "boolean", "description": "A started batch run of any kind is attached to this bulk (a merge is refused while true)." }
+  },
+  "required": ["id", "name", "status", "stage", "created_at", "completed_at", "merged_into", "stats", "pending_count", "tier_remaining", "job_running"]
+}

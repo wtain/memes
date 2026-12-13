@@ -1,8 +1,26 @@
 import logging
+import os
 from datetime import datetime, timezone
 from typing import AsyncGenerator
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import Depends, Query, Response
+from Backend.app.auth.roles import Caller
+from Backend.app.auth import web_flow
+from Backend.app.stage_policy import (
+    DEV_ONLY,
+    MIN_ROLE,
+    anonymous_access,
+    current_caller,
+    effective_verdict,
+    make_router,
+    verdict_for,
+)
+from Backend.app.types.generated.capabilitiesauth import Schema as CapabilitiesAuth
+from Backend.app.types.generated.capabilitiesfeatures import Schema as CapabilitiesFeatures
+from Backend.app.types.generated.capabilitiesresponse import Schema as CapabilitiesResponse
+from config.settings import settings
+from config.stage import is_prod
+from parse.config import load_config
 from pydantic import BaseModel, ValidationError
 
 from Storage.db import AsyncSessionLocal, get_async_db
@@ -16,7 +34,7 @@ from repository.statistics_snapshots import StatisticsSnapshotsRepository
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/diagnostics", tags=["diagnostics"])
+router = make_router(prefix="/diagnostics", tags=["diagnostics"])
 
 
 class HealthResponse(BaseModel):
@@ -59,10 +77,19 @@ class TrendsStats(BaseModel):
     trend_sources: int
 
 
+class ComicsStats(BaseModel):
+    draft: int
+    built: int
+    panelsKept: int
+    panelsRetired: int
+    builtUnprocessed: int
+
+
 class StatisticsResponse(BaseModel):
     memes: MemeStats
     content: ContentStats
     trends: TrendsStats
+    comics: ComicsStats
     computed_at: datetime | None = None
 
 
@@ -85,6 +112,67 @@ async def get_statistics_snapshots_repo(
 async def health(repo: DiagnosticsRepository = Depends(get_diagnostics_repo)):
     db_ok = await repo.check_database()
     return HealthResponse(backend=True, database=db_ok)
+
+
+# Feature flag -> the (method, full path) routes that have to be served for the feature to exist. On dev every route
+# is served; on prod a feature is on only if no route of it is DEV_ONLY (whatever role the routes need).
+_FEATURE_ROUTES: dict[str, tuple[tuple[str, str], ...]] = {
+    "concepts": (("GET", "/api/concepts"),),
+    "trends": (("GET", "/api/trends/history"),),
+    "comics": (("GET", "/api/comics"),),
+    "ratings": (("GET", "/api/meme-from-text/ratings"),),
+    "statistics": (("GET", "/api/diagnostics/statistics"),),
+    # Auth A6 (plan D20): the contributor upload route. On dev every route is served, so the dev page (which posts to the dev-only
+    # /api/uploads) still sees true; on prod only a contributor or an admin does.
+    "uploads": (("POST", "/api/contributions/uploads"),),
+    "history": (("GET", "/api/history"),),
+    "admin": (("GET", "/api/admin/batches/runs"),),
+    # Routes of later auth phases (A4, A2): without a verdict a route counts as not served, so both are false until then.
+    "contribute": (("POST", "/api/contributions/notes"),),
+    "managePeople": (("GET", "/api/people/users"),),
+}
+
+
+def _feature_served(routes: tuple[tuple[str, str], ...], caller: Caller) -> bool:
+    """Dev: always. Prod: every route has a verdict, none is DEV_ONLY, and the caller's role reaches each one."""
+    if not is_prod():
+        return True
+    for method, path in routes:
+        verdict = verdict_for(method, path)
+        if verdict is None or verdict == DEV_ONLY or caller.role < MIN_ROLE[effective_verdict(verdict)]:
+            return False
+    return True
+
+
+def _meme_from_text_available(caller: Caller) -> bool:
+    """True only when a query parser is configured (parse.model); pure, it does not build or register the parser."""
+    try:
+        return load_config(settings.get) is not None and _feature_served((("POST", "/api/meme-from-text/search"),), caller)
+    except Exception:
+        return False
+
+
+def _auth_capabilities() -> CapabilitiesAuth:
+    """How a client signs in. Dev enforces nothing: no Google client to offer, everything browsable. On prod the web client id
+    (the audience the Android app asks Google for; null when unset or the staging placeholder) and auth.anonymous_access."""
+    if not is_prod():
+        return CapabilitiesAuth(googleWebClientId=None, anonymousAccess="browse")
+    return CapabilitiesAuth(googleWebClientId=web_flow.client_id() or None, anonymousAccess=anonymous_access())
+
+
+@router.get("/capabilities", response_model=CapabilitiesResponse)
+async def capabilities(response: Response, caller: Caller = Depends(current_caller)):
+    """What this backend serves to this caller. Public; deliberately no revision, schema head or git SHA (see backend_api.md)."""
+    response.headers["Cache-Control"] = "private, no-store"   # varies with the cookie
+    features = {"memeFromText": _meme_from_text_available(caller)}
+    features.update({name: _feature_served(routes, caller) for name, routes in _FEATURE_ROUTES.items()})
+    return CapabilitiesResponse(
+        stage="prod" if is_prod() else "dev",
+        environment=os.environ.get("APP_ENV", "general"),
+        features=CapabilitiesFeatures(**features),
+        auth=_auth_capabilities(),
+        role=caller.role.name.lower(),
+    )
 
 
 @router.get("/statistics", response_model=StatisticsResponse)

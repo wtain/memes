@@ -11,10 +11,13 @@ from sqlalchemy import select
 from repository.image_procesing_status import ImageProcessingStatusRepository
 from repository.images import OCR_LEMMAS_PIPELINE
 from Storage.models import Image, ImageProcessingStatus
+from tests.integration.conftest import make_bulk
 
 
 async def _insert_image(session, status: str = "active") -> Image:
-    image = Image(filename=f"{uuid.uuid4()}.jpg", status=status)
+    # pending images belong to an ingestion bulk; `--status pending` jobs only see bulks past hash_dedup
+    bulk_id = await make_bulk(session, stage="format_validation") if status == "pending" else None
+    image = Image(filename=f"{uuid.uuid4()}.jpg", status=status, ingestion_batch_id=bulk_id)
     session.add(image)
     await session.flush()
     return image
@@ -159,3 +162,36 @@ async def test_delete_all_only_clears_its_own_pipeline(db_session):
 
     assert await repo_a.get_image_ids_with_status("failed") == set()
     assert await repo_b.get_image_ids_with_status("failed") == {image_b.id}
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_get_error_messages_with_status_maps_ids_to_messages_per_pipeline(db_session):
+    image_a = await _insert_image(db_session)
+    image_b = await _insert_image(db_session)
+    repo_a = ImageProcessingStatusRepository(db_session, "image_description:general_description")
+    repo_b = ImageProcessingStatusRepository(db_session, "image_description:humor_explanation")
+    await repo_a.record_failure(image_a.id, "[ctx] boom")
+    await repo_b.record_failure(image_b.id, "other")
+    await db_session.flush()
+
+    assert await repo_a.get_error_messages_with_status("failed") == {image_a.id: "[ctx] boom"}
+    assert await repo_a.get_error_messages_with_status("done") == {}
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_delete_for_images_removes_only_the_given_images_rows_of_this_pipeline(db_session):
+    first, second = Image(filename=f"{uuid.uuid4()}.jpg"), Image(filename=f"{uuid.uuid4()}.jpg")
+    db_session.add_all([first, second])
+    await db_session.flush()
+    repo = ImageProcessingStatusRepository(db_session, "test_pipeline")
+    other = ImageProcessingStatusRepository(db_session, "other_pipeline")
+    await repo.record_failure(first.id, "boom")
+    await repo.record_failure(second.id, "boom")
+    await other.record_failure(first.id, "kept")
+    await db_session.flush()
+
+    await repo.delete_for_images({first.id})
+    await db_session.flush()
+
+    assert await repo.get_image_ids_with_status("failed") == {second.id}
+    assert await other.get_image_ids_with_status("failed") == {first.id}

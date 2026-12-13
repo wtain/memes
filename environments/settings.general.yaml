@@ -4,6 +4,20 @@ general:
 
 scheduler:
   enabled: true
+  # Appended to the common scheduler.jobs list in settings.yaml (Dynaconf merge); general only.
+  jobs:
+    - name: export_ratings
+      script: export_ratings
+      batch_run_kind: export_ratings
+      interval_minutes: 1440
+      max_runtime_minutes: 10
+      enabled: true
+    - name: import_judgments
+      script: import_judgments
+      batch_run_kind: import_judgments
+      interval_minutes: 10080
+      max_runtime_minutes: 10
+      enabled: true
 
 rules:
   file: data/rules.general.json
@@ -33,3 +47,20 @@ trends:
 image_descriptions:
   model: qwen2.5vl:7b
   prompts_file: data/image-description-prompts.general.yaml
+
+meme_profiles:
+  text_model: qwen2.5:7b-instruct   # chosen by the P2 pilot, 2026-10-03 (docs/superpowers/reviews/2026-10-03-p2-pilot-review.md)
+
+parse:
+  model: qwen2.5:7b-instruct   # placeholder until the P3 model comparison (docs/superpowers/specs/2026-10-02-meme-from-text/2026-10-05-p3-query-understanding-design.md)
+
+sync:
+  prod:
+    database: memes_general
+    writer_role: memes_general_sync_w
+    reader_role: memes_general_sync_r
+    ssh_alias: memes-prod-general
+    gate_alias: memes-prod-general-sync
+    upload_alias: memes-prod-general-up
+    local_port: 16434
+    pg_port: 6434

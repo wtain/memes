@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Virtuoso } from "react-virtuoso"
 import MemeCard from "./MemeCard"
+import { useFeature } from "../features/useFeature"
+import { WorkingComicsBar } from "./comics/WorkingComicsBar"
 import { MemeDetailsModal } from "./MemeDetailsModal"
+import { neighborsOf } from "./memeNeighbors"
+import { Button, EmptyState, MemeCardSkeleton } from "../ui"
 import { useWindowedPagination, type FetchPageFn } from "../hooks/useWindowedPagination"
 import type { MemesApi } from "../api/MemesApi"
 import type { Facet, Meme } from "../types/generated/all"
@@ -10,6 +14,8 @@ type MemesListProps = {
   memesApi: MemesApi
   filter?: string
   onFacetsChanged?: (facets: Facet[]) => void
+  /** The id of the search_history row of the page just fetched (null for none); only text searches report one. */
+  onSearchId?: (searchId: string | null) => void
   tagFilters?: Record<string, string[]>
   listUntagged?: boolean
   listFlagged?: boolean
@@ -18,6 +24,7 @@ type MemesListProps = {
 }
 
 const COLUMNS = 6
+const GRID_CLASSES = "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4"
 
 // Chunks `items` into rows of up to COLUMNS, aligning the first row to the item's absolute
 // position in the true (unbounded) sequence -- so row boundaries stay stable and page-boundary-
@@ -35,11 +42,20 @@ function chunkIntoAlignedRows(items: Meme[], globalStart: number): Meme[][] {
   return rows
 }
 
-export function MemesList({ memesApi, filter, onFacetsChanged, tagFilters, listUntagged, listFlagged, listNoOcr, listRecommendations }: MemesListProps) {
+// True when the user narrowed the list with a text query or at least one selected tag value, so an
+// empty result means "nothing matched" rather than "nothing exists".
+function hasActiveFilter(filter: string | undefined, tagFilters: Record<string, string[]> | undefined): boolean {
+  if (filter && filter.length > 0) return true
+  return Object.values(tagFilters ?? {}).some(values => values.length > 0)
+}
+
+export function MemesList({ memesApi, filter, onFacetsChanged, onSearchId, tagFilters, listUntagged, listFlagged, listNoOcr, listRecommendations }: MemesListProps) {
+  const comicsOn = useFeature("comics")
   const [selectedMeme, setSelectedMeme] = useState<Meme | null>(null)
 
   const fetchPage: FetchPageFn = useCallback(async (cursor) => {
     if (filter && filter.length > 0 && filter.length < 2) {
+      onSearchId?.(null)
       return { items: [], hasNext: false }
     }
 
@@ -60,6 +76,7 @@ export function MemesList({ memesApi, filter, onFacetsChanged, tagFilters, listU
       response = await memesApi.getRecommendations(filter, 36, cursor)
     } else {
       response = await memesApi.searchMemes({ cursor, limit: 36, query: filter, tags })
+      onSearchId?.(response.searchId ?? null)
     }
 
     if (onFacetsChanged) onFacetsChanged(response.facets ?? [])
@@ -69,11 +86,11 @@ export function MemesList({ memesApi, filter, onFacetsChanged, tagFilters, listU
       nextCursor: response.nextCursor,
       hasNext: response.hasNext,
     }
-  }, [filter, tagFilters, memesApi, onFacetsChanged, listUntagged, listFlagged, listNoOcr, listRecommendations])
+  }, [filter, tagFilters, memesApi, onFacetsChanged, onSearchId, listUntagged, listFlagged, listNoOcr, listRecommendations])
 
   const resetKey = `${filter ?? ""}:${JSON.stringify(tagFilters ?? {})}:${listUntagged}:${listFlagged}:${listNoOcr}:${listRecommendations}`
 
-  const { items, firstItemIndex, hasMoreForward, hasMoreBackward, loading, loadForward, loadBackward } = useWindowedPagination({
+  const { items, firstItemIndex, hasMoreForward, hasMoreBackward, loading, error, retry, loadForward, loadBackward } = useWindowedPagination({
     fetchPage,
     resetKey,
   })
@@ -100,8 +117,24 @@ export function MemesList({ memesApi, filter, onFacetsChanged, tagFilters, listU
   )
   const rowFirstItemIndex = Math.floor((firstItemIndex - baselineFirstItemIndex) / COLUMNS)
 
+  // An evicted meme (not in `items`) gets no neighbours; stepping close to the loaded end asks for more.
+  const neighbors = selectedMeme
+    ? neighborsOf(items, selectedMeme, setSelectedMeme, index => {
+        if (hasMoreForward && index >= items.length - 2) loadForward()
+      })
+    : undefined
+
   return (
-    <div>
+    <div aria-busy={loading && items.length === 0 ? true : undefined}>
+      {!listFlagged && comicsOn && <WorkingComicsBar />}
+      {loading && items.length === 0 && (
+        <>
+          <span role="status" className="sr-only">Loading...</span>
+          <div className={GRID_CLASSES}>
+            {Array.from({ length: COLUMNS }, (_, i) => <MemeCardSkeleton key={i} />)}
+          </div>
+        </>
+      )}
       <Virtuoso
         useWindowScroll
         firstItemIndex={rowFirstItemIndex}
@@ -109,26 +142,37 @@ export function MemesList({ memesApi, filter, onFacetsChanged, tagFilters, listU
         startReached={() => { if (hasMoreBackward) loadBackward() }}
         endReached={() => { if (hasMoreForward) loadForward() }}
         itemContent={(_index, row) => (
-          <div className="grid grid-cols-1 md:grid-cols-6 gap-4">
+          <div className={GRID_CLASSES}>
             {row.map(meme => (
-              <MemeCard key={meme.id} meme={meme} memesApi={memesApi} onClick={() => setSelectedMeme(meme)} />
+              <MemeCard key={meme.id} meme={meme} memesApi={memesApi} onClick={() => setSelectedMeme(meme)} comicsAction={!listFlagged} />
             ))}
           </div>
         )}
       />
 
       {selectedMeme && (
-        <MemeDetailsModal meme={selectedMeme} onClose={() => setSelectedMeme(null)} memesApi={memesApi} />
+        <MemeDetailsModal meme={selectedMeme} onClose={() => setSelectedMeme(null)} memesApi={memesApi} neighbors={neighbors} />
       )}
 
       {loading && items.length > 0 && (
-        <div className="h-10 flex items-center justify-center"><span>Loading...</span></div>
+        <div className="h-10 flex items-center justify-center"><span role="status">Loading...</span></div>
       )}
 
-      {items.length === 0 && !loading && (
-        <div className="h-10 flex items-center justify-center">
-          <span>Nothing to show</span>
+      {error && items.length === 0 && (
+        <EmptyState tone="error" title="Could not load memes" action={<Button onClick={retry}>Try again</Button>} />
+      )}
+
+      {error && items.length > 0 && (
+        <div role="alert" className="flex items-center justify-center gap-3 py-4 text-sm">
+          <span>Could not load memes</span>
+          <Button onClick={retry}>Try again</Button>
         </div>
+      )}
+
+      {items.length === 0 && !loading && !error && (
+        hasActiveFilter(filter, tagFilters)
+          ? <EmptyState title="No memes match" description="Try fewer words or clear a filter." />
+          : <EmptyState title="Nothing to show" />
       )}
     </div>
   )

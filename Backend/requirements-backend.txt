@@ -15,28 +15,37 @@
 # Dockerfile.backend builds wheels with --no-deps, so this list must be the
 # full closure (direct + transitive) — regenerate via a clean-venv `pip freeze`
 # after changing any pin here, don't hand-edit individual versions.
-annotated-doc==0.0.5
+# PyJWT[crypto] (Google ID token verification, auth A1) pulls cryptography -> cffi -> pycparser; cffi and
+# pycparser are pinned to the versions of requirements.txt (a clean-venv freeze picks newer ones; both satisfy
+# cryptography's cffi>=2.0.0).
+annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.14.2
 asyncpg==0.31.0
-click==8.4.2
+cffi==2.0.0
+click==8.5.1
 colorama==0.4.6
+cryptography==50.0.2
 DAWG2-Python==0.9.0
 dynaconf==3.3.5
 fastapi==0.141.1
 greenlet==3.5.5
-gunicorn==26.0.0
+gunicorn==27.0.1
 h11==0.16.0
-idna==3.18
-packaging==26.3
+idna==3.20
+packaging==26.4
 pgvector==0.5.0
-psycopg2-binary==2.9.12
+pillow==13.0.0
+prometheus_client==0.22.1
+psycopg2-binary==2.9.13
+pycparser==3.0
 pydantic==2.13.4
 pydantic_core==2.46.4
+PyJWT==2.15.1
 pymorphy3==2.0.6
 pymorphy3-dicts-ru==2.4.417150.4580142
-python-dotenv==1.2.2
-python-multipart==0.0.32
+python-dotenv==1.2.4
+python-multipart==0.0.34
 PyYAML==6.0.3
 snowballstemmer==3.1.1
 SQLAlchemy==2.0.51

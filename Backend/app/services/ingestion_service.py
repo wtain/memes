@@ -1,3 +1,4 @@
+import logging
 from collections import defaultdict
 from typing import Optional
 from uuid import UUID
@@ -7,12 +8,20 @@ from fastapi import HTTPException
 from Backend.app.repositories.ingestion_repository import IngestionRepository
 from Backend.app.services import image_store
 from Backend.app.services.cluster_splitting import split_for_review
+from Backend.app.services.ingestion_metrics import record_decision, record_rejection, retract_rejection
 # Reuses clusterize.py's existing constant rather than a second "confirmed duplicate"
 # threshold living in two places -- see
 # docs/superpowers/specs/2026-07-25-duplicate-clustering-incremental-design.md.
 from batch.clusterize import PROXIMITY_THRESHOLD as TIER_A_THRESHOLD
 from config.settings import settings
 from graph.uf import UnionFind
+from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
+from repository.popularity import PopularityRepository, guarded
+from Storage.models import PopularityReason, PopularitySource
+
+logger = logging.getLogger(__name__)
+
+_TIER_SOURCE = {"tier_a": PopularitySource.INGEST_TIER_A, "tier_b": PopularitySource.INGEST_TIER_B}
 
 TIER_BANDS = {
     "tier_a": (0.0, TIER_A_THRESHOLD),
@@ -53,6 +62,9 @@ def _split_params(tier: str):
         "start": _tier_band(tier)[1],
         "decrement": t["decrement"], "floor": t["floor"],
         "max_size": cfg["max_group_size"],
+        # Optional last-resort bound: a group the threshold ladder could not shrink (near-identical
+        # images below `floor`) is cut into pieces of at most this many. Absent = no bound.
+        "hard_max": cfg.get("max_review_group_size"),
     }
 
 
@@ -110,42 +122,109 @@ def _decode_cursor(cursor: str | None) -> tuple[float, str] | None:
         return None
 
 
+def bulk_http_error(error: BulkResolutionError) -> HTTPException:
+    """The HTTP form of a bulk resolution failure: unknown or no open bulk 404, several open bulks and no id
+    409 `bulk_required`; a closed bulk (`not_open`), a bulk another job holds (`busy`) and a bulk not yet at the
+    stage the action needs (`not_ready`, e.g. promote before Tier B) 409 with the reason as the detail."""
+    if error.code in ("no_open_bulk", "unknown_bulk"):
+        return HTTPException(status_code=404, detail=str(error))
+    if error.code == "bulk_required":
+        return HTTPException(status_code=409, detail="bulk_required")
+    return HTTPException(status_code=409, detail=str(error))
+
+
+# The /run response keeps its wire statuses: a bulk's `open` is the old run's `started`, a merged source is done.
+_WIRE_STATUS = {"open": "started", "completed": "completed", "aborted": "aborted", "merged": "completed"}
+
+
 class IngestionService:
-    def __init__(self, repo: IngestionRepository):
+    """Review queue logic. A `batch_id` argument is an ingestion bulk id (a bulk's id is the `ingestion_batch_id`
+    of its images); omitted, it means the only open bulk."""
+
+    def __init__(self, repo: IngestionRepository, bulks: Optional[IngestionBulkRepository] = None):
         self.repo = repo
+        self.bulks = bulks if bulks is not None else IngestionBulkRepository(repo.session)
+
+    async def _open_bulk(self, batch_id: Optional[UUID]):
+        try:
+            return await self.bulks.resolve(batch_id)
+        except BulkResolutionError as e:
+            raise bulk_http_error(e) from e
 
     async def _resolve_batch_id(self, batch_id: Optional[UUID]) -> UUID:
-        if batch_id is not None:
-            return batch_id
-        active_run = await self.repo.get_active_run()
-        if active_run is None:
-            raise HTTPException(status_code=404, detail="No ingestion run is currently in progress")
-        return active_run.run_id
+        return (await self._open_bulk(batch_id)).id
+
+    async def _review_progress(self, bulk) -> tuple[Optional[int], Optional[int]]:
+        """(tier_remaining, blocked_total) of the bulk's current stage; (None, None) when the stage has no tier."""
+        current_tier = _tier_for_stage(bulk.stage)
+        if current_tier is None:
+            return None, None
+        tier_a_low, tier_a_high = _tier_band("tier_a")
+        tier_b_low, tier_b_high = _tier_band("tier_b")
+        return await self.repo.get_review_progress(
+            bulk.id, current_tier, tier_a_low, tier_a_high, tier_b_low, tier_b_high)
+
+    async def _bulk_items(self, bulks: list) -> list[dict]:
+        ids = [b.id for b in bulks]
+        pending = await self.bulks.pending_counts(ids)
+        running = await self.bulks.running_bulk_ids(ids)
+        items = []
+        for bulk in bulks:
+            # Only an open bulk is under review; a closed one reports no live remainder.
+            tier_remaining = (await self._review_progress(bulk))[0] if bulk.status == "open" else None
+            items.append({
+                "id": str(bulk.id),
+                "name": bulk.name or str(bulk.id),  # the column is nullable; the wire name never is
+                "status": bulk.status,
+                "stage": bulk.stage,
+                "created_at": bulk.created_at,
+                "completed_at": bulk.completed_at,
+                "merged_into": str(bulk.merged_into) if bulk.merged_into else None,
+                "stats": bulk.stats,
+                "pending_count": pending.get(bulk.id, 0),
+                "tier_remaining": tier_remaining,
+                "job_running": bulk.id in running,
+            })
+        return items
+
+    async def list_bulks(self, include_closed: bool = False) -> list[dict]:
+        return await self._bulk_items(await self.bulks.list_recent(include_closed=include_closed))
+
+    async def get_bulk(self, bulk_id: UUID) -> dict:
+        bulk = await self.bulks.get(bulk_id)
+        if bulk is None:
+            raise HTTPException(status_code=404, detail=f"no ingestion bulk {bulk_id}")
+        return (await self._bulk_items([bulk]))[0]
+
+    async def merge_bulks(self, source_id: UUID, target_id: UUID) -> dict:
+        """Folds `source_id` into `target_id` and returns the target (see IngestionBulkRepository.merge)."""
+        try:
+            target = await self.bulks.merge(source_id, target_id)
+        except BulkResolutionError as e:
+            raise bulk_http_error(e) from e
+        return (await self._bulk_items([target]))[0]
 
     async def get_run_status(self, batch_id: Optional[UUID] = None) -> dict:
-        resolved_id = await self._resolve_batch_id(batch_id)
-        run = await self.repo.get_run(resolved_id)
-        if run is None:
-            raise HTTPException(status_code=404, detail="Ingestion run not found")
+        if batch_id is None:
+            bulk = await self._open_bulk(None)
+        else:
+            # A named bulk is shown whatever its status, so a finished bulk still reports how it ended.
+            bulk = await self.bulks.get(batch_id)
+            if bulk is None:
+                raise HTTPException(status_code=404, detail=f"no ingestion bulk {batch_id}")
 
-        tier_remaining = None
-        blocked_total = None
-        current_tier = _tier_for_stage(run.stage)
-        if current_tier is not None:
-            tier_a_low, tier_a_high = _tier_band("tier_a")
-            tier_b_low, tier_b_high = _tier_band("tier_b")
-            tier_remaining, blocked_total = await self.repo.get_review_progress(
-                resolved_id, current_tier, tier_a_low, tier_a_high, tier_b_low, tier_b_high)
+        tier_remaining, blocked_total = await self._review_progress(bulk)
 
         return {
-            "run_id": str(run.run_id),
-            "status": run.status,
-            "stage": run.stage,
-            "stats": run.stats,
+            "run_id": str(bulk.id),
+            "bulk_name": bulk.name,
+            "status": _WIRE_STATUS.get(bulk.status, bulk.status),
+            "stage": bulk.stage,
+            "stats": bulk.stats,
             "tier_remaining": tier_remaining,
             "blocked_total": blocked_total,
-            "created_at": run.created_at,
-            "completed_at": run.completed_at,
+            "created_at": bulk.created_at,
+            "completed_at": bulk.completed_at,
         }
 
     async def list_pending(self, batch_id: Optional[UUID] = None) -> list[dict]:
@@ -231,16 +310,18 @@ class IngestionService:
                 sort_key = (min_distance, min(member_ids))
 
                 total_members = len(group)
-                members = [member_info[m] for m in group]
+                # Members in review order: pending images first (they need a decision), then
+                # active context; within each, tightest-matched first. When the cap fires,
+                # the kept set is still the tightest CLUSTER_MEMBER_CAP members.
+                ranked = _members_by_tightest_edge(group, group_edges)
+                info_by_str = {str(m): member_info[m] for m in group}
                 if total_members > CLUSTER_MEMBER_CAP:
-                    # Cap fires: keep the CLUSTER_MEMBER_CAP tightest members and return them
-                    # tightest-first, so ClusterRow's 8-tile collapse shows the 8 most-relevant.
-                    ranked = _members_by_tightest_edge(group, group_edges)
-                    keep = set(ranked[:CLUSTER_MEMBER_CAP])
-                    info_by_str = {str(m): member_info[m] for m in group}
-                    members = [info_by_str[i] for i in ranked if i in keep]
+                    ranked = ranked[:CLUSTER_MEMBER_CAP]
+                    keep = set(ranked)
                     group_edges = [e for e in group_edges
                                    if e["image_id1"] in keep and e["image_id2"] in keep]
+                ranked.sort(key=lambda i: info_by_str[i]["status"] != "pending")  # stable
+                members = [info_by_str[i] for i in ranked]
 
                 clusters.append({
                     "members": members,
@@ -315,7 +396,20 @@ class IngestionService:
                        if (page and has_next) else None)
         return {"items": items, "next_cursor": next_cursor, "has_next": has_next}
 
-    async def resolve(self, tier: str, decisions: list[dict]) -> dict:
+    async def _record_reject(self, image_id, tier: str, exclude_ids=(), prefer_ids=()) -> None:
+        """Credit the best remaining neighbour of a just-rejected image, never failing the reject."""
+        async def call():
+            winner = await self.repo.pick_duplicate_winner(
+                image_id, tier, *_tier_band(tier), exclude_ids=exclude_ids, prefer_ids=prefer_ids)
+            if winner is None:
+                return None
+            batch_run_id = await self.repo.get_batch_id(image_id)
+            return await PopularityRepository(self.repo.session).absorb(
+                image_id, winner, _TIER_SOURCE[tier], batch_run_id)
+
+        await guarded(self.repo.session, "ingest reject", call)
+
+    async def resolve(self, tier: str, decisions: list[dict], batch_id: Optional[UUID] = None) -> dict:
         """Apply per-image reject/keep decisions independently -- one decision's failure (DB or
         filesystem) does not affect any other decision in the same call. `decisions` is a list
         of {"image_id": UUID, "decision": "reject" | "keep"}. Partial resolution is expected --
@@ -325,8 +419,18 @@ class IngestionService:
         An image_id appearing in `move_failed` also appears in `rejected` -- the database write
         succeeded (the image IS durably rejected); only its physical file move failed. Callers
         must not treat `rejected` and `move_failed` as mutually exclusive.
+
+        `batch_id` (the bulk the reviewer is working in) is only checked, never used to restrict the
+        decisions: a cross-bulk pair shows an image of another bulk, and deciding it settles the pair
+        row for both bulks.
         """
+        if batch_id is not None:
+            await self._open_bulk(batch_id)
         rejected, kept, failed, move_failed = [], [], [], []
+        # Images rejected anywhere in this request must never be picked as a winner (they would
+        # strand the credit on a rejected root); images kept in it are preferred.
+        reject_ids = {e["image_id"] for e in decisions if e["decision"] == "reject"}
+        keep_ids = {e["image_id"] for e in decisions if e["decision"] == "keep"}
         for entry in decisions:
             image_id = entry["image_id"]
             decision = entry["decision"]
@@ -335,6 +439,8 @@ class IngestionService:
                     filename = await self.repo.reject_image(image_id)
                     if filename is None:
                         continue
+                    await self._record_reject(image_id, tier, reject_ids, keep_ids)
+                    await record_rejection(self.repo.session, image_id)
                     await self.repo.commit()
                     try:
                         image_store.move_to_rejected(filename)
@@ -348,6 +454,7 @@ class IngestionService:
                     rejected.append(str(image_id))
                 elif decision == "keep":
                     await self.repo.mark_reviewed(image_id, tier)
+                    await record_decision(self.repo.session, tier, "kept", image_id)
                     await self.repo.commit()
                     kept.append(str(image_id))
                 else:
@@ -363,5 +470,16 @@ class IngestionService:
         filename = await self.repo.undo_reject(image_id)
         if filename is None:
             raise HTTPException(status_code=404, detail="Image not found or not currently rejected")
-        image_store.move_from_rejected(filename)
+        # Committed by get_async_db after the request, as before; a popularity failure is swallowed.
+        await guarded(self.repo.session, "ingest undo_reject", lambda: PopularityRepository(
+            self.repo.session).reverse_open_edge(
+                image_id, PopularityReason.UNDO_REJECT,
+                {PopularitySource.INGEST_TIER_A, PopularitySource.INGEST_TIER_B}))
+        await retract_rejection(self.repo.session, image_id)  # the undone decision no longer counts (M2a)
+        try:
+            image_store.move_from_rejected(filename)
+        except image_store.UnsafeImagePath as refusal:
+            # Like reject (move_failed): the database state is the decision and a file name that is not a plain file inside
+            # the image directories cannot have been moved by us; the undo stands instead of a 500 that rolls it back.
+            logger.warning("undo_reject: file name refused (%s), file not moved", type(refusal).__name__)
         return {"image_id": str(image_id), "status": "pending"}

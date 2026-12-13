@@ -37,6 +37,26 @@ def service(mock_repo, mock_decision_repo, mock_ocr_lemmas_repo):
     return ImageService(mock_repo, mock_decision_repo, mock_ocr_lemmas_repo)
 
 
+class TestGetSimilarRecord:
+    @pytest.fixture
+    def wired(self, service, mock_repo, monkeypatch):
+        mock_repo.get_embedding.return_value = [0.1, 0.2, 0.3]
+        mock_repo.get_similar.return_value = [("image-2", 0.05, "second.png", False)]
+        self.impressions = AsyncMock()
+        monkeypatch.setattr("Backend.app.services.image_service.record_impressions", self.impressions)
+        return service
+
+    async def test_record_false_records_no_impressions(self, wired):
+        result = await wired.get_similar("image-1", limit=5, source="image", record=False)
+        self.impressions.assert_not_called()
+        assert [item.id for item in result.items] == ["image-2"]
+
+    async def test_default_still_records_similar_impressions(self, wired):
+        await wired.get_similar("image-1", limit=5, source="image")
+        self.impressions.assert_awaited_once()
+        assert self.impressions.await_args.args[1:] == ("similar", ["image-2"])
+
+
 class TestGetSimilarImageMode:
     async def test_raises_404_when_no_embedding(self, service, mock_repo):
         mock_repo.get_embedding.return_value = None
@@ -556,26 +576,155 @@ class TestMarkFlaggedReason:
         mock_repo.set_flagged.assert_awaited_once_with(image_id, True, None)
 
 
-class TestClusterOverlapCoefficients:
-    async def test_delegates_member_ids_to_ocr_lemmas_repo(self, service, mock_repo, mock_ocr_lemmas_repo):
-        a, b = uuid.uuid4(), uuid.uuid4()
-        mock_repo.get_cluster_member_ids.return_value = [a, b]
+class TestComicsSourceFlagGuard:
+    async def test_unflag_of_comics_source_is_409_and_writes_nothing(self, service, mock_repo):
+        from unittest.mock import MagicMock, patch
+        mock_repo.get_flag_reason.return_value = "comics_source"
+        pop_cls = MagicMock()
+        with patch("Backend.app.services.image_service.PopularityRepository", pop_cls):
+            with pytest.raises(HTTPException) as exc_info:
+                await service.unmark_flagged(str(uuid.uuid4()))
+
+        assert exc_info.value.status_code == 409
+        assert exc_info.value.detail == {"code": "comics_source_flag"}
+        mock_repo.set_flagged.assert_not_awaited()
+        pop_cls.assert_not_called()
+
+    async def test_reflag_with_other_reason_is_409_and_writes_nothing(self, service, mock_repo):
+        mock_repo.get_flag_reason.return_value = "comics_source"
+
+        with pytest.raises(HTTPException) as exc_info:
+            await service.mark_flagged(str(uuid.uuid4()), "duplicate_review")
+
+        assert exc_info.value.status_code == 409
+        assert exc_info.value.detail == {"code": "comics_source_flag"}
+        mock_repo.set_flagged.assert_not_awaited()
+
+    async def test_reflag_without_reason_is_409(self, service, mock_repo):
+        mock_repo.get_flag_reason.return_value = "comics_source"
+
+        with pytest.raises(HTTPException) as exc_info:
+            await service.mark_flagged(str(uuid.uuid4()))
+
+        assert exc_info.value.status_code == 409
+        mock_repo.set_flagged.assert_not_awaited()
+
+    async def test_requested_comics_source_reason_is_422_and_writes_nothing(self, service, mock_repo):
+        for current in (None, "comics_source", "other"):
+            mock_repo.get_flag_reason.return_value = current
+            mock_repo.set_flagged.reset_mock()
+
+            with pytest.raises(HTTPException) as exc_info:
+                await service.mark_flagged(str(uuid.uuid4()), "comics_source")
+
+            assert exc_info.value.status_code == 422
+            assert exc_info.value.detail == {"code": "comics_source_reserved"}
+            mock_repo.set_flagged.assert_not_awaited()
+
+    async def test_ordinary_flagged_image_still_unflags(self, service, mock_repo):
+        image_id = str(uuid.uuid4())
+        mock_repo.get_flag_reason.return_value = "duplicate_review"
+
+        await service.unmark_flagged(image_id)
+
+        mock_repo.set_flagged.assert_awaited_once_with(image_id, False)
+
+    async def test_unflagged_image_still_flags(self, service, mock_repo):
+        image_id = str(uuid.uuid4())
+        mock_repo.get_flag_reason.return_value = None
+
+        await service.mark_flagged(image_id, "duplicate_review")
+
+        mock_repo.set_flagged.assert_awaited_once_with(image_id, True, "duplicate_review")
+
+
+class TestMarkFlaggedDuplicateOf:
+    @staticmethod
+    async def _passthrough(session, label, call):
+        return await call()
+
+    async def test_records_absorb_with_mapped_source(self, service, mock_repo):
+        from unittest.mock import MagicMock, patch
+        image_id, other_id = uuid.uuid4(), uuid.uuid4()
+        pop_cls = MagicMock()
+        pop_cls.return_value.absorb = AsyncMock()
+        with patch("Backend.app.services.image_service.PopularityRepository", pop_cls), \
+                patch("Backend.app.services.image_service.guarded", self._passthrough):
+            await service.mark_flagged(str(image_id), "duplicate_review", str(other_id))
+
+        mock_repo.set_flagged.assert_awaited_once_with(str(image_id), True, "duplicate_review")
+        pop_cls.return_value.absorb.assert_awaited_once_with(image_id, other_id, "cluster_review")
+
+    async def test_invalid_combination_is_422_before_any_write(self, service, mock_repo):
+        with pytest.raises(HTTPException) as exc_info:
+            await service.mark_flagged(str(uuid.uuid4()), "other", str(uuid.uuid4()))
+
+        assert exc_info.value.status_code == 422
+        mock_repo.set_flagged.assert_not_awaited()
+
+    async def test_malformed_ids_name_the_right_parameter(self, service, mock_repo):
+        with pytest.raises(HTTPException) as bad_winner:
+            await service.mark_flagged(str(uuid.uuid4()), "duplicate_review", "nope")
+        assert "duplicateOf" in bad_winner.value.detail
+        with pytest.raises(HTTPException) as bad_loser:
+            await service.mark_flagged("nope", "duplicate_review", str(uuid.uuid4()))
+        assert bad_loser.value.status_code == 422
+        assert "duplicateOf" not in bad_loser.value.detail
+        mock_repo.set_flagged.assert_not_awaited()
+
+
+class TestClusterPairDetails:
+    async def test_returns_every_member_pair_with_overlap_and_candidates(self, service, mock_repo, mock_ocr_lemmas_repo):
+        a, b, c = sorted([uuid.uuid4(), uuid.uuid4(), uuid.uuid4()])
+        mock_repo.get_cluster_member_ids.return_value = [c, a, b]
         mock_ocr_lemmas_repo.get_pairwise_overlap_coefficients.return_value = {(a, b): 0.5}
+        mock_repo.get_cluster_pair_candidates.return_value = {
+            (a, b): [(0.03, "clip"), (0.08, "ocr_text")],
+        }
 
-        result = await service.get_cluster_overlap_coefficients(141)
+        result = await service.get_cluster_pair_details(141)
 
-        mock_ocr_lemmas_repo.get_pairwise_overlap_coefficients.assert_awaited_once_with([a, b])
-        assert result == {(a, b): 0.5}
+        mock_ocr_lemmas_repo.get_pairwise_overlap_coefficients.assert_awaited_once_with([c, a, b])
+        mock_repo.get_cluster_pair_candidates.assert_awaited_once_with([c, a, b])
+        assert result.capped is False
+        assert [(p.image_id1, p.image_id2) for p in result.pairs] == [(a, b), (a, c), (b, c)]
+        assert result.pairs[0].overlap == 0.5
+        assert result.pairs[0].candidates == [(0.03, "clip"), (0.08, "ocr_text")]
+        # No lemmas and no tmp_duplicates row: still returned, with nothing to show.
+        assert result.pairs[1].overlap is None
+        assert result.pairs[1].candidates == []
 
     async def test_skips_computation_above_the_member_cap(self, service, mock_repo, mock_ocr_lemmas_repo):
         from Backend.app.services.image_service import SIMILARITY_MEMBER_CAP
-        oversized = [uuid.uuid4() for _ in range(SIMILARITY_MEMBER_CAP + 1)]
-        mock_repo.get_cluster_member_ids.return_value = oversized
+        mock_repo.get_cluster_member_ids.return_value = [uuid.uuid4() for _ in range(SIMILARITY_MEMBER_CAP + 1)]
 
-        result = await service.get_cluster_overlap_coefficients(141)
+        result = await service.get_cluster_pair_details(141)
 
         mock_ocr_lemmas_repo.get_pairwise_overlap_coefficients.assert_not_awaited()
-        assert result == {}
+        mock_repo.get_cluster_pair_candidates.assert_not_awaited()
+        assert result.pairs == []
+        assert result.capped is True
+
+    async def test_exactly_at_the_cap_still_returns_pairs(self, service, mock_repo, mock_ocr_lemmas_repo):
+        from Backend.app.services.image_service import SIMILARITY_MEMBER_CAP
+        mock_repo.get_cluster_member_ids.return_value = [uuid.uuid4() for _ in range(SIMILARITY_MEMBER_CAP)]
+        mock_ocr_lemmas_repo.get_pairwise_overlap_coefficients.return_value = {}
+        mock_repo.get_cluster_pair_candidates.return_value = {}
+
+        result = await service.get_cluster_pair_details(141)
+
+        assert result.capped is False
+        assert len(result.pairs) == SIMILARITY_MEMBER_CAP * (SIMILARITY_MEMBER_CAP - 1) // 2
+
+    async def test_single_member_cluster_has_no_pairs(self, service, mock_repo, mock_ocr_lemmas_repo):
+        mock_repo.get_cluster_member_ids.return_value = [uuid.uuid4()]
+        mock_ocr_lemmas_repo.get_pairwise_overlap_coefficients.return_value = {}
+        mock_repo.get_cluster_pair_candidates.return_value = {}
+
+        result = await service.get_cluster_pair_details(141)
+
+        assert result.pairs == []
+        assert result.capped is False
 
 
 class TestFeedbackChangeDeletesDescriptionTags:
@@ -675,3 +824,461 @@ class TestSearchCursor:
         kwargs = mock_repo.search.call_args.kwargs
         assert kwargs["cursor_score"] == 0.9
         assert kwargs["cursor_created_at"] == created_at and kwargs["cursor_id"] == image_id
+
+
+class TestSearchId:
+    """S6: the response carries the id of the search_history row for a real search only."""
+
+    @pytest.fixture
+    def wired(self, service, mock_repo, monkeypatch):
+        mock_repo.search.return_value = ([], {})
+        monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+        self.history_id = uuid.uuid4()
+        monkeypatch.setattr(ImageService, "_record_history", AsyncMock(return_value=self.history_id))
+        return service
+
+    async def test_a_text_search_returns_the_history_id(self, wired):
+        result = await wired.search(q="cat", raw_facets=None, cursor=None, limit=10)
+        assert result.searchId == str(self.history_id)
+
+    async def test_a_facet_only_search_returns_the_history_id(self, wired):
+        result = await wired.search(q=None, raw_facets="topic:work", cursor=None, limit=10)
+        assert result.searchId == str(self.history_id)
+
+    async def test_the_unfiltered_browse_feed_has_no_search_id(self, wired):
+        result = await wired.search(q="  ", raw_facets=None, cursor=None, limit=10)
+        assert result.searchId is None
+
+    async def test_switch_off_means_no_search_id(self, wired, monkeypatch):
+        monkeypatch.setattr("Backend.app.services.image_service.outcomes_enabled", lambda: False)
+        result = await wired.search(q="cat", raw_facets=None, cursor=None, limit=10)
+        assert result.searchId is None
+
+    async def test_a_failed_history_write_means_no_search_id(self, wired, monkeypatch):
+        monkeypatch.setattr(ImageService, "_record_history", AsyncMock(return_value=None))
+        result = await wired.search(q="cat", raw_facets=None, cursor=None, limit=10)
+        assert result.searchId is None
+
+
+class TestSearchRecord:
+    @pytest.fixture
+    def wired(self, service, mock_repo, monkeypatch):
+        mock_repo.search.return_value = ([], {})
+        monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+        self.history_id = uuid.uuid4()
+        self.record_history = AsyncMock(return_value=self.history_id)
+        monkeypatch.setattr(ImageService, "_record_history", self.record_history)
+        self.impressions = AsyncMock()
+        monkeypatch.setattr("Backend.app.services.image_service.record_impressions", self.impressions)
+        return service
+
+    async def test_search_with_record_false_records_nothing_and_has_no_search_id(self, wired):
+        result = await wired.search(q="cat", raw_facets=None, cursor=None, limit=10, record=False)
+        self.record_history.assert_not_called()
+        self.impressions.assert_not_called()
+        assert result.searchId is None
+
+    async def test_search_default_still_records(self, wired):
+        result = await wired.search(q="cat", raw_facets=None, cursor=None, limit=10)
+        self.record_history.assert_called_once()
+        self.impressions.assert_called_once()
+        assert result.searchId == str(self.history_id)
+
+
+class TestPopularity:
+    IMAGE_ID = "550e8400-e29b-41d4-a716-446655440000"
+
+    @pytest.mark.parametrize("popularity,flagged,expected", [
+        (0, False, "discarded"), (0, True, "discarded"),
+        (3, True, "flagged"), (3, False, "normal"), (1, False, "normal"),
+    ])
+    def test_popularity_status(self, popularity, flagged, expected):
+        from Backend.app.services.image_service import popularity_status
+        assert popularity_status(popularity, flagged) == expected
+
+    def test_order_breakdown(self):
+        from Backend.app.services.image_service import order_breakdown
+        parts = {"own": 1, "cluster_review": 2, "agent_review": 2, "hash_in_batch": 5}
+        assert order_breakdown(parts) == [
+            ("own", 1), ("hash_in_batch", 5), ("agent_review", 2), ("cluster_review", 2)]
+
+    def test_order_breakdown_own_first_even_when_smaller(self):
+        from Backend.app.services.image_service import order_breakdown
+        assert order_breakdown({"b": 9, "own": 1})[0] == ("own", 1)
+
+    async def test_root_returns_cached_number_and_breakdown_rows(self, service, mock_repo):
+        from unittest.mock import patch
+        mock_repo.get_popularity.return_value = 3
+        mock_repo.get_is_flagged.return_value = False
+        with patch("Backend.app.services.image_service.PopularityRepository") as pr:
+            pr.return_value.breakdown = AsyncMock(return_value={"own": 1, "cluster_review": 2})
+            result = await service.get_popularity(self.IMAGE_ID)
+        assert result.popularity == 3
+        assert result.status.value == "normal"
+        assert [(r.source, r.count) for r in result.breakdown] == [("own", 1), ("cluster_review", 2)]
+
+    async def test_discarded_has_no_rows_and_skips_breakdown(self, service, mock_repo):
+        from unittest.mock import patch
+        mock_repo.get_popularity.return_value = 0
+        mock_repo.get_is_flagged.return_value = True
+        with patch("Backend.app.services.image_service.PopularityRepository") as pr:
+            pr.return_value.breakdown = AsyncMock()
+            result = await service.get_popularity(self.IMAGE_ID)
+            pr.return_value.breakdown.assert_not_called()
+        assert (result.popularity, result.status.value, result.breakdown) == (0, "discarded", [])
+
+    async def test_flagged_root_status(self, service, mock_repo):
+        from unittest.mock import patch
+        mock_repo.get_popularity.return_value = 2
+        mock_repo.get_is_flagged.return_value = True
+        with patch("Backend.app.services.image_service.PopularityRepository") as pr:
+            pr.return_value.breakdown = AsyncMock(return_value={"own": 2})
+            result = await service.get_popularity(self.IMAGE_ID)
+        assert result.status.value == "flagged"
+
+    async def test_non_uuid_is_404_before_touching_repo(self, service, mock_repo):
+        with pytest.raises(HTTPException) as exc_info:
+            await service.get_popularity("not-a-uuid")
+        assert exc_info.value.status_code == 404
+        mock_repo.get_popularity.assert_not_called()
+
+    @pytest.mark.parametrize("spelling", [
+        "{550e8400-e29b-41d4-a716-446655440000}",
+        "urn:uuid:550e8400-e29b-41d4-a716-446655440000",
+        "550E8400E29B41D4A716446655440000",
+    ])
+    async def test_odd_uuid_spellings_reach_the_repo_in_canonical_form(self, service, mock_repo, spelling):
+        mock_repo.get_popularity.return_value = None
+        with pytest.raises(HTTPException) as exc_info:
+            await service.get_popularity(spelling)
+        assert exc_info.value.status_code == 404
+        mock_repo.get_popularity.assert_called_once_with("550e8400-e29b-41d4-a716-446655440000")
+
+    async def test_unknown_image_is_404(self, service, mock_repo):
+        mock_repo.get_popularity.return_value = None
+        with pytest.raises(HTTPException) as exc_info:
+            await service.get_popularity(self.IMAGE_ID)
+        assert exc_info.value.status_code == 404
+
+    async def test_cache_differing_from_breakdown_sum_is_returned_as_stored(self, service, mock_repo):
+        from unittest.mock import patch
+        mock_repo.get_popularity.return_value = 7
+        mock_repo.get_is_flagged.return_value = False
+        with patch("Backend.app.services.image_service.PopularityRepository") as pr:
+            pr.return_value.breakdown = AsyncMock(return_value={"own": 1, "cluster_review": 2})
+            result = await service.get_popularity(self.IMAGE_ID)
+        assert result.popularity == 7
+        assert sum(r.count for r in result.breakdown) == 3
+
+
+class TestSetPopularity:
+    IMAGE_ID = "550e8400-e29b-41d4-a716-446655440000"
+
+    def test_order_breakdown_puts_adjustment_last(self):
+        from Backend.app.services.image_service import order_breakdown
+        assert order_breakdown({"own": 1, "adjustment": -4, "cluster_review": 2}) == [
+            ("own", 1), ("cluster_review", 2), ("adjustment", -4)]
+
+    async def test_sets_target_then_returns_fresh_read(self, service, mock_repo):
+        from unittest.mock import patch
+        mock_repo.get_status.return_value = "active"
+        mock_repo.get_popularity.return_value = 40
+        mock_repo.get_is_flagged.return_value = False
+        with patch("Backend.app.services.image_service.PopularityRepository") as pr:
+            pr.return_value.adjust = AsyncMock()
+            pr.return_value.breakdown = AsyncMock(return_value={"own": 1, "adjustment": 39})
+            result = await service.set_popularity(self.IMAGE_ID, 40)
+        pr.return_value.adjust.assert_awaited_once_with(uuid.UUID(self.IMAGE_ID), 40)
+        assert result.popularity == 40
+        assert [(r.source, r.count) for r in result.breakdown] == [("own", 1), ("adjustment", 39)]
+
+    async def test_non_uuid_is_404_before_touching_repo(self, service, mock_repo):
+        with pytest.raises(HTTPException) as exc_info:
+            await service.set_popularity("not-a-uuid", 5)
+        assert exc_info.value.status_code == 404
+        mock_repo.get_status.assert_not_called()
+
+    async def test_odd_uuid_spelling_reaches_repo_canonical(self, service, mock_repo):
+        mock_repo.get_status.return_value = None
+        with pytest.raises(HTTPException) as exc_info:
+            await service.set_popularity("550E8400E29B41D4A716446655440000", 5)
+        assert exc_info.value.status_code == 404
+        mock_repo.get_status.assert_called_once_with("550e8400-e29b-41d4-a716-446655440000")
+
+    async def test_missing_row_is_404(self, service, mock_repo):
+        mock_repo.get_status.return_value = None
+        with pytest.raises(HTTPException) as exc_info:
+            await service.set_popularity(self.IMAGE_ID, 5)
+        assert exc_info.value.status_code == 404
+
+    @pytest.mark.parametrize("status", ["pending", "rejected", "cut_proposed"])
+    async def test_non_active_is_409_and_nothing_adjusted(self, service, mock_repo, status):
+        from unittest.mock import patch
+        mock_repo.get_status.return_value = status
+        with patch("Backend.app.services.image_service.PopularityRepository") as pr:
+            pr.return_value.adjust = AsyncMock()
+            with pytest.raises(HTTPException) as exc_info:
+                await service.set_popularity(self.IMAGE_ID, 5)
+            pr.return_value.adjust.assert_not_called()
+        assert exc_info.value.status_code == 409
+
+    async def test_stored_zero_is_409(self, service, mock_repo):
+        from unittest.mock import patch
+        mock_repo.get_status.return_value = "active"
+        mock_repo.get_popularity.return_value = 0
+        with patch("Backend.app.services.image_service.PopularityRepository") as pr:
+            pr.return_value.adjust = AsyncMock()
+            with pytest.raises(HTTPException) as exc_info:
+                await service.set_popularity(self.IMAGE_ID, 5)
+            pr.return_value.adjust.assert_not_called()
+        assert exc_info.value.status_code == 409
+
+    async def test_already_discarded_is_409(self, service, mock_repo):
+        from unittest.mock import patch
+        from repository.popularity import AlreadyDiscardedError
+        mock_repo.get_status.return_value = "active"
+        mock_repo.get_popularity.return_value = 1
+        existing = SimpleNamespace(loser_image_id="a", winner_image_id="b")
+        with patch("Backend.app.services.image_service.PopularityRepository") as pr:
+            pr.return_value.adjust = AsyncMock(side_effect=AlreadyDiscardedError(existing))
+            with pytest.raises(HTTPException) as exc_info:
+                await service.set_popularity(self.IMAGE_ID, 5)
+        assert exc_info.value.status_code == 409
+
+    async def test_winner_gone_is_404(self, service, mock_repo):
+        from unittest.mock import patch
+        from repository.popularity import WinnerGoneError
+        mock_repo.get_status.return_value = "active"
+        mock_repo.get_popularity.return_value = 1
+        with patch("Backend.app.services.image_service.PopularityRepository") as pr:
+            pr.return_value.adjust = AsyncMock(side_effect=WinnerGoneError("gone"))
+            with pytest.raises(HTTPException) as exc_info:
+                await service.set_popularity(self.IMAGE_ID, 5)
+        assert exc_info.value.status_code == 404
+
+class TestTrendingCursor:
+    def test_round_trips_popularity_created_at_and_id(self):
+        created_at = datetime(2026, 1, 1, 12, 0, 0)
+        image_id = uuid.uuid4()
+
+        cursor = ImageService._encode_trending_cursor(7, created_at, image_id)
+
+        assert ImageService._decode_trending_cursor(cursor) == (7, created_at, image_id)
+
+    def test_no_cursor_decodes_to_none(self):
+        assert ImageService._decode_trending_cursor(None) == (None, None, None)
+        assert ImageService._decode_trending_cursor("") == (None, None, None)
+
+    def test_invalid_truncated_or_foreign_cursors_restart_at_page_one(self):
+        created_at = datetime(2026, 1, 1, 12, 0, 0)
+        valid = ImageService._encode_trending_cursor(7, created_at, uuid.uuid4())
+        relevance = ImageService._encode_cursor(SimpleNamespace(id=uuid.uuid4(), created_at=created_at, score=1.5))
+        recency = ImageService._encode_cursor(SimpleNamespace(id=uuid.uuid4(), created_at=created_at))
+        for bad in ("not base64 at all!", valid[:-6], valid[:10], relevance, recency, "e30="):
+            assert ImageService._decode_trending_cursor(bad) == (None, None, None), bad
+
+
+class TestTrendingWindowCursor:
+    def test_window_cursor_round_trips_and_is_rejected_by_the_all_time_decoder(self):
+        created_at = datetime(2026, 1, 1, 12, 0, 0)
+        image_id = uuid.uuid4()
+        cursor = ImageService._encode_trending_cursor(4, created_at, image_id, window="30d")
+        assert ImageService._decode_trending_cursor(cursor, window="30d") == (4, created_at, image_id)
+        assert ImageService._decode_trending_cursor(cursor) == (None, None, None)
+
+    def test_all_time_cursor_is_rejected_by_the_window_decoder(self):
+        cursor = ImageService._encode_trending_cursor(7, datetime(2026, 1, 1), uuid.uuid4())
+        assert ImageService._decode_trending_cursor(cursor, window="30d") == (None, None, None)
+
+
+class TestGetTrendingWindow:
+    @staticmethod
+    def _rows(n):
+        base = datetime(2026, 1, 1, 12, 0, 0)
+        return [
+            SimpleNamespace(
+                id=uuid.UUID(int=i + 1), filename=f"{i}.jpg", created_at=base.replace(minute=59 - i),
+                flagged=None, popularity=20 + i, gain=5 - i,
+            )
+            for i in range(n)
+        ]
+
+    async def test_window_uses_window_repo_method_and_items_carry_gain(self, service, mock_repo, monkeypatch):
+        rows = self._rows(4)
+        mock_repo.get_trending_window.return_value = rows
+        monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+
+        response = await service.get_trending(cursor=None, limit=3, window="30d")
+
+        mock_repo.get_trending.assert_not_called()
+        assert [(i.popularity, i.windowGain) for i in response.items] == [(r.popularity, r.gain) for r in rows[:3]]
+        assert response.hasNext is True
+        assert ImageService._decode_trending_cursor(response.nextCursor, window="30d") == (
+            rows[2].gain, rows[2].created_at, rows[2].id,
+        )
+        kwargs = mock_repo.get_trending_window.call_args.kwargs
+        assert kwargs["limit"] == 3 and kwargs["cursor_gain"] is None
+
+    async def test_all_time_cursor_on_window_request_restarts_at_page_one(self, service, mock_repo, monkeypatch):
+        mock_repo.get_trending_window.return_value = []
+        monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+        cursor = ImageService._encode_trending_cursor(7, datetime(2026, 1, 1), uuid.uuid4())
+
+        await service.get_trending(cursor=cursor, limit=3, window="30d")
+
+        kwargs = mock_repo.get_trending_window.call_args.kwargs
+        assert (kwargs["cursor_gain"], kwargs["cursor_created_at"], kwargs["cursor_id"]) == (None, None, None)
+
+    async def test_window_cursor_on_all_request_restarts_at_page_one(self, service, mock_repo, monkeypatch):
+        mock_repo.get_trending.return_value = []
+        monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+        cursor = ImageService._encode_trending_cursor(4, datetime(2026, 1, 1), uuid.uuid4(), window="30d")
+
+        await service.get_trending(cursor=cursor, limit=3)
+
+        assert mock_repo.get_trending.call_args.kwargs["cursor_popularity"] is None
+
+    async def test_all_window_items_have_no_window_gain(self, service, mock_repo, monkeypatch):
+        mock_repo.get_trending.return_value = [
+            SimpleNamespace(id=uuid.uuid4(), filename="a.jpg", created_at=datetime(2026, 1, 1), flagged=None, popularity=3)
+        ]
+        monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+
+        response = await service.get_trending(cursor=None, limit=3)
+
+        assert response.items[0].windowGain is None
+
+
+class TestGetTrending:
+    @staticmethod
+    def _rows(n):
+        base = datetime(2026, 1, 1, 12, 0, 0)
+        return [
+            SimpleNamespace(
+                id=uuid.UUID(int=i + 1), filename=f"{i}.jpg", created_at=base.replace(minute=59 - i),
+                flagged=None, popularity=10 - i,
+            )
+            for i in range(n)
+        ]
+
+    async def test_items_carry_the_number_beside_the_meme_and_cursor_points_at_last_returned_row(
+        self, service, mock_repo, monkeypatch,
+    ):
+        rows = self._rows(4)                    # limit 3 -> the repo returned limit + 1 rows
+        mock_repo.get_trending.return_value = rows
+        monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+
+        response = await service.get_trending(cursor=None, limit=3)
+
+        assert [(i.meme.id, i.popularity) for i in response.items] == [
+            (str(r.id), r.popularity) for r in rows[:3]
+        ]
+        assert response.items[0].meme.originalFileName == "0.jpg"
+        assert response.items[0].meme.flagged is False
+        assert response.hasNext is True
+        assert ImageService._decode_trending_cursor(response.nextCursor) == (
+            rows[2].popularity, rows[2].created_at, rows[2].id,
+        )
+        kwargs = mock_repo.get_trending.call_args.kwargs
+        assert kwargs["limit"] == 3 and kwargs["min_popularity"] == 2
+        assert kwargs["cursor_popularity"] is None
+
+    async def test_last_page_has_no_next(self, service, mock_repo, monkeypatch):
+        rows = self._rows(2)
+        mock_repo.get_trending.return_value = rows
+        monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+
+        response = await service.get_trending(cursor=None, limit=3)
+
+        assert response.hasNext is False
+        assert ImageService._decode_trending_cursor(response.nextCursor)[2] == rows[-1].id
+
+    async def test_empty_result_has_no_cursor(self, service, mock_repo, monkeypatch):
+        mock_repo.get_trending.return_value = []
+        monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+
+        response = await service.get_trending(cursor=None, limit=3)
+
+        assert response.items == [] and response.hasNext is False and response.nextCursor is None
+
+    async def test_cursor_is_passed_to_the_repository_and_a_bad_one_is_ignored(
+        self, service, mock_repo, monkeypatch,
+    ):
+        created_at = datetime(2026, 1, 1, 12, 0, 0)
+        image_id = uuid.uuid4()
+        mock_repo.get_trending.return_value = []
+        monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+
+        await service.get_trending(cursor=ImageService._encode_trending_cursor(7, created_at, image_id), limit=3)
+        kwargs = mock_repo.get_trending.call_args.kwargs
+        assert (kwargs["cursor_popularity"], kwargs["cursor_created_at"], kwargs["cursor_id"]) == (
+            7, created_at, image_id,
+        )
+
+        await service.get_trending(cursor="garbage", limit=3)
+        kwargs = mock_repo.get_trending.call_args.kwargs
+        assert (kwargs["cursor_popularity"], kwargs["cursor_created_at"], kwargs["cursor_id"]) == (None, None, None)
+
+
+class TestTrendingSetting:
+    @staticmethod
+    def _load(monkeypatch, value, present=True):
+        from repository import search_ranking
+
+        block = SimpleNamespace(MIN_POPULARITY=value) if present else SimpleNamespace()
+        fake = SimpleNamespace(SEARCH=SimpleNamespace(TRENDING=block))
+        monkeypatch.setattr(search_ranking, "settings", fake)
+        search_ranking.get_trending_min_popularity.cache_clear()
+        try:
+            return search_ranking.get_trending_min_popularity()
+        finally:
+            search_ranking.get_trending_min_popularity.cache_clear()
+
+    def test_shipped_value(self):
+        from repository.search_ranking import get_trending_min_popularity
+
+        assert get_trending_min_popularity() == 2
+
+    def test_valid_value(self, monkeypatch):
+        assert self._load(monkeypatch, 5) == 5
+
+    @pytest.mark.parametrize("bad", [0, -1, 1.5, True, "2", None])
+    def test_invalid_values_are_rejected(self, monkeypatch, bad):
+        with pytest.raises(ValueError, match="search.trending"):
+            self._load(monkeypatch, bad)
+
+    def test_missing_key_is_rejected(self, monkeypatch):
+        with pytest.raises(ValueError, match="search.trending"):
+            self._load(monkeypatch, None, present=False)
+
+
+class TestGetImpressions:
+    async def test_unknown_image_is_404_before_touching_impressions_repository(self, service, mock_repo):
+        from unittest.mock import patch
+        mock_repo.get_status.return_value = None
+
+        with patch("Backend.app.services.image_service.MemeImpressionRepository") as impressions_repo:
+            with pytest.raises(HTTPException) as exc_info:
+                await service.get_impressions(str(uuid.uuid4()))
+
+        assert exc_info.value.status_code == 404
+        impressions_repo.assert_not_called()
+
+
+class TestRecordSave:
+    async def test_unknown_image_is_404_before_touching_saves_repository(self, service, mock_repo):
+        from unittest.mock import patch
+        mock_repo.get_status.return_value = None
+
+        with patch("Backend.app.services.image_service.MemeSaveRepository") as saves_repo:
+            with pytest.raises(HTTPException) as exc_info:
+                await service.record_save(str(uuid.uuid4()))
+
+        assert exc_info.value.status_code == 404
+        saves_repo.assert_not_called()
+
+    async def test_unparsable_id_is_404(self, service, mock_repo):
+        with pytest.raises(HTTPException) as exc_info:
+            await service.record_save("not-a-uuid")
+        assert exc_info.value.status_code == 404
+        mock_repo.get_status.assert_not_called()

@@ -17,8 +17,88 @@ Primary record for every registered image file.
 | `width` | Integer nullable | Set during registration if readable |
 | `height` | Integer nullable | Set during registration if readable |
 | `created_at` | DateTime | Server default `now()` |
+| `popularity` | Integer NOT NULL | Server default 1, CHECK `>= 0`. Copies of this meme seen in total: a cache of the absorption tree below the image (1 plus the weight of the tree below it, floored at 1 since P4 because an adjustment may be negative; 0 for an image that is itself absorbed). `batch/check_image_popularity.py` reports drift (`--fix` rewrites it). See `docs/superpowers/specs/2026-10-26-meme-popularity/2026-10-26-p1-data-model-and-absorption-rules-design.md` |
 
 Indexes: composite `(created_at DESC, id DESC)` — used by all cursor-paginated queries.
+
+### `popularity_absorptions`
+Append-only log of duplicate absorptions (epic meme-popularity): when a duplicate loser is dropped, its weight is added to the winner. Only `reversed_by_id` of an `absorb` row is ever updated. Deliberately no foreign key to `images`, so ids, filenames and hashes outlive deleted images and the tree and audit survive deletion. Written through `repository/popularity.py` (`PopularityRepository`), which never commits. See the P1 design spec linked under `images.popularity`.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `kind` | String(10) NOT NULL | `absorb` \| `reverse` |
+| `source` | String(30) NOT NULL | Which flow dropped the loser: `hash_in_batch`, `hash_cross_corpus`, `ingest_tier_a`, `ingest_tier_b`, `cluster_review`, `agent_review`, `file_duplicates`, `recut`, `adjustment` (the ninth: a manual "set popularity to N": no loser image, `winner_image_id` is the adjusted meme; `PopularitySource` in `Storage/models.py`), and the tenth, `comics_build` (a built comics absorbing its panels, set by C4) |
+| `loser_image_id` | UUID nullable | Plain id, no FK. Null for a loser that never became an image row |
+| `winner_image_id` | UUID NOT NULL | Plain id, no FK |
+| `weight` | Integer NOT NULL | CHECK `weight >= 0` for every source except `adjustment`, whose weight is signed and non-zero (the difference between the target and the raw tree value, 1 plus the weight below the image). Copies carried over to the winner |
+| `loser_filename` | String nullable | Audit copy |
+| `loser_content_hash` | String nullable | Audit copy |
+| `winner_content_hash` | String nullable | Audit copy |
+| `dedupe_key` | String nullable | Unique; makes recording the same drop twice a no-op |
+| `batch_run_id` | UUID FK → batch_runs nullable | `ON DELETE SET NULL` |
+| `reverses_id` | UUID FK → popularity_absorptions nullable | Set on `reverse` rows only; unique, so an edge is reversed at most once |
+| `reversed_by_id` | UUID FK → popularity_absorptions nullable | Set on an `absorb` row once reversed; an edge with it null is "open" |
+| `reason` | String(20) nullable | `reverse` rows only: `undo_reject` \| `unflag` \| `abort` \| `correction` |
+| `created_at` | DateTime(tz) | Server default `now()` |
+
+Constraints: CHECK on `kind`, `source`, `reason`, `weight >= 0` and on the row shape (an `absorb` has no `reverses_id` and no `reason`, a `reverse` has both). Indexes: partial unique `(loser_image_id)` over open `absorb` edges (a loser is absorbed by at most one winner at a time), partial `(winner_image_id)` over open edges, and `batch_run_id`.
+
+### `comics`
+
+A named, ordered list of images that is later built into one tiled image (epic multi-image-comics, C1). Written through `repository/comics.py`, which never commits.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `name` | String NOT NULL | The owner-visible name; also the directory name in `comics-sources/` |
+| `name_key` | String NOT NULL | Name NFC-normalized and case-folded (computed in code); unique index `uq_comics_name_key` |
+| `state` | String(20) NOT NULL | `draft` \| `built` (`ComicsState`), CHECK `ck_comics_state`; server default `draft` |
+| `built_image_id` | UUID FK → images nullable | `ON DELETE SET NULL`; unique; NULL while a draft |
+| `built_content_hash` | String nullable | Audit anchor for the built image |
+| `created_at`, `built_at` | DateTime(tz) | `created_at` has server default `now()`; `built_at` is NULL while a draft |
+
+### `comics_panels`
+
+One image in a comics. The image row may later go (panels leave the library after a build); the snapshot columns keep what it was.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `comics_id` | UUID FK → comics NOT NULL | `ON DELETE CASCADE` |
+| `image_id` | UUID FK → images nullable | `ON DELETE SET NULL`; unique index `uq_comics_panels_image_id` (one comics per image; NULLs do not collide) |
+| `position` | Integer NOT NULL | 0-based order in the tiling; CHECK `position >= 0`; `(comics_id, position)` unique, `DEFERRABLE INITIALLY DEFERRED` so a reorder can swap in one transaction |
+| `source_image_id` | UUID NOT NULL, no foreign key | Snapshot of the image's id taken when the image is added and kept on move; provenance survives the image row (like `popularity_absorptions.loser_image_id`) |
+| `source_filename` | String NOT NULL | Snapshot taken when the image is added |
+| `source_content_hash` | String nullable | Snapshot taken when the image is added |
+| `kept` | Boolean NOT NULL | Server default `false` (migration `f3a8c1d6b952`, C4, chained after `d7a3b9c5e214`). True when the owner chose to keep the panel's image in the library after the build |
+
+### `comics_candidates`
+
+A suggested group of images that may be one story (epic multi-image-comics, C9). Written through `repository/comics_candidates.py`, which never commits.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | UUID PK | |
+| `key` | String NOT NULL | md5 of the sorted image ids; unique index `uq_comics_candidates_key`, so a re-run never recreates a group |
+| `state` | String(20) NOT NULL | `open` \| `accepted` \| `dismissed` (`CandidateState`), CHECK `ck_comics_candidates_state`; server default `open`; indexed (`ix_comics_candidates_state`) |
+| `detector_version` | String NOT NULL | |
+| `size` | Integer NOT NULL | Number of images stored with the group, CHECK `size >= 2`; the candidate is listed only while its surviving `comics_candidate_images` rows equal it (a deleted image cascades its row away) |
+| `max_gap_seconds` | Float NOT NULL | Largest filename-timestamp gap among the group's linked edges |
+| `max_distance` | Float NOT NULL | Largest CLIP distance among the linked edges; the list sorts by it ascending |
+| `comics_id` | UUID FK → comics nullable | `ON DELETE SET NULL`; the comics made on accept |
+| `created_at` | DateTime(tz) NOT NULL | |
+| `decided_at` | DateTime(tz) nullable | |
+
+### `comics_candidate_images`
+
+The images of a candidate in story order. Primary key (`candidate_id`, `image_id`).
+
+| Column | Type | Notes |
+|---|---|---|
+| `candidate_id` | UUID FK → comics_candidates | `ON DELETE CASCADE` |
+| `image_id` | UUID FK → images | `ON DELETE CASCADE`; indexed (`ix_comics_candidate_images_image_id`) |
+| `position` | Integer NOT NULL | 0-based; CHECK `position >= 0` |
 
 ### `image_extras`
 Optional per-image flags. Separate table so that the `images` row stays small and extras are only joined when needed.

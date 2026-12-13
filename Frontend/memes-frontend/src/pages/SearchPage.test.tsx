@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import SearchPage from './SearchPage'
 import { makeMockApi } from '../test/mockApi'
 import type { MemesApi } from '../api/MemesApi'
+import { readRecentSearches } from '../home/recentSearches'
 
 function renderPage(api: MemesApi, search = '') {
   return render(
@@ -52,6 +53,24 @@ describe('SearchPage', () => {
     })
   })
 
+  it('remembers a search only when it is committed with Enter', async () => {
+    localStorage.clear()
+    renderPage(makeMockApi())
+    const input = screen.getByPlaceholderText('Search memes...')
+    fireEvent.change(input, { target: { value: 'pizza' } })
+    await waitFor(() => expect(input).toHaveValue('pizza'))
+    expect(readRecentSearches()).toEqual([])
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(readRecentSearches()).toEqual(['pizza'])
+  })
+
+  it('does not remember an Enter on a blank box', () => {
+    localStorage.clear()
+    renderPage(makeMockApi())
+    fireEvent.keyDown(screen.getByPlaceholderText('Search memes...'), { key: 'Enter' })
+    expect(readRecentSearches()).toEqual([])
+  })
+
   it('renders the facet sidebar', () => {
     renderPage(makeMockApi())
     expect(screen.getByRole('button', { name: /Filters/ })).toBeInTheDocument()
@@ -67,5 +86,19 @@ describe('SearchPage', () => {
         })
       )
     })
+  })
+
+  it("offers 'I didn't find it' when the search has an id, and reports that id", async () => {
+    const api = makeMockApi({ searchMemes: vi.fn().mockResolvedValue({ items: [], hasNext: false, searchId: 's1' }) })
+    renderPage(api, '?q=cats')
+    fireEvent.click(await screen.findByRole('button', { name: "I didn't find it" }))
+    await waitFor(() => expect(api.reportNotFound).toHaveBeenCalledWith('s1'))
+  })
+
+  it("has no 'I didn't find it' button when the response carries no search id", async () => {
+    const api = makeMockApi({ searchMemes: vi.fn().mockResolvedValue({ items: [], hasNext: false }) })
+    renderPage(api, '?q=cats')
+    await waitFor(() => expect(api.searchMemes).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: "I didn't find it" })).not.toBeInTheDocument()
   })
 })

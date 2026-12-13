@@ -1,0 +1,103 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contribution.schema.json",
+  "title": "Contribution",
+  "description": "One suggestion of the signed-in contributor (a note replacement, a flag suggestion or an uploaded file); never another person's. `decision` is null until the owner has decided this exact payload (A5)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "kind",
+    "imageId",
+    "imageUrl",
+    "payload",
+    "status",
+    "createdAt",
+    "statusChangedAt",
+    "decision"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "note",
+        "flag",
+        "upload"
+      ]
+    },
+    "imageId": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    },
+    "imageUrl": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Relative form /api/images/{id}; null for an upload row"
+    },
+    "payload": {
+      "type": "object",
+      "description": "note: {text}; flag: {reason, comment?, duplicateOf?}; upload: {fileName, sha256, size} (size: bytes as a decimal string). Immutable once stored",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "withdrawn",
+        "superseded"
+      ]
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "statusChangedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "decision": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "The owner's decision on this row (A5), shown only when it was made on this exact payload; wins over `status`",
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "comment",
+        "decidedAt"
+      ],
+      "properties": {
+        "result": {
+          "type": "string",
+          "enum": [
+            "accepted",
+            "rejected"
+          ]
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "At most 300 characters, written by the owner for the contributor"
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

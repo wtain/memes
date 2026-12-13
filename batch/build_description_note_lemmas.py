@@ -1,3 +1,8 @@
+"""
+Lemma index of human description notes for smart search: (re)indexes notes that have no lemmas
+yet or were edited since, then marks them built. Run-tracked (kind build_description_note_lemmas); admin-triggerable,
+manual only. See docs/superpowers/specs/2026-08-20-description-notes-design.md.
+"""
 import argparse
 import asyncio
 import uuid
@@ -17,7 +22,7 @@ async def run(session, morph, min_word_length: int) -> None:
     rows = await lemmas_repo.get_notes_needing_lemmas()
     print(f"Found {len(rows)} description note(s) needing lemma indexing")
 
-    tracker = ProgressTracker(len(rows), report_every=100, report_interval_secs=10)
+    tracker = ProgressTracker(len(rows), report_every=100, report_interval_secs=10, label="build_description_note_lemmas", unit="descriptions")
 
     async with DescriptionNoteLemmasSaver(session) as saver:
         for image_id, text, updated_at in rows:

@@ -15,7 +15,7 @@ per-step summary.
 Active images only: the description job itself never touches pending images, so new images
 join after ingest_promote. The describe step is capped per run by
 image_descriptions.max_per_run (unset means unlimited); re-trigger until the backlog is empty.
-Everything is incremental, so resuming after a failure is just triggering again.
+Everything is incremental, so resuming after a failure is just triggering again. The two meme-from-text steps (meme_profiles, meme_profile_embeddings) follow the description steps; meme_profiles is capped per run by meme_profiles.max_per_run.
 """
 import argparse
 import asyncio
@@ -26,10 +26,11 @@ from typing import Awaitable, Callable
 from batch import (
     build_description_lemmas, build_description_note_embeddings,
     build_description_note_lemmas, build_image_description_embeddings,
-    build_image_descriptions, build_tags_from_descriptions,
-    build_tags_from_notes, build_tags_from_ocr,
+    build_image_descriptions, build_meme_profile_embeddings, build_meme_profiles,
+    build_tags_from_descriptions, build_tags_from_notes, build_tags_from_ocr,
 )
 from batch.run_tracking import finish_existing_run, record_stats, tracked_run
+from batch.utils.run_progress import report_step
 from config.settings import load_env, settings
 from repository.batch_runs import BatchAlreadyRunningError
 
@@ -37,6 +38,7 @@ OK = "ok"
 FAILED = "failed"
 SKIPPED_DEPENDENCY = "skipped_dependency"
 SKIPPED_BUSY = "skipped_busy"
+SKIPPED_NOT_CONFIGURED = "skipped_not_configured"
 
 
 @dataclass(frozen=True)
@@ -44,10 +46,15 @@ class Step:
     name: str
     run: Callable[[str], Awaitable[None]]  # takes the trigger string
     needs: tuple[str, ...] = ()            # earlier steps whose failure (or skip) skips this one
+    configured: Callable[[], bool] | None = None  # None = always runs; False = recorded skipped_not_configured
 
 
 async def _describe(trigger: str) -> None:
     await build_image_descriptions.main(trigger=trigger, limit=settings.get("image_descriptions.max_per_run"))
+
+
+async def _extract_profiles(trigger: str) -> None:
+    await build_meme_profiles.main(trigger=trigger, limit=settings.get("meme_profiles.max_per_run"))
 
 
 # Cheap, GPU-independent steps first: if the process is interrupted during the long describe
@@ -64,17 +71,25 @@ STEPS = [
          needs=("describe",)),
     Step("description_tags", lambda t: build_tags_from_descriptions.main(trigger=t, incremental=True),
          needs=("describe",)),
+    Step("meme_profiles", _extract_profiles, needs=("describe",)),
+    Step("meme_profile_embeddings", lambda t: build_meme_profile_embeddings.main(trigger=t),
+         needs=("meme_profiles",)),
 ]
 
 
 async def run_steps(steps: list[Step], trigger: str) -> dict[str, dict]:
     """Runs steps in order. A failure never aborts the loop; it only skips dependents."""
     results: dict[str, dict] = {}
-    for step in steps:
+    for index, step in enumerate(steps, 1):
+        report_step(index, len(steps), step.name)  # also for steps skipped below
         blocked = [n for n in step.needs if results[n]["status"] in (FAILED, SKIPPED_DEPENDENCY)]
         if blocked:
             results[step.name] = {"status": SKIPPED_DEPENDENCY, "error": f"needs {', '.join(blocked)}"}
             print(f"description_pipeline: skipping {step.name} (needs {', '.join(blocked)})")
+            continue
+        if step.configured is not None and not step.configured():
+            results[step.name] = {"status": SKIPPED_NOT_CONFIGURED}
+            print(f"description_pipeline: skipping {step.name} (not configured in this environment)")
             continue
         print(f"description_pipeline: running {step.name}")
         try:

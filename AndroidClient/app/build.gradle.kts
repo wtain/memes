@@ -12,19 +12,33 @@ plugins {
 
 android {
     namespace = "com.memebrowser.app"
-    compileSdk = 37
+    // 37.1: Compose 1.13 (BOM 2026.11.01) requires compileSdk 37.1 or later. Only the compile-time API level; minSdk and targetSdk are unchanged.
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "com.memebrowser.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
+        // CI passes its run number, so every build is newer than the one before it (an update, not a downgrade).
+        versionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = System.getenv("ANDROID_VERSION") ?: "dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "ANDROID_VERSION", "\"${System.getenv("ANDROID_VERSION") ?: "dev"}\"")
+        // GitHub release channel the in-app update check follows (UpdateManager); debug overrides it below.
+        buildConfigField("String", "UPDATE_TAG_PREFIX", "\"android-v\"")
     }
 
     signingConfigs {
+        // A committed debug key (the well-known android/androiddebugkey credentials, no secret): CI builds are all signed
+        // with the SAME key, so Play Protect and the installer see one publisher and a build updates the previous one.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("release") {
             val keystoreB64 = System.getenv("ANDROID_KEYSTORE_BASE64")
             if (keystoreB64 != null) {
@@ -40,6 +54,15 @@ android {
     }
 
     buildTypes {
+        // Debug installs as its own app next to the release one (owner, 2026-12-05): package com.memebrowser.app.debug,
+        // launcher name "Meme Browser (debug)" (src/debug/res/values/strings.xml). Google sign-in needs an Android OAuth
+        // client for this package too (deploy/prod/README.md, "Google sign-in").
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+            // Debug builds update only from the debug pre-releases (android-release.yml), never to the release package.
+            buildConfigField("String", "UPDATE_TAG_PREFIX", "\"android-debug-v\"")
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(
@@ -69,12 +92,23 @@ android {
         )
     }
 
+    // The exported Room schemas, read by MigrationTestHelper in androidTest (TrackerMigrationTest).
+    sourceSets {
+        getByName("androidTest") {
+            assets.directories.add("$projectDir/schemas")
+        }
+    }
+
     testOptions {
         unitTests {
             isReturnDefaultValues = true
         }
     }
 
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 // concurrent-futures:1.1.0 is pinned strictly by the Compose BOM (2024.10.00);
@@ -109,6 +143,9 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
@@ -119,6 +156,9 @@ dependencies {
     implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
 
     implementation(libs.coil.compose)
 
@@ -133,6 +173,7 @@ dependencies {
     // Unit tests (JVM)
     testImplementation(libs.junit4)
     testImplementation(libs.mockwebserver)
+    testImplementation(libs.okhttp.tls)
     testImplementation(libs.mockk)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
@@ -146,4 +187,5 @@ dependencies {
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.coil.test)
+    androidTestImplementation(libs.room.testing)
 }
