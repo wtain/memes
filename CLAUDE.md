@@ -57,7 +57,8 @@ pytest tests/rules/
 pytest batch/tests/
 
 # Documentation guards (no DB): docs/image-status.md must list exactly the ImageStatus values and the
-# scripts with a --status flag; docs/image-derived-data.md must classify every table off images.
+# scripts with a --status flag; docs/image-derived-data.md must classify every table off images;
+# docs/schema.md must list every table.
 # Runs in CI after the integration tests.
 pytest tests/docs/
 
