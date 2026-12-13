@@ -57,7 +57,8 @@ pytest tests/rules/
 pytest batch/tests/
 
 # Documentation guards (no DB): docs/image-status.md must list exactly the ImageStatus values and the
-# scripts with a --status flag; docs/image-derived-data.md must classify every table off images.
+# scripts with a --status flag; docs/image-derived-data.md must classify every table off images;
+# docs/schema.md must list every table.
 # Runs in CI after the integration tests.
 pytest tests/docs/
 
@@ -116,7 +117,7 @@ Local staging (prod config of `it` in Docker on the workstation): `python -m too
 ./AndroidClient/scripts/generate_dtos.py
 
 # Shared JSON schemas → Python Pydantic models (Backend/app/types/generated/) -- run from Backend/,
-# see documents/generation.md for the full command. Easy to forget since it has no wrapper script
+# see docs/generation.md for the full command. Easy to forget since it has no wrapper script
 # like the two above; a schema change with no corresponding diff under Backend/app/types/generated/
 # means this step was skipped.
 ```
@@ -291,7 +292,7 @@ build_description_lemmas   → per-description lemma index for Ollama descriptio
                               incremental by construction; feeds smart search, with rows of rejected
                               descriptions excluded at query time; admin-triggerable from
                               /admin/batches, manual-trigger only, not scheduled; --status pending
-                              is not supported (task 148)
+                              is not supported
 build_description_note_embeddings → SBERT embeddings (bge-large-en-v1.5, 1024-dim) for
                               non-empty description notes; admin-triggerable from
                               /admin/batches, manual-trigger only, not scheduled
