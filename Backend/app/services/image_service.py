@@ -44,8 +44,8 @@ FLAG_REASON_SOURCES = {"duplicate_review": "cluster_review", "agent_review": "ag
 
 
 # Presentation-only similarity computation is O(members^2) -- clusters on the corpus-wide
-# /duplicates page are normally bounded by clusterize.py's MAX_CLUSTER_SIZE (12), but CLAUDE.md
-# documents that an oversized cluster can be "accepted" (not split further) when a tightening
+# /duplicates page are normally bounded by clusterize.py's MAX_CLUSTER_SIZE (12), but
+# docs/batches/reference.md documents that an oversized cluster can be "accepted" (not split further) when a tightening
 # step severs every remaining edge at once, so an unbounded response is theoretically possible.
 # This cap is deliberately generous (never expected to fire in practice) and simply skips the
 # computation for a cluster past it, rather than either crashing or paying an unbounded cost.
