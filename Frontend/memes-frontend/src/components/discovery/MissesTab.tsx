@@ -4,7 +4,8 @@ import type { MemesApi } from "../../api/MemesApi"
 import { searchLink, stampText } from "../../discovery/format"
 import type { DiscoveryMisses, Kind, MissesParams, MissSort } from "../../discovery/types"
 import { useDiscoveryData } from "../../discovery/useDiscoveryData"
-import { CheckField, NumberField, SelectField, SIZES } from "./fields"
+import { CheckField, NumberField, SelectField } from "./fields"
+import { SIZES } from "./sizes"
 import ResultState from "./ResultState"
 
 const KINDS: readonly Kind[] = ["search", "meme_text", "all"]
