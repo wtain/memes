@@ -9,7 +9,7 @@ together deliver "meme from text". Project status uses the spec lifecycle values
 `implementation`, `done`), with `not started` before a spec exists. Board tasks (`board/todo`, see `docs/process/process.md`)
 are created per project when it starts, and listed in the Tasks column.
 
-Epic-level ADRs (all `proposed`): ADR-001 flow style, ADR-002 taxonomy and representation, ADR-003 retrieval and fusion.
+Epic-level ADRs (all `accepted`): ADR-001 flow style, ADR-002 taxonomy and representation, ADR-003 retrieval and fusion.
 
 ## Projects
 

@@ -7,7 +7,7 @@ Created 2026-10-17. Each project has its own design spec (written when the proje
 `YYYY-MM-DD-<name>-design.md` and linked below), then an implementation plan, then implementation. Project status uses the spec
 lifecycle values (`draft`, `approved`, `planned`, `implementation`, `done`), with `not started` before a spec exists.
 
-Epic-level ADRs (all `proposed`): ADR-001 status registry and staleness, ADR-002 business metrics.
+Epic-level ADRs (all `accepted`): ADR-001 status registry and staleness, ADR-002 business metrics.
 
 ## Projects
 

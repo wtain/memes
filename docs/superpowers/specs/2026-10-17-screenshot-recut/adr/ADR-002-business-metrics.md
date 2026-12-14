@@ -1,6 +1,6 @@
 # ADR-002: Business metrics
 
-Status: proposed
+Status: accepted
 Originates from: docs/superpowers/specs/2026-10-17-screenshot-recut/README.md (D8)
 
 ## Context
