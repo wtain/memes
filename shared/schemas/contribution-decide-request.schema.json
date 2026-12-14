@@ -1,0 +1,39 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contribution-decide-request.schema.json",
+  "title": "ContributionDecideRequest",
+  "description": "POST /api/admin/contributions/{id}/decide (dev only). finalText: accepted notes only (default the suggested text, never empty). duplicateOf: accepted duplicate flags only, overrides the suggested keeper. Both are ignored on a reject. comment: optional, at most 300 characters, shown to the contributor",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "decision"
+  ],
+  "properties": {
+    "decision": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "rejected"
+      ]
+    },
+    "comment": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "finalText": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "duplicateOf": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    }
+  }
+}

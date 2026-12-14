@@ -11,7 +11,6 @@ is mocked in every test here -- main() now unconditionally chains a real call to
 would otherwise create a genuine batch_runs row against this test DB and run
 UnregisterNonExisting.run() for real (deleting any image row whose file is missing on disk).
 """
-import uuid
 from unittest.mock import AsyncMock
 
 import pytest

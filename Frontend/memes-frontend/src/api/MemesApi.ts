@@ -11,6 +11,9 @@ import type {
   CuratedProfile, CuratedProfileSaveRequest, ProfileCoverage, ProfileCoverageImages,
   RecutAdjustRequest, RecutDecision, RecutProposalDetail, RecutProposalPage, RecutStats, MemePopularity, MemeSaves, MemeImpressions, TrendingMemesResponse,
   ComicsPage, ComicsDetail, ComicsAddability, ComicsByImage, ComicsBuildResult, ComicsCandidatePage,
+  PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
+  Contribution, ContributionContext, ContributionFlagRequest, ContributionNoteRequest, ContributionPage,
+  ContributionContributor, ContributionDecideRequest, ContributionReviewItem, ContributionReviewPage,
 } from "../types/generated/all";
 import type { Category } from "../curator/types";
 import type {
@@ -105,7 +108,11 @@ export interface MemesApi {
   getTrendsRun(runId: string, minValue?: number): Promise<TrendEntry[]>;
   getTrendsHistory(label: string, name: string): Promise<TrendHistoryEntry[]>;
 
+  /** Dev only: POST /api/uploads into the ingestion inbox. */
   uploadMemes(files: File[]): Promise<UploadResponse>;
+  /** A contributor's upload on prod (auth A6): POST /api/contributions/uploads, the same answer shape. A refusal throws
+   *  ContributionRequestError with the status and the reason code only (none for the edge's bare 413). */
+  uploadContributions(files: File[]): Promise<UploadResponse>;
 
   getStatistics(options?: { live?: boolean }): Promise<StatisticsResponse>;
 
@@ -167,4 +174,26 @@ export interface MemesApi {
   acceptComicsCandidate(id: string, imageIds?: string[]): Promise<ComicsDetail>
   dismissComicsCandidate(id: string): Promise<void>
   comicsPreviewUrl(id: string, maxWidth: number, version: string): string
+
+  /** Admin people management (auth A2). A refusal throws PeopleRequestError with the reason code. */
+  listPeopleUsers(): Promise<PeopleUsersResponse>
+  listPeopleInvites(): Promise<PeopleInvitesResponse>
+  createPeopleInvite(request: CreateInviteRequest): Promise<PeopleInvite>
+  revokePeopleInvite(id: string): Promise<void>
+  changePersonRole(id: string, role: ChangeRoleRequest["role"]): Promise<PeopleUser>
+  disablePerson(id: string): Promise<PeopleUser>
+  enablePerson(id: string): Promise<PeopleUser>
+  revokePersonSessions(id: string): Promise<PeopleRevokedResponse>
+
+  /** Contributions on prod (auth A4). A refusal throws ContributionRequestError with the status and the reason code only. */
+  getContributionContext(imageId: string): Promise<ContributionContext>
+  suggestNote(request: ContributionNoteRequest): Promise<Contribution>
+  suggestFlag(request: ContributionFlagRequest): Promise<Contribution>
+  listMyContributions(cursor?: string): Promise<ContributionPage>
+  withdrawContribution(id: string): Promise<Contribution>
+
+  /** The owner's review of pulled contributions (auth A5, dev only). A refusal throws ContributionRequestError with the status and code only. */
+  listContributionReview(params: { kind?: "note" | "flag" | "upload"; user?: string; state?: "pending" | "decided" | "all"; cursor?: string }): Promise<ContributionReviewPage>
+  listContributionContributors(): Promise<ContributionContributor[]>
+  decideContribution(id: string, request: ContributionDecideRequest): Promise<ContributionReviewItem>
 }

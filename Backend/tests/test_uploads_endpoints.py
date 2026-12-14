@@ -342,6 +342,29 @@ class TestUploadValidationFailures:
         assert data["total_failed"] == 1
         assert "does not match a supported image format" in data["failed"][0]["reason"]
 
+    def test_a_mislabelled_image_is_accepted_under_its_real_extension(self, client, inbox):
+        webp = _image("WEBP")
+        data = client.post("/api/uploads", files=[("files", ("meme.jpg", webp, "image/jpeg"))]).json()
+
+        assert data["total_failed"] == 0
+        assert data["uploaded"][0]["saved_as"] == "meme.webp" and data["uploaded"][0]["content_type"] == "image/webp"
+        assert data["uploaded"][0]["original_filename"] == "meme.jpg"
+        assert _listing(inbox) == ["meme.webp"]
+
+    def test_a_two_frame_camera_jpeg_is_a_jpeg(self, client, inbox):
+        buffer = BytesIO()
+        Image.new("RGB", (8, 8), "red").save(buffer, "MPO", save_all=True, append_images=[Image.new("RGB", (8, 8), "blue")])
+        data = client.post("/api/uploads", files=[("files", ("cam.jpg", buffer.getvalue(), "image/jpeg"))]).json()
+
+        assert data["total_failed"] == 0 and _listing(inbox) == ["cam.jpg"]
+
+    def test_a_format_that_is_not_allowed_is_still_refused_under_an_allowed_name(self, client, inbox):
+        buffer = BytesIO()
+        Image.new("RGB", (8, 8), "red").save(buffer, "PPM")
+        data = client.post("/api/uploads", files=[("files", ("meme.jpg", buffer.getvalue(), "image/jpeg"))]).json()
+
+        assert data["total_failed"] == 1 and _listing(inbox) == []
+
     def test_mixed_batch_partial_success(self, client, inbox):
         data = client.post("/api/uploads", files=[
             _png("good.png"), _png("bad.png", b"not a real png" + b"\x00" * 16)]).json()
@@ -472,14 +495,13 @@ class TestContentGate:
         assert "not a valid image" in data["failed"][0]["reason"]
         assert _listing(inbox) == []
 
-    def test_gif_bytes_named_jpg_are_rejected_not_renamed(self, client, inbox):
+    def test_gif_bytes_named_jpg_are_accepted_as_a_gif(self, client, inbox):
         gif = _image("GIF")
 
         data = client.post("/api/uploads", files=[("files", ("gif.jpg", gif, "image/jpeg"))]).json()
 
-        assert data["total_failed"] == 1
-        assert "GIF" in data["failed"][0]["reason"] and ".jpg" in data["failed"][0]["reason"]
-        assert _listing(inbox) == []
+        assert data["total_accepted"] == 1 and data["uploaded"][0]["saved_as"] == "gif.gif"
+        assert _listing(inbox) == ["gif.gif"]
 
     @pytest.mark.parametrize("fmt, ext", [("JPEG", ".jpg"), ("JPEG", ".jpeg"), ("PNG", ".png"), ("GIF", ".gif"),
                                           ("WEBP", ".webp"), ("BMP", ".bmp"), ("TIFF", ".tif"), ("TIFF", ".tiff")])

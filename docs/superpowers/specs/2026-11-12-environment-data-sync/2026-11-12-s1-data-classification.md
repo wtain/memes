@@ -1,6 +1,6 @@
 # S1: data classification for dev/prod sync
 
-Status: draft
+Status: done
 Originates from: docs/superpowers/specs/2026-11-12-environment-data-sync/README.md
 
 The classification is now enforced as code: `sync/registry.py`, rendered in `docs/sync-registry.md` (project P1). The tables below

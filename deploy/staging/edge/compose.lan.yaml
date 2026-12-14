@@ -1,0 +1,8 @@
+# Second publish of the staging HTTPS port on one LAN address (for the phone). Added after edge/compose.staging.yaml by
+# `python -m tools.staging up` only when `init --lan-ip <ip>` set STAGING_LAN_BIND; without it only the loopback bind exists.
+# This is the only staging port bound beyond 127.0.0.1.
+
+services:
+  caddy:
+    ports:
+      - "${STAGING_LAN_BIND:?set STAGING_LAN_BIND (only with --lan-ip)}:${STAGING_HTTPS_PORT:?set STAGING_HTTPS_PORT}:443"

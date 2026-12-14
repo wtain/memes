@@ -1,6 +1,6 @@
 # S5: prod topology and roles
 
-Status: draft
+Status: done
 Originates from: docs/superpowers/specs/2026-11-12-environment-data-sync/tracker.md
 
 Source: code and config reading only (worktree `env-data-sync`, alembic head `a9d3e6b1c847`). No database, container, server or network

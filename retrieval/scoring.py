@@ -1,5 +1,4 @@
 """Per-axis scores in 0..1 (P4 spec, decision 4). Pure."""
-from typing import Sequence
 
 from retrieval.model import AxisValues, Match
 from retrieval.similarity import SimilarityIndex

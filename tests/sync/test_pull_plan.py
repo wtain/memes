@@ -1,7 +1,6 @@
 """P4-T1: the pure plan of `sync.pull` (no database): table categories, the ratings partition and ledger, guards, lifts, plan hash,
 id-list truncation, the text-cap column list against the models, the SQL builders and the read-only discipline of the snapshot reader."""
 import ast
-import json
 import re
 from pathlib import Path
 
@@ -41,7 +40,7 @@ def previous(**counts) -> dict:
 def test_registry_and_constants_agree():
     assert pl.check_registry() == []
     assert pl.mirror_tables().index("search_history") < pl.mirror_tables().index("search_history_tags")
-    assert pl.RATINGS not in pl.mirror_tables() and len(pl.mirror_tables()) == 5
+    assert pl.RATINGS not in pl.mirror_tables() and len(pl.mirror_tables()) == 7
 
 
 def test_every_unbounded_text_column_of_the_six_tables_is_capped():

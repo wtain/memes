@@ -1,6 +1,6 @@
 # ADR-001: Flow style for meme-from-text: deterministic pipeline vs LLM agent
 
-Status: proposed (recommended option B, awaiting user confirmation)
+Status: accepted
 Date: 2026-10-02
 Epic: docs/superpowers/specs/2026-10-02-meme-from-text/README.md
 
@@ -41,7 +41,7 @@ Embed the text, search existing description or note vectors.
 - Against: fails the stated goal (axes and axis filters), conflates "what the meme shows" with "when you would use it", English-only
   vectors today, no explanation.
 
-## Decision (proposed)
+## Decision
 
 Choose **B**. Design every stage as a tool (FR-22) and implement the endpoint by composing those tools, so that an agent layer (P7)
 is an additive wrapper, not a rewrite. Keep C as the fallback path inside B (when parsing fails or Ollama is down), which costs

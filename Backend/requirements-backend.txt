@@ -1,8 +1,8 @@
 # Runtime deps for the Backend API server.
-# DO NOT add heavy ML/OCR/batch/GPU libs here (opencv, paddleocr, torch, etc.)
+# DO NOT add heavy ML/OCR/batch/GPU libs here (opencv, easyocr, torch, etc.)
 # — this is the single source of truth for both CI (backend tests/coverage/
 # integration) and Dockerfile.backend (production image), and adding those
-# would reintroduce the opencv/paddleocr conflict that requirements.txt has.
+# would pull the whole ML stack into the production image.
 # pymorphy3 is a deliberate exception: it's a genuine runtime dependency of
 # the query-time OCR-lemma search matching (repository/ocr_lemmas.py calls
 # rules.normalize.normalize() on every search request), not a batch-only
@@ -15,12 +15,17 @@
 # Dockerfile.backend builds wheels with --no-deps, so this list must be the
 # full closure (direct + transitive) — regenerate via a clean-venv `pip freeze`
 # after changing any pin here, don't hand-edit individual versions.
+# PyJWT[crypto] (Google ID token verification, auth A1) pulls cryptography -> cffi -> pycparser; cffi and
+# pycparser are pinned to the versions of requirements.txt (a clean-venv freeze picks newer ones; both satisfy
+# cryptography's cffi>=2.0.0).
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.14.2
 asyncpg==0.31.0
+cffi==2.0.0
 click==8.5.1
 colorama==0.4.6
+cryptography==50.0.2
 DAWG2-Python==0.9.0
 dynaconf==3.3.5
 fastapi==0.141.1
@@ -28,20 +33,22 @@ greenlet==3.5.5
 gunicorn==27.0.1
 h11==0.16.0
 idna==3.20
-packaging==26.3
+packaging==26.4
 pgvector==0.5.0
-pillow==12.0.0
+pillow==13.0.0
 prometheus_client==0.22.1
-psycopg2-binary==2.9.12
+psycopg2-binary==2.9.13
+pycparser==3.0
 pydantic==2.13.4
 pydantic_core==2.46.4
+PyJWT==2.15.1
 pymorphy3==2.0.6
 pymorphy3-dicts-ru==2.4.417150.4580142
 python-dotenv==1.2.4
 python-multipart==0.0.34
 PyYAML==6.0.3
 snowballstemmer==3.1.1
-SQLAlchemy==2.0.51
+SQLAlchemy==2.1.9
 starlette==1.7.0
 typing-inspection==0.4.3
 typing_extensions==4.16.0

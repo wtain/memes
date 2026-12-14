@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "auth-token.schema.json",
+  "title": "AuthToken",
+  "description": "POST /api/auth/token/google: a session for the Android app, sent back as Authorization: Bearer <sessionToken>",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sessionToken", "expiresAt", "user"],
+  "properties": {
+    "sessionToken": { "type": "string", "description": "Opaque session token; private, never logged" },
+    "expiresAt": { "type": "string", "format": "date-time", "description": "When the session expires unless renewed (UTC)" },
+    "user": { "$ref": "./auth-user.schema.json" }
+  }
+}

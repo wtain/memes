@@ -123,6 +123,8 @@ abuse:
   bug_reports_per_min: 20       # POST /api/bug-reports; over the limit: 429
   telemetry_per_min: 0          # POST /api/telemetry/pageview; over the limit: 429 (0 = off)
   meme_search_per_min: 0        # POST /api/meme-from-text/search (Ollama parse + embed per call); over the limit: 429 (0 = off)
+  auth_per_min: 10              # GET /api/auth/login/google, GET /api/auth/callback/google, POST /api/auth/token/google together; over the limit: 429
+  contributions_per_min: 30     # the four contribution POSTs (/notes, /flags, /{id}/withdraw, /uploads) together (per client address); over the limit: 429
   recording_per_min: 0          # history rows + impression rows together; over the budget the recording is skipped and the response still served
   max_q_chars: 0                # GET /api/images q longer than this: 422 (0 = no cap)
   max_facets: 0                 # more facet values than this: 422 (0 = no cap)
@@ -331,6 +333,8 @@ sync:                           # dev/prod data sync (docs/superpowers/specs/202
     pg_host: 127.0.0.1
     pg_port: 0
     api_url: ""                 # public base URL; owner item, not yet known
+    ca_file: ""                 # optional CA bundle the https checks trust instead of the system store (repo-relative or absolute);
+                                # empty = the system store. Only the staging profile sets it (its Caddy's local CA, tools.staging up)
   tunnel:
     connect_timeout_s: 20       # seconds to wait for the local port to accept connections
     keepalive_interval_s: 15
@@ -355,6 +359,13 @@ sync:                           # dev/prod data sync (docs/superpowers/specs/202
       max_file_mb: 10
       max_files: 200
       max_total_mb: 200
+    contribution_inbox:         # auth A6: contributors' uploads, prod inbox -> dev ingestion inbox (sync/pull/inbox.py), every environment
+      allowed_extensions: [.jpg, .jpeg, .png, .gif, .webp, .bmp, .tif, .tiff]   # the eight upload extensions (the gate's name rule)
+      max_file_mb: 20           # the upload limit per file
+      max_files: 2000           # per pull; the rest waits for the next one (the prod inbox holds at most 2000 files, 2048 MB)
+      max_total_mb: 2048
+      # dev_dir: not set on purpose: a live pull publishes into the shell's PATH_INGESTION_SOURCE (dev's ingestion inbox); the staging
+      # profile sets its own (deploy/staging/sync.it.yaml) and never takes the shell's
   report:
     max_ids: 100000             # ids per category kept in report.json for large pulled tables
     top_n: 50                   # ids listed per category in report.md
@@ -391,3 +402,26 @@ observability:
 batch_progress:
   enabled: true
   min_interval_seconds: 10      # at most one progress write per run per interval (first, final and step reports always pass)
+
+# Accounts and roles (auth A1; docs/superpowers/specs/2026-12-03-auth-and-roles/). Prod only: dev enforces nothing.
+# anonymous_access: closed = every route needs at least a signed-in user except the ANON ones of
+# Backend/app/stage_policy.py; browse = USER routes are lowered to ANON at startup (anonymous browsing).
+auth:
+  anonymous_access: closed
+  session_days: 30                # session cookie lifetime
+  session_renew_after_hours: 24   # sliding renewal of the cookie once the session is older than this
+  last_seen_write_minutes: 60     # auth_sessions.last_seen_at written at most this often
+  invite_days: 14                 # default invite lifetime
+
+# Contributions made on prod (auth A4): suggestions of readers with the contributor role, and their uploaded files (auth A6, reviewed
+# on dev as kind `upload`; the files reach dev's ingestion inbox with the pull).
+contributions:
+  daily_cap: 200                  # notes and flags together, per user and UTC day; over it: 429 daily_cap
+  note_max_chars: 1000            # longest note text (after trimming); over it: 422 too_long
+  # Uploads (auth A6, POST /api/contributions/uploads into CONTRIBUTIONS_INBOX_PATH; settings.prod.yaml sets the prod bounds)
+  upload_daily_cap: 200           # stored files per user and UTC day (separate from daily_cap); a request over the rest: 429 daily_cap
+  upload_max_files: 50            # files per request; more: 422 too_many_files
+  upload_max_body_mb: 0           # request body over this many MB: 413 too_large before multipart parsing (0 = no bound)
+  upload_inbox_max_files: 0       # the contributions inbox holds at most this many files; beyond: 507 inbox_full (0 = no cap)
+  upload_inbox_max_total_mb: 0    # ... and at most this many MB in total (0 = no cap)
+  upload_lock_timeout_seconds: 30 # wait at most this long for another request's duplicate-check locks; then 503 duplicate_check_unavailable

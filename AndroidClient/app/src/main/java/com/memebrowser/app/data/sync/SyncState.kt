@@ -33,6 +33,8 @@ enum class SyncError {
     /**
      * 5xx other than 503/507, three files in a row that each failed with 500 when sent alone, or a backend too old to
      * report the per-file `index` (the message says so). Files that were not themselves rejected stay pending.
+     * On the prod route: 500 `inbox_write_failed` and any 5xx without its own state; the message is
+     * [SyncEngine.PROD_SERVER_MESSAGE] and no file is rejected.
      */
     SERVER,
 
@@ -59,6 +61,23 @@ enum class SyncError {
      * volume, denied access with the grant intact). Nothing is rejected; the files stay pending and a later run retries.
      */
     FILE_READ_ERROR,
+
+    // ---- the prod route (A7b plan D5, D8); none of the first four is auto-retried ----------------------------------
+
+    /** Prod: the server sees no signed-in caller (capabilities role `anonymous`, or a 401). Sign in again. */
+    SIGNED_OUT,
+
+    /** Prod: the signed-in account may not upload (capabilities `features.uploads` false, or a 404 from the route). */
+    NOT_ALLOWED,
+
+    /** Prod: 429 `daily_cap`, the per-user daily upload allowance is used up. The next manual sync tries once more. */
+    DAILY_CAP,
+
+    /** Prod: 507, the contributions inbox is full. */
+    INBOX_FULL,
+
+    /** Prod: 503 `inbox_unavailable` (not retried) or `duplicate_check_unavailable` (retried). */
+    UPLOADS_UNAVAILABLE,
 }
 
 sealed interface SyncState {

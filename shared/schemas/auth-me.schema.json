@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "auth-me.schema.json",
+  "title": "AuthMe",
+  "description": "GET /api/auth/me: the caller, or null when nobody is signed in. On dev every caller is the synthetic admin dev",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["user"],
+  "properties": {
+    "user": { "oneOf": [ { "$ref": "./auth-user.schema.json" }, { "type": "null" } ] }
+  }
+}

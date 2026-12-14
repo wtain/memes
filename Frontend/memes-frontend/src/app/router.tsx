@@ -1,5 +1,7 @@
 import { createBrowserRouter } from "react-router-dom"
 import AppLayout from "./AppLayout"
+import { AuthGate } from "../auth/AuthGate"
+import SignInPage from "../pages/SignInPage"
 import HomePage from "../pages/HomePage"
 import ExplorePage from "../pages/ExplorePage"
 import SearchPage from "../pages/SearchPage"
@@ -25,6 +27,9 @@ import AdminBatchesPage from "../pages/AdminBatchesPage";
 import ProfileCoveragePage from "../pages/ProfileCoveragePage";
 import RecutReviewPage from "../pages/RecutReviewPage";
 import DiscoveryPage from "../pages/DiscoveryPage";
+import AdminPeoplePage from "../pages/AdminPeoplePage";
+import AdminContributionsPage from "../pages/AdminContributionsPage";
+import MySuggestionsPage from "../pages/MySuggestionsPage";
 import ComicsListPage from "../pages/ComicsListPage";
 import ComicsEditorPage from "../pages/ComicsEditorPage";
 import ComicsCandidatesPage from "../pages/ComicsCandidatesPage";
@@ -36,8 +41,9 @@ const baseUrl = import.meta.env.VITE_BACKEND_API_URL;
 const memesApi: MemesApi = new HttpMemesApi(baseUrl)
 
 export const router = createBrowserRouter([
+  { path: "/signin", element: <SignInPage /> },
   {
-    element: <AppLayout />,
+    element: <AuthGate><AppLayout /></AuthGate>,
     children: [
       { path: "/", element: <HomePage memesApi={memesApi} /> },
       { path: "/explore", element: <ExplorePage memesApi={memesApi} /> },
@@ -60,6 +66,9 @@ export const router = createBrowserRouter([
       { path: "/admin/profiles", element: <ProfileCoveragePage memesApi={memesApi} /> },
       { path: "/admin/recut", element: <RecutReviewPage memesApi={memesApi} /> },
       { path: "/admin/discovery", element: <DiscoveryPage memesApi={memesApi} /> },
+      { path: "/admin/people", element: <AdminPeoplePage memesApi={memesApi} /> },
+      { path: "/admin/contributions", element: <AdminContributionsPage memesApi={memesApi} /> },
+      { path: "/my-suggestions", element: <MySuggestionsPage memesApi={memesApi} /> },
       { path: "/admin/comics", element: <ComicsListPage memesApi={memesApi} /> },
       { path: "/admin/comics/candidates", element: <ComicsCandidatesPage memesApi={memesApi} /> },
       { path: "/admin/comics/:id", element: <ComicsEditorPage memesApi={memesApi} /> },

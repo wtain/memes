@@ -5,7 +5,6 @@ import datetime as dt
 import io
 import json
 import uuid
-from pathlib import Path
 
 import pytest
 

@@ -1,6 +1,6 @@
 # A7: Duplicates count on the Album sync screen (Android)
 
-Status: planned
+Status: done
 Plan: docs/superpowers/plans/2026-11-23-a7-duplicates-count.md
 Originates from: owner's check of the general environment (2026-11-23): 12551 of 12552 uploaded on the phone, 12336 files in the inbox; the 215 difference could not be explained because the tracker does not record how an upload was answered.
 

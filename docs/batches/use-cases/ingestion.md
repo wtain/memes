@@ -47,6 +47,16 @@ Stage 1.5 on the test database). Spec: `docs/superpowers/specs/2026-11-08-androi
   review and `ingest_promote`) so Stage 1 moves the files out of the inbox, or free disk space. `503` also covers an unset or
   unusable inbox and a failed database lookup.
 - **Not verified here.** A real OneDrive-synced inbox, a live backend and a real phone (epic project E1).
+- **Contributors' uploads from prod (auth A6).** On prod, `POST /api/uploads` stays dev-only; a contributor uploads through
+  `POST /api/contributions/uploads`, which applies the same per-file checks and the same exact-hash rule (prod `images` of any status,
+  any earlier upload contribution, the prod inbox) and stores each file as `<contribution id>.<ext>` in the prod contributions inbox,
+  with one `contributions` row of kind `upload` (`fileName`, `sha256`, `size`). The owner's pull (`sync.pull`, step 7 of
+  `docs/sync/pull.md`) brings the files into this same inbox as `contrib-<first 8 hex of the id>-<sha256 first 12>.<ext>` (streamed
+  through the hidden `.contribpull/` directory, which Stage 1 skips) and deletes the prod copy only after dev verified its sha256. From
+  there they are ingested like any other file (a duplicate of a library image is caught by Stage 1 and Tier A/B as usual). Rows and files
+  arrive separately: the rows with the pull's table stage, the files with its file stage and only once they are 60 s old, and a file
+  can arrive without a row. The owner accepts or rejects the `upload` row on `/admin/contributions`; the decision only answers the
+  contributor ("My suggestions") and never moves, deletes or links a file. Design: `docs/superpowers/plans/2026-12-06-a6-uploads-on-prod.md`.
 
 ## Sequence (one bulk)
 

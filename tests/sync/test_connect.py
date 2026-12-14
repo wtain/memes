@@ -68,16 +68,16 @@ def good_pair(**prod_state):
 
 
 def good_facts(role):
-    d, p, x = (registry.names(k) for k in (Klass.D, Klass.P, Klass.X))
+    d, p, x, q = (registry.names(k) for k in (Klass.D, Klass.P, Klass.X, Klass.Q))
     flags = dict.fromkeys(("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"), False)
-    tp = {t: {"exists": True, **flags} for t in d + p + x + ["alembic_version"]}
+    tp = {t: {"exists": True, **flags} for t in d + p + x + q + ["alembic_version"]}
     tp["alembic_version"]["SELECT"] = True
     if role == "writer":
         for t in d:
             tp[t].update(SELECT=True, INSERT=True, UPDATE=True, DELETE=registry.get(t).delete_ok)
         cols = {"meme_text_ratings": {"image_id": True, "query_hash": True, "updated_at": True, "query_text": False}, "images": {"id": False}}
     else:
-        for t in p:
+        for t in p + registry.reader_backup_tables():
             tp[t]["SELECT"] = True
         cols = {"meme_text_ratings": {"query_text": False}, "images": {"id": True, "filename": False}}
     return {"user": f"memes_general_sync_{'w' if role == 'writer' else 'r'}",
@@ -247,6 +247,111 @@ def test_capabilities_client_refuses_plain_http_off_loopback_and_unreachable():
     assert info.value.code == "unreachable"
 
 
+class _Resp:
+    status = 200
+
+    def read(self, n=-1):
+        return b'{"stage": "prod", "environment": "it"}'
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_capabilities_client_trusts_the_configured_ca_file(tmp_path, monkeypatch):
+    ca = tmp_path / "caddy-root.crt"
+    ca.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
+    made, calls = [], []
+    sentinel = object()
+
+    def fake_context(*args, **kwargs):
+        made.append((args, kwargs))
+        return sentinel
+
+    def opener(request, **kwargs):
+        calls.append(kwargs)
+        return _Resp()
+
+    monkeypatch.setattr(connect.ssl, "create_default_context", fake_context)
+    data = connect.fetch_capabilities("https://localhost:18443", opener=opener, ca_file=str(ca))
+    assert data["environment"] == "it"
+    # the default context (certificate verification and hostname check stay on) with the file as its CA store
+    assert made == [((), {"cafile": str(ca)})]
+    assert calls[0]["context"] is sentinel
+
+
+def test_capabilities_client_without_a_ca_file_keeps_the_default_context(monkeypatch):
+    calls = []
+    monkeypatch.setattr(connect.ssl, "create_default_context", lambda *a, **k: pytest.fail("no custom context without ca_file"))
+
+    def opener(request, **kwargs):
+        calls.append(kwargs)
+        return _Resp()
+
+    connect.fetch_capabilities("https://localhost:18443", opener=opener)
+    assert "context" not in calls[0]
+
+
+def test_capabilities_client_refuses_a_missing_ca_file(tmp_path):
+    with pytest.raises(connect.CapabilitiesError) as info:
+        connect.fetch_capabilities("https://localhost:18443", opener=lambda *a, **k: pytest.fail("no request"),
+                                   ca_file=str(tmp_path / "absent.crt"))
+    assert info.value.code == "ca_file_missing"
+
+
+def test_capabilities_client_reports_an_unreadable_ca_file(tmp_path):
+    ca = tmp_path / "garbage.crt"
+    ca.write_text("not a certificate", encoding="utf-8")
+    with pytest.raises(connect.CapabilitiesError) as info:
+        connect.fetch_capabilities("https://localhost:18443", opener=lambda *a, **k: pytest.fail("no request"), ca_file=str(ca))
+    assert info.value.code == "ca_file_invalid"
+
+
+def test_ca_file_setting_resolves_against_the_settings_root(tmp_path):
+    assert connect.ca_file_setting(make_settings()) is None
+    assert connect.ca_file_setting(make_settings(prod={"api_url": "https://x", "ca_file": ""})) is None
+    rel = SyncSettings(ENV, {"prod": {"ca_file": "deploy/staging/state/caddy-root.crt"}}, root=tmp_path)
+    assert connect.ca_file_setting(rel) == str(tmp_path / "deploy" / "staging" / "state" / "caddy-root.crt")
+    absolute = tmp_path / "abs.crt"
+    assert connect.ca_file_setting(SyncSettings(ENV, {"prod": {"ca_file": str(absolute)}}, root=tmp_path / "x")) == str(absolute)
+
+
+def test_default_capabilities_callable_passes_the_ca_file(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(connect, "fetch_capabilities", lambda url, **kw: seen.append((url, kw)) or {})
+    connect.capabilities_fetcher(SyncSettings(ENV, {"prod": {"ca_file": "ca.crt"}}, root=tmp_path))("https://localhost:18443")
+    assert seen == [("https://localhost:18443", {"ca_file": str(tmp_path / "ca.crt")})]
+    seen.clear()
+    connect.capabilities_fetcher(make_settings())("https://h")
+    assert seen == [("https://h", {"ca_file": None})]
+
+
+def test_handshake_h5_passes_the_ca_file_by_default(monkeypatch):
+    seen = []
+
+    def fake(url, **kw):
+        seen.append(kw)
+        raise connect.CapabilitiesError("ca_file_missing")
+
+    monkeypatch.setattr(connect, "fetch_capabilities", fake)
+    settings = make_settings(prod={**make_settings().data["prod"], "ca_file": "nowhere.crt"})
+    with pytest.raises(connect.HandshakeError) as info:
+        connect.handshake(ENV, "D", settings=settings, dev=None, prod=None, fail_fast=True, steps=("H5",))
+    assert seen and seen[0]["ca_file"].endswith("nowhere.crt")
+    assert info.value.results[-1] == {"step": "H5", "ok": False, "detail": "capabilities:ca_file_missing"}
+
+
+def test_ca_file_is_empty_live_and_set_by_the_staging_overlay():
+    from sync.config import REPO_ROOT, load_settings
+    for env in ("metal", "general", "it"):
+        assert connect.ca_file_setting(load_settings(env)) is None, env
+    staging = load_settings("it", profile="staging")
+    assert staging.get("prod.ca_file") == "deploy/staging/state/caddy-root.crt"
+    assert connect.ca_file_setting(staging) == str(REPO_ROOT / "deploy" / "staging" / "state" / "caddy-root.crt")
+
+
 # ------------------------------------------------------------------------------------------------ role evaluation
 
 def test_good_roles_have_no_problems():
@@ -287,6 +392,18 @@ def test_reader_problems_are_found():
     got = connect.evaluate_role(f, "reader", "memes_general_sync_r")
     assert {"select_on_class_d_or_x=1", "write_privilege=1", "missing_select_on_class_p=1", "images_column_select_wrong",
             "alembic_version_unreadable"} == set(got)
+
+
+def test_a_sync_role_with_any_privilege_on_a_prod_only_table_fails():
+    """Class Q (auth epic A1) is checked like class X: neither sync role may read or write it."""
+    w = good_facts("writer")
+    w["table_priv"]["auth_sessions"]["SELECT"] = True
+    w["table_priv"]["invites"]["INSERT"] = True
+    assert {"select_on_class_p_or_x=1", "write_on_class_p_or_x=1"} == set(connect.evaluate_role(w, "writer", "memes_general_sync_w"))
+    r = good_facts("reader")
+    r["table_priv"]["auth_sessions"]["SELECT"] = True  # not backed up: the reader must not see it
+    r["table_priv"]["invites"]["SELECT"] = False  # backed up: backup.sh, which runs as the reader, needs it
+    assert {"select_on_class_d_or_x=1", "missing_select_on_class_p=1"} == set(connect.evaluate_role(r, "reader", "memes_general_sync_r"))
 
 
 # ------------------------------------------------------------------------------------------------------- handshake
@@ -510,11 +627,11 @@ def test_doctor_runs_all_steps_without_stopping_and_exits_by_result(facts, capsy
 
 def test_doctor_main_exit_codes(monkeypatch, capsys):
     bad = [{"step": "H1", "ok": False, "detail": "dev_db_mismatch"}]
-    monkeypatch.setattr(doctor, "run_doctor", lambda env: (bad, "banner"))
+    monkeypatch.setattr(doctor, "run_doctor", lambda env, profile=None, live_env_dir=None: (bad, "banner"))
     assert doctor.main(["--env", ENV, "--json"]) == 2
     assert json.loads(capsys.readouterr().out)["handshake"] == bad
-    monkeypatch.setattr(doctor, "run_doctor", lambda env: ([{"step": "H1", "ok": True, "detail": "ok"}], "banner"))
+    monkeypatch.setattr(doctor, "run_doctor", lambda env, profile=None, live_env_dir=None: ([{"step": "H1", "ok": True, "detail": "ok"}], "banner"))
     assert doctor.main(["--env", ENV]) == 0
-    monkeypatch.setattr(doctor, "run_doctor", lambda env: (_ for _ in ()).throw(ConfigError("settings missing")))
+    monkeypatch.setattr(doctor, "run_doctor", lambda env, profile=None, live_env_dir=None: (_ for _ in ()).throw(ConfigError("settings missing")))
     assert doctor.main(["--env", ENV]) == 2
     assert "settings missing" in capsys.readouterr().err

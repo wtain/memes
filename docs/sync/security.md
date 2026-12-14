@@ -13,14 +13,15 @@ Generated from the registry by `python -m sync.roles --env <env>` into `deploy/p
 | Role | Suffix | Can |
 |---|---|---|
 | owner | `owner` | owns the database and objects; migrations, index DDL, markers; connects over the unix socket only, never used by a service |
-| backend | `app` | `SELECT` on class D tables; `SELECT, INSERT, UPDATE, DELETE` on exactly the six class P tables; nothing on class X or `alembic_version` |
+| backend | `app` | `SELECT` on class D tables; `SELECT, INSERT, UPDATE, DELETE` on exactly the class P and class Q (prod-only) tables; nothing on class X or `alembic_version` |
 | sync writer | `sync_w` | `SELECT, INSERT, UPDATE, DELETE` on the class D tables (and sequences of integer-id D tables), `MAINTAIN`; `SELECT` on `alembic_version`; the single exception on class P is column `SELECT (image_id, query_hash, updated_at)` on `meme_text_ratings` (unused until removals exist); no `TEMP`, no DDL |
-| sync reader | `sync_r` | `SELECT` on the six class P tables and `alembic_version`, `SELECT (id)` on `images`; no write anywhere |
-| read-only | `ro` | `SELECT` on everything except the search-history and ratings tables; never given to agents |
+| sync reader | `sync_r` | `SELECT` on the class P tables, on the backed-up class Q tables `user_identities` and `invites` (`backup.sh` dumps as this role; the pull never reads class Q) and on `alembic_version`, `SELECT (id)` on `images`; no write anywhere |
+| read-only | `ro` | `SELECT` on everything except the search-history and ratings tables, `users` and the class Q tables; never given to agents |
 
 `CONNECT` on the database is revoked from PUBLIC and granted per role; connection limits cap each role. The handshake step H3 re-checks all
 of this on every run: the sync tools refuse a role that is superuser, the owner, the backend, has create-role/db, replication or bypass-RLS,
-or has any write privilege on a class P or X table.
+or has any write privilege on a class P, X or Q table. The writer may not read class Q at all; the reader may read only the backed-up
+class Q tables (never `auth_sessions`).
 
 ## Keys and accounts
 
@@ -32,7 +33,7 @@ Per environment, separate accounts and keys (a key of one environment never work
   `/etc/ssh/memes-keys/`; sshd allows password-less public-key logins only, from the listed users only.
 - `memeup-<env>`: the **upload account**, sftp only (`internal-sftp`), chrooted to `/srv/memes/<env>/staging`, no forwarding, no tty; it can drop tar
   files into `incoming/` and see nothing else.
-- Neither account has a database password. Database passwords exist per role and per environment (generated with `openssl rand -base64 33`),
+- Neither account has a database password. Database passwords exist per role and per environment (generated with `openssl rand -hex 24`),
   travel only through psql's standard input during provisioning, and live on the VPS in root-only files and on the workstation in
   `environments/.env.<env>.sync`.
 - Dev side: the ssh keys live in the user's ssh agent and `~/.ssh/config`; the three host aliases per environment are
@@ -42,7 +43,11 @@ Per environment, separate accounts and keys (a key of one environment never work
 
 One standard-library Python file, the forced command of the verb key. The client chooses only the verb (`SSH_ORIGINAL_COMMAND`) and its arguments.
 Names arrive NUL-separated on stdin and are validated by the gate, never by a shell. Verbs (see `interfaces.md` g): `handshake`, `list`, `hash`,
-`receive`, `verify`, `commit`, `sweep`, `pull-list`, `pull-tar`, `delete-verified`, `fetch-backup`, `disk`, `containment`. Protections:
+`receive`, `verify`, `commit`, `sweep`, `pull-list`, `pull-tar`, `delete-verified`, `fetch-backup`, `disk`, `containment`. The three pull verbs also take `inbox`
+(auth A6, gate version 2): the contributions inbox, where contributors' uploads (`<uuid>.<ext>`) are untrusted bytes like bug reports: the gate only lists, hashes,
+tars and deletes them (delete only on an equal sha256 of an unchanged regular file), never opens them as images. Every read open of a name in
+these two directories is non-blocking (a FIFO swapped in is refused, never waited on). When `delete-verified` exits 1 with empty stdout nothing
+can be assumed either way: the next pull sends the pairs again and the gate answers `missing` for names already gone. Protections:
 
 - A **strict tar extractor** accepts only regular files with names matching a conservative regex, no links, devices, FIFOs, directories, duplicates or oversize
   members (defaults: 200 MB per member, 5000 members, 600 MB per batch), written with `O_EXCL|O_NOFOLLOW` by name into a private batch directory.
@@ -62,6 +67,15 @@ Names arrive NUL-separated on stdin and are validated by the gate, never by a sh
 - Dev-made reader activity (searches, saves, impressions on dev): never pushed; dev's class P tables are a disposable mirror of prod's.
 - Rating text, when the pull would overwrite or delete a dev rating, goes to the local `ratings_archive.jsonl` (restricted permissions), never to prod.
 - Prod-origin tables are never written by a dev-to-prod command: the registry's class decides, the role's grants enforce it, H3 checks it.
+
+## What leaves prod
+
+- The class P tables, by the pull (`users` included: **`users` on dev holds emails — handle it like `search_history`**, see
+  `docs/security/admin-permissions-todo.md`), and the bug-report files.
+- Class Q is never pulled or promoted. But the backed-up class Q tables `invites` and `user_identities` (`auth_sessions` is not backed
+  up) leave the VPS inside the backup dump that `sync.fetch_backup` copies to `Storage/sync-state/<env>/backups/` (newest 7 kept). Those
+  dumps hold invited emails (also of people who never signed up or whose invite was revoked) and Google subjects: same handling as
+  `users`, never opened by an agent, never pasted into an agent prompt, a bug report or a log.
 
 ## Credentials: where they may and may not be
 

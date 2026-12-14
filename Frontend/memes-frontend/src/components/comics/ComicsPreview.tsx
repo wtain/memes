@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { ComicsRequestError } from "../../api/errors"
+import { authFetch } from "../../auth/authFetch"
 import { describeComicsError } from "../../comics/comicsErrors"
 
 type Props = { url: string }
@@ -7,7 +8,7 @@ type Props = { url: string }
 /** An <img> cannot show the JSON error body of a failed preview, so on error the same URL is fetched once to read it. */
 async function explainFailure(url: string): Promise<string> {
   try {
-    const response = await fetch(url)
+    const response = await authFetch(url)
     if (response.ok) return "The preview could not be shown"
     let detail: Record<string, unknown> = {}
     try {

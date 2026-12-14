@@ -12,13 +12,16 @@ class Klass(str, Enum):
     D = "D"  # dev-origin, promoted dev -> prod
     P = "P"  # prod-origin reader activity, pulled prod -> dev
     X = "X"  # dev-only scratch, never synced
+    # prod-only: written by the prod backend, never pulled, promoted or counted as dev scratch (auth epic A1); the backed-up
+    # Q tables (invites, user_identities) still reach dev inside the backup dump that sync.fetch_backup copies
+    Q = "Q"
 
 
 class Mode(str, Enum):
     UPSERT_BY_KEY = "upsert_by_key"  # small sets and per-image core rows: insert or update by primary key
     REPLACE_PER_IMAGE = "replace_per_image"  # delete and insert all rows of a changed image (digest-driven)
     MIRROR_REPLACE = "mirror_replace"  # class P on pull: the dev copy is replaced by prod's
-    SKIP = "skip"  # class X
+    SKIP = "skip"  # class X and class Q
 
 
 class ScopeKind(str, Enum):
@@ -27,7 +30,7 @@ class ScopeKind(str, Enum):
     VIA = "via"  # rows reachable through `parent` (itself scoped) over `column`
     GLOBAL_SET = "global_set"  # no image relation: moved as a whole set
     PROD_ALL = "prod_all"  # class P: the whole prod table
-    NEVER = "never"
+    NEVER = "never"  # class X and class Q
 
 
 @dataclass(frozen=True)
@@ -79,6 +82,7 @@ class TableSync:
     # (column, reason) pairs left out of the per-image digest (P2): a change of such a column alone is not a change of the image.
     # Never a column another table references by foreign key; reasons are mandatory.
     digest_exclude: tuple[tuple[str, str], ...] = ()
+    backup: bool = False  # in the prod backup (deploy/prod/backup.tables): every class P table, the class Q tables worth restoring
 
     @property
     def delete_ok(self) -> bool:

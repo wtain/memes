@@ -1,0 +1,34 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "contribution-flag-request.schema.json",
+  "title": "ContributionFlagRequest",
+  "description": "POST /api/contributions/flags: reason is one of duplicate, not_a_meme, offensive, broken_image, other (checked by the service: 422 bad_reason)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "imageId",
+    "reason"
+  ],
+  "properties": {
+    "imageId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "comment": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "duplicateOf": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uuid"
+    }
+  }
+}
