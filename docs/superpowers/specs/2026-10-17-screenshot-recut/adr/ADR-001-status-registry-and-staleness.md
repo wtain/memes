@@ -1,6 +1,6 @@
 # ADR-001: Status registry, `cut_proposed` and staleness
 
-Status: proposed
+Status: accepted
 Originates from: docs/superpowers/specs/2026-10-17-screenshot-recut/README.md (D3 to D6)
 
 ## Context

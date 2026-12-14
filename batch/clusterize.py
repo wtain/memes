@@ -21,8 +21,8 @@ from Storage.models import DuplicateDecision, Image, TmpDuplicates, TmpImageClus
 _REPORT_EVERY = 5000  # pairs between progress reports
 PROXIMITY_THRESHOLD = 0.05
 
-# Matches TEXT_EMBEDDING_TIGHT_THRESHOLD in batch/rebuild_duplicates.py. A separately-named
-# constant, not a shared import, even though the two are numerically equal today -- see
+# Auto-cluster bound for OCR-text pairs. Kept separate from PROXIMITY_THRESHOLD
+# even though the two are numerically equal today -- see
 # docs/superpowers/specs/2026-09-18-text-embedding-duplicate-matching.md: never assume the two
 # scales stay coupled, so a future change to either doesn't silently move the other. Safe to trust
 # again as of docs/superpowers/specs/2026-09-19-ocr-lemma-overlap-corroboration.md -- every

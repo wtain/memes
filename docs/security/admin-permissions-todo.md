@@ -20,7 +20,7 @@ ingestion, batch jobs and everything else stays `DEV_ONLY`. Sign-in is invite-on
 - **Self registration** (sign up without an invite: needs cross-worker rate limits, an approval queue or CAPTCHA, terms and account deletion).
 - **Trusted power users** (a role between `contributor` and `admin` that decides contributions on prod, accepts its own notes, invites people).
 - **Administration on prod** (ingestion review, duplicates, profiles and batch triggers on the VPS: changes the sync model at its root).
-- Also open: a per-role rate limit shared across workers (board item 139) and retention for `search_history` (see Open items below).
+- Also open: a per-role rate limit shared across workers (issue #139) and retention for `search_history` (see Open items below).
 
 ## Current state (auth A1 and later, counts checked 2026-12-09)
 

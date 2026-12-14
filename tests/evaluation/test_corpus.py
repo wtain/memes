@@ -1,4 +1,3 @@
-import pytest
 
 from batch.utils.meme_profile_bundle import Bundle
 from evaluation.corpus import CorpusCandidate, quotas_for, select_corpus, stratum_of, write_ids_file

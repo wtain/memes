@@ -1,6 +1,6 @@
 # Windowed, Bidirectional Infinite Scroll — Design
 
-Status: draft
+Status: done
 
 **Date:** 2026-08-10.
 

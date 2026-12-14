@@ -1,6 +1,6 @@
 # ADR-002: Axis taxonomy and how profiles are represented
 
-Status: proposed (draft axes for discussion, not final)
+Status: accepted
 Date: 2026-10-02
 Epic: docs/superpowers/specs/2026-10-02-meme-from-text/README.md
 
@@ -27,10 +27,10 @@ Rationale: `situation` and `stance` together carry the "reply" meaning. `emotion
 model to classify, and the most useful as filters. `topic` is the coarse pre-filter and bridges to existing tags. Visual subject and
 template identity (a particular character or format) stay in the existing tags and CLIP signals and are not an axis.
 
-Open for the user: confirm the five axes, and whether `tone` should be split from content-sensitivity (OQ-8). Vocabularies are drafted
+Open when this was written: confirm the five axes, and whether `tone` should be split from content-sensitivity (OQ-8). Vocabularies are drafted
 in P1 and reviewed by the user, using existing tags and the existing corpus to ground them.
 
-## Decision 2: representation (proposed)
+## Decision 2: representation
 
 - **Controlled-vocabulary axes** (`emotion`, `stance`, `topic`, `tone`): store the vocabulary key(s) plus a confidence per value.
   The vocabulary lives in tracked YAML files shared across all environments (P1 spec, decision 2; only ranking weights and

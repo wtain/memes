@@ -3,7 +3,6 @@ Unit tests for batch/registry.py's BatchRegistry -- a hot-reloadable, YAML-backe
 allow-list. Uses tmp_path fixture files rather than the real environments/ directory,
 so these tests don't depend on (or risk breaking) the real registry contents.
 """
-import pytest
 
 from batch.registry import BatchRegistry
 
