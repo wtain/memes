@@ -101,7 +101,7 @@ jobs:
           # transitively by repository/ocr_text.py and the new tests/integration tests) need
           # these, and repository/ocr_text.py itself imports numpy directly. Installed
           # explicitly here rather than via the top-level requirements.txt, which pulls in the
-          # full ML/batch stack (opencv/paddleocr) that Backend/requirements-backend.txt exists
+          # full ML/batch stack (opencv, torch) that Backend/requirements-backend.txt exists
           # specifically to avoid — see that file's header comment.
           #
           # ollama is the thin HTTP client `ai/ollama.py` imports at module level (needed to
