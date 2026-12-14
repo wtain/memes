@@ -269,6 +269,18 @@ def test_a_tampered_prod_digest_is_exit_4_and_a_deleted_row_changes_the_counts(r
     assert run.code == vjson(run.folder)["summary"]["exit_code"]
 
 
+def test_an_image_held_back_by_the_completeness_floor_is_not_a_d3_difference(rig):
+    """E5: a promotable dev image without an `embeddings` row (a required table) is skipped by the promote; its `images` and other rows
+    on dev are not a row count difference. D2 only counts it (floor_skipped=1)."""
+    green_rig(rig)
+    rig.image(5, prod=False, put_prod_file=False, embedding=False)
+    run = rig.verify("--skip", "S2,F1,F2,F3,F4", run_id=rid(6))
+    c = by_id(vjson(run.folder))
+    assert c["D2"]["status"] == "ok" and "floor_skipped=1" in c["D2"]["detail"], c["D2"]
+    assert c["D3"]["status"] == "ok", c["D3"]
+    assert run.code == 0, (run.out, run.err)
+
+
 def test_a_dev_job_running_makes_the_digest_errors_warnings(rig):
     green_rig(rig, 2)
     rig.prod_side.x("update tags set value = 'x' where image_id = %s", (uid(1),))

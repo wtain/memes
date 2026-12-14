@@ -26,6 +26,8 @@ android {
         versionName = System.getenv("ANDROID_VERSION") ?: "dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "ANDROID_VERSION", "\"${System.getenv("ANDROID_VERSION") ?: "dev"}\"")
+        // GitHub release channel the in-app update check follows (UpdateManager); debug overrides it below.
+        buildConfigField("String", "UPDATE_TAG_PREFIX", "\"android-v\"")
     }
 
     signingConfigs {
@@ -52,6 +54,15 @@ android {
     }
 
     buildTypes {
+        // Debug installs as its own app next to the release one (owner, 2026-12-05): package com.memebrowser.app.debug,
+        // launcher name "Meme Browser (debug)" (src/debug/res/values/strings.xml). Google sign-in needs an Android OAuth
+        // client for this package too (deploy/prod/README.md, "Google sign-in").
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+            // Debug builds update only from the debug pre-releases (android-release.yml), never to the release package.
+            buildConfigField("String", "UPDATE_TAG_PREFIX", "\"android-debug-v\"")
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(
@@ -145,6 +156,9 @@ dependencies {
     implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
 
     implementation(libs.coil.compose)
 
@@ -159,6 +173,7 @@ dependencies {
     // Unit tests (JVM)
     testImplementation(libs.junit4)
     testImplementation(libs.mockwebserver)
+    testImplementation(libs.okhttp.tls)
     testImplementation(libs.mockk)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)

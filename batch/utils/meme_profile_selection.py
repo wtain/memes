@@ -3,7 +3,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from batch.utils.meme_profile_bundle import PATH_TEXT, PATH_VISION, Bundle, choose_path
+from batch.utils.meme_profile_bundle import PATH_TEXT, Bundle, choose_path
 from repository.meme_profiles import ProfileMeta
 
 

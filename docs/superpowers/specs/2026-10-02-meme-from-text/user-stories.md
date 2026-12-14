@@ -1,6 +1,6 @@
 # Meme from text: user stories
 
-Status: draft
+Status: done
 Originates from: docs/superpowers/specs/2026-10-02-meme-from-text/README.md
 
 Personas:

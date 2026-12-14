@@ -73,6 +73,11 @@ interface MemeApiService {
     @POST("api/uploads")
     suspend fun uploadImages(@Part files: List<MultipartBody.Part>): UploadResponse
 
+    /** Prod (auth A6): the same multipart `files` and `UploadResponse`, as contribution uploads of the signed-in contributor. */
+    @Multipart
+    @POST("api/contributions/uploads")
+    suspend fun uploadContributions(@Part files: List<MultipartBody.Part>): UploadResponse
+
     @GET("api/trends/dates")
     suspend fun getTrendsDates(): List<String>
 

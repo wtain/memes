@@ -43,6 +43,40 @@ overview and concepts are in [overview.md](overview.md).
 - **Lock.** One sync command at a time per environment (`Storage/sync-state/<env>/lock`); a second one exits 2.
 - **Banner**: `dev <env> (<dev db> @ localhost, read-only) -> prod <prod db> as <role> via ssh alias <alias>`.
 
+## `--profile staging` (the local staging stack)
+
+Every command except `sync.obs_tunnel` (which refuses it), the generators and `sync.release` takes `--profile staging`: the same command against the local
+staging stack (`deploy/staging/README.md`) instead of the VPS, with only `--env it` configured. It merges `deploy/staging/sync.it.yaml` last over the tracked
+settings, reads dev from `environments/.env.it.staging` (never the shell) and the sync passwords from `environments/.env.it.staging.sync`, and keeps state, lock
+and reports under `Storage/sync-state/staging-it/`. Printed apply and resume commands, and the steps `sync.run` starts, keep the flag. Guards, before anything is
+opened (exit 2, one line naming the problem):
+
+- the overlay sets every target key itself (`state_dir`, `dev.database`, `prod.{database, writer_role, reader_role, ssh_alias, gate_alias, upload_alias,
+  local_port, pg_host, pg_port, api_url}`, `pull.bug_reports.dev_dir`, `pull.contribution_inbox.dev_dir`), so nothing falls back to a live value;
+- the three ssh aliases start with `memes-staging-` and resolve to the loopback (`ssh -G`), with no `ProxyJump` or `ProxyCommand`; `sync.prod.api_url` is a loopback URL (its https
+  checks, H5 and verify's S3/S7/A4, trust `sync.prod.ca_file` = `deploy/staging/state/caddy-root.crt`, the staging Caddy's local CA that
+  `tools.staging up` exports; the live environments leave it empty and use the system store);
+- `sync.prod.local_port` is not a live tunnel port (16432, 16434, 16436); the state directory is not the live one;
+- `sync.dev.database` (`ocrdb_it_staging`) is not named by any live `environments/.env.<env>`, and `DATABASE_URL`/`DATABASE_URL_READONLY` of
+  `environments/.env.it.staging` name it and nothing else (a missing file is refused too);
+- `sync.pull.bug_reports.dev_dir` (`deploy/staging/state/dev-bug-reports`) is under no `BASE_PATH` of `environments/.env.it.staging` or a live env
+  file. With a profile the bug-report pull takes that key only, never the shell's `BUG_REPORTS_PATH` or `<BASE_PATH>/bug_reports` (the staging dev
+  file's `BASE_PATH` is the live `it` library, which the sync tools only read); `BUG_REPORTS_PATH` and `PATH_INGESTION_SOURCE` are removed from the
+  process environment with `DATABASE_URL`, `DATABASE_URL_READONLY`, `BASE_PATH` and `APP_ENV`;
+- `sync.pull.contribution_inbox.dev_dir` (`deploy/staging/state/dev-contributions-inbox`) overlaps no `BASE_PATH` or `PATH_INGESTION_SOURCE` of
+  `environments/.env.it.staging` or a live env file (in either direction). This check reads the env files themselves and is the real guard:
+  by the time the pull runs, the shell's `PATH_INGESTION_SOURCE` and `BASE_PATH` have been removed (above) and the staging dev file loaded,
+  so the upload pull takes the overlay key only and never the live library's ingestion inbox; its own overlap check against the process
+  environment is a second line.
+
+`sync.verify --profile staging` reports A3 and S8 as `skipped` (`staging_no_container_facts`): the staging host container has no docker and no
+systemd timer for `memes-facts.py`, so it never has the facts those two judge. Live runs are unchanged. Its FIX commands carry the profile tokens.
+
+`--live-env-dir DIR` (only with `--profile`; refused without one, exit 2) reads the live `.env.{metal,general,it}` of that guard from `DIR` instead of
+`environments/`. The live files exist only in the main checkout, so from a worktree run e.g.
+`python -m sync.run --env it --profile staging --live-env-dir <main checkout>/environments`. `DIR` must be a directory holding `.env.<env>` of the synced environment (exit 2 otherwise: the guard never silently skips with an explicit `DIR`); it is made absolute when parsed. Printed apply and
+resume commands and the steps `sync.run` starts carry it along with `--profile`.
+
 ## Exit codes (all tools)
 
 | Code | Meaning |
@@ -73,7 +107,7 @@ Promotes the class D rows of the promotable images to prod (additions and overwr
 | `--first-seed` | prod is in state `seeding` (`memes.state`); resumable by running again |
 | `--verify-only` | only the verify phase (read only) against the newest `committed.json` of the environment; not combinable with `--first-seed` |
 | `--only TABLE[,..]` | restrict to class D tables (parents are added). While the plan adds new images, every `sync.promote.required_tables` table must be among the compared ones, or the guard `only_excludes_required_tables` refuses the apply (exit 3, no lift): a new image must not reach prod without its OCR and embeddings |
-| `--limit-images N` | cap new and changed images per run; the global sets (concepts, absorptions) are then skipped |
+| `--limit-images N` | cap new and changed images per run; the global sets (concepts, contribution decisions, absorptions) are then skipped, so owner decisions on contributions reach prod only with a promote without this flag |
 | `--batch-size N` | images per prod transaction (default `sync.promote.batch_size`, 500) |
 | `--max-report-age AGE` | age limit of `files-promoted.json` (`2h`, `90m`, `7200s`, `1d`; default 2h) |
 | `--top N`, `--run-id ID`, `--json PATH` | shared report flags |
@@ -101,7 +135,7 @@ Writes `files-promoted.json` into its apply run folder; `sync.promote` reads it.
 
 ## `python -m sync.pull --env E [options]`
 
-Pulls the six class P tables (and bug-report files) from prod into dev's mirror. Details: [pull.md](pull.md).
+Pulls the seven class P tables (and bug-report files) from prod into dev's mirror. Details: [pull.md](pull.md).
 
 | Flag | Meaning |
 |---|---|
@@ -110,7 +144,7 @@ Pulls the six class P tables (and bug-report files) from prod into dev's mirror.
 | `--allow-shrink TABLE` | lift the shrink guard of one class P table (repeatable) |
 | `--allow-growth` | lift the growth and row-ceiling guards |
 | `--allow-dev-discard` | lift the `dev_only_discarded:<table>` guards: the mirror deletes dev-only rows of a class P table; refused above `sync.pull.max_dev_discard_rows` (1000) rows or `sync.pull.max_dev_discard_ratio` (0.25) of the table's dev rows, and on a first pull (no `pull_state.json`) when any would go. The counts are in the report and in the confirmation prompt |
-| `--skip-files` | do not pull bug reports |
+| `--skip-files` | do not pull files: neither bug reports nor contribution uploads |
 | `--top N`, `--run-id ID`, `--json PATH` | shared flags |
 
 Uses the write-capable dev `DATABASE_URL` (it writes the class P mirror on dev); the read-only URL is refused here.
@@ -129,7 +163,7 @@ run cannot see files not yet on prod and shows those images as `waiting_for_file
 | `--stop-after STEP` | stop after `handshake`, `pull`, `files`, `data` or `verify` (for rehearsal) |
 | `--run-id ID` | run id (default: a new one) |
 | `--allow-mass-change N`, `--allow-model-change`, `--ignore-running-batches` | forwarded to the data step |
-| `--allow-empty-source`, `--allow-growth`, `--allow-dev-discard`, `--skip-files` | forwarded to the pull (`--skip-files` skips bug reports only; the files step still promotes image files) |
+| `--allow-empty-source`, `--allow-growth`, `--allow-dev-discard`, `--skip-files` | forwarded to the pull (`--skip-files` skips the pulled files, bug reports and contribution uploads; the files step still promotes image files) |
 | `--allow-shrink TABLE` | goes to the data step for a class D table, to the pull for a class P table (repeatable) |
 
 The run folder also holds `run.json` (flags, steps with status and exit code, combined `plan_hash`). `--allow-*` flags do not
@@ -137,7 +171,7 @@ exist for the handshake, the id-overlap check, the zero-image guard or mixed mod
 
 ## `python -m sync.fetch_backup --env E [--list] [--force]`
 
-Fetches the newest class P dump from prod (gate verb `fetch-backup`, read-only) into `Storage/sync-state/<env>/backups/` with its manifest, verifies name, size, sha256 and `pg_restore_list: ok`, keeps the newest
+Fetches the newest prod backup dump (the class P tables plus the backed-up class Q tables `invites` and `user_identities`, so it carries personal data: handled like `users` on dev, see `docs/security/admin-permissions-todo.md`) from prod (gate verb `fetch-backup`, read-only) into `Storage/sync-state/<env>/backups/` with its manifest, verifies name, size, sha256 and `pg_restore_list: ok`, keeps the newest
 `sync.fetch_backup.keep` (default 7). `--list` prints what dev holds (no connection); `--force` fetches even when the newest dump is already held. Exit 0 fetched or already held, 1 failure, 2 no backup on prod, no gate or lock held,
 4 the file failed verification (it is deleted). Takes the same state lock as the other tools. `sync.run --apply` calls it after a complete run; a failure there is a warning only (`run.json` key `backup`).
 
@@ -176,7 +210,7 @@ differs from what the registry generates, no `DATABASE_URL`), 3 a grant differs 
 
 ## `python -m sync.backup [--write | --check]`
 
-Prints, writes (`--write`) or checks (`--check`, exit 1 when stale) `deploy/prod/backup.tables`, the class P table list read by
+Prints, writes (`--write`) or checks (`--check`, exit 1 when stale) `deploy/prod/backup.tables`, the table list (class P, then class Q except `auth_sessions`) read by
 `deploy/prod/backup.sh` and `restore.sh`. An unknown flag exits 2.
 
 ## `python -m sync.render [--write | --check]`

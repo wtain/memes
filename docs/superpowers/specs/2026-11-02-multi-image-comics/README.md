@@ -1,6 +1,6 @@
 # Epic: Multi-image comics
 
-Status: draft
+Status: done
 Originates from: user request, 2026-11-02 (brainstorming session)
 Follow-ups: project design specs are listed in `tracker.md` and written when each project is picked up.
 

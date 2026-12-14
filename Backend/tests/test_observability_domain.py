@@ -1,6 +1,5 @@
 """Domain metrics (O3): image, search, pool and limiter metrics. No database; metrics are switched on by patching `enabled()`."""
 import threading
-import time
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
@@ -299,7 +298,8 @@ def test_recording_refusal_and_body_limit_count(on, monkeypatch):
 
 
 def test_scope_set_matches_the_contract():
-    assert metrics.RATE_LIMITED_SCOPES == {"saves", "not_found", "bug_reports", "recording", "telemetry", "meme_search", "body_limit"}
+    assert metrics.RATE_LIMITED_SCOPES == {"saves", "not_found", "bug_reports", "recording", "telemetry", "meme_search", "body_limit",
+                                           "auth", "contributions"}
 
 
 def test_failed_creation_is_remembered(monkeypatch):

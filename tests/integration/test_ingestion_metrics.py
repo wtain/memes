@@ -9,7 +9,6 @@ from sqlalchemy import select
 from Backend.app.services.business_metrics_service import BusinessMetricsService
 from Backend.app.services.ingestion_metrics import (
     record_decision, record_implicit_keeps, record_proposed, record_tier_proposals, retract_rejection)
-from repository.batch_runs import BatchRunRepository
 from tests.integration.conftest import make_bulk, make_run_bulk
 from Storage.models import BatchRun, Image, ProcessEvent, RunStatus, TmpDuplicates
 

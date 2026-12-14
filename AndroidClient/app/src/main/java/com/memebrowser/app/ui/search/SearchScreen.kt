@@ -87,6 +87,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.memebrowser.app.data.capabilities.FeatureVisibility
+import com.memebrowser.app.ui.settings.AccountRow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.memebrowser.app.data.model.Facet
@@ -107,6 +108,10 @@ fun SearchScreen(
     onRecommendationsClick: () -> Unit = {},
     onStatisticsClick: () -> Unit = {},
     visibility: FeatureVisibility = FeatureVisibility.ALL,
+    account: AccountRow = AccountRow.Hidden,
+    onSignIn: () -> Unit = {},
+    onSignOut: () -> Unit = {},
+    onMySuggestionsClick: () -> Unit = {},
     viewModel: SearchViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -133,6 +138,15 @@ fun SearchScreen(
                 DrawerContent(
                     healthStatus = state.healthStatus,
                     visibility = visibility,
+                    account = account,
+                    onSignIn = {
+                        scope.launch { drawerState.close() }
+                        onSignIn()
+                    },
+                    onSignOut = {
+                        scope.launch { drawerState.close() }
+                        onSignOut()
+                    },
                     onUploadClick = {
                         scope.launch { drawerState.close() }
                         onUploadClick()
@@ -165,7 +179,11 @@ fun SearchScreen(
                     onStatisticsClick = {
                         scope.launch { drawerState.close() }
                         onStatisticsClick()
-                    }
+                    },
+                    onMySuggestionsClick = {
+                        scope.launch { drawerState.close() }
+                        onMySuggestionsClick()
+                    },
                 )
             }
         }

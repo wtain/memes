@@ -33,7 +33,6 @@ from batch import ingest_validate_formats
 from batch.ingest_hash_dedup import (
     dedupe_cross_corpus, dedupe_in_batch, hash_incoming_files, register_and_move_to_base_path, run,
 )
-from repository.batch_runs import BatchRunRepository
 from tests.integration.conftest import make_run_bulk
 from Storage.models import Image, PopularityAbsorption
 

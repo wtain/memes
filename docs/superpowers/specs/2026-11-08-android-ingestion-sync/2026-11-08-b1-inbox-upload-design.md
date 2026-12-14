@@ -78,6 +78,10 @@ must not exceed `MAX_IMAGE_PIXELS` (100,000,000), then `verify()`. A failure is 
 not match the extension is **rejected, not corrected** (owner's call): the file is not a valid upload under that name, and silently
 renaming would hide a client bug. The cheap magic-byte check stays in front of it.
 
+**Changed 2026-12-13 (owner's call, from the A8 staging rehearsal):** browsers often save a picture under the wrong extension, so both upload
+routes now accept a file whose real format is another allowed one and store it under that format's extension. Anything that is not an
+allowed format is still rejected. A two-frame camera JPEG (Pillow `MPO`) counts as JPEG.
+
 ## Duplicate check
 
 SHA-256 hex of the bytes, the same algorithm as `batch.utils.file_hash.sha256_file` and `images.content_hash` (a test calls the service

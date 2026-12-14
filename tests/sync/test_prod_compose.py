@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.sync.caddy_helpers import effective_prod_caddyfile
+
 ROOT = Path(__file__).resolve().parents[2]
 PROD = ROOT / "deploy" / "prod"
 ENVS = ("metal", "general", "it")
@@ -97,6 +99,19 @@ def test_caddy_joins_only_the_edge_network(edge):
     assert edge["networks"]["edge"] == {"name": "memes-edge", "external": True}
 
 
+def test_readme_validation_command_mounts_the_shared_snippet():
+    readme = (PROD / "README.md").read_text(encoding="utf-8")
+    assert "-v <path>/snippets.caddy:/etc/caddy/snippets.caddy:ro" in readme
+    assert "`edge/snippets.caddy`" in readme
+
+
+def test_caddy_mounts_the_caddyfile_and_its_shared_snippet_read_only(edge):
+    volumes = edge["services"]["caddy"]["volumes"]
+    assert "./Caddyfile:/etc/caddy/Caddyfile:ro" in volumes
+    assert "./snippets.caddy:/etc/caddy/snippets.caddy:ro" in volumes
+    assert "import snippets.caddy" in (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
+
+
 # ------------------------------------------------------------------------------------------------------------- hardening
 
 def test_every_service_has_the_hardening_keys(stack, edge):
@@ -141,8 +156,19 @@ def test_images_are_mounted_read_only_and_bug_reports_read_write(stack):
     images = [v for v in volumes if v.endswith(":/data/images:ro")]
     bugs = [v for v in volumes if ":/data/bug-reports" in v]
     assert len(images) == 1 and len(bugs) == 1 and not bugs[0].endswith(":ro")
-    assert len(volumes) == 4, "the backend mounts images, bug reports, the log directory and the metrics volume"
+    assert len(volumes) == 5, "the backend mounts images, bug reports, the contributions inbox, the log directory and the metrics volume"
     assert stack["services"]["backend"]["environment"]["BASE_PATH"] == "/data/images"
+
+
+def test_the_contributions_inbox_is_a_read_write_bind_mount_of_the_backend_only(stack):
+    """Auth A6 (plan D22): the host directory /srv/memes/<env>/contributions-inbox, outside BASE_PATH, required at compose time."""
+    backend = stack["services"]["backend"]
+    inbox = [v for v in backend["volumes"] if v.endswith(":/data/contributions-inbox")]
+    assert inbox == ["${CONTRIBUTIONS_INBOX_DIR:?set CONTRIBUTIONS_INBOX_DIR}:/data/contributions-inbox"]
+    assert backend["environment"]["CONTRIBUTIONS_INBOX_PATH"] == "/data/contributions-inbox"
+    others = [name for name, service in stack["services"].items() if name != "backend"
+              and any("contributions-inbox" in str(v) for v in service.get("volumes") or [])]
+    assert others == []
 
 
 def test_backend_command_flags(stack):
@@ -168,7 +194,25 @@ def test_backend_environment_is_prod_and_holds_no_literal_secret(stack):
     assert env["APP_STAGE"] == "prod"
     for key in ("DATABASE_URL", "APP_ENV"):
         assert env[key].startswith("${")  # always taken from the env file
-    assert set(env) == {"APP_ENV", "APP_STAGE", "DATABASE_URL", "BASE_PATH", "BUG_REPORTS_PATH", "PROMETHEUS_MULTIPROC_DIR"}
+    assert set(env) == {"APP_ENV", "APP_STAGE", "DATABASE_URL", "BASE_PATH", "BUG_REPORTS_PATH", "CONTRIBUTIONS_INBOX_PATH",
+                        "PROMETHEUS_MULTIPROC_DIR", *AUTH_REQUIRED, *AUTH_OPTIONAL}
+
+
+AUTH_REQUIRED = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AUTH_STATE_SECRET")
+AUTH_OPTIONAL = ("AUTH_BOOTSTRAP_ADMIN_EMAIL", "GOOGLE_OAUTH_ANDROID_CLIENT_IDS")   # the second: auth A7a
+
+
+def test_backend_takes_the_auth_secrets_from_the_env_file(stack):
+    """Auth A1: the three sign-in secrets are required (a prod start without them fails at compose time, before the backend's
+    own startup check); the bootstrap admin email is optional (empty once the first admin exists)."""
+    env = stack["services"]["backend"]["environment"]
+    for key in AUTH_REQUIRED:
+        assert env[key].startswith("${" + key + ":?"), key
+    for key in AUTH_OPTIONAL:
+        assert env[key] == "${" + key + ":-}", key
+    # never handed to the metrics sidecar or the migrate job
+    for name in ("metrics", "migrate"):
+        assert not set(stack["services"][name].get("environment", {})) & {*AUTH_REQUIRED, *AUTH_OPTIONAL}
 
 
 def test_postgres_mounts_the_pg18_path_and_config_read_only(stack):
@@ -215,7 +259,7 @@ def test_nothing_publishes_the_exporter_port(stack, edge):
     for which, name, svc in all_services(stack, edge):
         for port in svc.get("ports", []):
             assert "9102" not in str(port), f"{which}/{name}"
-    assert "9102" not in (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    assert "9102" not in effective_prod_caddyfile()
 
 
 def test_backend_log_directory_is_required_and_matches_the_setting(stack):
@@ -231,12 +275,20 @@ def test_gunicorn_config_is_shipped_in_the_image():
     assert "!deploy/prod/gunicorn.conf.py" in (ROOT / ".dockerignore").read_text(encoding="utf-8")
 
 
+def test_sync_state_never_reaches_the_build_context():
+    """Storage/sync-state holds sync reports and fetched prod backups (class P data, search text); Dockerfile.backend copies Storage/."""
+    lines = [line.strip() for line in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()]
+    assert "Storage/sync-state" in lines
+    assert not any(line.startswith("!Storage/sync-state") for line in lines)
+
+
 @pytest.mark.skipif(shutil.which("docker") is None, reason="needs docker")
 @pytest.mark.parametrize("env", ENVS)
 def test_docker_compose_config_validates(env, tmp_path):
     values = {"MEMES_ENV": env, "PROJECT_SUBNET": TABLE[env][1], "PG_PORT": TABLE[env][0], "EDGE_ALIAS": TABLE[env][2], "SVC_GID": "1",
               "BACKEND_TAG": "x", "POSTGRES_PASSWORD": "x", "DATABASE_URL": "x", "DATABASE_URL_OWNER": "x", "IMAGES_DIR": "/tmp/i",
-              "BUG_REPORTS_DIR": "/tmp/b", "PGDATA_DIR": "/tmp/p", "PGCONF_DIR": "/tmp/c", "LOGS_DIR": "/tmp/l"}
+              "BUG_REPORTS_DIR": "/tmp/b", "CONTRIBUTIONS_INBOX_DIR": "/tmp/u", "PGDATA_DIR": "/tmp/p", "PGCONF_DIR": "/tmp/c", "LOGS_DIR": "/tmp/l",
+              "GOOGLE_OAUTH_CLIENT_ID": "x", "GOOGLE_OAUTH_CLIENT_SECRET": "x", "AUTH_STATE_SECRET": "x"}
     envfile = tmp_path / "e.env"
     envfile.write_text(chr(10).join(f"{k}={v}" for k, v in values.items()) + chr(10), encoding="utf-8")
     done = subprocess.run(["docker", "compose", "-f", str(PROD / "compose.yaml"), "--env-file", str(envfile), "config", "-q"],
@@ -297,12 +349,16 @@ def test_no_filled_env_file_is_tracked_here():
 # --------------------------------------------------------------------------------------------------------------- Caddyfile
 
 def test_caddyfile_keeps_log_filter_headers_limits_and_404s():
-    text = (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    text = effective_prod_caddyfile()
     assert re.search(r"request>uri delete", text) and re.search(r"request>headers delete", text)
     assert "log_append path {http.request.uri.path}" in text
     assert "Referrer-Policy no-referrer" in text and "X-Content-Type-Options nosniff" in text
     assert "Content-Security-Policy" in text and "sandbox" in text
     assert "max_size 11MB" in text and "max_size 64KB" in text and "max_header_size" in text
+    # auth A6: the contributor uploads have their own 45MiB bound (the backend's 45 x 1024 x 1024; Caddy's MB would be SI), and its handle comes before the generic /api/* one (first match wins)
+    uploads = text.index("handle /api/contributions/uploads {")
+    assert "max_size 45MiB" in text[uploads:text.index("}", text.index("max_size", uploads)) + 1]
+    assert uploads < text.index("handle /api/* {")
     for prefix in ("/api/admin*", "/api/uploads*", "/api/comics*", "/api/ingestion*", "/api/recut*", "/api/trends*"):
         assert prefix in text
     assert re.search(r"# basic_auth \{", text), "the basic-auth stanza stays in place, commented"
@@ -312,7 +368,7 @@ def test_caddyfile_keeps_log_filter_headers_limits_and_404s():
 
 
 def test_caddyfile_filters_the_default_logger_too():
-    text = (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    text = effective_prod_caddyfile()
     # the global options block is the first brace block; its own `log` (no name) configures the default logger
     head = text.split("(quiet_log)", 1)[0]
     m = re.search(r"^	log \{(.*?)^	\}", head, re.M | re.S)
@@ -323,14 +379,14 @@ def test_caddyfile_filters_the_default_logger_too():
 
 
 def test_caddyfile_refuses_writes_and_framing():
-    text = (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    text = effective_prod_caddyfile()
     assert re.search(r"@writes \{\s*path /api/\*\s*method PUT PATCH DELETE\s*\}", text)
     assert "X-Frame-Options DENY" in text and "frame-ancestors 'none'" in text
     assert "sandbox; default-src 'none'" in text
 
 
 def test_caddyfile_holds_no_literal_hostname_or_secret():
-    text = (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8")
+    text = effective_prod_caddyfile()
     assert "{$METAL_HOST}" in text and "{$GENERAL_HOST}" in text and "{$IT_HOST}" in text
     assert not re.search(r"\b[a-z0-9-]+\.(com|org|net|io|dev)\b", text)
 
@@ -494,5 +550,5 @@ def test_read_password_rejects_values_with_a_newline_or_a_short_or_odd_value():
 
 
 def test_deploy_files_use_lf_line_endings():
-    for path in list(PROD.rglob("*.yaml")) + list(PROD.rglob("*.sh")) + list(PROD.rglob("Caddyfile")) + list(PROD.rglob("*.example")):
+    for path in list(PROD.rglob("*.yaml")) + list(PROD.rglob("*.sh")) + list(PROD.rglob("Caddyfile")) + list(PROD.rglob("*.caddy")) + list(PROD.rglob("*.example")):
         assert b"\r" not in path.read_bytes(), path

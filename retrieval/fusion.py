@@ -1,5 +1,5 @@
 """Weighted-sum fusion with explanations (P4 spec, decision 4). Pure."""
-from typing import Mapping, Sequence
+from typing import Sequence
 
 from retrieval.config import RetrievalConfig
 from retrieval.model import AxisExplanation, Candidate, QueryView, ScoredCandidate

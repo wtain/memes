@@ -217,7 +217,6 @@ class TestFailRunIfStillStarted:
     from `started`, so a run the child already finished is never overwritten."""
 
     async def _run(self, monkeypatch, status):
-        from contextlib import asynccontextmanager
         import Backend.app.services.admin_batch_service as mod
 
         repo = AsyncMock()

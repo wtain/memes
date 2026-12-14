@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.memebrowser.app.data.contributions.ContributionsRepository
 import com.memebrowser.app.data.repository.EnvironmentRepository
 import com.memebrowser.app.data.repository.MemeRepository
 import com.memebrowser.app.ui.theme.MemeBrowserTheme
@@ -28,6 +29,7 @@ class MemeDetailScreenTest {
 
     private lateinit var repo: MemeRepository
     private lateinit var envRepo: EnvironmentRepository
+    private val contributions: ContributionsRepository = mockk(relaxed = true)
     private lateinit var viewModel: MemeDetailViewModel
 
     @Before
@@ -41,7 +43,8 @@ class MemeDetailScreenTest {
         viewModel = MemeDetailViewModel(
             savedStateHandle = SavedStateHandle(mapOf("memeId" to "meme-1")),
             repo = repo,
-            envRepo = envRepo
+            envRepo = envRepo,
+            contributions = contributions,
         )
     }
 
@@ -97,7 +100,7 @@ class MemeDetailScreenTest {
     @Test
     fun flagButton_showsUnmarkFlagged_whenFlagged() {
         coEvery { repo.getMeme("meme-1") } returns Result.success(androidFakeMeme.copy(flagged = true))
-        viewModel = MemeDetailViewModel(SavedStateHandle(mapOf("memeId" to "meme-1")), repo, envRepo)
+        viewModel = MemeDetailViewModel(SavedStateHandle(mapOf("memeId" to "meme-1")), repo, envRepo, contributions)
         setContent()
         composeTestRule.onNodeWithContentDescription("Unmark flagged").assertIsDisplayed()
     }
@@ -106,7 +109,7 @@ class MemeDetailScreenTest {
     fun similarThumbnail_click_invokesNavigateCallback() {
         val similarMeme = androidFakeMeme.copy(id = "similar-1", originalFileName = "similar.jpg")
         coEvery { repo.getSimilarMemes("meme-1", "image") } returns Result.success(listOf(similarMeme))
-        viewModel = MemeDetailViewModel(SavedStateHandle(mapOf("memeId" to "meme-1")), repo, envRepo)
+        viewModel = MemeDetailViewModel(SavedStateHandle(mapOf("memeId" to "meme-1")), repo, envRepo, contributions)
         var navigatedTo: String? = null
         setContent(onNavigateToMeme = { id, _ -> navigatedTo = id })
         composeTestRule.onNodeWithContentDescription("similar.jpg").performClick()

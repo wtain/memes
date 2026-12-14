@@ -34,7 +34,7 @@ FIX_X = "owner: remove the class X rows on prod"
 @dataclass
 class DataFacts:
     plan: Any  # sync.promote.plan.Plan
-    dev_counts: dict = field(default_factory=dict)  # table -> rows of the promotable images on dev
+    dev_counts: dict = field(default_factory=dict)  # table -> rows of the promotable images on dev (less the floor's held-back ones)
     prod_counts: dict = field(default_factory=dict)  # table -> rows of the same images on prod
     left_behind_rows: dict = field(default_factory=dict)  # table -> prod rows of the images left behind
     schema_dev: dict = field(default_factory=dict)
@@ -58,6 +58,24 @@ def schema_facts(conn: Any) -> dict:
         "extensions": [list(map(str, r)) for r in conn.query(pre_mod._EXTENSIONS_SQL, (list(pre_mod.EXTENSIONS),))],
         "revision": conn.scalar("select nullif(current_setting('memes.revision', true), '')"),
     }
+
+
+FLOOR_REASON = "missing_required_table"
+
+
+def row_counts(tables: list, dev_ids: list, dev_digests: dict, prod_digests: dict, plan: Any) -> tuple:
+    """`(dev_counts, prod_counts, left_behind_rows)` per table for D3 and D5. D3 compares the promotable dev images the promote ships:
+    an image the completeness floor holds back (`missing_required_table`, a new image without a required table) is deliberately never
+    shipped, so its dev rows are not a difference. Other skip reasons (files gate, `--limit-images` cap) are repairable by a later
+    promote and stay counted (verify's plan has neither anyway)."""
+    held_back = set(getattr(plan, "skipped", {}).get(FLOOR_REASON, ()))
+    shipped = [i for i in dev_ids if i not in held_back]
+    dev_counts, prod_counts, left_rows = {}, {}, {}
+    for t in tables:
+        dev_counts[t] = sum(dev_digests.get(i, {}).get(t, dg.EMPTY).count for i in shipped)
+        prod_counts[t] = sum(prod_digests.get(i, {}).get(t, dg.EMPTY).count for i in shipped)
+        left_rows[t] = sum(prod_digests.get(i, {}).get(t, dg.EMPTY).count for i in plan.left_behind)
+    return dev_counts, prod_counts, left_rows
 
 
 def gather(settings: SyncSettings, dev: Any, prod: Any, required: list | None = None) -> DataFacts:
@@ -84,12 +102,7 @@ def gather(settings: SyncSettings, dev: Any, prod: Any, required: list | None = 
                              tables=tables, required=required, global_tables=global_tables, dev_globals=dev_globals,
                              prod_globals=prod_globals)
     plan = plan_mod.build_plan(inp)
-    dev_ids = [i.id for i in dev_images]
-    dev_counts, prod_counts, left_rows = {}, {}, {}
-    for t in tables:
-        dev_counts[t] = sum(dev_digests.get(i, {}).get(t, dg.EMPTY).count for i in dev_ids)
-        prod_counts[t] = sum(prod_digests.get(i, {}).get(t, dg.EMPTY).count for i in dev_ids)
-        left_rows[t] = sum(prod_digests.get(i, {}).get(t, dg.EMPTY).count for i in plan.left_behind)
+    dev_counts, prod_counts, left_rows = row_counts(tables, [i.id for i in dev_images], dev_digests, prod_digests, plan)
     return DataFacts(plan=plan, dev_counts=dev_counts, prod_counts=prod_counts, left_behind_rows=left_rows, schema_dev=schema_dev,
                      schema_prod=schema_prod, x_rows={t: x_rows.get(t, 0) for t in x_names}, running_batches=running)
 

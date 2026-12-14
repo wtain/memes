@@ -28,12 +28,20 @@ def _load():
     return module
 
 
-def test_ingestion_bulks_migration_is_the_single_head():
+def _script():
     config = Config(str(ROOT / "Storage" / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "Storage" / "alembic"))
-    script = ScriptDirectory.from_config(config)
+    return ScriptDirectory.from_config(config)
+
+
+def _head():
+    return _script().get_current_head()
+
+
+def test_ingestion_bulks_migration_is_in_the_single_line_of_history():
+    script = _script()
     assert REVISION in {r.revision for r in script.walk_revisions()}
-    assert script.get_heads() == [REVISION]
+    assert len(script.get_heads()) == 1
     assert _load().down_revision == "e8b3c6a1d742"
 
 
@@ -162,7 +170,7 @@ async def test_real_upgrade_downgrade_upgrade_on_a_scratch_database():
             await conn.run_sync(Base.metadata.create_all)
         await engine.dispose()
 
-        _alembic(url, "stamp", REVISION)
+        _alembic(url, "stamp", "head")  # the models are the head schema; the downgrade passes through later revisions
         _alembic(url, "downgrade", DOWN)
 
         db = await asyncpg.connect(_plain(url))
@@ -227,7 +235,7 @@ async def test_real_upgrade_downgrade_upgrade_on_a_scratch_database():
         try:
             assert await _fk_targets(db) == [("images_ingestion_batch_id_fkey", "ingestion_bulks")]
             assert await _fk_delete_rules(db) == ["n"]  # ON DELETE SET NULL, as the model declares
-            assert await db.fetchval("SELECT version_num FROM alembic_version") == REVISION
+            assert await db.fetchval("SELECT version_num FROM alembic_version") == _head()
             assert await db.fetchval("SELECT status FROM ingestion_bulks WHERE id = $1", live) == "open"
         finally:
             await db.close()

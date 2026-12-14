@@ -10,6 +10,13 @@ canary: smallest), then `metal`, then `general`. Commands are explained in [comm
   must equal the database marker `memes.revision`; step H10). The release steps are in [deploy/prod/README.md](../../deploy/prod/README.md).
 - Workstation setup is done: `environments/.env.<env>.sync` (two passwords), the three `ssh` host aliases of the environment, and the
   tracked settings `sync.dev.database` and `sync.prod.api_url` filled ([prod-operations.md](prod-operations.md)).
+- The dev database runs the SAME Postgres image as prod (the digest pinned in `deploy/prod/compose.yaml`: Postgres 18.7, pgvector 0.8.7) and
+  is at the alembic head of the commit you run from. Otherwise the data step refuses with `schema_parity` (the verify check D1 says
+  `ext_differs`) or the doctor's H10 says `alembic_version_differs`. Dev containers created from an older pull of the same tag are behind
+  the pin (found in the WSL2 rehearsal: 18.3 / 0.8.2). Fix, per dev database, after a `pg_dump -Fc`:
+  `docker compose -p storage -f Storage/docker-compose.yaml up -d --no-deps --force-recreate <service>` (services `db` = metal,
+  `common_memes_db` = general, `it_memes_db` = it; the volume stays, 18.3 to 18.7 is a minor update), then
+  `ALTER EXTENSION vector UPDATE;` in the `ocrdb` database and `alembic upgrade head` from `Storage/`.
 - `python -m sync.doctor --env <env>` exits 0. (H6, the gate step, shows `skipped:no_transport` in the doctor; the first real files run
   proves the gate.)
 - No dev batch job is running for this environment (a running batch blocks the data step; `--ignore-running-batches` lifts it, but the
@@ -38,8 +45,11 @@ running the same command again**; there is no wipe mode and none is needed.
    batches stay, the next plan continues from the digests. A failed batch rolls back and stops the run (exit 1).
    Note: on a brand-new prod the pull step sees empty class P tables. If dev's own class P tables hold rows (dev activity, which is
    disposable), the pull's `empty_source` guard is tripped and the combined apply refuses (exit 3). If you really want dev's mirror
-   replaced by the empty prod, add `--allow-empty-source`, or run `sync.files promote` and then `sync.promote --first-seed` on their own, which do not involve the pull. (Unconfirmed against a real first
-   seed: the first-seed behaviour of the whole `sync.run` is being covered by tests while this page was written.)
+   replaced by the empty prod, add `--allow-empty-source`, or run `sync.files promote` and then `sync.promote --first-seed` on their own, which do not involve the pull.
+   Seen in the WSL2 rehearsal against the real dev `it`: `empty_source` plus `dev_only_discarded` for `search_history` (154 rows), `meme_impressions`
+   (16) and `meme_saves` (1): the mirror would DELETE your own dev search history and saves, because the new prod has none. The recommended
+   first seed keeps them: run the two single commands above, not the combined `sync.run --apply`; the first routine pull later has the same
+   guards, and by then prod's class P rows are the real ones, so lifting them is a decision (`--allow-dev-discard`) made with the report in front of you.
 5. **Owner step on the VPS: rebuild the indexes** (the promote never does DDL): recreate the HNSW and GIN indexes from the saved
    definitions with a raised `maintenance_work_mem` (a 43k x 1024-d HNSW build took 149 s at 64 MB and 30 s at 1 GB), or `REINDEX INDEX CONCURRENTLY`
    if they were kept. The promote report for a first seed (`--first-seed`) carries one informational entry `rebuild_indexes:<table>` (detail `missing=<n>`) per table that lacks an HNSW or GIN index of

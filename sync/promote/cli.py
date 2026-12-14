@@ -28,8 +28,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sync import connect, registry, report
+from sync.cli_output import emit, failed_report
 from sync.config import (ENVIRONMENTS, EXIT_FAILURE, EXIT_GUARD, EXIT_OK, EXIT_VERIFY, PreconditionError, SyncError, SyncSettings, exclusive_lock,
-                         load_settings, mark_dry, new_run_id, run_dir, state_dir)
+                         add_profile_argument, load_cli_settings, mark_dry, new_run_id, profile_flags, run_dir, state_dir)
 from sync.files.manifest import manifest_sha256
 from sync.model import Klass
 from sync.promote import apply as apply_mod
@@ -85,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sync.promote", description="Promote the class D data of the promotable images to prod "
                                 "(additions and overwrites only). Dry run with a report unless --apply.")
     p.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    add_profile_argument(p)
     p.add_argument("--apply", action="store_true", help="perform the promote (otherwise a dry run that writes only the report folder)")
     p.add_argument("--yes", action="store_true", help="with --apply: skip only the typed confirmation '<env> <prod database>'")
     p.add_argument("--plan-hash", default=None, help="with --apply: refuse (exit 3) if the re-planned hash differs from the dry run's")
@@ -158,7 +160,7 @@ def validate_args(args: argparse.Namespace) -> None:
 
 def apply_flags(args: argparse.Namespace) -> list:
     """The tokens an apply needs besides `--env --apply --plan-hash` (plan-changing flags and the lifts the dry run was given)."""
-    flags: list = []
+    flags: list = profile_flags(args)
     if args.first_seed:
         flags.append("--first-seed")
     only = only_tables(args)
@@ -264,28 +266,6 @@ def _now() -> _dt.datetime:
     return _dt.datetime.now(_dt.timezone.utc)
 
 
-def _emit(doc: report.Document, folder: Path, args: argparse.Namespace, settings: SyncSettings, out, echo: bool = True) -> None:
-    sink = getattr(args, "document_sink", None)  # sync.run collects each child's document for the combined report
-    if sink is not None:
-        sink(doc)
-    top = args.top if args.top is not None else int(settings.get("report.top_n", report.DEFAULT_TOP_N))
-    max_ids = int(settings.get("report.max_ids", report.DEFAULT_MAX_IDS))
-    json_copy = args.json_path if args.json_path not in (None, "-") else None
-    written = report.write_report(doc, folder, top_n=top, max_ids=max_ids, json_copy=json_copy)
-    if not echo:
-        return
-    if args.json_path == "-":
-        out.write(report.render_json(doc, max_ids))
-    else:
-        out.write(written["summary"])
-
-
-def _failed_report(settings, args, run_id, folder, handshake=(), preconditions=(), out=None) -> None:
-    doc = report.Document(env=settings.env, run_id=run_id, tool=TOOL, dry=not args.apply, handshake=list(handshake),
-                          preconditions=list(preconditions))
-    _emit(doc, folder, args, settings, out or sys.stdout)
-
-
 def run_promote(args: argparse.Namespace, *, settings: SyncSettings | None = None, session_opener: Callable | None = None,
                 capabilities: Callable | None = None, git_sha: str | None = None, now: _dt.datetime | None = None, lock: bool = True,
                 out=None, err=None, ask: Callable[[str], str] | None = None) -> int:
@@ -293,7 +273,7 @@ def run_promote(args: argparse.Namespace, *, settings: SyncSettings | None = Non
     out, err = out or sys.stdout, err or sys.stderr
     try:
         validate_args(args)
-        settings = settings or load_settings(args.env)
+        settings = settings or load_cli_settings(args.env, args.profile, args.live_env_dir)
         run_id = args.run_id or new_run_id()
         folder = run_dir(settings, run_id)
         with contextlib.ExitStack() as stack:
@@ -301,7 +281,7 @@ def run_promote(args: argparse.Namespace, *, settings: SyncSettings | None = Non
                 try:
                     stack.enter_context(exclusive_lock(settings))
                 except SyncError as exc:
-                    _failed_report(settings, args, run_id, folder, preconditions=[pre_mod.result("lock", False, "held")], out=out)
+                    failed_report(TOOL, settings, args, run_id, folder, preconditions=[pre_mod.result("lock", False, "held")], out=out)
                     raise exc
             if args.verify_only:
                 return _verify_only(args, settings, run_id, folder, session_opener or connect.open_session, capabilities, git_sha, out)
@@ -330,16 +310,16 @@ def _verify_only(args, settings: SyncSettings, run_id: str, folder: Path, opener
             hs = connect.handshake(env, "V", "normal", settings=settings, dev=dev, prod=prod, capabilities=capabilities,
                                    git_sha=git_sha, fail_fast=True, steps=VERIFY_STEPS)
         except connect.HandshakeError as exc:
-            _failed_report(settings, args, run_id, folder, handshake=exc.results, out=out)
+            failed_report(TOOL, settings, args, run_id, folder, handshake=exc.results, out=out)
             raise
         res = verify_mod.run_verify(dev, prod, committed)
     section = verify_mod.parity_section(res)
     doc = report.Document(env=env, run_id=run_id, tool=TOOL, dry=True, sections=[section] if section else [], handshake=hs,
                           result={verify_mod.SECTION: verify_mod.result_entries(res)})
     mark_dry(folder)
-    _emit(doc, folder, args, settings, out)
+    emit(doc, folder, args, settings, out)
     out.write(f"verified against run {committed['run_id']} ({path.parent.name})\n")
-    for line in verify_mod.summary(res):
+    for line in verify_mod.summary(res, profile_flags(args)):
         out.write(line + "\n")
     if not res.ok:
         raise VerificationFailed(f"verification found {res.difference_count} difference(s) against run {committed['run_id']}; "
@@ -359,7 +339,7 @@ def _locked(args, settings: SyncSettings, run_id: str, folder: Path, opener, cap
             hs = connect.handshake(env, "P", mode, settings=settings, dev=dev, prod=prod, capabilities=capabilities,
                                    git_sha=git_sha, fail_fast=True)
         except connect.HandshakeError as exc:
-            _failed_report(settings, args, run_id, folder, handshake=exc.results, out=out)
+            failed_report(TOOL, settings, args, run_id, folder, handshake=exc.results, out=out)
             raise
         locked = False
         try:
@@ -370,7 +350,7 @@ def _locked(args, settings: SyncSettings, run_id: str, folder: Path, opener, cap
             else:
                 inp = None
             if inp is None or not all(p["ok"] for p in pre):
-                _failed_report(settings, args, run_id, folder, handshake=hs, preconditions=pre, out=out)
+                failed_report(TOOL, settings, args, run_id, folder, handshake=hs, preconditions=pre, out=out)
                 bad = [p["id"] for p in pre if not p["ok"]]
                 raise PreconditionsFailed("precondition failed: " + ", ".join(bad), pre)
             return _after_plan(args, settings, run_id, folder, inp, hs, pre, dev, prod, out, ask)
@@ -388,7 +368,7 @@ def _after_plan(args, settings, run_id, folder, inp: plan_mod.PlanInput, hs, pre
         doc = report.Document(env=env, run_id=run_id, tool=TOOL, dry=True, sections=[p.section], handshake=hs, preconditions=pre)
         doc.apply_command = report.apply_command(TOOL, env, doc.plan_hash, apply_flags(args))
         mark_dry(folder)
-        _emit(doc, folder, args, settings, out)
+        emit(doc, folder, args, settings, out)
         _print_notes(p, args, out)
         _print_seed_steps(args, settings, pre, out)
         return EXIT_OK
@@ -403,7 +383,7 @@ def _after_plan(args, settings, run_id, folder, inp: plan_mod.PlanInput, hs, pre
         if blocking:
             refusal = "guard tripped before any write: " + ", ".join(blocking)
     if refusal:
-        _emit(doc, folder, args, settings, out)
+        emit(doc, folder, args, settings, out)
         raise Refusal(refusal)
 
     if not args.yes:
@@ -415,12 +395,12 @@ def _after_plan(args, settings, run_id, folder, inp: plan_mod.PlanInput, hs, pre
             typed = ""
         if typed != expected:
             raise Refusal("typed confirmation did not match; nothing was written")
-    _emit(doc, folder, args, settings, out, echo=False)  # the plan as read, on disk before the first write
+    emit(doc, folder, args, settings, out, echo=False)  # the plan as read, on disk before the first write
     outcome = apply_mod.run_apply(settings=settings, inp=inp, plan=p, dev=dev, prod=prod, folder=folder, run_id=run_id, out=out)
     doc = report.Document(env=env, run_id=run_id, tool=TOOL, dry=False, sections=[p.section], handshake=hs, preconditions=pre,
                           result=result_of(p, outcome))
-    _emit(doc, folder, args, settings, out)
-    _print_result(p, outcome, out)
+    emit(doc, folder, args, settings, out)
+    _print_result(p, outcome, out, profile_flags(args))
     _print_seed_steps(args, settings, pre, out)
     if not outcome.ok:
         raise ApplyFailed(f"apply stopped: {outcome.failure}; {outcome.batches} batch(es) committed by this run"
@@ -457,7 +437,7 @@ def result_of(p: plan_mod.Plan, outcome: apply_mod.ApplyOutcome) -> dict:
     return result
 
 
-def _print_result(p: plan_mod.Plan, outcome: apply_mod.ApplyOutcome, out) -> None:
+def _print_result(p: plan_mod.Plan, outcome: apply_mod.ApplyOutcome, out, flags: list | tuple = ()) -> None:
     skipped = ", ".join(f"{r} {len(v)}" for r, v in sorted(outcome.skipped.items()))
     out.write(f"applied: {len(outcome.added)} added, {len(outcome.overwritten)} overwritten in {outcome.batches} batch(es)"
               + (f"; skipped: {skipped}" if skipped else "") + "\n")
@@ -468,7 +448,7 @@ def _print_result(p: plan_mod.Plan, outcome: apply_mod.ApplyOutcome, out) -> Non
     if outcome.setvals:
         out.write("sequences moved: " + ", ".join(sorted(outcome.setvals)) + "\n")
     if outcome.verify is not None:
-        for line in verify_mod.summary(outcome.verify):
+        for line in verify_mod.summary(outcome.verify, flags):
             out.write(line + "\n")
 
 

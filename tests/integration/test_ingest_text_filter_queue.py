@@ -11,7 +11,6 @@ from Backend.app.services.ingestion_service import IngestionService
 from batch.clusterize import PROXIMITY_THRESHOLD as TIER_A_THRESHOLD
 from batch.ingest_promote import get_promotable_ids
 from batch.ingest_text_filter import apply_plan, build_plan
-from repository.batch_runs import BatchRunRepository
 from tests.integration.conftest import make_run_bulk
 from Storage.models import Image, OCRLemma, TmpDuplicates
 

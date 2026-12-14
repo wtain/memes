@@ -7,7 +7,6 @@ from sqlalchemy import text
 
 from batch.ingest_find_duplicates import find_batch_duplicates
 from batch.rebuild_duplicates import find_duplicates, rebuild_active_library
-from repository.batch_runs import BatchRunRepository
 from tests.integration.conftest import make_run_bulk
 from Storage.models import CutState, Embedding, Image, ImageCut
 

@@ -1,7 +1,7 @@
 name: Unit Tests
 
 # The DB-free test roots that no other workflow runs (backend-tests.yml runs Backend/tests, integration-tests.yml
-# runs tests/integration, tests/docs and tests/sync, backend-docker.yml runs tests/docker). Each root is its OWN
+# runs tests/integration, tests/docs, tests/sync and tests/staging, backend-docker.yml runs tests/docker). Each root is its OWN
 # pytest step: the roots have different asyncio modes and must never be combined in one command (see CLAUDE.md).
 # tests/docs/test_workflow_test_roots.py fails when a test root is run by no workflow.
 

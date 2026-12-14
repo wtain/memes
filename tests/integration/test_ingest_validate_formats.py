@@ -20,7 +20,6 @@ from batch.ingest_validate_formats import run, validate_bulk
 from batch.utils.bulk_lock import acquire_bulk_lock
 from repository.ingestion_bulks import BulkResolutionError
 from repository.batch_runs import BatchRunRepository
-from repository.image_extras import ImageExtrasRepository
 from Storage.models import Image, ImageExtras, IngestionBulk
 
 
