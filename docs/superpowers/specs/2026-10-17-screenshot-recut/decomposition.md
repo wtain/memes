@@ -1,6 +1,6 @@
 # Screenshot recut: decomposition
 
-Status: draft
+Status: done
 Originates from: docs/superpowers/specs/2026-10-17-screenshot-recut/README.md
 
 Checked against `Storage/models.py` and `repository/` on 2026-10-17. Items marked "audit" were not verified against the code and
