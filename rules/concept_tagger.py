@@ -69,16 +69,6 @@ class ConceptTagger:
         tags = [tag for tag, s in scores.items() if s >= self._thresholds.get(tag, 1.0)]
         return TagResult(tags=sorted(tags), trace=trace)
 
-    def vocabulary_lemmas(self) -> set[str]:
-        """All individual lemmas covered by the vocabulary (for coverage metrics)."""
-        result: set[str] = set()
-        for c in self._concepts:
-            for w in c.words:
-                result.update(w.split())
-            for fe in c.fuzzy:
-                result.add(fe["lemma"])
-        return result
-
 
 def _load_tags(
     path: Path,

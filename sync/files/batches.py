@@ -11,7 +11,7 @@ import tarfile
 from dataclasses import dataclass
 from typing import BinaryIO
 
-from sync.files.manifest import FileChanged, ManifestEntry, NotRegular, _open_regular, _same, check_name
+from sync.files.manifest import ManifestEntry, NotRegular, _open_regular, _same, check_name
 
 MIN_BATCH_MB = 150
 MAX_BATCH_MB = 500

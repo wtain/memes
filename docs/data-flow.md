@@ -84,7 +84,7 @@ Notes:
 - `build_image_descriptions` and `build_image_description_embeddings` are run-tracked and in the registry (admin-triggerable, manual only). Triggered on their own they have no `--limit`, so one trigger describes the whole backlog.
 - `build_description_lemmas` and `build_tags_from_notes` are in the registry (admin-triggerable, manual only, not scheduled).
 - `description_pipeline` (admin-triggerable, manual only) runs, in order: `build_tags_from_ocr`, the two note jobs, `build_tags_from_notes`, `build_image_descriptions` (capped by `image_descriptions.max_per_run`, unset means unlimited), then description embeddings, `build_description_lemmas` and `build_tags_from_descriptions`, then `build_meme_profiles` (capped by `meme_profiles.max_per_run`) and `build_meme_profile_embeddings`. Independent steps continue past a failure; the steps that need descriptions are skipped if `build_image_descriptions` fails. Each step self-tracks under its own kind. Active images only, so new images join after `ingest_promote`. Not in the chain: `tag_images_from_concepts`, `detect_entities_and_tag`, concept drafting.
-- Ingestion (`ingest_auto_prep`) does not cover descriptions: none of the description jobs, including `build_description_lemmas`, supports `--status pending` (board task 148).
+- Ingestion (`ingest_auto_prep`) does not cover descriptions: none of the description jobs, including `build_description_lemmas`, supports `--status pending` (by design).
 
 ## 4b. Meme profile signals (epic meme-from-text)
 
@@ -101,6 +101,6 @@ The taxonomy itself (`batch/data/taxonomy/`, loaded by the `taxonomy` package) i
 descriptions never feed profiles. A rejection changes the inputs fingerprint, so the profile is re-extracted by the next P2 run
 and stays searchable until then (unlike tags, which are deleted immediately). Staleness is derived from the taxonomy version, the prompt version, the model and an input fingerprint (note, non-rejected descriptions, filtered OCR, image content hash); human-verified profiles are never rewritten and are reported as needing review when stale. Failures are recorded with their context and expire when the inputs, prompt version or model change, and run-level errors (Ollama unreachable, model missing) are not recorded as failures.
 
-## 5. Known gaps (tracked in `board/todo`)
+## 5. Known gaps
 
-See tasks 147-156 (index: `board/description-tagging-tracker.md`). Summary: description jobs are outside ingestion (deliberately: new images are described after promotion).
+Description jobs are outside ingestion (deliberately: new images are described after promotion). Open: whether description embeddings should take part in duplicate detection (issue #241).

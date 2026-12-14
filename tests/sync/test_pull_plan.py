@@ -1,7 +1,6 @@
 """P4-T1: the pure plan of `sync.pull` (no database): table categories, the ratings partition and ledger, guards, lifts, plan hash,
 id-list truncation, the text-cap column list against the models, the SQL builders and the read-only discipline of the snapshot reader."""
 import ast
-import json
 import re
 from pathlib import Path
 

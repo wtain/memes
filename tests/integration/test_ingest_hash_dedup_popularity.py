@@ -7,7 +7,6 @@ import pytest
 from sqlalchemy import func, select
 
 from batch.ingest_hash_dedup import plan_dropped_copies, run
-from repository.batch_runs import BatchRunRepository
 from tests.integration.conftest import make_run_bulk
 from repository.popularity import PopularityRepository
 from Storage.models import Image, PopularityAbsorption

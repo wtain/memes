@@ -93,5 +93,5 @@ On `it`, triggering `description_pipeline` should therefore be expected to repor
 
 ## Backlog behaviour after ingestion
 
-Ingestion does not run any of this (board task 148: no description job supports `--status pending`). New images join
+Ingestion does not run any of this (by design: no description job supports `--status pending`). New images join
 these jobs after `ingest_promote`, on the next manual run.

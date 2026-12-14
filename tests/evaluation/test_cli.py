@@ -9,7 +9,7 @@ from evaluation.gold import (
     save_queries,
 )
 from evaluation.metrics import QueryMetrics
-from evaluation.report import load_baseline, make_baseline, save_baseline
+from evaluation.report import make_baseline, save_baseline
 from evaluation.runner import QueryResult, summarize
 
 IMG = "11111111-1111-1111-1111-111111111111"

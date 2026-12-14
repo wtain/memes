@@ -6,15 +6,12 @@ a member" is proved by recording every statement the apply issues, not by privil
 import datetime as dt
 import json
 import re
-import uuid
 
-import pytest
 
 from sync import registry
 from sync.model import Klass
 from sync.promote import apply as apply_mod
 from sync.promote import digest as dg
-from sync.promote import files_gate
 from tests.integration.sync.test_promote_apply import (SENTINEL, VEC, VEC2, command, dev_only, record, result_of, rid, world)  # noqa: F401
 from tests.integration.sync.test_promote_plan import Side, both, plan_of, settings_for, uid, write_files_report  # noqa: F401
 

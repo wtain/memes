@@ -12,7 +12,6 @@ import pytest
 from Backend.app.repositories.ingestion_repository import IngestionRepository
 from Backend.app.services.ingestion_service import IngestionService
 from config.settings import settings
-from repository.batch_runs import BatchRunRepository
 from tests.integration.conftest import make_run_bulk
 from Storage.models import Image, TmpDuplicates
 

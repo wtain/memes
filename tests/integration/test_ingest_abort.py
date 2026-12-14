@@ -12,7 +12,6 @@ import uuid
 import pytest
 
 from batch.ingest_abort import run
-from repository.batch_runs import BatchRunRepository
 from tests.integration.conftest import make_run_bulk
 from Storage.models import Embedding, Image, OCRText, TmpDuplicates
 

@@ -132,7 +132,7 @@ Design: `docs/superpowers/specs/2026-11-08-android-ingestion-sync/2026-11-08-a2-
   `PermissionLost` is a state for A4 to ask for a re-pick (`selectAlbum` / `confirmChangeAlbum` with the same tree re-take the grant and rescan, no wipe, even when the
   grant is still listed: while the scan state is `PermissionLost`, `needsRegrant` is true).
 - An album change: take the new grant, `SyncGate.cancelAndAwait(env)`, wipe only that environment and store the new album, release the old grant unless
-  another environment uses the same tree, rescan. A3 must bind the real `SyncGate` in `AlbumModule` (today `NoOpSyncGate`).
+  another environment uses the same tree, rescan. `AlbumModule` binds `EngineSyncGate` as the `SyncGate`.
 - `refreshScan` is conflated per environment (a concurrent call waits for and returns the in-flight result); environments never share locks or state.
   It never throws (except caller cancellation): `Failed(TRACKER_ERROR)` for settings/database errors; an album change aborts it (`Failed(CANCELLED)` for its waiters).
 - Results A4 must handle: `AlbumChangeResult.Applied` / `Unchanged` / `GrantFailed` (temporary picker grant gone: re-pick) / `RequiresConfirmation` /

@@ -1,14 +1,13 @@
 """P3-T4: SshTransport command construction (injected runner, no process), LocalTransport against the real gate, H6 wiring."""
 import json
-import os
 from types import SimpleNamespace
 
 import pytest
 
 from sync import connect
 from sync.config import PreconditionError, SyncSettings
-from sync.files.transport import (GateFailure, GateReply, LocalTransport, SshTransport, clean_code, parse_ls_size)
-from tests.sync.gate_helpers import ENV_NAME, Tree, make_tar, sha
+from sync.files.transport import (GateFailure, LocalTransport, SshTransport, clean_code, parse_ls_size)
+from tests.sync.gate_helpers import ENV_NAME, Tree, make_tar
 
 SSH = r"C:\Windows\System32\OpenSSH\ssh.exe"
 SFTP = r"C:\Windows\System32\OpenSSH\sftp.exe"
