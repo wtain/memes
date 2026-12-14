@@ -10,7 +10,6 @@ import datetime as dt
 import io
 import json
 import logging
-import uuid
 
 import pytest
 

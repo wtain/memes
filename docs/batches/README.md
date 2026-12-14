@@ -9,6 +9,7 @@ these jobs pre-computed. This folder is the map of those jobs.
 | Document | Read it when you want to know |
 |---|---|
 | [inventory.md](inventory.md) | Every script: what it does, how to run it, whether it is run-tracked, admin-triggerable or scheduled, per environment |
+| [reference.md](reference.md) | Long notes per script: options, selection rules, thresholds, side effects, specs |
 | [execution-model.md](execution-model.md) | How a job actually runs: CLI vs `run_wrapper` vs scheduler vs `/admin/batches`, run tracking, locks, chaining |
 | [use-cases/ingestion.md](use-cases/ingestion.md) | Bringing new images in (inbox to active), with the stage machine and the review tiers |
 | [use-cases/ocr-lemmas-tags.md](use-cases/ocr-lemmas-tags.md) | OCR, lemmatisation (smart search), rule-based tagging, concept tagging |
@@ -26,7 +27,7 @@ these jobs pre-computed. This folder is the map of those jobs.
 
 Related, older documents (still authoritative for the topics they cover):
 `docs/data-flow.md` (which signal feeds which consumer), `docs/runbooks/ingestion-pipeline.md` (operator steps),
-`batch/rules_engine.md` (tagging engine), `CLAUDE.md` section "Batch pipeline" (long per-script notes),
+`batch/rules_engine.md` (tagging engine),
 `docs/superpowers/specs/` (design specs; linked from the use-case pages).
 
 ## The 60-second picture

@@ -1,6 +1,6 @@
 # Screenshot recut: requirements
 
-Status: draft
+Status: done
 Originates from: docs/superpowers/specs/2026-10-17-screenshot-recut/README.md
 
 ## Functional requirements

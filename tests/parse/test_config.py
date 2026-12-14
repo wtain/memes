@@ -1,4 +1,3 @@
-import pytest
 
 from parse.config import ParseConfig, load_config, resolve_ollama_url
 

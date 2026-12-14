@@ -1,6 +1,6 @@
 # Ingestion bulks: several ingestion batches in flight at once
 
-status: implementation
+status: done
 Plan: `docs/superpowers/plans/2026-11-29-ingestion-bulks.md`
 Originates from: `docs/superpowers/specs/2026-07-24-ingestion-pipeline-design.md` (the single-run pipeline this evolves).
 Related: `docs/superpowers/specs/2026-11-26-ingestion-tier-b-text-filter-design.md`,

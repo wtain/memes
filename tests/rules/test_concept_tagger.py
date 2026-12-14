@@ -6,7 +6,6 @@ fixture dependencies.  The focus is on correctness of the matching and
 normalisation logic, not on any real-world rule file.
 """
 
-import pytest
 import yaml
 
 from rules.concept_tagger import ConceptTagger

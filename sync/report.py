@@ -391,9 +391,6 @@ class Document:
 # ---------------------------------------------------------------------------------------------------------------------------------
 # plan hash
 
-def _canon_set(s: IdSet) -> dict:
-    return {"count": s.n, "ids": list(s.ids)}
-
 
 def _canon_entry(e: Entry) -> dict:
     o = e.overwritten

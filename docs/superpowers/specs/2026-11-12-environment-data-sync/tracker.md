@@ -1,6 +1,6 @@
 # Dev/prod data sync: project tracker
 
-Status: implementation (built on branch `worktree-env-data-sync`, not merged, never run against a real VPS; reconciled 2026-11-12, status table "Built state" updated 2026-11-16; interface names in `interfaces.md`; decisions 26 to 29 applied)
+Status: done (merged; never run against a real VPS)
 Originates from: docs/superpowers/specs/2026-11-12-environment-data-sync/README.md
 
 Created 2026-11-12. Each project has its own design spec (written when the project is picked up, named

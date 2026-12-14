@@ -225,7 +225,6 @@ async def test_a_show_more_page_records_impressions_with_a_null_search_id():
 
 
 async def test_impressions_are_recorded_when_the_query_log_is_off_or_fails():
-    import uuid
     for recorder in (None, AsyncMock(side_effect=RuntimeError("boom"))):
         pipeline = MagicMock()
         pipeline.search = AsyncMock(return_value=_result([_item(IMAGE_A)]))
