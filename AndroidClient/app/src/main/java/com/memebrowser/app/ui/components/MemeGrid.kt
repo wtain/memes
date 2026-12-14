@@ -29,6 +29,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.memebrowser.app.data.api.PLACEHOLDER_BASE_URL
 import com.memebrowser.app.data.model.Meme
 
 /** The square thumbnail grid of the meme lists; asks for the next page when the end comes near. */
@@ -93,7 +94,7 @@ private fun MemeGridCell(meme: Meme, showFlaggedBadge: Boolean, onClick: () -> U
             .clickable(onClick = onClick)
     ) {
         AsyncImage(
-            model = "http://localhost${meme.imageUrl}",
+            model = "$PLACEHOLDER_BASE_URL${meme.imageUrl}",
             contentDescription = meme.originalFileName,
             contentScale = ContentScale.Crop,
             placeholder = placeholder,
