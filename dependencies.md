@@ -33,7 +33,7 @@ purpose (FastAPI server deps only, no ML stack):
 | File | Directory | Used by | Dependabot entry | Last real bump |
 |---|---|---|---|---|
 | `requirements-backend.txt` (root, now deleted) | `/` | `Dockerfile.backend` (production image) | `/` pip entry, combined with the giant `requirements.txt` ML/batch stack | `fastapi==0.128.0` — stuck, never bumped |
-| `Backend/requirements-backend.txt` | `/Backend` | CI (`backend-tests.yml`, `backend-coverage.yml`, `integration-tests.yml`) | `/Backend` pip entry, isolated | `fastapi==0.139.2` — actively bumped |
+| `Backend/requirements-backend.txt` | `/Backend` | CI (`backend-tests.yml`, `integration-tests.yml`) | `/Backend` pip entry, isolated | `fastapi==0.139.2` — actively bumped |
 
 Root's copy sat in the same directory as `requirements.txt` (150+ pinned packages:
 OCR, CLIP, PaddleOCR, OpenCV, PyTorch, etc.), `requirements-dev.txt`, and
