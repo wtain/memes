@@ -49,4 +49,4 @@ def test_the_seed_steps_are_printed_only_for_a_first_seed():
     a = cli.build_parser().parse_args(["--env", "general", "--first-seed"])
     cli._print_seed_steps(a, s, [{"id": "rebuild_indexes:embeddings", "ok": True, "detail": "missing=1"}], out)
     text = out.getvalue()
-    assert "rebuild the HNSW and GIN indexes of embeddings" in text and "ALTER DATABASE memes_general SET memes.state = 'serving'" in text
+    assert "rebuild the HNSW and GIN indexes of embeddings" in text and "provision.sh serving general" in text

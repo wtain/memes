@@ -5,6 +5,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
 
 import psycopg2
+import ssl
+import urllib.error
+
 import pytest
 
 from sync import connect, doctor, registry
@@ -244,7 +247,22 @@ def test_capabilities_client_refuses_plain_http_off_loopback_and_unreachable():
     assert info.value.code == "api_url_not_https"
     with pytest.raises(connect.CapabilitiesError) as info:
         connect.fetch_capabilities("http://127.0.0.1:1", timeout=1)
-    assert info.value.code == "unreachable"
+    assert info.value.code.startswith("unreachable:")
+
+
+@pytest.mark.parametrize("error,code", [
+    (urllib.error.URLError(ssl.SSLCertVerificationError("certificate verify failed: host.example")), "unreachable:SSLCertVerificationError"),
+    (urllib.error.URLError(ConnectionRefusedError(10061, "refused")), "unreachable:ConnectionRefusedError"),
+    (urllib.error.URLError("some text naming host.example"), "unreachable:URLError"),
+    (TimeoutError("timed out"), "unreachable:TimeoutError"),
+])
+def test_unreachable_names_the_kind_of_failure_and_no_text_of_it(error, code):
+    def opener(*args, **kwargs):
+        raise error
+
+    with pytest.raises(connect.CapabilitiesError) as info:
+        connect.fetch_capabilities("https://host.example", opener=opener)
+    assert info.value.code == code
 
 
 class _Resp:

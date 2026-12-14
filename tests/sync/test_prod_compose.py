@@ -520,10 +520,21 @@ def test_provision_script_matches_the_environment_table_and_never_puts_a_passwor
     assert "\\\\set pw" in script and ":'\"'\"'pw'" in script  # the password travels on stdin as a psql variable
     assert "docker exec -i -u postgres" in script
     assert "memes.state" in script and "seeding" in script
-    code = chr(10).join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
-    assert "memes.state = '\"'\"'serving" not in code and "'serving'" not in code, "provisioning never flips the state to serving"
+    for name in ("cmd_apply", "cmd_grants"):
+        body = script[script.index(name + "() {"):]
+        body = body[:body.index("\n}\n")]
+        assert "'serving'" not in body and "serving'\"'\"'" not in body, "provisioning never flips the state to serving"
     order = [script.index(m) for m in ("1/5 database", "2/5 extensions", "3/5 roles and grants", "4/5 passwords", "5/5 markers")]
     assert order == sorted(order)
+
+
+def test_provision_serving_requires_exactly_the_indexes_the_first_seed_runs_without():
+    from sync.promote.preconditions import rebuildable_indexes
+
+    script = (PROD / "postgres" / "provision.sh").read_text(encoding="utf-8")
+    listed = re.search(r"^REQUIRED_INDEXES=\(([^)]*)\)", script, re.M)
+    assert listed, "provision.sh has no REQUIRED_INDEXES list"
+    assert sorted(listed.group(1).split()) == sorted(n for names in rebuildable_indexes().values() for n in names)
 
 
 @pytest.mark.skipif(shutil.which("bash") is None or sys.platform == "win32", reason="needs a POSIX bash (on Windows the bash on PATH may be WSL's)")

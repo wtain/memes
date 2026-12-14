@@ -54,8 +54,8 @@ running the same command again**; there is no wipe mode and none is needed.
    definitions with a raised `maintenance_work_mem` (a 43k x 1024-d HNSW build took 149 s at 64 MB and 30 s at 1 GB), or `REINDEX INDEX CONCURRENTLY`
    if they were kept. The promote report for a first seed (`--first-seed`) carries one informational entry `rebuild_indexes:<table>` (detail `missing=<n>`) per table that lacks an HNSW or GIN index of
    the model, or a single `rebuild_indexes` (`all_present`) when none is missing; the console repeats it as "owner step: rebuild the HNSW and GIN indexes of <tables>".
-6. **Owner step, last:** `ALTER DATABASE memes_<env> SET memes.state = 'serving'` (the exact `exec -u postgres db psql` call is in the release runbook).
-   The sync tools never change this marker: the promote prints "owner step, last: ALTER DATABASE ... SET memes.state = 'serving'" after a first seed and does not run it.
+6. **Owner step, last:** on the host, `deploy/prod/postgres/provision.sh serving <env>` (it refuses a database without active images or with a missing index, then sets `memes.state = 'serving'`).
+   The sync tools never change this marker: the promote prints "owner step, last: on the host, deploy/prod/postgres/provision.sh serving <env>" after a first seed and does not run it.
 7. **Verify:** `python -m sync.verify --env <env> --deep-files` (exit 0 expected; while seeding, the index check S5 is relaxed, after step 6 it is strict).
 8. Confirm the backup timer has run once the data exists ([prod-operations.md](prod-operations.md)); only class P tables are backed up, class D is rebuilt by a promote.
 

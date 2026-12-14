@@ -186,10 +186,10 @@ python -m sync.run    --env it --profile staging --first-seed --apply --plan-has
 ```
 
 `--first-seed` only while the database is in state `seeding`. Once seeded, mark it serving, as step 5 of "First seed" in
-`deploy/prod/README.md` does on the VPS; from then on `sync.run` runs without `--first-seed`:
+`deploy/prod/README.md` does on the VPS (in PowerShell run the line in Git Bash: `& "C:\Program Files\Git\bin\bash.exe" -c '...'`); from then on `sync.run` runs without `--first-seed`:
 
 ```sh
-docker compose -p memes-staging-it exec -u postgres db psql -X -d memes_it -c "ALTER DATABASE memes_it SET memes.state = 'serving'"
+MEMES_DB_CONTAINER=memes-staging-it-db-1 MSYS_NO_PATHCONV=1 deploy/prod/postgres/provision.sh serving it
 ```
 
 `sync.run` promotes the image files too (its `files` step). The single tools work the same way, each with `--profile staging`:
@@ -234,7 +234,13 @@ python -m tools.staging reset    # type "reset staging": down -v, deletes state/
 `reset` removes both Postgres volumes, the Caddy CA, the ssh keys and every file under `state/`. It does not touch
 `environments/.env.it.staging(.sync)` (the next `clone-dev` rewrites them), `Storage/sync-state/staging-it/` or your ssh config; delete
 those by hand if you want them gone. After a `reset`, `init` generates new ssh keys and a new host key: remove the old
-`[127.0.0.1]:12222` line from `~/.ssh/known_hosts` (`ssh-keygen -R "[127.0.0.1]:12222"`).
+`[127.0.0.1]:12222` line from `~/.ssh/known_hosts` (`ssh-keygen -R "[127.0.0.1]:12222"`) and, after `up`, add the new one:
+removing alone leaves the tunnel failing with `No ED25519 host key is known`. From the repo root in PowerShell:
+
+```powershell
+$key = ((Get-Content deploy/staging/state/host-keys/etc/ssh/ssh_host_ed25519_key.pub) -split ' ')[0..1] -join ' '
+Add-Content -Encoding ascii "$env:USERPROFILE\.ssh\known_hosts" "[127.0.0.1]:12222 $key"
+```
 
 ## The sync profile (`--profile staging`)
 
