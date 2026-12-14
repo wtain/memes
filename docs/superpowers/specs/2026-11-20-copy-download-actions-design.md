@@ -1,6 +1,6 @@
 # Copy / Download / Copy-link actions for memes (design)
 
-Status: implementation (merged; set to done when the manual acceptance list in section 10 has been run)
+Status: done
 Plan: docs/superpowers/plans/2026-11-20-copy-download-actions.md
 Originates from: docs/superpowers/specs/2026-11-18-ui-ux-audit.md
 
