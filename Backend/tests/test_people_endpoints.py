@@ -63,6 +63,8 @@ def check_schema(value, file):
             assert isinstance(item, list)
             for element in item:
                 check_schema(element, prop["items"]["$ref"].lstrip("./"))
+        elif "boolean" in types:
+            assert isinstance(item, bool), (key, file)
         elif "integer" in types:
             assert isinstance(item, int) and not isinstance(item, bool) and item >= prop.get("minimum", item), (key, file)
         else:
@@ -119,6 +121,16 @@ def test_list_users_matches_the_schema_and_has_no_secrets(world):
     row = next(u for u in body["users"] if u["id"] == str(other.id))
     assert row["displayName"] == "Someone" and row["role"] == "contributor" and row["status"] == "disabled"
     assert row["lastLoginAt"] is None
+
+
+def test_only_the_callers_own_row_is_marked_even_with_an_equal_name(world):
+    repo, admin, client = world
+    twin = repo.add_user("contributor")
+    twin.display_name = admin.display_name
+    rows = client.get("/api/people/users").json()["users"]
+    assert {u["id"]: u["isSelf"] for u in rows} == {str(admin.id): True, str(twin.id): False}
+    changed = client.post(f"/api/people/users/{twin.id}/role", json={"role": "user"}).json()
+    assert changed["isSelf"] is False
 
 
 def test_list_invites_has_a_state_and_matches_the_schema(world, monkeypatch):

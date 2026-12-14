@@ -59,7 +59,7 @@ check dir_staging mode_is $R/it/staging root root 755
 check dir_incoming mode_is $R/it/staging/incoming memeup-it memesync-it 2770
 check dir_pgdata test "$(stat -c "%u %g %a" $R/it/pgdata)" = "999 999 700"
 check dir_backups mode_is $R/it/backups root memesync-it 750
-check dir_web mode_is $R/it/web memesync-it memesync-it 755
+check dir_web mode_is $R/it/web root root 755
 check dir_facts mode_is /var/lib/memes/it root root 755
 check dir_secrets mode_is /etc/memes/it root root 700
 check gate_installed mode_is /opt/memes/memesync-gate.py root root 755

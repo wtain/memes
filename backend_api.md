@@ -123,7 +123,7 @@ Admin-only management of who may sign in (auth A2). All eight routes are `admin`
 
 | Route | Verdict | Body | Response |
 |---|---|---|---|
-| `GET /api/people/users` | `admin` | | `200` `{users: [{id, displayName, email, role, status, lastLoginAt}]}`, oldest first; `status` is `active` or `disabled`, `lastLoginAt` is a UTC time or `null` |
+| `GET /api/people/users` | `admin` | | `200` `{users: [{id, displayName, email, role, status, lastLoginAt, isSelf}]}`, oldest first; `isSelf` is true on the caller's own row (display names are not unique); `status` is `active` or `disabled`, `lastLoginAt` is a UTC time or `null` |
 | `GET /api/people/invites` | `admin` | | `200` `{invites: [{id, email, role, state, createdAt, expiresAt}]}`, newest first; `state` is `open`, `claimed`, `expired` or `revoked` |
 | `POST /api/people/invites` | `admin` | `{email, role}` | `201` the invite. The email is trimmed and lower-cased. An older open invite that has expired is revoked and replaced |
 | `POST /api/people/invites/{id}/revoke` | `admin` | | `204`; `404 not_found` for an unknown, claimed or already revoked invite |
@@ -469,7 +469,7 @@ Accept one or more image files and write them into the ingestion inbox (`PATH_IN
 | Max file size | 20 MB per file (read in 1 MiB chunks and stopped at 20 MB + 1 byte) |
 | Max files per request | 50 |
 | Rate limit | 10 requests per minute per client IP (a batch of 1 file therefore means at most 10 files a minute) |
-| Content | The bytes must open as a real image with Pillow, in the family the extension names (JPEG, PNG, GIF, WEBP, BMP, TIFF), with at most 100,000,000 pixels (width x height) |
+| Content | The bytes must open as a real image with Pillow in one of JPEG, PNG, GIF, WEBP, BMP, TIFF (a two-frame camera JPEG counts as JPEG), with at most 100,000,000 pixels (width x height) |
 
 **Response** `200 OK` — `UploadResponse`:
 
@@ -497,7 +497,7 @@ Accept one or more image files and write them into the ingestion inbox (`PATH_IN
 }
 ```
 
-Per-file type, size or content errors are reported in `failed[]` — the rest of the batch is still saved and the response is `200`. If every file fails, `uploaded` is an empty array. A content problem is a file that is not a real image, whose format does not match its extension (for example GIF bytes named `.jpg`: rejected, never renamed) or that exceeds the pixel cap.
+Per-file type, size or content errors are reported in `failed[]` — the rest of the batch is still saved and the response is `200`. If every file fails, `uploaded` is an empty array. A content problem is a file that is not a real image of an allowed format, or that exceeds the pixel cap. A file whose real format is another allowed one than its name says (a WebP saved as `.jpg`) is **accepted and stored under its real extension**: `saved_as` and `content_type` show it, `original_filename` stays as sent (both upload routes).
 
 **`index`** is the 0-based position of the file among the `files` parts of the request, present on every `uploaded[]` and `failed[]` entry. Clients match results to the files they sent by `index`, not by name (two files may share a name, and the two lists are separate). `original_filename` is echoed exactly as the server received it; OkHttp may percent-encode a quote (`%22`) or CR/LF in a multipart file name, so a name containing those can differ from the one the client holds. A client that built the request from a list knows the index of each file, which avoids that.
 

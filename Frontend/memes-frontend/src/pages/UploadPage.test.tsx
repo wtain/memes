@@ -212,6 +212,45 @@ describe("UploadPage edge cases (final review)", () => {
   })
 })
 
+describe("UploadPage after an upload", () => {
+  // A real input's FileList is live: resetting `value` (so the same file can be picked again) empties it.
+  function pickLive(input: HTMLInputElement, files: File[]) {
+    const live = [...files]
+    Object.defineProperty(input, "files", { configurable: true, get: () => live })
+    Object.defineProperty(input, "value", { configurable: true, get: () => "", set: () => { live.length = 0 } })
+    fireEvent.change(input)
+  }
+
+  it("takes a new selection without a reload", async () => {
+    const { container } = setup("prod")
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    pickLive(input, [image("a.png")])
+    await send()
+    await screen.findByRole("list", { name: "Upload results" })
+    pickLive(input, [image("b.png")])
+    expect(await screen.findByRole("button", { name: "Upload 1 file" })).toBeInTheDocument()
+    expect(screen.getByText("b.png")).toBeInTheDocument()
+  })
+})
+
+describe("UploadPage when the server stored a file under its real extension", () => {
+  it("says so on that file's row only", async () => {
+    const uploadContributions = vi.fn().mockResolvedValue(answer({
+      uploaded: [
+        { index: 0, original_filename: "a.jpg", saved_as: "1.webp", size_bytes: 1, content_type: "image/webp", status: "accepted" },
+        { index: 1, original_filename: "b.JPEG", saved_as: "2.jpg", size_bytes: 1, content_type: "image/jpeg", status: "accepted" },
+      ],
+    }))
+    const { pick } = setup("prod", { uploadContributions })
+    pick([image("a.jpg"), image("b.JPEG")])
+    await send()
+    const results = await screen.findByRole("list", { name: "Upload results" })
+    const [a, b] = within(results).getAllByRole("listitem")
+    expect(a).toHaveTextContent("Saved as .webp: the file was not really a .jpg")
+    expect(b).not.toHaveTextContent("Saved as")
+  })
+})
+
 describe("UploadPage on dev", () => {
   it("posts to the dev upload route in one request and has no review wording", async () => {
     const { api, pick } = setup("dev")

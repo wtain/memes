@@ -283,6 +283,14 @@ def test_invalid_magic_bytes_and_oversize_are_failed_entries(world, monkeypatch)
     assert [u["index"] for u in body["uploaded"]] == [2] and body["total_failed"] == 2 and len(world.repo.rows) == 1
 
 
+def test_a_mislabelled_upload_is_stored_and_recorded_under_its_real_extension(world):
+    body = world.client.post(URL, files=[("files", ("meme.jpg", _image("WEBP"), "image/jpeg"))]).json()
+    row = world.repo.rows[0]
+    assert body["total_failed"] == 0 and body["uploaded"][0]["saved_as"] == f"{row.id}.webp"
+    assert body["uploaded"][0]["content_type"] == "image/webp" and row.payload["fileName"] == "meme.webp"
+    assert listing(world.inbox) == [f"{row.id}.webp"]
+
+
 def test_only_failures_write_nothing(world):
     body = world.client.post(URL, files=[("files", ("doc.txt", b"hello", "text/plain"))]).json()
     assert body["uploaded"] == [] and body["total_failed"] == 1 and world.repo.rows == []

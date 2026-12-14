@@ -1,8 +1,8 @@
 # Runtime deps for the Backend API server.
-# DO NOT add heavy ML/OCR/batch/GPU libs here (opencv, paddleocr, torch, etc.)
+# DO NOT add heavy ML/OCR/batch/GPU libs here (opencv, easyocr, torch, etc.)
 # — this is the single source of truth for both CI (backend tests/coverage/
 # integration) and Dockerfile.backend (production image), and adding those
-# would reintroduce the opencv/paddleocr conflict that requirements.txt has.
+# would pull the whole ML stack into the production image.
 # pymorphy3 is a deliberate exception: it's a genuine runtime dependency of
 # the query-time OCR-lemma search matching (repository/ocr_lemmas.py calls
 # rules.normalize.normalize() on every search request), not a batch-only
@@ -33,11 +33,11 @@ greenlet==3.5.5
 gunicorn==27.0.1
 h11==0.16.0
 idna==3.20
-packaging==26.3
+packaging==26.4
 pgvector==0.5.0
-pillow==12.0.0
+pillow==13.0.0
 prometheus_client==0.22.1
-psycopg2-binary==2.9.12
+psycopg2-binary==2.9.13
 pycparser==3.0
 pydantic==2.13.4
 pydantic_core==2.46.4

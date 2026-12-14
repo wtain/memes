@@ -3,7 +3,7 @@ import type { MemesApi } from "../api/MemesApi"
 import { FeaturesContext } from "../features/useFeature"
 import { MAX_FILE_SIZE, MAX_SELECTED_FILES as MAX_FILES, limitsFor, planBatches } from "../upload/batches"
 import {
-  REVIEW_NOTICE, clientBadTypeText, clientTooLargeText, notSentText, outcomeText, requestMessageFor, resultsOf,
+  REVIEW_NOTICE, clientBadTypeText, clientTooLargeText, notSentText, outcomeText, renamedText, requestMessageFor, resultsOf,
   type FileResult,
 } from "../upload/messages"
 
@@ -44,10 +44,12 @@ export default function UploadPage({ memesApi }: Props) {
   }, [])
 
   const addFiles = useCallback((incoming: FileList | File[]) => {
+    // Copied now: an input's FileList is live and is emptied when the input is reset, possibly before React runs the updater.
+    const picked = Array.from(incoming)
     clearOutcome()
     setFiles(prev => {
       const combined = [...prev]
-      for (const f of Array.from(incoming)) {
+      for (const f of picked) {
         if (combined.length >= MAX_FILES) break
         if (!combined.some(e => e.name === f.name && e.size === f.size)) {
           combined.push(f)
@@ -215,7 +217,10 @@ export default function UploadPage({ memesApi }: Props) {
               const tone = r.outcome === "accepted" ? "text-green-700" : r.outcome === "duplicate" ? "text-gray-600" : "text-red-600"
               return (
                 <li key={i} className="flex items-center justify-between px-4 py-2 text-sm">
-                  <span className="text-gray-800 truncate max-w-xs">{r.file.name}</span>
+                  <span className="min-w-0">
+                    <span className="block text-gray-800 truncate max-w-xs">{r.file.name}</span>
+                    {r.renamed && <span className="block text-xs text-amber-700">{renamedText(r.file.name, r.renamed)}</span>}
+                  </span>
                   <span className="flex items-center gap-3 shrink-0 ml-4">
                     <span className="text-gray-400">{formatBytes(r.file.size)}</span>
                     <span className={tone}>{outcomeText(r.outcome, stage)}</span>

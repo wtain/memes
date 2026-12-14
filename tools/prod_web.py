@@ -22,8 +22,8 @@ from tools.staging_steps import ROOT, build_web_step
 ENVS = ("metal", "general", "it")
 
 
-def build_dist(dist: Path) -> int:
-    step = build_web_step(ROOT, dist)
+def build_dist(dist: Path, env_name: str) -> int:
+    step = build_web_step(ROOT, dist, env_name)
     argv = list(step.argv)
     argv[0] = shutil.which(argv[0]) or argv[0]  # pnpm is pnpm.cmd on Windows
     return subprocess.run(argv, env={**os.environ, **step.env}).returncode
@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     dist = args.out / env / "dist"
     tarball = args.out / env / f"web-{env}.tar.gz"
     if not args.no_build:
-        code = build_dist(dist)
+        code = build_dist(dist, args.env)
         if code != 0:
             print(f"prod_web: the web build failed (exit {code})", file=sys.stderr)
             return code or 1
