@@ -1,6 +1,6 @@
 # Epic: Meme from text
 
-Status: draft
+Status: done
 Originates from: user request, 2026-10-02 (brainstorming session)
 Follow-ups: `2026-10-02-p1-taxonomy-and-data-model-design.md` (P1). Further project specs are listed in `tracker.md`.
 

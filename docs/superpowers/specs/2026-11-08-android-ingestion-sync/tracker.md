@@ -1,6 +1,6 @@
 # Android album sync into the ingestion inbox: project tracker
 
-Status: approved
+Status: implementation
 Originates from: docs/superpowers/specs/2026-11-08-android-ingestion-sync/README.md
 
 Created 2026-11-08. Each project has its own design spec (written when the project is picked up, named

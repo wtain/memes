@@ -1,6 +1,6 @@
 # Meme from text: project tracker
 
-Status: draft
+Status: done
 Originates from: docs/superpowers/specs/2026-10-02-meme-from-text/README.md
 
 Created 2026-10-02. Each project is a meaningful part of the feature, with its own design spec (written when the project is

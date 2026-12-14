@@ -1,6 +1,6 @@
 # Persisted "Not Duplicate" Decisions — Design
 
-Status: approved
+Status: done
 
 ## Motivation
 
