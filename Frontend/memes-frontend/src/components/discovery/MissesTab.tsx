@@ -3,9 +3,10 @@ import type { MemesApi } from "../../api/MemesApi"
 import { stampText } from "../../discovery/format"
 import type { DiscoveryMisses, Kind, MissesParams, MissSort } from "../../discovery/types"
 import { useDiscoveryData } from "../../discovery/useDiscoveryData"
-import { CheckField, NumberField, SelectField, SIZES } from "./fields"
+import { CheckField, NumberField, SelectField } from "./fields"
 import { QueryCells, SearchLinkCell } from "./queryCells"
 import { KINDS, queryRowKey } from "./queryRows"
+import { SIZES } from "./sizes"
 import ResultState from "./ResultState"
 
 const SORTS: readonly MissSort[] = ["times", "explicit", "last"]

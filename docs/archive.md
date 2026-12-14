@@ -11,6 +11,13 @@ git ls-tree -r --name-only f3c4d5d5 docs/ documents/   # list what was there
 
 Older documents (and code comments) may still name a removed path. Read it with the command above.
 
+For a file deleted later (see "Closing an epic or a spec" in `CLAUDE.md`), find the commit that removed it and read the version before it:
+
+```sh
+git log --diff-filter=D --format=%h -1 -- <path>
+git show <that-commit>^:<path>
+```
+
 ## Removed scripts
 
 Old experiments and one-off helpers, kept here in case one is useful again. They also exist at commit `f3c4d5d5`. To bring one back:
