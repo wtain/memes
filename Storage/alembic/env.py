@@ -1,3 +1,4 @@
+import re
 import sys
 from logging.config import fileConfig
 from pathlib import Path
@@ -36,8 +37,8 @@ except ImportError as e:
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
-sync_url = DATABASE_URL.replace("postgresql+asyncpg",
-                                "postgresql")  # .replace("postgresql+asyncpg", "postgresql+psycopg")
+# Migrations run on psycopg2. Name it: from SQLAlchemy 2.1 a bare postgresql:// URL means psycopg (v3).
+sync_url = re.sub(r"^postgresql(\+\w+)?://", "postgresql+psycopg2://", DATABASE_URL)
 config.set_main_option("sqlalchemy.url", sync_url)
 
 # Interpret the config file for Python logging.

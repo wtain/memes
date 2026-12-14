@@ -4,14 +4,11 @@ facts writer against what the gate verbs print and sync.verify reads, systemd un
 What needs a real sshd or Postgres is in tests/integration/sync/test_host_container.py and test_backup_restore_container.py.
 """
 import configparser
-import datetime as dt
 import importlib.util
-import io
 import json
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest

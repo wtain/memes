@@ -62,6 +62,7 @@ project subnet 172.31.13.0/24 (both distinct from the prod ones above); named vo
 ### Create .env.[environment-name] and fill:
 
 ```dotenv
+APP_ENV=[environment-name]
 DATABASE_URL=postgresql+asyncpg://...
 BASE_PATH=...
 PATH_INGESTION_SOURCE=...\inbox
@@ -69,10 +70,6 @@ VITE_BACKEND_API_URL=http://...
 VITE_ENV_NAME=general
 FRONTEND_ORIGIN=...
 ALTERNATIVE_FRONTEND_ORIGIN=...
-RULES_FILE=data/rules.[environment-name].json
-TEXT_CONCEPTS_FILE=data/text-concepts.[environment-name].json
-TEXT_CONCEPTS_TEMPLATES_FILE=data/text-concepts.templates.[environment-name].json
-CONCEPT_IMAGES_DIR=images-[environment-name]
 ```
 
 `PATH_INGESTION_SOURCE` is where new images get dropped for review before entering the
@@ -98,4 +95,4 @@ dev and prod on the same build (the digest in `deploy/prod/compose.yaml`): see `
 
 ### Run migrations
 
-TODO: put instructions (check SETUP.md)
+See [SETUP.md](../SETUP.md#databases).

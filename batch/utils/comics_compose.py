@@ -127,11 +127,6 @@ def _read_header(path: str, position: int) -> _Header:
         raise _unreadable(position, e) from e
 
 
-def read_panel_sizes(paths: list[str]) -> list[tuple[int, int]]:
-    """Header-only: validates every panel and returns its displayed (width, height)."""
-    return [_read_header(p, i).size for i, p in enumerate(paths)]
-
-
 def _load_panel(path: str, position: int, size: tuple[int, int] | None = None):
     """Decode one panel as RGB in displayed orientation, transparency flattened on white; resampled once to `size`
     (Lanczos) when that differs from the decoded size."""

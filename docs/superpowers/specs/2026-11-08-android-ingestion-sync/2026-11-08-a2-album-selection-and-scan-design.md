@@ -1,6 +1,6 @@
 # A2: Album selection and scan, design
 
-Status: implementation
+Status: done
 Plan: docs/superpowers/plans/2026-11-08-a2-album-selection-and-scan.md
 Originates from: docs/superpowers/specs/2026-11-08-android-ingestion-sync/README.md
 

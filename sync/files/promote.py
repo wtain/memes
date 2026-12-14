@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sync import connect, report
+from sync.cli_output import emit, failed_report
 from sync.config import (ENVIRONMENTS, EXIT_FAILURE, EXIT_GUARD, EXIT_OK, EXIT_PRECONDITION, PreconditionError, SyncError,
                          SyncSettings, add_profile_argument, atomic_write, exclusive_lock, load_cli_settings, mark_dry, new_run_id,
                          profile_flags, run_dir)
@@ -283,7 +284,7 @@ def apply_plan(settings: SyncSettings, args: argparse.Namespace, plan: Plan, tra
         outcome.failure = exc
     except GateFailure as exc:
         outcome.failure = _Failure(f"transport:{exc.code}", EXIT_PRECONDITION if outcome.batches_done == 0 else EXIT_FAILURE)
-    except batches_mod.PlanError as exc:
+    except batches_mod.PlanError:
         outcome.failure = _Failure("plan", EXIT_FAILURE)
     # the final check: only what the gate lists with the manifest hash and size is reported as on prod
     try:
@@ -331,26 +332,6 @@ def _now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _emit(doc: report.Document, folder: Path, args: argparse.Namespace, settings: SyncSettings, out) -> None:
-    sink = getattr(args, "document_sink", None)  # sync.run collects each child's document for the combined report
-    if sink is not None:
-        sink(doc)
-    top = args.top if args.top is not None else int(settings.get("report.top_n", report.DEFAULT_TOP_N))
-    max_ids = int(settings.get("report.max_ids", report.DEFAULT_MAX_IDS))
-    json_copy = args.json_path if args.json_path not in (None, "-") else None
-    written = report.write_report(doc, folder, top_n=top, max_ids=max_ids, json_copy=json_copy)
-    if args.json_path == "-":
-        out.write(report.render_json(doc, max_ids))
-    else:
-        out.write(written["summary"])
-
-
-def _failed_report(settings, args, run_id, folder, handshake=(), preconditions=(), out=None) -> None:
-    doc = report.Document(env=settings.env, run_id=run_id, tool=TOOL, dry=not args.apply, handshake=list(handshake),
-                          preconditions=list(preconditions))
-    _emit(doc, folder, args, settings, out or sys.stdout)
-
-
 def run_promote(args: argparse.Namespace, *, settings: SyncSettings | None = None, session_opener: Callable | None = None,
                 transport_factory: Callable[[SyncSettings], Transport] | None = None, base_dir: str | None = None, lock: bool = True,
                 out=None, err=None, ask: Callable[[str], str] | None = None) -> int:
@@ -377,7 +358,7 @@ def run_promote(args: argparse.Namespace, *, settings: SyncSettings | None = Non
                 try:
                     stack.enter_context(exclusive_lock(settings))
                 except SyncError as exc:
-                    _failed_report(settings, args, run_id, folder, preconditions=[{"id": "lock", "ok": False, "detail": "held"}], out=out)
+                    failed_report(TOOL, settings, args, run_id, folder, preconditions=[{"id": "lock", "ok": False, "detail": "held"}], out=out)
                     raise exc
             return _locked(args, settings, run_id, folder, session_opener or connect.open_session,
                            transport_factory or (lambda s: SshTransport.from_settings(s)), base_dir, out, ask or input)
@@ -396,11 +377,11 @@ def _locked(args, settings: SyncSettings, run_id: str, folder: Path, opener, tra
         try:
             hs = connect.handshake(env, "F", settings=settings, dev=dev, transport=transport, fail_fast=True)
         except connect.HandshakeError as exc:
-            _failed_report(settings, args, run_id, folder, handshake=exc.results, out=out)
+            failed_report(TOOL, settings, args, run_id, folder, handshake=exc.results, out=out)
             raise
         base = base_dir if base_dir is not None else os.environ.get("BASE_PATH")
         if not base or not os.path.isdir(base):
-            _failed_report(settings, args, run_id, folder, handshake=hs, preconditions=[{"id": "dev_base_path", "ok": False, "detail": "missing"}], out=out)
+            failed_report(TOOL, settings, args, run_id, folder, handshake=hs, preconditions=[{"id": "dev_base_path", "ok": False, "detail": "missing"}], out=out)
             raise UsageProblem("the dev BASE_PATH is not set or not a directory")
         plan = make_plan(settings, args, dev, transport, str(base))
         plan_hash = plan.section.plan_hash()
@@ -409,7 +390,7 @@ def _locked(args, settings: SyncSettings, run_id: str, folder: Path, opener, tra
                                   preconditions=plan.preconditions)
             doc.apply_command = report.apply_command(TOOL, env, doc.plan_hash, _apply_flags(args))
             mark_dry(folder)
-            _emit(doc, folder, args, settings, out)
+            emit(doc, folder, args, settings, out)
             return EXIT_OK
 
         doc = report.Document(env=env, run_id=run_id, tool=TOOL, dry=False, sections=[plan.section], handshake=hs,
@@ -420,7 +401,7 @@ def _locked(args, settings: SyncSettings, run_id: str, folder: Path, opener, tra
         elif plan.tripped:
             refusal = "guard tripped before any write: " + ", ".join(g.id for g in plan.tripped)
         if refusal:
-            _emit(doc, folder, args, settings, out)
+            emit(doc, folder, args, settings, out)
             raise _Refusal(refusal)
 
         if not args.yes:
@@ -437,7 +418,7 @@ def _locked(args, settings: SyncSettings, run_id: str, folder: Path, opener, tra
         promoted = _promoted_document(env, run_id, plan, outcome, finished)
         atomic_write(folder / "files-promoted.json", json.dumps(promoted, indent=2, ensure_ascii=True) + "\n")
         doc.result = _result(plan, outcome)
-        _emit(doc, folder, args, settings, out)
+        emit(doc, folder, args, settings, out)
         if args.json_path != "-":
             out.write(f"applied: added {outcome.added}, overwritten {outcome.replaced}, left out {len(promoted['left_out'])}, "
                       f"on prod {len(promoted['images'])}, complete {str(promoted['complete']).lower()}\n")

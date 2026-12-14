@@ -1,5 +1,4 @@
 import logging
-import ssl
 
 logger = logging.getLogger(__name__)
 

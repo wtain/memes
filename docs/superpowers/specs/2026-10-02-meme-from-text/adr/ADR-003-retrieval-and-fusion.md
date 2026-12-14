@@ -1,6 +1,6 @@
 # ADR-003: Retrieval and fusion of per-axis signals
 
-Status: proposed
+Status: accepted
 Date: 2026-10-02
 Epic: docs/superpowers/specs/2026-10-02-meme-from-text/README.md
 Related: docs/adr/adr-2026-10-01-search-ranking-in-python.md, docs/superpowers/specs/2026-10-01-search-result-ranking-design.md
@@ -11,7 +11,7 @@ Given a query profile and meme profiles (ADR-002), produce one ranked list with 
 pagination, and graceful behaviour when axes are missing on either side. The repository already ranks lexical hits in Python from
 settings-driven weights, with a cursor that embeds the score.
 
-## Decision (proposed)
+## Decision
 
 1. **Candidate generation**: union of
    - top-K by `situation` vector similarity (pgvector, HNSW),

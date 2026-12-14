@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from batch.clusterize import cluster_active_library, get_duplicate_pairs, get_images_ids
-from Storage.models import DuplicateDecision, Embedding, Image, TmpDuplicates, TmpImageClusters
+from Storage.models import DuplicateDecision, Image, TmpDuplicates, TmpImageClusters
 
 
 async def _insert_image(session, status: str = "active") -> uuid.UUID:

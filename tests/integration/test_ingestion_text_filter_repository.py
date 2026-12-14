@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 
 import pytest
 
-from repository.batch_runs import BatchRunRepository
 from tests.integration.conftest import make_bulk, make_run_bulk
 from repository.ingestion_text_filter import FilterParams, apply_pairs, plan_pairs, undo_run
 from Storage.models import Image, OCRLemma, OCRTextEmbedding, TmpDuplicates

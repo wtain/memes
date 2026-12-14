@@ -1,6 +1,6 @@
 # Meme from text: requirements
 
-Status: draft
+Status: done
 Originates from: docs/superpowers/specs/2026-10-02-meme-from-text/README.md
 
 Priority: **M** must for first release, **S** should, **C** could (later). Each requirement is traceable to a user story (`US-*`)

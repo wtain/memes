@@ -232,7 +232,6 @@ def render(names: Names) -> str:
     n = names
     db = _q(n.database)
     g4 = _qs(n.grantees)
-    all5 = _qs(n.roles)
     rw = "SELECT, INSERT, UPDATE, DELETE"
 
     exp = expected(n)

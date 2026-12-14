@@ -1,6 +1,6 @@
 # Auth and roles epic: tracker
 
-Status: planned
+Status: implementation
 Design: `2026-12-03-auth-and-roles-design.md` (approved 2026-12-03)
 
 One plan per phase, written when the phase before it lands, so each plan is built on real interfaces. Every phase is accepted on
@@ -18,7 +18,7 @@ worktree per phase.
 | A6 | Uploads on prod: `/api/contributions/uploads`, prod inbox, gate pull of inbox files, decision 9 superseded | A4, A5 | `docs/superpowers/plans/2026-12-06-a6-uploads-on-prod.md` | merged to main 2026-12-08 (444ee0a8, CI green); acceptance on staging is the owner's, see `docs/superpowers/reviews/2026-12-06-a6-uploads-acceptance.md` |
 | A7a | Android sign-in: Credential Manager, per-environment encrypted token, host-scoped interceptor, sign-in gate, debug-only user CA trust for staging; backend nonce + `azp` (A1 review M-3) and capabilities `auth` | A1 | `docs/superpowers/plans/2026-12-04-a7a-android-sign-in.md` | merged 2026-12-05 (review `docs/superpowers/reviews/2026-12-04-a7a-android-sign-in-review.md`); phone acceptance on staging after the CI build |
 | A7b | Android contributor actions (note, flag suggestions, My suggestions, uploads to prod), A7a carry-over, drawer account row | A7a, A3, A4 (A6 for uploads) | `docs/superpowers/plans/2026-12-06-a7b-android-contributor-actions.md` | merged to main 2026-12-08 (ed83dfe2, CI green); owner phone acceptance open, see `docs/superpowers/reviews/2026-12-07-a7b-android-contributor-acceptance.md` |
-| A8 | Rollout: Google clients per environment, runbook, docs, board item 135 closed | all | `docs/superpowers/plans/2026-12-06-a8-rollout.md` | in progress: Task 0 revalidation done 2026-12-09 (worktree `worktree-a8-rollout`); Linux-host rehearsal (WSL2) first, VPS not bought |
+| A8 | Rollout: Google clients per environment, runbook, docs, issue #135 closed | all | `docs/superpowers/plans/2026-12-06-a8-rollout.md` | in progress: Task 0 revalidation done 2026-12-09 (worktree `worktree-a8-rollout`); Linux-host rehearsal (WSL2) first, VPS not bought |
 
 Execution order (2026-12-06): **A3 -> A2 -> A4 -> A5 -> A6 -> A7b -> A8.** A2's page needs A3's sign-in state and `people` feature, so A3 goes
 first. The plans of A4-A8 were written ahead of their predecessors (owner request); each starts with a "revalidate" note and must be
