@@ -59,20 +59,7 @@ export class HttpMemesApi implements MemesApi {
       }).join(","))
     }
 
-    const response = await authFetch(
-      `${this.baseUrl}/api/images?${params.toString()}`,
-      {
-        headers: {
-          "Accept": "application/json",
-        },
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Search failed: ${response.status}`)
-    }
-
-    return response.json()
+    return this.getJson(`/api/images?${params.toString()}`, "Search failed")
   }
 
   async searchMemeFromText(request: MemeFromTextRequest, signal?: AbortSignal): Promise<MemeFromTextResponse> {
@@ -93,13 +80,7 @@ export class HttpMemesApi implements MemesApi {
   }
 
   async getTaxonomy(): Promise<TaxonomyResponse> {
-    const response = await authFetch(`${this.baseUrl}/api/meme-from-text/taxonomy`, {
-      headers: { "Accept": "application/json" },
-    })
-    if (!response.ok) {
-      throw new Error(`Taxonomy failed: ${response.status}`)
-    }
-    return response.json()
+    return this.getJson("/api/meme-from-text/taxonomy", "Taxonomy failed")
   }
 
   async iterateUntaggedMemes(limit?: number, cursor?: string): Promise<MemeSearchResponse> {
@@ -110,20 +91,7 @@ export class HttpMemesApi implements MemesApi {
     if (cursor) {
       paramsString += `cursor=${cursor}`
     }
-    const response = await authFetch(
-      `${this.baseUrl}/api/images/untagged?${paramsString}`,
-      {
-        headers: {
-          "Accept": "application/json",
-        },
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Search failed: ${response.status}`)
-    }
-
-    return response.json()
+    return this.getJson(`/api/images/untagged?${paramsString}`, "Search failed")
   }
 
   async getTrendingMemes(limit?: number, cursor?: string, window?: "all" | "30d"): Promise<TrendingMemesResponse> {
@@ -150,20 +118,7 @@ export class HttpMemesApi implements MemesApi {
     if (cursor) {
       paramsString += `cursor=${cursor}`
     }
-    const response = await authFetch(
-      `${this.baseUrl}/api/images/no-ocr?${paramsString}`,
-      {
-        headers: {
-          "Accept": "application/json",
-        },
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Search failed: ${response.status}`)
-    }
-
-    return response.json()
+    return this.getJson(`/api/images/no-ocr?${paramsString}`, "Search failed")
   }
 
   async iterateDuplicates(limit?: number, cursor?: string, threshold?: number, direction?: "forward" | "backward"): Promise<MemeSearchResponse> {
@@ -172,32 +127,14 @@ export class HttpMemesApi implements MemesApi {
     if (cursor) params.set("cursor", cursor)
     if (threshold) params.set("threshold", String(threshold))
     if (direction) params.set("direction", direction)
-    const response = await authFetch(
-      `${this.baseUrl}/api/images/duplicates?${params.toString()}`,
-      {
-        headers: {
-          "Accept": "application/json",
-        },
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Search failed: ${response.status}`)
-    }
-
-    return response.json()
+    return this.getJson(`/api/images/duplicates?${params.toString()}`, "Search failed")
   }
 
   async iterateFlaggedMemes(limit?: number, cursor?: string): Promise<MemeSearchResponse> {
     const params = new URLSearchParams()
     if (limit) params.set("limit", String(limit))
     if (cursor) params.set("cursor", cursor)
-    const response = await authFetch(
-      `${this.baseUrl}/api/images/flagged?${params.toString()}`,
-      { headers: { "Accept": "application/json" } }
-    )
-    if (!response.ok) throw new Error(`Search failed: ${response.status}`)
-    return response.json()
+    return this.getJson(`/api/images/flagged?${params.toString()}`, "Search failed")
   }
 
   async similarMemes(
@@ -210,54 +147,15 @@ export class HttpMemesApi implements MemesApi {
     if (options?.limit !== undefined) query.set("limit", String(options.limit))
     if (options?.record === false) query.set("record", "false")
     const params = query.size > 0 ? `?${query.toString()}` : ""
-    const response = await authFetch(
-      `${this.baseUrl}/api/images/${id}/similar${params}`,
-      {
-        headers: {
-          "Accept": "application/json",
-        },
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Search failed: ${response.status}`)
-    }
-
-    return response.json()
+    return this.getJson(`/api/images/${id}/similar${params}`, "Search failed")
   }
 
   async getDescriptions(id: string): Promise<ImageDescription[]> {
-    const response = await authFetch(
-      `${this.baseUrl}/api/images/${id}/descriptions`,
-      {
-        headers: {
-          "Accept": "application/json",
-        },
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch descriptions: ${response.status}`)
-    }
-
-    return response.json()
+    return this.getJson(`/api/images/${id}/descriptions`, "Failed to fetch descriptions")
   }
 
   async getMemePopularity(id: string): Promise<MemePopularity> {
-    const response = await authFetch(
-      `${this.baseUrl}/api/images/meme/${id}/popularity`,
-      {
-        headers: {
-          "Accept": "application/json",
-        },
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch popularity: ${response.status}`)
-    }
-
-    return response.json()
+    return this.getJson(`/api/images/meme/${id}/popularity`, "Failed to fetch popularity")
   }
 
   async setMemePopularity(id: string, popularity: number): Promise<MemePopularity> {
@@ -282,37 +180,11 @@ export class HttpMemesApi implements MemesApi {
   }
 
   async getMemeSaves(id: string): Promise<MemeSaves> {
-    const response = await authFetch(
-      `${this.baseUrl}/api/images/meme/${id}/saves`,
-      {
-        headers: {
-          "Accept": "application/json",
-        },
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch saves: ${response.status}`)
-    }
-
-    return response.json()
+    return this.getJson(`/api/images/meme/${id}/saves`, "Failed to fetch saves")
   }
 
   async getMemeImpressions(id: string): Promise<MemeImpressions> {
-    const response = await authFetch(
-      `${this.baseUrl}/api/images/meme/${id}/impressions`,
-      {
-        headers: {
-          "Accept": "application/json",
-        },
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch impressions: ${response.status}`)
-    }
-
-    return response.json()
+    return this.getJson(`/api/images/meme/${id}/impressions`, "Failed to fetch impressions")
   }
 
   async reportNotFound(searchId: string): Promise<void> {
@@ -376,54 +248,15 @@ export class HttpMemesApi implements MemesApi {
   }
 
   async listConcepts(): Promise<Concept[]> {
-    const response = await authFetch(
-      `${this.baseUrl}/api/concepts`,
-      {
-        headers: {
-          "Accept": "application/json",
-        },
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Search failed: ${response.status}`)
-    }
-
-    return response.json()
+    return this.getJson("/api/concepts", "Search failed")
   }
   
   async getTopImagesForConcept(conceptId: number): Promise<MemeSearchResponse> {
-    const response = await authFetch(
-      `${this.baseUrl}/api/concepts/top-images?concept_id=${conceptId}`,
-      {
-        headers: {
-          "Accept": "application/json",
-        },
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Search failed: ${response.status}`)
-    }
-
-    return response.json()
+    return this.getJson(`/api/concepts/top-images?concept_id=${conceptId}`, "Search failed")
   }
 
   async getTopConceptsForImage(imageId: string): Promise<Concept[]> {
-    const response = await authFetch(
-      `${this.baseUrl}/api/concepts/for-image?image_id=${imageId}`,
-      {
-        headers: {
-          "Accept": "application/json",
-        },
-      }
-    )
-
-    if (!response.ok) {
-      throw new Error(`Search failed: ${response.status}`)
-    }
-
-    return response.json()
+    return this.getJson(`/api/concepts/for-image?image_id=${imageId}`, "Search failed")
   }
 
   async getMeme(id: string): Promise<Meme> {
@@ -475,39 +308,29 @@ export class HttpMemesApi implements MemesApi {
     if (q) params.set("q", q)
     if (limit) params.set("limit", String(limit))
     if (cursor) params.set("cursor", cursor)
-    const res = await authFetch(`${this.baseUrl}/api/recommendations?${params}`, { headers: { Accept: "application/json" } })
-    if (!res.ok) throw new Error(`Failed to fetch recommendations: ${res.status}`)
-    return res.json()
+    return this.getJson(`/api/recommendations?${params}`, "Failed to fetch recommendations")
   }
 
   async getTrendsDates(label?: string, name?: string): Promise<string[]> {
     const params = new URLSearchParams()
     if (label) params.set("label", label)
     if (name) params.set("name", name)
-    const res = await authFetch(`${this.baseUrl}/api/trends/dates?${params}`, { headers: { Accept: "application/json" } })
-    if (!res.ok) throw new Error(`Failed to fetch trend dates: ${res.status}`)
-    return res.json()
+    return this.getJson(`/api/trends/dates?${params}`, "Failed to fetch trend dates")
   }
 
   async getLatestTrendsRun(date: string): Promise<TrendsRun> {
-    const res = await authFetch(`${this.baseUrl}/api/trends/dates/${date}/runs/latest`, { headers: { Accept: "application/json" } })
-    if (!res.ok) throw new Error(`Failed to fetch latest trends run: ${res.status}`)
-    return res.json()
+    return this.getJson(`/api/trends/dates/${date}/runs/latest`, "Failed to fetch latest trends run")
   }
 
   async getTrendsRun(runId: string, minValue?: number): Promise<TrendEntry[]> {
     const params = new URLSearchParams()
     if (minValue !== undefined) params.set("min_value", String(minValue))
-    const res = await authFetch(`${this.baseUrl}/api/trends/runs/${runId}?${params}`, { headers: { Accept: "application/json" } })
-    if (!res.ok) throw new Error(`Failed to fetch trends run: ${res.status}`)
-    return res.json()
+    return this.getJson(`/api/trends/runs/${runId}?${params}`, "Failed to fetch trends run")
   }
 
   async getTrendsHistory(label: string, name: string): Promise<TrendHistoryEntry[]> {
     const params = new URLSearchParams({ label, name })
-    const res = await authFetch(`${this.baseUrl}/api/trends/history?${params}`, { headers: { Accept: "application/json" } })
-    if (!res.ok) throw new Error(`Failed to fetch trends history: ${res.status}`)
-    return res.json()
+    return this.getJson(`/api/trends/history?${params}`, "Failed to fetch trends history")
   }
 
   async uploadMemes(files: File[]): Promise<UploadResponse> {
@@ -529,9 +352,7 @@ export class HttpMemesApi implements MemesApi {
 
   async getStatistics(options?: { live?: boolean }): Promise<StatisticsResponse> {
     const query = options?.live ? "?live=true" : ""
-    const res = await authFetch(`${this.baseUrl}/api/diagnostics/statistics${query}`, { headers: { Accept: "application/json" } })
-    if (!res.ok) throw new Error(`Failed to fetch statistics: ${res.status}`)
-    return res.json()
+    return this.getJson(`/api/diagnostics/statistics${query}`, "Failed to fetch statistics")
   }
 
   async getIngestionRunStatus(bulkId?: string): Promise<IngestionRunStatus | null> {
@@ -585,17 +406,11 @@ export class HttpMemesApi implements MemesApi {
   }
 
   async listIngestionBulks(includeClosed = false): Promise<IngestionBulkList> {
-    const res = await authFetch(`${this.baseUrl}/api/ingestion/bulks${includeClosed ? "?include_closed=true" : ""}`, {
-      headers: { Accept: "application/json" },
-    })
-    if (!res.ok) throw new Error(`Failed to fetch ingestion bulks: ${res.status}`)
-    return res.json()
+    return this.getJson(`/api/ingestion/bulks${includeClosed ? "?include_closed=true" : ""}`, "Failed to fetch ingestion bulks")
   }
 
   async getIngestionBulk(bulkId: string): Promise<IngestionBulk> {
-    const res = await authFetch(`${this.baseUrl}/api/ingestion/bulks/${bulkId}`, { headers: { Accept: "application/json" } })
-    if (!res.ok) throw new Error(`Failed to fetch ingestion bulk: ${res.status}`)
-    return res.json()
+    return this.getJson(`/api/ingestion/bulks/${bulkId}`, "Failed to fetch ingestion bulk")
   }
 
   async startIngestionBulk(request: IngestionBulkStartRequest): Promise<RunTriggerResponse> {
@@ -640,11 +455,7 @@ export class HttpMemesApi implements MemesApi {
   }
 
   async getClusterSimilarity(clusterId: number): Promise<ClusterSimilarityResponse> {
-    const res = await authFetch(`${this.baseUrl}/api/images/duplicates/clusters/${clusterId}/similarity`, {
-      headers: { Accept: "application/json" },
-    })
-    if (!res.ok) throw new Error(`Failed to fetch similarity for cluster ${clusterId}: ${res.status}`)
-    return res.json()
+    return this.getJson(`/api/images/duplicates/clusters/${clusterId}/similarity`, "Failed to fetch similarity for cluster ${clusterId}")
   }
 
   async undoDismissDuplicates(pairs: DuplicatePair[]): Promise<void> {
@@ -658,19 +469,11 @@ export class HttpMemesApi implements MemesApi {
 
   async listDuplicateDecisions(limit = 20, offset = 0): Promise<DuplicateDecisionListResponse> {
     const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
-    const res = await authFetch(`${this.baseUrl}/api/images/duplicates/decisions?${params.toString()}`, {
-      headers: { Accept: "application/json" },
-    })
-    if (!res.ok) throw new Error(`Failed to list duplicate decisions: ${res.status}`)
-    return res.json()
+    return this.getJson(`/api/images/duplicates/decisions?${params.toString()}`, "Failed to list duplicate decisions")
   }
 
   async listBatchNames(): Promise<BatchNamesResponse> {
-    const res = await authFetch(`${this.baseUrl}/api/admin/batches/names`, {
-      headers: { Accept: "application/json" },
-    })
-    if (!res.ok) throw new Error(`Failed to fetch batch names: ${res.status}`)
-    return res.json()
+    return this.getJson("/api/admin/batches/names", "Failed to fetch batch names")
   }
 
   async triggerBatchRun(batchName: string, body?: RunTriggerRequest): Promise<RunTriggerResponse> {
@@ -704,11 +507,7 @@ export class HttpMemesApi implements MemesApi {
   async getBatchMetrics(process: string, limit?: number): Promise<BatchMetricsResponse> {
     const params = new URLSearchParams({ process })
     if (limit !== undefined) params.set("limit", String(limit))
-    const res = await authFetch(`${this.baseUrl}/api/admin/batches/metrics?${params.toString()}`, {
-      headers: { Accept: "application/json" },
-    })
-    if (!res.ok) throw new Error(`Failed to fetch batch metrics: ${res.status}`)
-    return res.json()
+    return this.getJson(`/api/admin/batches/metrics?${params.toString()}`, "Failed to fetch batch metrics")
   }
 
   async putRating(request: RatingRequest): Promise<RatingResponse> {
@@ -1001,11 +800,7 @@ export class HttpMemesApi implements MemesApi {
 
   /** Same-origin call of an admin people route; the session cookie is the only credential. A refusal carries the reason code, never the server text. */
   private async peopleFetch(path: string, method = "GET", body?: unknown): Promise<Response> {
-    const headers: Record<string, string> = { "Accept": "application/json" }
-    if (body !== undefined) headers["Content-Type"] = "application/json"
-    const response = await authFetch(`${this.baseUrl}${path}`, {
-      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-    })
+    const response = await this.send(path, method, body)
     if (!response.ok) throw new PeopleRequestError(response.status, await readDetailCode(response))
     return response
   }
@@ -1058,23 +853,29 @@ export class HttpMemesApi implements MemesApi {
 
   /** Same-origin call of a contributions route; the session cookie is the only credential. A refusal carries the status and reason code, never the server text. */
   private async contributionFetch(path: string, method = "GET", body?: unknown): Promise<Response> {
-    const headers: Record<string, string> = { "Accept": "application/json" }
-    if (body !== undefined) headers["Content-Type"] = "application/json"
-    const response = await authFetch(`${this.baseUrl}${path}`, {
-      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-    })
+    const response = await this.send(path, method, body)
     if (!response.ok) throw new ContributionRequestError(response.status, await readDetailCode(response))
     return response
   }
 
-  private async comicsFetch(path: string, method = "GET", body?: unknown): Promise<Response> {
+  /** A plain read; `failure` names it in the error, followed by the status. */
+  private async getJson<T>(path: string, failure: string): Promise<T> {
+    const response = await authFetch(`${this.baseUrl}${path}`, { headers: { Accept: "application/json" } })
+    if (!response.ok) throw new Error(`${failure}: ${response.status}`)
+    return response.json()
+  }
+
+  /** A call with an optional JSON body; the caller decides what a refusal throws. */
+  private send(path: string, method: string, body: unknown): Promise<Response> {
     const headers: Record<string, string> = { "Accept": "application/json" }
     if (body !== undefined) headers["Content-Type"] = "application/json"
-    const response = await authFetch(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+    return authFetch(`${this.baseUrl}${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
     })
+  }
+
+  private async comicsFetch(path: string, method = "GET", body?: unknown): Promise<Response> {
+    const response = await this.send(path, method, body)
     if (!response.ok) throw new ComicsRequestError(response.status, await readDetailObject(response))
     return response
   }
