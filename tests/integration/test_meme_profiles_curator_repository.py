@@ -7,7 +7,7 @@ from sqlalchemy import select, text
 from repository import meme_profiles
 from repository.meme_profiles import CATEGORIES, PIPELINE, MemeProfileRepository, ProfileData, ProfileMeta
 from Storage.models import (
-    PROFILE_EMBEDDING_DIM, Image, ImageProcessingStatus, MemeProfile, MemeProfileSituationEmbedding, MemeProfileValue,
+    PROFILE_EMBEDDING_DIM, Image, ImageProcessingStatus, MemeProfileSituationEmbedding, MemeProfileValue,
 )
 
 CURRENT = 2

@@ -44,7 +44,7 @@ package bumped fine in the isolated `/Backend` directory.
 
 **Net effect: CI was testing against different backend dependency versions than what
 `Dockerfile.backend` actually shipped to production.** This wasn't hypothetical — it
-was already flagged as a risk in `docs/audit/audit-2026-06-25.md` line 239
+was already flagged as a risk in the June 2026 audit (now archived, see `docs/archive.md`)
 ("unclear whether it is manually maintained or generated, and whether it stays in
 sync with `requirements.txt`") but never resolved.
 

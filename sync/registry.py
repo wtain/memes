@@ -215,9 +215,5 @@ def prod_delete_set(role: str) -> list[str]:
     return sorted(e.name for e in REGISTRY.values() if e.prod_writer == role and e.delete_ok)
 
 
-def nullify_columns(name: str) -> tuple[str, ...]:
-    return REGISTRY[name].nullify
-
-
 def setval_tables() -> list[str]:
     return sorted(e.name for e in REGISTRY.values() if e.setval)

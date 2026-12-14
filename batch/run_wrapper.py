@@ -3,7 +3,6 @@ import asyncio
 import importlib
 import inspect
 import logging
-import sys
 import uuid
 
 from batch.registry import BatchRegistry

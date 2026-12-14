@@ -11,7 +11,6 @@ import pytest
 
 from batch import ingest_text_filter as job
 from batch.ingest_text_filter import PlanMismatch, apply_plan, build_plan, plan_hash, undo, write_dry_run
-from repository.batch_runs import BatchRunRepository
 from tests.integration.conftest import make_run_bulk
 from repository.ingestion_text_filter import FilterParams
 from Storage.models import Image, OCRLemma, OCRText, TmpDuplicates

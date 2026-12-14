@@ -11,7 +11,7 @@ already a fairly deep path, so a genuinely long filename risks failing at file-c
 time in the test itself (unrelated to the truncation logic under test) rather than
 exercising it.
 """
-from batch.utils.safe_move import MAX_FILENAME_LENGTH, available_filename, move_without_overwrite
+from batch.utils.safe_move import available_filename, move_without_overwrite
 
 
 def _write(path, content: bytes = b"x") -> str:

@@ -1282,3 +1282,27 @@ class TestRecordSave:
             await service.record_save("not-a-uuid")
         assert exc_info.value.status_code == 404
         mock_repo.get_status.assert_not_called()
+
+
+class TestRowsWithoutInlineText:
+    """get_untagged and get_no_ocr turn repository rows into Meme items the same way."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("service_method, repo_method", [("get_untagged", "get_untagged"),
+                                                            ("get_no_ocr", "get_no_ocr")])
+    async def test_maps_rows_and_pages(self, service, mock_repo, service_method, repo_method):
+        rows = [SimpleNamespace(id=uuid.uuid4(), filename=f"{n}.png", flagged=flagged,
+                                created_at=datetime(2026, 1, 3 - n))
+                for n, flagged in enumerate([True, None, False])]
+        getattr(mock_repo, repo_method).return_value = rows
+        mock_repo.get_texts.return_value = []
+        mock_repo.get_tags.return_value = []
+
+        response = await getattr(service, service_method)(cursor=None, limit=2)
+
+        assert [(m.id, m.imageUrl, m.originalFileName, m.flagged, m.text, m.tags) for m in response.items] == [
+            (str(rows[0].id), f"/api/images/{rows[0].id}", "0.png", True, [], []),
+            (str(rows[1].id), f"/api/images/{rows[1].id}", "1.png", False, [], []),
+        ]
+        assert response.hasNext is True
+        assert response.nextCursor == ImageService._encode_cursor(rows[1])

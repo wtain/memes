@@ -394,7 +394,7 @@ FRONTEND_ORIGIN=http://localhost:5173
 ALTERNATIVE_FRONTEND_ORIGIN=http://192.168.1.x:5173
 ```
 
-See [SETUP.md](./SETUP.md#environment-configuration) for complete list.
+See [SETUP.md](./SETUP.md#configure-an-environment) for complete list.
 
 ---
 

@@ -8,7 +8,7 @@ import os
 
 import pytest
 
-from sync import connect, report
+from sync import connect
 from sync.config import SyncSettings, exclusive_lock
 from sync.pull import bugreports, cli, state
 
