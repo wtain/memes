@@ -1,6 +1,6 @@
 # Auth and roles epic: tracker
 
-Status: planned
+Status: implementation
 Design: `2026-12-03-auth-and-roles-design.md` (approved 2026-12-03)
 
 One plan per phase, written when the phase before it lands, so each plan is built on real interfaces. Every phase is accepted on

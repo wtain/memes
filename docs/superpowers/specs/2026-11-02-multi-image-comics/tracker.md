@@ -1,6 +1,6 @@
 # Multi-image comics: project tracker
 
-Status: draft
+Status: done
 Originates from: docs/superpowers/specs/2026-11-02-multi-image-comics/README.md
 
 Created 2026-11-02. Each project has its own design spec (written when the project is picked up, named
