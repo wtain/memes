@@ -286,7 +286,7 @@ images/pairs/descriptions/profiles/files/items; labels are fixed strings, never 
 
 Two implementations coexist:
 
-- **Legacy** (`rules/engine.py` + `batch/data/rules.*.json`): regex/substring matching → tags. No batch job uses it any more (only dev tools under `batch/tools/` and `batch/diff_rules.py`).
+- **Legacy**: the old regex/substring engine (`rules/engine.py`) is removed (`docs/archive.md`); `batch/data/rules.*.json` stays only as the vocabulary `build_bow` reads through `rules.file` to find unmatched lemmas.
 - **Current** (`rules/concept_tagger.py`, `batch/data/tagging/`): concept voting with YAML rule files. See `batch/rules_engine.md` for the full design. Used by both `build_tags_from_ocr` and `build_tags_from_descriptions`.
 
 `rules/normalize.py` is shared by both engines and `build_bow.py` — use it for all text normalization to keep behavior consistent.
