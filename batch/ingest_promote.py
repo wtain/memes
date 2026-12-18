@@ -40,8 +40,8 @@ from Backend.app.repositories.ingestion_repository import IngestionRepository
 from Backend.app.services.batch_trigger import start_batch
 from Backend.app.services.ingestion_metrics import record_implicit_keeps
 from batch.utils.bulk_lock import acquire_bulk_lock
+from batch.utils.bulk_run import attach_run as _attach_run
 from config.settings import load_env, settings
-from repository.batch_runs import BatchRunRepository
 from repository.ingestion_bulks import IngestionBulkRepository, ensure_promotable
 from Storage.db import AsyncSessionLocal
 from Storage.models import Image
@@ -101,17 +101,6 @@ async def promote_bulk(session, bulk_id: uuid.UUID | None, tier_b_threshold: flo
     promoted = await promote(session, bulk.id, tier_b_threshold)
     remaining = await maybe_complete_bulk(session, bulks, bulk.id)
     return promoted, remaining
-
-
-async def _attach_run(run_id: uuid.UUID, bulk_id: uuid.UUID | None) -> uuid.UUID:
-    """Resolves the bulk and attaches this run to it in its own committed transaction, so the one-stage-job-per-bulk
-    guard is visible to other jobs at once (a conflict raises BatchAlreadyRunningError and fails the run).
-    Returns the resolved bulk id."""
-    async with AsyncSessionLocal() as session:
-        bulk = await IngestionBulkRepository(session).resolve(bulk_id)
-        await BatchRunRepository(session).set_bulk(run_id, bulk.id)
-        await session.commit()
-        return bulk.id
 
 
 async def _process(run_id: uuid.UUID, bulk_id: uuid.UUID | None) -> None:
