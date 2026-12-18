@@ -1,6 +1,5 @@
 package com.memebrowser.app.ui.search
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -8,39 +7,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.automirrored.filled.ShowChart
-import androidx.compose.material.icons.filled.Recommend
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -55,8 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -76,22 +54,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.ColorPainter
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.memebrowser.app.data.capabilities.FeatureVisibility
+import com.memebrowser.app.ui.components.MemeGrid
 import com.memebrowser.app.ui.settings.AccountRow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.memebrowser.app.data.model.Facet
-import com.memebrowser.app.data.model.Meme
 import com.memebrowser.app.ui.drawer.DrawerContent
 import kotlinx.coroutines.launch
 
@@ -258,7 +230,8 @@ fun SearchScreen(
                         isLoadingMore = state.isLoadingMore,
                         minCellSizeDp = state.gridMinSizeDp,
                         onMemeClick = { memeId -> onMemeClick(memeId, state.searchId) },
-                        onLoadMore = viewModel::loadMore
+                        onLoadMore = viewModel::loadMore,
+                        showFlaggedBadge = true
                     )
                 }
             }
@@ -406,88 +379,6 @@ private fun ActiveFacetsRow(
                     )
                 }
             )
-        }
-    }
-}
-
-@Composable
-private fun MemeGrid(
-    items: List<Meme>,
-    hasNext: Boolean,
-    isLoadingMore: Boolean,
-    minCellSizeDp: Int,
-    onMemeClick: (String) -> Unit,
-    onLoadMore: () -> Unit
-) {
-    val gridState = rememberLazyGridState()
-
-    LaunchedEffect(gridState) {
-        snapshotFlow { gridState.layoutInfo }
-            .collect { info ->
-                val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: return@collect
-                if (lastVisible >= info.totalItemsCount - 4 && hasNext && !isLoadingMore) {
-                    onLoadMore()
-                }
-            }
-    }
-
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = minCellSizeDp.dp),
-        state = gridState,
-        contentPadding = PaddingValues(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = Modifier.fillMaxSize().testTag("meme_grid")
-    ) {
-        items(items, key = { it.id }) { meme ->
-            MemeGridCell(meme = meme, onClick = { onMemeClick(meme.id) }, modifier = Modifier.testTag("meme_cell_${meme.id}"))
-        }
-        if (isLoadingMore) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MemeGridCell(meme: Meme, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val placeholder = ColorPainter(MaterialTheme.colorScheme.surfaceVariant)
-    Box(
-        modifier = modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(4.dp))
-            .clickable(onClick = onClick)
-    ) {
-        AsyncImage(
-            model = "http://localhost${meme.imageUrl}",
-            contentDescription = meme.originalFileName,
-            contentScale = ContentScale.Crop,
-            placeholder = placeholder,
-            modifier = Modifier.fillMaxSize()
-        )
-        if (meme.flagged == true) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .background(
-                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.85f),
-                        shape = RoundedCornerShape(4.dp)
-                    )
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = "flagged",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onError
-                )
-            }
         }
     }
 }

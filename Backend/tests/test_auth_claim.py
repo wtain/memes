@@ -14,6 +14,8 @@ from Backend.app.auth.claim import NOT_INVITED_MESSAGE, SigninRefused, sign_in
 from Backend.app.auth.google import GoogleIdentity
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+# Default invite expiry for tests that run on the real clock (test_auth_endpoints); a fixed offset from NOW expired for real on 2026-12-18.
+FAR_FUTURE = datetime(2100, 1, 1, tzinfo=timezone.utc)
 
 
 class FakeAuthRepository:
@@ -32,7 +34,7 @@ class FakeAuthRepository:
         self.users.append(user)
         return user
 
-    def add_invite(self, email, role="user", expires_at=NOW + timedelta(days=14), claimed_at=None, revoked_at=None,
+    def add_invite(self, email, role="user", expires_at=FAR_FUTURE, claimed_at=None, revoked_at=None,
                    created_by=None):
         invite = SimpleNamespace(id=uuid.uuid4(), email=email, role=role, expires_at=expires_at, claimed_at=claimed_at,
                                  claimed_by=None, revoked_at=revoked_at, created_by=created_by)
