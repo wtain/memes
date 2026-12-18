@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.memebrowser.app.data.api.PLACEHOLDER_BASE_URL
 import com.memebrowser.app.data.capabilities.FeatureVisibility
 import com.memebrowser.app.data.model.Meme
 import com.memebrowser.app.data.model.MemeTag
@@ -111,7 +112,7 @@ fun MemeDetailScreen(
         when {
             state.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             state.meme != null -> ZoomableAsyncImage(
-                model = "http://localhost${state.meme!!.imageUrl}",
+                model = "$PLACEHOLDER_BASE_URL${state.meme!!.imageUrl}",
                 contentDescription = state.meme!!.originalFileName,
                 modifier = Modifier.fillMaxSize(),
                 onClick = { toolbarVisible = !toolbarVisible }
@@ -260,7 +261,7 @@ private fun BottomActionBar(
             ) {
                 items(similarMemes, key = { it.id }) { similar ->
                     AsyncImage(
-                        model = "http://localhost${similar.imageUrl}",
+                        model = "$PLACEHOLDER_BASE_URL${similar.imageUrl}",
                         contentDescription = similar.originalFileName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
