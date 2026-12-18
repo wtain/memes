@@ -59,6 +59,7 @@ from collections.abc import Collection
 from sqlalchemy import and_, or_, select
 
 from batch.utils.bulk_lock import acquire_bulk_lock, acquire_run_lock  # noqa: F401 (acquire_run_lock re-exported)
+from batch.utils.cli_args import positive_int
 from batch.utils.file_hash import sha256_file
 from batch.utils.run_progress import report_progress
 from batch.utils.safe_move import move_without_overwrite
@@ -406,19 +407,12 @@ async def main(
     return result
 
 
-def _positive_int(value: str) -> int:
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("must be a positive integer")
-    return number
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--env", choices=["metal", "general", "it"], default=None)
     parser.add_argument("--bulk-id", type=uuid.UUID, default=None,
                         help="add files to this existing bulk (hash_dedup / format_validation stage only)")
-    parser.add_argument("--limit", type=_positive_int, default=None,
+    parser.add_argument("--limit", type=positive_int, default=None,
                         help="claim only the N oldest files of the inbox")
     parser.add_argument("--name", default=None, help="name of a new bulk")
     args = parser.parse_args()

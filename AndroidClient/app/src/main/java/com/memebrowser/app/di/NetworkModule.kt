@@ -4,6 +4,7 @@ import android.content.Context
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import com.memebrowser.app.BuildConfig
 import com.memebrowser.app.data.api.MemeApiService
+import com.memebrowser.app.data.api.PLACEHOLDER_BASE_URL
 import com.memebrowser.app.data.api.UrlProvider
 import com.memebrowser.app.data.auth.AuthInterceptor
 import com.memebrowser.app.data.auth.SessionStore
@@ -94,7 +95,7 @@ object NetworkModule {
     fun provideRetrofit(okHttpClient: OkHttpClient): Retrofit {
         // Base URL is a placeholder; the interceptor above rewrites it per-request
         return Retrofit.Builder()
-            .baseUrl("http://localhost/")
+            .baseUrl("$PLACEHOLDER_BASE_URL/")
             .client(okHttpClient)
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()

@@ -303,7 +303,7 @@ The meme-from-text page is `/reply` (`src/pages/ReplyPage.tsx`): logic lives in 
 
 ### Android
 
-`imageUrl` from the API is a relative path (`/api/images/{id}`). Coil requires absolute URLs; callers prepend `http://localhost` and the OkHttp interceptor in `NetworkModule` rewrites the host at request time. All navigation is wired through `NavGraph.kt`; screens receive callbacks and never touch `NavController` directly.
+`imageUrl` from the API is a relative path (`/api/images/{id}`). Coil requires absolute URLs; callers prepend `PLACEHOLDER_BASE_URL` (`http://localhost`, `data/api/PlaceholderUrl.kt`) and the OkHttp interceptor in `NetworkModule` rewrites the host at request time. All navigation is wired through `NavGraph.kt`; screens receive callbacks and never touch `NavController` directly.
 
 ### Python environments
 
