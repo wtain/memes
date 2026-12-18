@@ -1,6 +1,6 @@
 # Observability epic: tracker
 
-Status: implementation
+Status: done
 
 Plan: `docs/superpowers/plans/2026-11-19-observability.md`. Design: `2026-11-19-observability-design.md` (same folder). Operator docs: `docs/observability.md`.
 

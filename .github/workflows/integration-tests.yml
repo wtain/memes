@@ -13,11 +13,10 @@ on:
       - 'retrieval/**'
       - 'evaluation/**'
       - 'environments/settings*.yaml'
-      - 'Backend/requirements-backend.txt'
-      - 'Backend/requirements-test.txt'
+      - 'Backend/**'
+      - '.coveragerc'
       - 'Storage/**'
       - 'repository/**'
-      - 'Backend/app/repositories/**'
       - 'tests/integration/**'
       - 'sync/**'
       - 'tests/sync/**'
@@ -42,11 +41,10 @@ on:
       - 'retrieval/**'
       - 'evaluation/**'
       - 'environments/settings*.yaml'
-      - 'Backend/requirements-backend.txt'
-      - 'Backend/requirements-test.txt'
+      - 'Backend/**'
+      - '.coveragerc'
       - 'Storage/**'
       - 'repository/**'
-      - 'Backend/app/repositories/**'
       - 'tests/integration/**'
       - 'sync/**'
       - 'tests/sync/**'
@@ -125,7 +123,7 @@ jobs:
           # alembic is imported by the migration tests (tests/integration/test_*_migration.py,
           # test_rollout_preflight*.py, test_discovery_report_cli*.py) and by tools/rollout_preflight.
           # Version matches the pin in the root requirements.txt.
-          pip install wordfreq==3.1.1 pymorphy3==2.0.6 pymorphy3-dicts-ru==2.4.417150.4580142 PyYAML==6.0.2 numpy==2.2.6 ollama==0.6.2 alembic==1.18.4 requests==2.32.5 cloudscraper==1.2.71 feedparser==6.0.12 beautifulsoup4==4.14.3 bs4==0.0.2 pillow==12.0.0
+          pip install wordfreq==3.1.1 pymorphy3==2.0.6 pymorphy3-dicts-ru==2.4.417150.4580142 PyYAML==6.0.2 numpy==2.2.6 ollama==0.6.2 alembic==1.20.0 requests==2.32.5 cloudscraper==1.2.71 feedparser==6.0.12 beautifulsoup4==4.14.3 bs4==0.0.2 pillow==12.0.0
 
       - name: Enable pgvector extension
         run: |
@@ -138,7 +136,7 @@ jobs:
             -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
 
       - name: Run integration tests
-        run: pytest tests/integration/ -v --tb=short
+        run: pytest tests/integration/ -v --tb=short --cov=Backend/app --cov=repository --cov-report=
 
       - name: Run documentation guard tests
         run: pytest tests/docs/ -v --tb=short
@@ -157,3 +155,35 @@ jobs:
       - name: Run tools tests
         if: always()
         run: pytest tests/tools/ -v --tb=short
+
+      # The coverage report counts both suites: repository code is exercised mostly here, against the database, and the
+      # routers and services mostly in Backend/tests (mocked DB, also run by backend-tests.yml). Run from the repo root
+      # so that both record the same relative paths (.coveragerc), and as a separate step: the roots have different
+      # asyncio modes. These steps are skipped when a step above failed.
+      - name: Run Backend tests and combine coverage
+        run: >-
+          pytest Backend/tests -q --tb=short --cov=Backend/app --cov=repository --cov-append
+          --cov-report=term --cov-report=xml --cov-report=html
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          files: ./coverage.xml
+          flags: backend
+          name: backend-coverage
+          fail_ci_if_error: false
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: htmlcov
+          retention-days: 30
+
+      - name: Comment PR with coverage
+        if: github.event_name == 'pull_request'
+        uses: py-cov-action/python-coverage-comment-action@v3
+        with:
+          GITHUB_TOKEN: ${{ github.token }}
+          MINIMUM_GREEN: 80
+          MINIMUM_ORANGE: 50

@@ -219,7 +219,7 @@ describe('AdminBatchesPage', () => {
     render(<AdminBatchesPage memesApi={api} />)
 
     expect(await screen.findByText('Recut outcomes')).toBeInTheDocument()
-    expect(api.getBatchMetrics).toHaveBeenCalledWith('recut')
+    await waitFor(() => expect(api.getBatchMetrics).toHaveBeenCalledWith('recut'))
   })
 
   it('shows one panel per ingestion review tier, each with its own empty text', async () => {
@@ -228,7 +228,7 @@ describe('AdminBatchesPage', () => {
 
     expect(await screen.findByText('Ingestion duplicates: Tier A')).toBeInTheDocument()
     expect(screen.getByText('Ingestion duplicates: Tier B')).toBeInTheDocument()
-    expect(api.getBatchMetrics).toHaveBeenCalledWith('ingest_tier_a')
+    await waitFor(() => expect(api.getBatchMetrics).toHaveBeenCalledWith('ingest_tier_a'))
     expect(api.getBatchMetrics).toHaveBeenCalledWith('ingest_tier_b')
     expect(await screen.findByText('No tier A duplicate candidates yet')).toBeInTheDocument()
     expect(await screen.findByText('No tier B duplicate candidates yet')).toBeInTheDocument()
@@ -263,7 +263,7 @@ describe('AdminBatchesPage', () => {
     render(<AdminBatchesPage memesApi={api} />)
 
     expect(await screen.findByText('Library duplicates')).toBeInTheDocument()
-    expect(api.getBatchMetrics).toHaveBeenCalledWith('library_duplicates')
+    await waitFor(() => expect(api.getBatchMetrics).toHaveBeenCalledWith('library_duplicates'))
     expect(await screen.findByText('No library duplicate decisions yet')).toBeInTheDocument()
   })
 

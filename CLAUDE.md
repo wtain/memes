@@ -303,7 +303,7 @@ The meme-from-text page is `/reply` (`src/pages/ReplyPage.tsx`): logic lives in 
 
 ### Android
 
-`imageUrl` from the API is a relative path (`/api/images/{id}`). Coil requires absolute URLs; callers prepend `http://localhost` and the OkHttp interceptor in `NetworkModule` rewrites the host at request time. All navigation is wired through `NavGraph.kt`; screens receive callbacks and never touch `NavController` directly.
+`imageUrl` from the API is a relative path (`/api/images/{id}`). Coil requires absolute URLs; callers prepend `PLACEHOLDER_BASE_URL` (`http://localhost`, `data/api/PlaceholderUrl.kt`) and the OkHttp interceptor in `NetworkModule` rewrites the host at request time. All navigation is wired through `NavGraph.kt`; screens receive callbacks and never touch `NavController` directly.
 
 ### Python environments
 
@@ -386,6 +386,18 @@ status line:
    - What was fixed
    - What was not fixed but explained (acceptable deviation)
    - What was intentionally ignored and why
+
+### Closing an epic or a spec
+
+Once all of its work is merged, close it, in the last PR or a small follow-up:
+
+1. Set the status of its specs to `done`, and of its built ADRs to `accepted`.
+2. Delete its implementation plans and review reports. Git history keeps them (`docs/archive.md`).
+3. Keep the specs and ADRs. First move anything still open or still in force (follow-ups, rulings, operator
+   steps) from a plan or review into the spec, the matching doc or a GitHub issue.
+4. Fix or remove the links to the deleted files.
+
+Do not close an epic whose rollout or acceptance is still pending.
 
 ## Key invariants
 

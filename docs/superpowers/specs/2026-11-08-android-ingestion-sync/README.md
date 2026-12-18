@@ -1,6 +1,6 @@
 # Epic: Android album sync into the ingestion inbox
 
-Status: approved
+Status: implementation
 Originates from: user request, 2026-11-08 (brainstorming session)
 Follow-ups: project design specs are listed in `tracker.md` and written when each project is picked up.
 

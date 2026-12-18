@@ -490,6 +490,33 @@ async def test_get_duplicates_clustered_reads_tmp_clusters_with_flagged(db_sessi
     assert by_id[b.id][4] is True
 
 
+@pytest.mark.asyncio(loop_scope="session")
+async def test_duplicates_clustered_keyset_in_both_directions(db_session):
+    images = [Image(id=uuid.UUID(int=n), filename=f"{uuid.uuid4()}.jpg") for n in (11, 12, 13)]
+    db_session.add_all(images)
+    await db_session.flush()
+    a, b, c = (image.id for image in images)
+    db_session.add_all([
+        TmpImageClusters(cluster_id=1001, image_id=a),
+        TmpImageClusters(cluster_id=1001, image_id=b),
+        TmpImageClusters(cluster_id=1002, image_id=c),
+    ])
+    await db_session.flush()
+    repo = ImageRepository(db_session)
+
+    async def keys(method, cluster_id, image_id, limit=50):
+        rows = await method(cursor_cluster_id=cluster_id, cursor_image_id=image_id, limit=limit)
+        return [(row[3], row[0]) for row in rows if row[3] >= 1001]
+
+    forward, backward = repo.get_duplicates_clustered, repo.get_duplicates_clustered_before
+    # strictly after / strictly before the (cluster, image) cursor, a split cluster included
+    assert await keys(forward, 1001, a) == [(1001, b), (1002, c)]
+    assert await keys(backward, 1002, c) == [(1001, b), (1001, a)]
+    # one extra row beyond the limit, so the caller can tell there is another page
+    assert await keys(forward, 1001, a, limit=1) == [(1001, b), (1002, c)]
+    assert await keys(backward, 1002, c, limit=1) == [(1001, b), (1001, a)]
+
+
 # --------------------------------------------------------------------------
 # flagged
 # --------------------------------------------------------------------------

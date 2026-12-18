@@ -1,6 +1,6 @@
 # Meme from text: decomposition and gap analysis
 
-Status: draft
+Status: done
 Originates from: docs/superpowers/specs/2026-10-02-meme-from-text/README.md
 
 Step 1 breaks the target into capabilities. Step 2 maps each to the existing system (verified against `docs/data-flow.md`,
