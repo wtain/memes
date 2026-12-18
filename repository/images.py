@@ -84,31 +84,8 @@ class ImagesRepository:
         result = await self.session.execute(query)
         return result.fetchall()
 
-    async def get_images_and_ocr_texts_with_language(self, status: str = "active", bulk_id: uuid.UUID | None = None):
-        query = (
-            select(
-                self.img.filename,
-                self.img.id,
-                self.ocr.text,
-                self.ocr.confidence,
-                self.ocr.language,
-                self.ocr.lang_score,
-            ).join(
-                self.ocr, self.ocr.image_id == self.img.id
-            ).where(status_condition(status, bulk_id, self.img))
-        )
-        result = await self.session.execute(query)
-        return result.fetchall()
-
-    async def get_images_and_ocr_texts_without_tags_with_language(
-        self, source: str, status: str = "active", bulk_id: uuid.UUID | None = None,
-    ):
-        already_tagged = (
-            select(ImageTag.image_id)
-            .where(ImageTag.source == source)
-            .distinct()
-            .scalar_subquery()
-        )
+    async def _ocr_rows_with_language(self, *conditions):
+        """(filename, id, text, confidence, language, lang_score) for every OCR row of the images matching `conditions`."""
         query = (
             select(
                 self.img.filename,
@@ -119,11 +96,25 @@ class ImagesRepository:
                 self.ocr.lang_score,
             )
             .join(self.ocr, self.ocr.image_id == self.img.id)
-            .where(self.img.id.not_in(already_tagged), status_condition(status, bulk_id, self.img))
+            .where(*conditions)
         )
         result = await self.session.execute(query)
         return result.fetchall()
 
+    async def get_images_and_ocr_texts_with_language(self, status: str = "active", bulk_id: uuid.UUID | None = None):
+        return await self._ocr_rows_with_language(status_condition(status, bulk_id, self.img))
+
+    async def get_images_and_ocr_texts_without_tags_with_language(
+        self, source: str, status: str = "active", bulk_id: uuid.UUID | None = None,
+    ):
+        already_tagged = (
+            select(ImageTag.image_id)
+            .where(ImageTag.source == source)
+            .distinct()
+            .scalar_subquery()
+        )
+        return await self._ocr_rows_with_language(
+            self.img.id.not_in(already_tagged), status_condition(status, bulk_id, self.img))
 
     async def get_images_and_ocr_texts_without_lemmas_with_language(
         self, status: str = "active", bulk_id: uuid.UUID | None = None,
@@ -136,20 +127,8 @@ class ImagesRepository:
             )
             .scalar_subquery()
         )
-        query = (
-            select(
-                self.img.filename,
-                self.img.id,
-                self.ocr.text,
-                self.ocr.confidence,
-                self.ocr.language,
-                self.ocr.lang_score,
-            )
-            .join(self.ocr, self.ocr.image_id == self.img.id)
-            .where(self.img.id.not_in(already_indexed), status_condition(status, bulk_id, self.img))
-        )
-        result = await self.session.execute(query)
-        return result.fetchall()
+        return await self._ocr_rows_with_language(
+            self.img.id.not_in(already_indexed), status_condition(status, bulk_id, self.img))
 
     async def get_images_and_descriptions(self, status: str = "active"):
         query = (
