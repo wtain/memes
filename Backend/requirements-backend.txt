@@ -20,7 +20,7 @@
 # cryptography's cffi>=2.0.0).
 annotated-doc==0.0.7
 annotated-types==0.8.0
-anyio==4.14.2
+anyio==4.16.0
 asyncpg==0.32.0
 cffi==2.0.0
 click==8.5.1
