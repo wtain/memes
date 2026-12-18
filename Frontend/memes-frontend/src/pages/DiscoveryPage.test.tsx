@@ -168,6 +168,31 @@ describe("DiscoveryPage", () => {
       expect(screen.queryByRole("link", { name: "Search this" })).toBeNull()
     })
 
+    it("shows the kind of each row", async () => {
+      await openQueries([makeQueryItem({ kind: "meme_text" })])
+      const row = (await screen.findByText("funny cat")).closest("tr")!
+      expect(within(row).getByText("meme_text")).toBeInTheDocument()
+    })
+
+    it("offers every kind in the filter", async () => {
+      await openQueries()
+      await screen.findByText("funny cat")
+      const options = within(screen.getByLabelText("Kind")).getAllByRole("option").map((o) => o.textContent)
+      expect(options).toEqual(["search", "meme_text", "all"])
+    })
+
+    it("gives rows that differ only by kind or tags their own React key", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {})
+      await openQueries([
+        makeQueryItem({ kind: "search", tags: [] }),
+        makeQueryItem({ kind: "meme_text", tags: [] }),
+        makeQueryItem({ kind: "search", tags: ["topic:work"] }),
+      ])
+      await waitFor(() => expect(screen.getAllByText("funny cat")).toHaveLength(3))
+      expect(error.mock.calls.flat().join(" ")).not.toMatch(/same key/)
+      error.mockRestore()
+    })
+
     it("refetches with includeDegraded", async () => {
       const { user, api } = await openQueries()
       await screen.findByText("funny cat")
@@ -188,6 +213,33 @@ describe("DiscoveryPage", () => {
       expect(await screen.findByText(/Outcome data since 2026-09-01/)).toBeInTheDocument()
       expect(screen.getByText("lost quokka")).toBeInTheDocument()
       expect(screen.getByRole("link", { name: "Search this" })).toHaveAttribute("href", "/search?q=lost+quokka")
+    })
+
+    it("shows the kind of each row", async () => {
+      openMisses({ items: [makeMissItem({ kind: "meme_text" })] })
+      const row = (await screen.findByText("lost quokka")).closest("tr")!
+      expect(within(row).getByText("meme_text")).toBeInTheDocument()
+    })
+
+    it("offers every kind in the filter", async () => {
+      openMisses()
+      await screen.findByText("lost quokka")
+      const options = within(screen.getByLabelText("Kind")).getAllByRole("option").map((o) => o.textContent)
+      expect(options).toEqual(["search", "meme_text", "all"])
+    })
+
+    it("gives rows that differ only by kind or tags their own React key", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {})
+      openMisses({
+        items: [
+          makeMissItem({ kind: "search", tags: [] }),
+          makeMissItem({ kind: "meme_text", tags: [] }),
+          makeMissItem({ kind: "search", tags: ["topic:work"] }),
+        ],
+      })
+      await waitFor(() => expect(screen.getAllByText("lost quokka")).toHaveLength(3))
+      expect(error.mock.calls.flat().join(" ")).not.toMatch(/same key/)
+      error.mockRestore()
     })
 
     it("says the migration has not run when the schema is missing", async () => {
