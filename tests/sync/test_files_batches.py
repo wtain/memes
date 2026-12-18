@@ -7,7 +7,6 @@ import tarfile
 import pytest
 
 from sync.files import batches as b
-from sync.files import manifest as m
 from sync.files.manifest import ManifestEntry
 
 ID = "00000000-0000-0000-0000-%012d"

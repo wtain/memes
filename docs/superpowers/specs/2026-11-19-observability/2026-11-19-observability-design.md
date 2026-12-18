@@ -1,6 +1,6 @@
 # Observability: metrics and logs for the production rollout
 
-Status: implementation
+Status: done
 
 Plan: `docs/superpowers/plans/2026-11-19-observability.md`
 

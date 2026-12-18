@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "capabilitiesauth.schema.json",
+  "title": "CapabilitiesAuth",
+  "type": "object",
+  "description": "How a client signs in to this backend. On dev both values are fixed (null, browse): dev enforces nothing.",
+  "additionalProperties": false,
+  "properties": {
+    "googleWebClientId": {
+      "type": ["string", "null"],
+      "description": "The Google web client id the Android app asks an ID token for (the audience the backend checks); null when Google sign-in is not configured, and on dev"
+    },
+    "anonymousAccess": {
+      "type": "string",
+      "enum": ["closed", "browse"],
+      "description": "auth.anonymous_access: closed = a signed-out visitor gets only the sign-in screen; browse = a signed-out visitor can browse"
+    }
+  },
+  "required": ["googleWebClientId", "anonymousAccess"]
+}

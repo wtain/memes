@@ -3,11 +3,13 @@
   "$id": "capabilitiesresponse.schema.json",
   "title": "CapabilitiesResponse",
   "type": "object",
-  "description": "GET /api/diagnostics/capabilities. Public. Deliberately carries no revision, schema head or git SHA.",
+  "description": "GET /api/diagnostics/capabilities. Public. Deliberately carries no revision, schema head or git SHA. The backend always sends auth (since auth A7a); it is optional so a client still decodes an older backend's answer.",
   "properties": {
     "stage": { "type": "string", "enum": ["dev", "prod"] },
     "environment": { "type": "string", "description": "APP_ENV of the backend: metal, general or it" },
-    "features": { "$ref": "./capabilitiesfeatures.schema.json" }
+    "features": { "$ref": "./capabilitiesfeatures.schema.json" },
+    "auth": { "$ref": "./capabilitiesauth.schema.json" },
+    "role": { "type": "string", "enum": ["anonymous", "user", "contributor", "admin"], "description": "The role of the caller (the session cookie or bearer token of the request); always admin on dev. The answer varies per caller and is never cached. Optional so a client still decodes an older backend's answer (missing means unknown, treated as anonymous)." }
   },
   "required": ["stage", "environment", "features"]
 }

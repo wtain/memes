@@ -8,7 +8,6 @@ return a real SimpleMetricsListener() in every test (not a bare AsyncMock's defa
 matching the pattern test_move_flagged_tracking.py established for its own equivalent
 chained call -- main() now unconditionally calls metrics.print() on that return value.
 """
-import uuid
 from unittest.mock import AsyncMock
 
 import pytest

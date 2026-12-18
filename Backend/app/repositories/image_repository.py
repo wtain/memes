@@ -666,10 +666,18 @@ class ImageRepository:
         return results.all()
 
     # slow? index?
-    async def get_duplicates_clustered(self,
-                             cursor_cluster_id: Optional[int],
-                             cursor_image_id: Optional[uuid.UUID],
-                             limit: int,):
+    async def get_duplicates_clustered(self, cursor_cluster_id: Optional[int], cursor_image_id: Optional[uuid.UUID],
+                                       limit: int):
+        """Cluster members after the cursor, ordered by (cluster_id, image_id)."""
+        return await self._cluster_members_page(cursor_cluster_id, cursor_image_id, limit, backward=False)
+
+    async def get_duplicates_clustered_before(self, cursor_cluster_id: Optional[int],
+                                              cursor_image_id: Optional[uuid.UUID], limit: int):
+        """Cluster members before the cursor, nearest first (descending order)."""
+        return await self._cluster_members_page(cursor_cluster_id, cursor_image_id, limit, backward=True)
+
+    async def _cluster_members_page(self, cursor_cluster_id: Optional[int], cursor_image_id: Optional[uuid.UUID],
+                                    limit: int, *, backward: bool):
         img = aliased(Image)
         cluster = aliased(TmpImageClusters)
         extras = aliased(ImageExtras)
@@ -691,53 +699,15 @@ class ImageRepository:
             # Compound keyset cursor: a cluster's members can straddle the
             # `limit` row cutoff, so cursoring on cluster_id alone would skip
             # the remaining members of a split cluster on the next page.
-            query = query.where(
-                tuple_(cluster.cluster_id, img.id) > tuple_(cursor_cluster_id, cursor_image_id)
-            )
+            key = tuple_(cluster.cluster_id, img.id)
+            cursor = tuple_(cursor_cluster_id, cursor_image_id)
+            query = query.where(key < cursor if backward else key > cursor)
 
-        images = await self.session.execute(
-            query.order_by(
-                cluster.cluster_id,
-                img.id,
-           ).limit(limit + 1)
-        )
-
-        return [(id, filename, created_at, cluster_id, flagged, ) for (id, filename, created_at, cluster_id, flagged,) in images]
-
-    async def get_duplicates_clustered_before(self,
-                             cursor_cluster_id: Optional[int],
-                             cursor_image_id: Optional[uuid.UUID],
-                             limit: int,):
-        img = aliased(Image)
-        cluster = aliased(TmpImageClusters)
-        extras = aliased(ImageExtras)
-
-        query = (
-            select(
-                img.id,
-                img.filename,
-                img.created_at,
-                cluster.cluster_id,
-                extras.flagged,
-            )
-            .join(cluster, cluster.image_id == img.id)
-            .outerjoin(extras, img.id == extras.image_id)
-            .where(img.status == "active")
-        )
-
-        if cursor_cluster_id is not None and cursor_image_id is not None:
-            query = query.where(
-                tuple_(cluster.cluster_id, img.id) < tuple_(cursor_cluster_id, cursor_image_id)
-            )
-
-        images = await self.session.execute(
-            query.order_by(
-                cluster.cluster_id.desc(),
-                img.id.desc(),
-           ).limit(limit + 1)
-        )
-
-        return [(id, filename, created_at, cluster_id, flagged, ) for (id, filename, created_at, cluster_id, flagged,) in images]
+        order = (cluster.cluster_id, img.id)
+        if backward:
+            order = tuple(column.desc() for column in order)
+        rows = await self.session.execute(query.order_by(*order).limit(limit + 1))
+        return [tuple(row) for row in rows]
 
     async def get_cluster_member_ids(self, cluster_id: int) -> list[uuid.UUID]:
         img = aliased(Image)

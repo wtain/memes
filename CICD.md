@@ -36,7 +36,7 @@ All workflows are located in `.github/workflows/` directory.
 | File | Purpose | Trigger |
 |------|---------|---------|
 | `backend-tests.yml` | Run pytest suite | Push/PR to main/develop |
-| `backend-coverage.yml` | Code coverage analysis | Push/PR to main/develop |
+| `integration-tests.yml` | Database tests and the combined coverage report | Push/PR to main/develop |
 | `backend-docker.yml` | Build Docker images | Push/PR/Release |
 | `release.yml` | Create GitHub releases | Git tags (v*) |
 
@@ -77,20 +77,14 @@ All workflows are located in `.github/workflows/` directory.
 
 ---
 
-### 2. Code Coverage Workflow (`backend-coverage.yml`)
+### 2. Integration Tests and Coverage (`integration-tests.yml`)
 
 **Triggers**:
-- Push to `main` or `develop`
-- Pull requests to `main` or `develop`
+- Push to `main` or `develop`, and pull requests to them
+- Changes to the backend, `repository/`, batch and other code the database tests exercise (see `paths` in the workflow)
 
-**Steps**:
-1. Checkout code
-2. Set up Python 3.11
-3. Install dependencies + coverage tools
-4. Run pytest with coverage
-5. Upload to Codecov
-6. Comment on PR with coverage report
-7. Upload HTML coverage report
+**Coverage**: one report for `Backend/app` and `repository/`, combining `tests/integration` (real PostgreSQL) with
+`Backend/tests` (mocked database). No report is produced when a test step fails.
 
 **Outputs**:
 - HTML coverage report (artifact)
@@ -394,7 +388,7 @@ FRONTEND_ORIGIN=http://localhost:5173
 ALTERNATIVE_FRONTEND_ORIGIN=http://192.168.1.x:5173
 ```
 
-See [SETUP.md](./SETUP.md#environment-configuration) for complete list.
+See [SETUP.md](./SETUP.md#configure-an-environment) for complete list.
 
 ---
 

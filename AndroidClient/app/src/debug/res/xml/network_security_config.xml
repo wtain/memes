@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: also trust user-installed CAs, so a phone with the local staging stack's Caddy root CA installed
+     (deploy/staging/README.md) can reach https://<lan ip>:18443. Release builds have no such file and keep the system
+     anchors only. Cleartext stays allowed, as the main manifest's usesCleartextTraffic does for local backends. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -36,6 +36,7 @@ from batch import (
 )
 from batch.registry import BatchRegistry
 from batch.run_tracking import finish_existing_run, tracked_run
+from batch.utils.cli_args import positive_int
 from batch.utils.run_progress import report_step
 from config.settings import load_env, settings
 from repository.batch_runs import BatchAlreadyRunningError, BatchRunRepository
@@ -185,19 +186,12 @@ async def main(
             await _run_prep_chain(bulk_id=bulk_id, limit=limit, name=name, run_id=own_run_id)
 
 
-def _positive_int(value: str) -> int:
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("must be a positive integer")
-    return number
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--env", choices=["metal", "general", "it"], default=None)
     parser.add_argument("--bulk-id", type=uuid.UUID, default=None,
                         help="resume this bulk (default: start a new bulk from the inbox)")
-    parser.add_argument("--limit", type=_positive_int, default=None,
+    parser.add_argument("--limit", type=positive_int, default=None,
                         help="a new bulk claims only the N oldest inbox files")
     parser.add_argument("--name", default=None, help="name of a new bulk")
     args = parser.parse_args()

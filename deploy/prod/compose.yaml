@@ -96,10 +96,23 @@ services:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL (role memes_<env>_app, host db)}
       BASE_PATH: /data/images
       BUG_REPORTS_PATH: /data/bug-reports
+      # Contributor uploads (auth A6): POST /api/contributions/uploads writes <contribution id>.<ext> here; the owner's pull takes them.
+      CONTRIBUTIONS_INBOX_PATH: /data/contributions-inbox
       PROMETHEUS_MULTIPROC_DIR: /metrics-mp
+      # Sign-in (auth A1, README "Google sign-in"): the environment's Google web client and the flow cookie's HMAC key (at least 32
+      # characters); the backend refuses to start on prod without them. The bootstrap admin email is optional (empty once an admin exists).
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:?set GOOGLE_OAUTH_CLIENT_ID (the web client of this environment)}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:?set GOOGLE_OAUTH_CLIENT_SECRET}
+      AUTH_STATE_SECRET: ${AUTH_STATE_SECRET:?set AUTH_STATE_SECRET (random, at least 32 characters)}
+      AUTH_BOOTSTRAP_ADMIN_EMAIL: ${AUTH_BOOTSTRAP_ADMIN_EMAIL:-}
+      # Android sign-in (auth A7a, optional): comma-separated Android OAuth client ids; when set, an app ID token's azp must be one of them.
+      GOOGLE_OAUTH_ANDROID_CLIENT_IDS: ${GOOGLE_OAUTH_ANDROID_CLIENT_IDS:-}
     volumes:
       - ${IMAGES_DIR:?set IMAGES_DIR}:/data/images:ro
       - ${BUG_REPORTS_DIR:?set BUG_REPORTS_DIR}:/data/bug-reports
+      # the host's /srv/memes/<env>/contributions-inbox (setup-host.sh: uid 10001, group memesync-<env>, 2775), read-write for the
+      # backend only; the gate reads and deletes on the host side
+      - ${CONTRIBUTIONS_INBOX_DIR:?set CONTRIBUTIONS_INBOX_DIR}:/data/contributions-inbox
       # Log files (observability.log_file.dir); the host directory is created by setup-host.sh (root:memesync-<env>, 2770).
       - ${LOGS_DIR:?set LOGS_DIR (/srv/memes/<env>/logs)}/backend:/var/log/memes
       - metrics_mp:/metrics-mp

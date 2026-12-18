@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException
@@ -13,6 +14,9 @@ from starlette.middleware.cors import CORSMiddleware
 from Storage.db import AsyncSessionLocal, get_async_db, log_pool_bounds
 
 from Backend.app.error_handlers import validation_error_handler
+from Backend.app.api.auth import router as auth_router
+from Backend.app.api.people import router as people_router
+from Backend.app.api.contributions import router as contributions_router
 from Backend.app.api.diagnostics import router as diagnostics_router
 from Backend.app.api.history import router as history_router
 from Backend.app.api.images import router as images_router
@@ -25,8 +29,11 @@ from Backend.app.api.telemetry import router as telemetry_router
 from Backend.app.observability import enabled as metrics_enabled
 from Backend.app.observability import logfiles
 from Backend.app.observability.middleware import RequestIdMiddleware, SlowRequestMiddleware
-from Backend.app.middleware import (BodyLimitMiddleware, ClientContextMiddleware, TELEMETRY_BODY_LIMIT_BYTES,
+from Backend.app.middleware import (BodyLimitMiddleware, ClientContextMiddleware, CONTRIBUTION_UPLOAD_PATH, TELEMETRY_BODY_LIMIT_BYTES,
                                     TELEMETRY_PATH)
+from Backend.app.contributions import constants as contribution_constants
+from Backend.app.services.contribution_upload_service import count_upload_body_refusal
+from Backend.app.auth.bootstrap import bootstrap_at_startup, require_auth_secrets
 from Backend.app.prod_startup import verify_environment_marker
 from Backend.app.scheduler import start_scheduler, stop_scheduler
 from Backend.app.services.meme_from_text_pipeline import get_pipeline
@@ -46,6 +53,7 @@ if not is_prod():
     from Backend.app.api.meme_profiles import router as meme_profiles_router
     from Backend.app.api.admin_profiles import router as admin_profiles_router
     from Backend.app.api.admin_discovery import router as admin_discovery_router
+    from Backend.app.api.admin_contributions import router as admin_contributions_router
     from Backend.app.api.trends import router as trends_router
     from Backend.app.api.uploads import router as uploads_router
     from Backend.app.api.ingestion import router as ingestion_router
@@ -151,8 +159,12 @@ async def lifespan(_app: FastAPI):
     validate_outcome_settings()  # and popularity.search_outcomes.*
     if is_prod():
         log_pool_bounds()   # per process; the container runs several workers, so the database sees workers x this
+        require_auth_secrets()   # sign-in cannot work without them; deliberately uncaught
         # A wrong DATABASE_URL (another environment's database) must stop the container; deliberately uncaught.
         await verify_environment_marker(AsyncSessionLocal)
+        # While no admin exists, keep an admin invite open for AUTH_BOOTSTRAP_ADMIN_EMAIL (optional).
+        await bootstrap_at_startup(AsyncSessionLocal, os.environ.get("AUTH_BOOTSTRAP_ADMIN_EMAIL"),
+                                   datetime.now(timezone.utc))
     try:
         get_query_parser()    # builds and registers the parser (no Ollama call); a failure must not stop the app
     except Exception as error:
@@ -198,6 +210,10 @@ app.add_exception_handler(RequestValidationError, validation_error_handler)
 # /api/bug-reports (a limit of bug_reports.max_body_mb: 0 switches it off, as on dev).
 # POST /api/telemetry/pageview: 1 KB body cap, no bug-report charge (the endpoint charges abuse.telemetry_per_min itself).
 app.add_middleware(BodyLimitMiddleware, path=TELEMETRY_PATH, limit_bytes=TELEMETRY_BODY_LIMIT_BYTES, charge=False)
+# POST /api/contributions/uploads (auth A6): contributions.upload_max_body_mb (0 = off on dev, 45 on prod), 413 {"detail": "too_large"},
+# no bug-report charge (the route charges abuse.contributions_per_min itself).
+app.add_middleware(BodyLimitMiddleware, path=CONTRIBUTION_UPLOAD_PATH, limit_bytes=lambda: contribution_constants.upload_max_body_bytes(),
+                   charge=False, detail="too_large", headers={"Cache-Control": "no-store"}, on_refuse=count_upload_body_refusal)
 app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(ClientContextMiddleware)
 if metrics_enabled():
@@ -208,7 +224,8 @@ if metrics_enabled():
     app.add_middleware(MetricsMiddleware)
 
 if is_prod():
-    # Production hostnames only (settings cors.origins, which an env var such as CORS__ORIGINS can also set), no
+    # Production hostnames only (settings cors.origins; the env var CORS with dynaconf_merge=false replaces the whole block,
+    # as staging does, while CORS__ORIGINS would be appended to the tracked list under merge_enabled), no
     # localhost, no credentials. _extra_origins is not used here: GENERAL.FRONTEND_ORIGIN is a localhost URL in the
     # tracked developer overlays.
     app.add_middleware(
@@ -242,6 +259,9 @@ app.add_middleware(RequestIdMiddleware)
 uvicorn app.main:app --reload --reload-dir app --env-file ../Storage/.env.metal --port 8081 --host 0.0.0.0
 uvicorn app.main:app --reload --reload-dir app --env-file ../Storage/.env.general --port 8082 --host 0.0.0.0
 """
+app.include_router(auth_router, prefix="/api")
+app.include_router(people_router, prefix="/api")
+app.include_router(contributions_router, prefix="/api")
 app.include_router(diagnostics_router, prefix="/api")
 app.include_router(history_router, prefix="/api")
 app.include_router(images_router, prefix="/api")
@@ -252,6 +272,7 @@ if not is_prod():
     app.include_router(meme_profiles_router, prefix="/api")
     app.include_router(admin_profiles_router, prefix="/api")
     app.include_router(admin_discovery_router, prefix="/api")
+    app.include_router(admin_contributions_router, prefix="/api")
 app.include_router(concepts_router, prefix="/api")
 app.include_router(recommendations_router, prefix="/api")
 if not is_prod():

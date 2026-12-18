@@ -3,10 +3,10 @@ import asyncio
 import importlib
 import inspect
 import logging
-import sys
 import uuid
 
 from batch.registry import BatchRegistry
+from batch.utils.cli_args import positive_int
 from config.settings import load_env
 
 logger = logging.getLogger(__name__)
@@ -25,13 +25,6 @@ async def _refresh_statistics_best_effort() -> None:
         logger.warning("post-batch statistics refresh failed", exc_info=True)
 
 
-def _positive_int(value: str) -> int:
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("must be a positive integer")
-    return number
-
-
 def build_parser(script_names: list[str]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.add_argument("--script", choices=script_names, required=True)
@@ -42,7 +35,7 @@ def build_parser(script_names: list[str]) -> argparse.ArgumentParser:
                               "which lets this wrapper create its own run.")
     # Ingestion bulk parameters (admin trigger); forwarded only to a main() that has the keyword.
     parser.add_argument("--bulk-id", type=uuid.UUID, default=None)
-    parser.add_argument("--limit", type=_positive_int, default=None)
+    parser.add_argument("--limit", type=positive_int, default=None)
     parser.add_argument("--name", default=None)
     return parser
 

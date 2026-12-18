@@ -34,6 +34,12 @@ private const val GITHUB_REPO = "wtain/memes"
 private const val RELEASES_API = "https://api.github.com/repos/$GITHUB_REPO/releases?per_page=50"
 const val GITHUB_URL = "https://github.com/$GITHUB_REPO"
 
+/** Tag prefix of the release builds' GitHub releases. */
+internal const val RELEASE_TAG_PREFIX = "android-v"
+
+/** Tag prefix of the debug builds' GitHub releases (pre-releases next to each release, see android-release.yml). */
+internal const val DEBUG_TAG_PREFIX = "android-debug-v"
+
 @Serializable
 internal data class GitHubRelease(
     @SerialName("tag_name") val tagName: String,
@@ -67,6 +73,9 @@ class UpdateManager @Inject constructor(
 ) {
     val currentVersion: String = BuildConfig.ANDROID_VERSION
 
+    /** A debug build only updates to debug releases and a release build only to release ones (different packages). */
+    private val tagPrefix: String = BuildConfig.UPDATE_TAG_PREFIX
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _status = MutableStateFlow<UpdateStatus>(UpdateStatus.Idle)
@@ -92,9 +101,9 @@ class UpdateManager @Inject constructor(
                     if (!response.isSuccessful) error("GitHub API ${response.code}")
                     response.body?.string() ?: error("Empty response")
                 }
-                json.decodeFromString<List<GitHubRelease>>(body).firstOrNull { it.tagName.startsWith("android-v") }
+                latestFor(json.decodeFromString<List<GitHubRelease>>(body), tagPrefix)
             }.onSuccess { latest ->
-                _status.value = statusFor(latest, currentVersion)
+                _status.value = statusFor(latest, currentVersion, tagPrefix)
             }.onFailure { e ->
                 Log.e(TAG, "Update check failed", e)
                 _status.value = UpdateStatus.Error(e.message ?: "Update check failed")
@@ -169,27 +178,30 @@ class UpdateManager @Inject constructor(
     }
 }
 
-internal fun statusFor(latest: GitHubRelease?, currentVersion: String): UpdateStatus {
+/** The newest release of this build's channel: the API lists newest first, and the tag must carry [tagPrefix] exactly. */
+internal fun latestFor(releases: List<GitHubRelease>, tagPrefix: String): GitHubRelease? =
+    releases.firstOrNull { parseVersion(it.tagName, tagPrefix) != null }
+
+internal fun statusFor(latest: GitHubRelease?, currentVersion: String, tagPrefix: String = RELEASE_TAG_PREFIX): UpdateStatus {
     if (latest == null) return UpdateStatus.UpToDate
     val apkAsset = latest.assets.firstOrNull {
         it.name.endsWith(".apk") || it.contentType == "application/vnd.android.package-archive"
     }
-    return if (apkAsset == null || !isNewer(latest.tagName, currentVersion)) {
+    return if (apkAsset == null || !isNewer(latest.tagName, currentVersion, tagPrefix)) {
         UpdateStatus.UpToDate
     } else {
         UpdateStatus.Available(latest.tagName, apkAsset.browserDownloadUrl)
     }
 }
 
-private fun parseVersion(tag: String): Triple<Int, Int, Int>? {
-    val m = Regex("""android-v(\d+)\.(\d+)\.(\d+)""").find(tag) ?: return null
+private fun parseVersion(tag: String, tagPrefix: String): Triple<Int, Int, Int>? {
+    val m = Regex("""${Regex.escape(tagPrefix)}(\d+)\.(\d+)\.(\d+)""").matchEntire(tag) ?: return null
     return Triple(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
 }
 
-internal fun isNewer(remote: String, current: String): Boolean {
-    if (!current.startsWith("android-v")) return true
-    val r = parseVersion(remote) ?: return false
-    val c = parseVersion(current) ?: return true
+internal fun isNewer(remote: String, current: String, tagPrefix: String = RELEASE_TAG_PREFIX): Boolean {
+    val r = parseVersion(remote, tagPrefix) ?: return false
+    val c = parseVersion(current, tagPrefix) ?: return true
     if (r.first != c.first) return r.first > c.first
     if (r.second != c.second) return r.second > c.second
     return r.third > c.third

@@ -7,8 +7,8 @@ writes nothing to prod or dev and no `pull_state.json`; it exits 0 also when a g
 
 `--apply` re-plans, then refuses (exit 3: a different plan hash or a tripped guard that no lift flag removes) before any write. After the
 typed confirmation `<env> <dev database>` (what is written is DEV, so the dev database name is what the owner types) the six tables are
-mirrored in one dev transaction (`sync.pull.apply`), `pull_state.json` is written right after the commit and again after the bug-report
-step (a hook that reports `skipped` until T6). Prod is never written: the connection is the read-only `sync_reader` session.
+mirrored in one dev transaction (`sync.pull.apply`), `pull_state.json` is written right after the commit, again after the bug-report
+step and again after the contribution-inbox step (auth A6, `sync.pull.inbox`). Prod is never written: the connection is the read-only `sync_reader` session.
 
 Exit codes (interfaces.md i): 0 clean or dry run, 1 other failure (a rolled-back apply, a failed bug-report step), 2 handshake or
 precondition (including a held lock or a bad flag), 3 guard or plan hash before any write.
@@ -23,11 +23,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from sync import connect, registry, report
+from sync.cli_output import emit, failed_report
 from sync.config import (ENVIRONMENTS, EXIT_GUARD, EXIT_OK, ConfigError, PreconditionError, SyncError, SyncSettings, exclusive_lock,
-                         load_settings, mark_dry, new_run_id, run_dir, state_dir)
+                         add_profile_argument, load_cli_settings, mark_dry, new_run_id, profile_flags, run_dir, state_dir)
 from sync.model import Klass
 from sync.pull import apply as apply_mod
-from sync.pull import bugreports, state
+from sync.pull import bugreports, inbox, state
 from sync.pull import plan as plan_mod
 from sync.pull import snapshot as snap
 
@@ -62,6 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sync.pull", description="Pull the readers' activity (the six class P tables) from prod to dev. "
                                 "Dry run with a report unless --apply.")
     p.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    add_profile_argument(p)
     p.add_argument("--apply", action="store_true", help="perform the pull (otherwise a dry run that writes only the report folder)")
     p.add_argument("--yes", action="store_true", help="with --apply: skip only the typed confirmation '<env> <dev database>'")
     p.add_argument("--plan-hash", default=None, help="with --apply: refuse (exit 3) if the re-planned hash differs from the dry run's")
@@ -70,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--allow-growth", action="store_true", help="lift the growth and row-ceiling guards")
     p.add_argument("--allow-dev-discard", action="store_true",
                    help="lift the dev_only_discarded guards: the mirror may delete dev-only rows beyond the configured bound, or any on a first pull")
-    p.add_argument("--skip-files", action="store_true", help="do not pull bug reports")
+    p.add_argument("--skip-files", action="store_true", help="do not pull files: neither bug reports nor contribution uploads")
     p.add_argument("--top", type=int, default=None, help="ids listed per category in report.md and the summary (default sync.report.top_n)")
     p.add_argument("--run-id", default=None, help="run id (sync.run passes it to its children)")
     p.add_argument("--json", dest="json_path", default=None, metavar="PATH", help="also write report.json to PATH ('-' for stdout)")
@@ -104,7 +106,7 @@ def validate_args(args: argparse.Namespace) -> None:
 
 def apply_flags(args: argparse.Namespace) -> list:
     """The tokens an apply needs besides `--env --apply --plan-hash`: the plan-changing flag and the lifts the dry run was given."""
-    flags: list = []
+    flags: list = profile_flags(args)
     if args.skip_files:
         flags.append("--skip-files")
     if args.allow_empty_source:
@@ -271,28 +273,6 @@ def _now() -> _dt.datetime:
     return _dt.datetime.now(_dt.timezone.utc)
 
 
-def _emit(doc: report.Document, folder: Path, args: argparse.Namespace, settings: SyncSettings, out, echo: bool = True) -> None:
-    sink = getattr(args, "document_sink", None)  # sync.run collects each child's document for the combined report
-    if sink is not None:
-        sink(doc)
-    top = args.top if args.top is not None else int(settings.get("report.top_n", report.DEFAULT_TOP_N))
-    max_ids = int(settings.get("report.max_ids", report.DEFAULT_MAX_IDS))
-    json_copy = args.json_path if args.json_path not in (None, "-") else None
-    written = report.write_report(doc, folder, top_n=top, max_ids=max_ids, json_copy=json_copy)
-    if not echo:
-        return
-    if args.json_path == "-":
-        out.write(report.render_json(doc, max_ids))
-    else:
-        out.write(written["summary"])
-
-
-def _failed_report(settings, args, run_id, folder, handshake=(), preconditions=(), out=None) -> None:
-    doc = report.Document(env=settings.env, run_id=run_id, tool=TOOL, dry=not args.apply, handshake=list(handshake),
-                          preconditions=list(preconditions))
-    _emit(doc, folder, args, settings, out or sys.stdout)
-
-
 def run_pull(args: argparse.Namespace, *, settings: SyncSettings | None = None, session_opener: Callable | None = None,
              capabilities: Callable | None = None, transport: Any = None, git_sha: str | None = None, now: _dt.datetime | None = None,
              lock: bool = True, out=None, err=None, ask: Callable[[str], str] | None = None) -> int:
@@ -300,7 +280,7 @@ def run_pull(args: argparse.Namespace, *, settings: SyncSettings | None = None, 
     out, err = out or sys.stdout, err or sys.stderr
     try:
         validate_args(args)
-        settings = settings or load_settings(args.env)
+        settings = settings or load_cli_settings(args.env, args.profile, args.live_env_dir)
         mode, limits = mode_from(settings), limits_from(settings)
         run_id = args.run_id or new_run_id()
         folder = run_dir(settings, run_id)
@@ -309,7 +289,7 @@ def run_pull(args: argparse.Namespace, *, settings: SyncSettings | None = None, 
                 try:
                     stack.enter_context(exclusive_lock(settings))
                 except SyncError as exc:
-                    _failed_report(settings, args, run_id, folder, preconditions=[result("lock", False, "held")], out=out)
+                    failed_report(TOOL, settings, args, run_id, folder, preconditions=[result("lock", False, "held")], out=out)
                     raise exc
             return _locked(args, settings, mode, limits, run_id, folder, session_opener or connect.open_session, capabilities, transport,
                            git_sha, now, out, ask or input)
@@ -324,7 +304,7 @@ def _locked(args, settings: SyncSettings, mode: str, limits, run_id: str, folder
     cache: dict = {}
 
     def caps(url: str) -> dict:  # the handshake's H5 call, kept for the ratings consistency note
-        payload = (capabilities or connect.fetch_capabilities)(url)
+        payload = (capabilities or connect.capabilities_fetcher(settings))(url)
         cache["payload"] = payload
         return payload
 
@@ -336,12 +316,12 @@ def _locked(args, settings: SyncSettings, mode: str, limits, run_id: str, folder
             hs = connect.handshake(env, "L", "normal", settings=settings, dev=dev, prod=prod, capabilities=caps, transport=transport,
                                    git_sha=git_sha, fail_fast=True, steps=handshake_steps(transport))
         except connect.HandshakeError as exc:
-            _failed_report(settings, args, run_id, folder, handshake=exc.results, out=out)
+            failed_report(TOOL, settings, args, run_id, folder, handshake=exc.results, out=out)
             raise
         directory = state_dir(settings, create=True)
         pre, previous = run_preconditions(settings, dev, prod, directory)
         if not all(p["ok"] for p in pre):
-            _failed_report(settings, args, run_id, folder, handshake=hs, preconditions=pre, out=out)
+            failed_report(TOOL, settings, args, run_id, folder, handshake=hs, preconditions=pre, out=out)
             raise PreconditionsFailed("precondition failed: " + ", ".join(p["id"] for p in pre if not p["ok"]), pre)
         ledger = state.load_ledger(directory) if mode == "mirror" else frozenset()
         with snap.snapshot(prod):
@@ -364,15 +344,20 @@ def discard_note(p: plan_mod.Plan) -> str:
 
 def _after_plan(args, settings, run_id, folder, inp, p: plan_mod.Plan, hs, pre, dev, prod, directory, facts, transport, now, out, ask) -> int:
     env = settings.env
-    lists, checks = bugreports.plan_report(settings, None if args.skip_files else transport)
-    p.section.lists = lists
-    p.section.checks = list(p.section.checks) + checks
-    p.section.flags["bug_reports"] = "on" if (transport is not None and not args.skip_files) else "off"  # part of the structural plan hash
+    files_transport = None if args.skip_files else transport
+    lists, checks = bugreports.plan_report(settings, files_transport)
+    # auth A6: the contribution inbox needs gate version 2 (D12); asked once here and handed to the plan and to the apply step
+    inbox_gate = inbox.gate_supports_inbox(files_transport) if files_transport is not None else False
+    inbox_lists, inbox_checks = inbox.plan_report(settings, files_transport, gate_ok=inbox_gate)
+    p.section.lists = {**lists, **inbox_lists}
+    p.section.checks = list(p.section.checks) + checks + inbox_checks
+    p.section.flags["bug_reports"] = "on" if files_transport is not None else "off"  # part of the structural plan hash
+    p.section.flags["contribution_inbox"] = "on" if (files_transport is not None and inbox_gate) else "off"
     if not args.apply:
         doc = report.Document(env=env, run_id=run_id, tool=TOOL, dry=True, sections=[p.section], handshake=hs, preconditions=pre)
         doc.apply_command = report.apply_command(TOOL, env, doc.plan_hash, apply_flags(args))
         mark_dry(folder)
-        _emit(doc, folder, args, settings, out)
+        emit(doc, folder, args, settings, out)
         _print_notes(p, args, out)
         return EXIT_OK
 
@@ -386,7 +371,7 @@ def _after_plan(args, settings, run_id, folder, inp, p: plan_mod.Plan, hs, pre, 
         if blocking:
             refusal = "guard tripped before any write: " + ", ".join(blocking)
     if refusal:
-        _emit(doc, folder, args, settings, out)
+        emit(doc, folder, args, settings, out)
         raise Refusal(refusal)
 
     if not args.yes:
@@ -397,12 +382,12 @@ def _after_plan(args, settings, run_id, folder, inp, p: plan_mod.Plan, hs, pre, 
             typed = ""
         if typed != expected:
             raise Refusal("typed confirmation did not match; nothing was written")
-    _emit(doc, folder, args, settings, out, echo=False)  # the plan as read, on disk before the first write
+    emit(doc, folder, args, settings, out, echo=False)  # the plan as read, on disk before the first write
     outcome = apply_mod.run_apply(inp=inp, dev=dev, prod=prod, directory=directory, run_id=run_id, now=(now or _now()), out=out)
     if not outcome.ok:
         failed = report.Document(env=env, run_id=run_id, tool=TOOL, dry=False, sections=[p.section], handshake=hs, preconditions=pre,
                                  result={plan_mod.SECTION: {e.name: report.ResultEntry(failure=outcome.failure) for e in p.section.entries}})
-        _emit(failed, folder, args, settings, out)
+        emit(failed, folder, args, settings, out)
         raise ApplyFailed(f"the pull was rolled back, dev is unchanged ({outcome.failure}); run it again")
 
     finished = now or _now()
@@ -415,13 +400,22 @@ def _after_plan(args, settings, run_id, folder, inp, p: plan_mod.Plan, hs, pre, 
     bug = state.skipped_bug_reports() if args.skip_files else bugreports.run(settings, transport, directory, run_id)
     doc_state["bug_reports"] = {k: bug[k] for k in state.BUG_FIELDS}
     state.write_state(directory, doc_state)  # stage 2: after the bug-report step
+    upload = (inbox.run(settings, files_transport, directory, run_id, gate_ok=inbox_gate) if p.section.flags["contribution_inbox"] == "on"
+              else state.skipped_bug_reports())
+    doc_state["contribution_inbox"] = {k: upload[k] for k in state.BUG_FIELDS}
+    state.write_state(directory, doc_state)  # stage 3: after the contribution-inbox step
 
     done = report.Document(env=env, run_id=run_id, tool=TOOL, dry=False, sections=[p.section], handshake=hs, preconditions=pre,
                            result=result_of(p, outcome, inp))
-    _emit(done, folder, args, settings, out)
+    emit(done, folder, args, settings, out)
     _print_result(p, outcome, out)
+    problems = []
     if bug.get("failed"):
-        raise ApplyFailed(f"{bug['failed']} bug report(s) failed; the tables are committed (state: {bug['status']})")
+        problems.append(f"{bug['failed']} bug report(s) failed (state: {bug['status']})")
+    if upload.get("failed"):
+        problems.append(f"{upload['failed']} contribution upload(s) failed (state: {upload['status']})")
+    if problems:
+        raise ApplyFailed("; ".join(problems) + "; the tables are committed")
     return EXIT_OK
 
 
@@ -481,7 +475,7 @@ def main(argv: list | None = None) -> int:
         try:
             from sync.files.transport import SshTransport
 
-            settings = load_settings(args.env)
+            settings = load_cli_settings(args.env, args.profile, args.live_env_dir)
             transport = SshTransport.from_settings(settings)
         except SyncError as exc:
             print(f"sync: {exc}", file=sys.stderr)

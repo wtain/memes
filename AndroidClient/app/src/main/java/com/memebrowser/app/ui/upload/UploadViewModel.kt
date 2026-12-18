@@ -98,7 +98,8 @@ class UploadViewModel @Inject constructor(
                     }
                     MultipartBody.Part.createFormData("files", item.name, requestBody)
                 } catch (e: Exception) {
-                    Log.e(TAG, "Failed to prepare part for ${item.name}", e)
+                    // No file name and no exception text: either can carry the file's name or content URI.
+                    Log.e(TAG, "Failed to prepare an upload part: ${e.javaClass.simpleName}")
                     null
                 }
             }

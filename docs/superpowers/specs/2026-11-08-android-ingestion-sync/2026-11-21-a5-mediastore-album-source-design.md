@@ -1,6 +1,6 @@
 # A5: MediaStore album source, design
 
-Status: implementation
+Status: done
 Plan: docs/superpowers/plans/2026-11-21-a5-mediastore-album-source.md
 Originates from: docs/superpowers/specs/2026-11-08-android-ingestion-sync/README.md (decision "Selection of the album", fallback named by spike S2)
 

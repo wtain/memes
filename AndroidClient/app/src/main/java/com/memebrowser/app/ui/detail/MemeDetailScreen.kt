@@ -35,6 +35,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -53,13 +54,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.memebrowser.app.data.api.PLACEHOLDER_BASE_URL
 import com.memebrowser.app.data.capabilities.FeatureVisibility
 import com.memebrowser.app.data.model.Meme
 import com.memebrowser.app.data.model.MemeTag
+import com.memebrowser.app.ui.suggestions.SuggestionTexts
 import me.saket.telephoto.zoomable.coil.ZoomableAsyncImage
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,6 +88,15 @@ fun MemeDetailScreen(
             viewModel.dismissError()
         }
     }
+    // D18: the context is fetched only while the contributor actions are visible; losing them closes any sheet (D4).
+    LaunchedEffect(visibility.contribute) {
+        viewModel.setContributeVisible(visibility.contribute)
+    }
+    LaunchedEffect(state.contribute.message) {
+        val message = state.contribute.message ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.dismissContributeMessage()
+    }
     LaunchedEffect(state.saveSuccess) {
         if (state.saveSuccess) {
             snackbarHostState.showSnackbar("Saved to MemesBrowser gallery")
@@ -99,7 +112,7 @@ fun MemeDetailScreen(
         when {
             state.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             state.meme != null -> ZoomableAsyncImage(
-                model = "http://localhost${state.meme!!.imageUrl}",
+                model = "$PLACEHOLDER_BASE_URL${state.meme!!.imageUrl}",
                 contentDescription = state.meme!!.originalFileName,
                 modifier = Modifier.fillMaxSize(),
                 onClick = { toolbarVisible = !toolbarVisible }
@@ -143,7 +156,10 @@ fun MemeDetailScreen(
                     onSimilarSourceChange = { viewModel.setSimilarSource(it) },
                     onSimilarMemeClick = onNavigateToMeme,
                     onTagClick = onTagClick,
-                    onInfoClick = { showDescriptions = true }
+                    onInfoClick = { showDescriptions = true },
+                    contribute = state.contribute,
+                    onSuggestNote = viewModel::openNoteSheet,
+                    onSuggestFlag = viewModel::openFlagSheet,
                 )
             }
         }
@@ -155,6 +171,24 @@ fun MemeDetailScreen(
                 onFeedback = { promptKey, action -> viewModel.setDescriptionFeedback(promptKey, action) },
                 showFeedback = visibility.showDescriptionFeedback
             )
+        }
+
+        when (val sheet = state.contribute.sheet) {
+            is NoteSheetState -> SuggestNoteSheet(
+                state = sheet,
+                onTextChange = viewModel::onNoteTextChange,
+                onSend = viewModel::sendNote,
+                onDismiss = viewModel::closeSheet,
+            )
+            is FlagSheetState -> SuggestFlagSheet(
+                state = sheet,
+                onReasonChange = viewModel::onFlagReasonChange,
+                onCommentChange = viewModel::onFlagCommentChange,
+                onOtherChange = viewModel::onFlagOtherChange,
+                onSend = viewModel::sendFlag,
+                onDismiss = viewModel::closeSheet,
+            )
+            null -> Unit
         }
 
         SnackbarHost(
@@ -180,7 +214,10 @@ private fun BottomActionBar(
     onSimilarSourceChange: (String) -> Unit,
     onSimilarMemeClick: (id: String, source: String) -> Unit,
     onTagClick: (category: String, value: String) -> Unit,
-    onInfoClick: () -> Unit
+    onInfoClick: () -> Unit,
+    contribute: ContributeState = ContributeState(),
+    onSuggestNote: () -> Unit = {},
+    onSuggestFlag: () -> Unit = {},
 ) {
     val visibleTags = remember(meme.tags) {
         meme.tags.orEmpty().filter { it.score == null || it.score > 0.3f }
@@ -224,7 +261,7 @@ private fun BottomActionBar(
             ) {
                 items(similarMemes, key = { it.id }) { similar ->
                     AsyncImage(
-                        model = "http://localhost${similar.imageUrl}",
+                        model = "$PLACEHOLDER_BASE_URL${similar.imageUrl}",
                         contentDescription = similar.originalFileName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -244,6 +281,10 @@ private fun BottomActionBar(
 
         if (visibleTags.isNotEmpty()) {
             TagsRow(tags = visibleTags, onTagClick = onTagClick)
+        }
+
+        if (contribute.showActions) {
+            ContributeActions(enabled = contribute.actionsEnabled, onSuggestNote = onSuggestNote, onSuggestFlag = onSuggestFlag)
         }
 
         Row(
@@ -276,6 +317,25 @@ private fun BottomActionBar(
             IconButton(onClick = onInfoClick) {
                 Icon(Icons.Default.Info, contentDescription = "Description", tint = Color.White)
             }
+        }
+    }
+}
+
+/** "Suggest a note" and "Suggest a flag" (prod contributors only); disabled until the meme's context is known. */
+@Composable
+private fun ContributeActions(enabled: Boolean, onSuggestNote: () -> Unit, onSuggestFlag: () -> Unit) {
+    val textColor = if (enabled) Color.White else Color.White.copy(alpha = 0.5f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+    ) {
+        OutlinedButton(onClick = onSuggestNote, enabled = enabled, modifier = Modifier.testTag("suggest_note_button")) {
+            Text(SuggestionTexts.SUGGEST_NOTE, color = textColor)
+        }
+        OutlinedButton(onClick = onSuggestFlag, enabled = enabled, modifier = Modifier.testTag("suggest_flag_button")) {
+            Text(SuggestionTexts.SUGGEST_FLAG, color = textColor)
         }
     }
 }

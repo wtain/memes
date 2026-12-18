@@ -1,6 +1,8 @@
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import AppLayout from './AppLayout'
+import { AuthContext } from '../auth/useAuth'
+import { FeaturesContext } from '../features/useFeature'
 
 let exploreMountCount = 0
 function DummyExplore() {
@@ -33,7 +35,7 @@ const GROUPS: Record<string, string[]> = {
   Find: ['Search', 'Reply', 'Recommendations', 'Explore', 'Trends', 'Trending memes'],
   Library: ['Upload', 'Concepts', 'Statistics'],
   Cleanup: ['Untagged', 'No OCR', 'Flagged', 'Duplicates', 'Ingestion'],
-  Admin: ['Batches', 'Profiles', 'Recut', 'Comics', 'Discovery'],
+  Admin: ['Batches', 'Profiles', 'Recut', 'Comics', 'Discovery', 'People', 'Contributions'],
 }
 
 function open(group: string) {
@@ -161,5 +163,75 @@ describe('AppLayout menu', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Untagged' }))
     expect(screen.getByText('untagged-content')).toBeInTheDocument()
     expect(exploreMountCount).toBe(1)
+  })
+  it('shows no account menu on a dev build', () => {
+    renderApp('/')
+    expect(screen.queryByRole('button', { name: /Local admin/ })).toBeNull()
+  })
+
+  it('shows the account menu at the right end of the nav on a prod build', () => {
+    render(
+      <FeaturesContext.Provider value={{ stage: 'prod', capabilities: null, role: 'admin', auth: null, status: 'ready', reload: () => undefined }}>
+        <AuthContext.Provider value={{ status: 'signedIn', user: { displayName: 'Ada', role: 'admin' }, signIn: () => undefined, signOut: async () => undefined, refresh: async () => undefined }}>
+          <MemoryRouter initialEntries={['/']}>
+            <Routes><Route element={<AppLayout />}><Route path="/" element={<div>home-content</div>} /></Route></Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </FeaturesContext.Provider>
+    )
+    const nav = screen.getByRole('navigation', { name: 'Main' })
+    expect(within(nav).getByRole('button', { name: /Ada/ })).toHaveTextContent('Admin')
+  })
+  describe('People entry on a prod build', () => {
+    function renderProd(capabilities: Record<string, boolean>) {
+      render(
+        <FeaturesContext.Provider value={{ stage: 'prod', capabilities: capabilities as never, role: 'admin', auth: null, status: 'ready', reload: () => undefined }}>
+          <MemoryRouter initialEntries={['/']}>
+            <Routes><Route element={<AppLayout />}><Route path="/" element={<div>home-content</div>} /></Route></Routes>
+          </MemoryRouter>
+        </FeaturesContext.Provider>
+      )
+    }
+
+    it('shows Admin with only People when managePeople is true', () => {
+      renderProd({ managePeople: true, admin: false })
+      open('Admin')
+      expect(screen.getByRole('menuitem', { name: 'People' })).toHaveAttribute('href', '/admin/people')
+      expect(screen.queryByRole('menuitem', { name: 'Batches' })).toBeNull()
+    })
+
+    it('hides the Admin group when managePeople is not true', () => {
+      renderProd({ managePeople: false })
+      expect(screen.queryByRole('button', { name: /^Admin/ })).toBeNull()
+    })
+  })
+
+  describe('My suggestions entry', () => {
+    function renderStage(stage: 'dev' | 'prod', capabilities: Record<string, boolean> | null) {
+      render(
+        <FeaturesContext.Provider value={{ stage, capabilities: capabilities as never, role: null, auth: null, status: 'ready', reload: () => undefined }}>
+          <MemoryRouter initialEntries={['/']}>
+            <Routes><Route element={<AppLayout />}><Route path="/" element={<div>home-content</div>} /></Route></Routes>
+          </MemoryRouter>
+        </FeaturesContext.Provider>
+      )
+    }
+
+    it('is shown on prod when the contribute capability is true', () => {
+      renderStage('prod', { contribute: true })
+      open('Library')
+      expect(screen.getByRole('menuitem', { name: 'My suggestions' })).toHaveAttribute('href', '/my-suggestions')
+    })
+
+    it('is hidden on prod without the capability', () => {
+      renderStage('prod', { contribute: false, concepts: false })
+      expect(screen.queryByRole('button', { name: /^Library/ })).toBeNull()
+    })
+
+    it('is hidden on a dev build, where the feature is always visible', () => {
+      renderStage('dev', null)
+      open('Library')
+      expect(screen.queryByRole('menuitem', { name: 'My suggestions' })).toBeNull()
+    })
   })
 })

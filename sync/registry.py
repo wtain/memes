@@ -22,7 +22,7 @@ from sync.model import (
     via,
 )
 
-D, P, X = Klass.D, Klass.P, Klass.X
+D, P, X, Q = Klass.D, Klass.P, Klass.X, Klass.Q
 UPSERT, REPLACE, MIRROR, SKIP = Mode.UPSERT_BY_KEY, Mode.REPLACE_PER_IMAGE, Mode.MIRROR_REPLACE, Mode.SKIP
 
 
@@ -35,8 +35,15 @@ def _d(name, mode, scope, key, level, digest=None, nullify=(), setval=False, pru
 
 def _p(name, key, level, setval=False, pull_first=False, notes=""):
     return TableSync(
-        name, P, MIRROR, PROD_ALL, tuple(key), level, None, "backend_app", (), setval, False, pull_first, notes
+        name, P, MIRROR, PROD_ALL, tuple(key), level, None, "backend_app", (), setval, False, pull_first, notes, backup=True
     )
+
+
+def _q(name, key, notes, backup=True):
+    """Prod-only, never pulled or promoted: the prod backend writes it, no sync tool loads it. A backed-up Q table (the default)
+    still leaves the VPS inside the backup dump that `sync.fetch_backup` copies to dev, so that dump carries personal data.
+    `backup=False` for rows worthless after a restore (sessions)."""
+    return TableSync(name, Q, SKIP, NEVER, tuple(key), None, None, "backend_app", (), False, False, False, notes, backup=backup)
 
 
 def _x(name, notes):
@@ -93,6 +100,8 @@ _ENTRIES = (
        notes="insert-or-close, no FK to images (an existing absorb row may later gain reversed_by_id when a reverse row closes it); "
              "load in created_at order (absorb row, then its reverse row, then UPDATE the absorb "
              "row's reversed_by_id): the shape check and the open-loser unique index forbid a NULL-first load"),
+    _d("contribution_decisions", UPSERT, GLOBAL_SET, ("contribution_id",), 0, prune=False,
+       notes="owner decisions on pulled contributions; never pruned (decision 27); no FK to contributions (other origin)"),
     # ---- class P: prod-origin reader activity, pulled ---------------------------------------------------------------
     _p("meme_saves", ("id",), 0),
     _p("meme_impressions", ("id",), 0, setval=True, notes="bigint id: the dev sequence moves past max(id) after a pull"),
@@ -101,6 +110,13 @@ _ENTRIES = (
     _p("search_not_found", ("id",), 0),
     _p("meme_text_ratings", ("id",), 0, pull_first=True,
        notes="FK to images with CASCADE: pull before any promote retires an image; skip ratings of images missing on dev"),
+    _p("users", ("id",), 0, notes="prod-origin accounts; pulled so dev can show who contributed"),
+    _p("contributions", ("id",), 0, notes="prod-origin; pulled for owner review"),
+    # ---- class Q: prod-only, never pulled or promoted (auth epic A1); backed-up ones reach dev in the fetched dump ----
+    _q("user_identities", ("provider", "subject"), "Google account links of prod users"),
+    _q("invites", ("id",), "registration invites"),
+    _q("auth_sessions", ("id",), "login sessions (token hashes); worthless after a restore", backup=False),
+    _q("auth_audit", ("id",), "who changed accounts, no emails"),
     # ---- class X: dev-only, never synced ----------------------------------------------------------------------------
     _x("batch_runs", "run tracking"),
     _x("ingestion_bulks", "ingestion bulk lifecycle (dev only)"),
@@ -151,6 +167,22 @@ def skipped_tables() -> list[str]:
     return names(X)
 
 
+def prod_only_tables() -> list[str]:
+    return names(Q)
+
+
+def reader_backup_tables() -> list[str]:
+    """The class Q tables in the prod backup: the sync reader (the role backup.sh dumps as) gets SELECT on exactly these, nothing else
+    of class Q (ruling R4 of the auth epic A1)."""
+    return [t for t in names(Q) if REGISTRY[t].backup]
+
+
+def backup_tables() -> list[str]:
+    """The tables of the prod backup: class P first, then class Q, each sorted. The order is for readability only: pg_dump and
+    pg_restore order table data by foreign-key dependency themselves."""
+    return [t for klass in (P, Q) for t in names(klass) if REGISTRY[t].backup]
+
+
 def load_order(klass: Klass) -> list[list[str]]:
     """Tables of a class grouped by level, parents first; tables within a level are independent of each other."""
     levels: dict[int, list[str]] = {}
@@ -181,10 +213,6 @@ def prod_write_set(role: str) -> list[str]:
 def prod_delete_set(role: str) -> list[str]:
     """The subset of `prod_write_set(role)` the role may also DELETE from: only tables the promote replaces per image."""
     return sorted(e.name for e in REGISTRY.values() if e.prod_writer == role and e.delete_ok)
-
-
-def nullify_columns(name: str) -> tuple[str, ...]:
-    return REGISTRY[name].nullify
 
 
 def setval_tables() -> list[str]:

@@ -7,8 +7,10 @@ import com.memebrowser.app.data.model.UploadResponse
 import com.memebrowser.app.data.model.UploadedFile
 import com.memebrowser.app.data.repository.AlbumFileSource
 import com.memebrowser.app.data.repository.BatchUploader
+import com.memebrowser.app.data.repository.RouteResolution
 import com.memebrowser.app.data.repository.UploadAttempt
 import com.memebrowser.app.data.repository.UploadFile
+import com.memebrowser.app.data.repository.UploadRoute
 import com.memebrowser.app.data.tracker.AlbumSelection
 import com.memebrowser.app.data.tracker.FakeTrackerDao
 import com.memebrowser.app.data.tracker.ScannedFile
@@ -85,13 +87,25 @@ class FakeNetworkGate(var status: NetworkStatus = NetworkStatus.OK) : NetworkGat
 fun accepted(index: Int, name: String, status: String = "accepted") =
     UploadedFile(name, name, 1, "image/jpeg", status, index)
 
-/** Scripted uploader: [handler] decides every call; the default accepts all files with their index. */
+/**
+ * Scripted uploader: [handler] decides every call; the default accepts all files with their index. [routeAnswer] is what
+ * the route check answers (default: the dev route), [routeCalls] counts the checks and [routes] records the route of each upload.
+ */
 class FakeUploader : BatchUploader {
     val calls = mutableListOf<Pair<String, List<String>>>() // environment to document ids
+    val routes = mutableListOf<UploadRoute>()
+    var routeCalls = 0
+    var routeAnswer: suspend (String) -> RouteResolution = { RouteResolution.Route(UploadRoute.DEV) }
     var handler: suspend (String, List<UploadFile>) -> UploadAttempt = { _, files -> acceptAll(files) }
 
-    override suspend fun upload(environmentId: String, files: List<UploadFile>): UploadAttempt {
+    override suspend fun route(environmentId: String): RouteResolution {
+        routeCalls++
+        return routeAnswer(environmentId)
+    }
+
+    override suspend fun upload(environmentId: String, files: List<UploadFile>, route: UploadRoute): UploadAttempt {
         calls += environmentId to files.map { it.documentId }
+        routes += route
         return handler(environmentId, files)
     }
 

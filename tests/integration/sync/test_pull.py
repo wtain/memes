@@ -10,7 +10,6 @@ import datetime as dt
 import io
 import json
 import logging
-import uuid
 
 import pytest
 
@@ -232,7 +231,9 @@ def test_first_pull_into_an_empty_dev_mirror_makes_dev_equal_prod_and_writes_bot
         assert table_state(world.dev_side, t) == table_state(world.prod_side, t), t
     assert table_state(world.dev_side, "meme_saves")[0] == 4 and table_state(world.dev_side, "meme_impressions")[0] == 6
     st = state_of(tmp_path)
-    assert list(st) == ["env", "run_id", "finished_at", "snapshot_at", "snapshot", "applied", "ratings", "prod_image_ids", "tables", "bug_reports"]
+    assert list(st) == ["env", "run_id", "finished_at", "snapshot_at", "snapshot", "applied", "ratings", "prod_image_ids", "tables", "bug_reports",
+                        "contribution_inbox"]
+    assert st["contribution_inbox"] == {"status": "skipped", "pulled": 0, "deleted_on_prod": 0, "failed": 0}  # no gate transport here
     assert st["env"] == "general" and st["run_id"] == rid(2) and st["applied"] is True and st["prod_image_ids"] == 2
     assert st["tables"]["meme_saves"] == {"prod": 4, "replaced": 4} and st["tables"]["meme_text_ratings"] == {"prod": 0, "replaced": 0}
     assert st["ratings"]["mode"] == "skip" and st["ratings"]["prod_count"] == 0 and st["snapshot"] and st["snapshot_at"].endswith("Z")
@@ -241,7 +242,7 @@ def test_first_pull_into_an_empty_dev_mirror_makes_dev_equal_prod_and_writes_bot
     doc = report_of(folder)
     assert doc["dry"] is False and not (folder / "dry").exists()
     assert doc["result"]["pull"]["meme_saves"]["added"] == 4
-    assert "applied: 16 rows written to dev in 6 tables" in out
+    assert "applied: 16 rows written to dev in 8 tables" in out  # the eight class P tables, users and contributions included (empty here)
 
 
 def test_a_repeated_pull_is_idempotent(world, command, tmp_path):
@@ -694,3 +695,25 @@ def test_the_fixture_left_the_public_schema_alone(sync_pair, world, command):
     seed_prod(world)
     assert command("--apply", "--yes", run_id=rid(1))[0] == 0
     assert sync_pair.public_snapshot() == sync_pair.public_before
+
+
+# --- contributions and users arrive; the owner's decisions on dev are not touched (A5 Review Focus 5) --------------------------------
+
+def test_a_pull_mirrors_contributions_and_users_and_leaves_decisions_alone(world, command, tmp_path):
+    p, d = world.prod_side, world.dev_side
+    user = uid(8001)
+    p.x("insert into users (id, email, display_name, role, status, created_at) values (%s, 'a@x.test', 'Ann', 'contributor', 'active', %s)", (user, TS))
+    p.x("insert into contributions (id, user_id, kind, image_id, status, payload, payload_sha256, created_at, status_changed_at) "
+        "values (%s, %s, 'note', %s, 'pending', '{\"text\": \"hello\"}'::jsonb, %s, %s, %s)", (uid(8002), user, uid(1), "c" * 64, TS, TS))
+    d.x("insert into contribution_decisions (contribution_id, decision, payload_sha256, comment, decided_at) values (%s, 'accepted', %s, 'ok', %s)",
+        (uid(8003), "d" * 64, TS))  # a decision on a contribution prod no longer holds
+    def decisions():
+        return d.scalar("select count(*) || md5(string_agg(t::text, ',' order by t.contribution_id)) from contribution_decisions t")
+
+    before = decisions()
+    assert before.startswith("1")
+    assert dry_then_apply(command)[0] == 0
+    assert table_state(d, "contributions") == table_state(p, "contributions") and d.scalar("select count(*) from contributions") == 1
+    assert table_state(d, "users") == table_state(p, "users") and d.scalar("select count(*) from users") == 1
+    assert decisions() == before  # the mirror replace of contributions does not reach the decisions
+    assert "contribution_decisions" not in pl.EXPECTED_TABLES

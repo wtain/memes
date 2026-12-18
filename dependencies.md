@@ -5,6 +5,14 @@ surfaced. Written 2026-07-21 after merging PRs #64–80 and hitting a `pip insta
 failure caused by the drift below. See `.github/dependabot.yml` for the live config
 and `CLAUDE.md`'s "Python environments" section for the requirements-file inventory.
 
+## Reviewing Dependabot PRs
+
+A PR is merged only when its CI is green, the release is at least 14 days old (a young release may carry a
+supply-chain attack), OSV lists no advisory for the new version, nothing installed requires a conflicting
+version, and the PR's own branch is brought up to date with `main` first, so CI tested what lands. Merge one at a
+time and pin the merge to the tested commit (`gh pr merge --match-head-commit`). A blocker (a major
+that needs a config change, a conflict) is fixed on the PR branch; Dependabot stops rebasing it after that.
+
 ## How Dependabot's pip ecosystem actually discovers files
 
 A single `dependabot.yml` entry with `package-ecosystem: pip` and a `directory:` does
@@ -33,7 +41,7 @@ purpose (FastAPI server deps only, no ML stack):
 | File | Directory | Used by | Dependabot entry | Last real bump |
 |---|---|---|---|---|
 | `requirements-backend.txt` (root, now deleted) | `/` | `Dockerfile.backend` (production image) | `/` pip entry, combined with the giant `requirements.txt` ML/batch stack | `fastapi==0.128.0` — stuck, never bumped |
-| `Backend/requirements-backend.txt` | `/Backend` | CI (`backend-tests.yml`, `backend-coverage.yml`, `integration-tests.yml`) | `/Backend` pip entry, isolated | `fastapi==0.139.2` — actively bumped |
+| `Backend/requirements-backend.txt` | `/Backend` | CI (`backend-tests.yml`, `integration-tests.yml`) | `/Backend` pip entry, isolated | `fastapi==0.139.2` — actively bumped |
 
 Root's copy sat in the same directory as `requirements.txt` (150+ pinned packages:
 OCR, CLIP, PaddleOCR, OpenCV, PyTorch, etc.), `requirements-dev.txt`, and
@@ -44,7 +52,7 @@ package bumped fine in the isolated `/Backend` directory.
 
 **Net effect: CI was testing against different backend dependency versions than what
 `Dockerfile.backend` actually shipped to production.** This wasn't hypothetical — it
-was already flagged as a risk in `docs/audit/audit-2026-06-25.md` line 239
+was already flagged as a risk in the June 2026 audit (now archived, see `docs/archive.md`)
 ("unclear whether it is manually maintained or generated, and whether it stays in
 sync with `requirements.txt`") but never resolved.
 

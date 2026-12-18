@@ -47,5 +47,3 @@ export function CheckField({ label, checked, onChange }: {
     </label>
   )
 }
-
-export const SIZES = [50, 100, 200] as const

@@ -26,6 +26,7 @@ export const PAGE_ALLOWLIST: readonly string[] = [
   "/ingestion",
   "/memes/:id",
   "/concepts/:id",
+  "/my-suggestions",
 ]
 
 /** The route template a concrete pathname matches, or null (admin and unmatched routes are not reported). */

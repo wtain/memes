@@ -53,12 +53,20 @@ class HttpResult:
 Http = Callable[..., HttpResult]
 
 
-def default_http(method: str, url: str, headers: dict | None = None, timeout: float = 10.0) -> HttpResult:
+def default_http(method: str, url: str, headers: dict | None = None, timeout: float = 10.0, *,
+                 ca_file: str | None = None) -> HttpResult:
+    """`ca_file` (sync.prod.ca_file, bound by the command) replaces the system CA store of an https request; verification stays on."""
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("https", "http") or not parts.hostname:
         raise NetUnavailable("api_url_invalid")
-    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    conn = cls(parts.hostname, parts.port, timeout=timeout)
+    if parts.scheme == "https":
+        try:
+            context = connect.ssl_context(ca_file)
+        except connect.CapabilitiesError as exc:
+            raise NetUnavailable(exc.code) from None
+        conn = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=timeout, context=context)
+    else:
+        conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=timeout)
     try:
         conn.putrequest(method, (parts.path or "/") + (("?" + parts.query) if parts.query else ""), skip_accept_encoding=True)
         for k, v in {"User-Agent": "memes-sync-verify", "Accept": "application/json", **(headers or {})}.items():
@@ -176,7 +184,9 @@ def check_a4(facts: dict) -> Check:
     if facts.get("q_status") is None and "declared_status" not in facts:
         return skipped("A4", "error", "api_unreachable")
     problems = []
-    if facts.get("q_status") != 422:
+    # 401: the search route needs a signed-in caller on prod (auth epic), so the unauthenticated probe is stopped before the cap is reached;
+    # that is the intended answer, and the cap itself is a backend unit test. (Found in the WSL2 rehearsal: this check predates the sign-in.)
+    if facts.get("q_status") not in (422, 401):
         problems.append(f"oversize_q_{facts.get('q_status') if facts.get('q_status') is not None else 'none'}")
     if "declared_status" in facts:
         ds = facts["declared_status"]
@@ -185,5 +195,5 @@ def check_a4(facts: dict) -> Check:
         b = facts.get("burst") or {}
         if not b.get("limited"):
             problems.append("no_rate_limit_seen")
-    detail = "q=422" + (",deep=checked" if "declared_status" in facts else ",deep=off")
+    detail = f"q={facts.get('q_status')}" + (",deep=checked" if "declared_status" in facts else ",deep=off")
     return fail("A4", "error", ",".join(problems), FIX_ABUSE) if problems else ok("A4", "error", detail)

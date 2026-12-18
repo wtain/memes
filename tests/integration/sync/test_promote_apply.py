@@ -5,7 +5,6 @@ and role guard of the handshake (H1 to H10 is replaced by a canned success; its 
 real network and real server timing. The prod-side role of the fixture is a superuser, so "no write outside the registry" is proved by
 recording every statement the apply issues (`record`), not by privileges.
 """
-import datetime as dt
 import json
 import re
 import uuid
@@ -17,7 +16,7 @@ from sync.model import Klass
 from sync.promote import apply as apply_mod
 from sync.promote import digest as dg
 from sync.promote import files_gate, preconditions as pre_mod
-from tests.integration.sync.test_promote_plan import (NOW, VEC, VEC2, Side, args_for, command, entry, plan_of, settings_for, uid, world,
+from tests.integration.sync.test_promote_plan import (VEC, VEC2, Side, command, plan_of, settings_for, uid, world,
                                                      write_files_report)
 
 VEC1024 = "[" + ",".join(["0.5"] * 1024) + "]"
@@ -364,7 +363,6 @@ def test_a_prod_advisory_lock_held_by_another_session_is_exit_two(world, command
 # --- apply-time checks of one batch ------------------------------------------------------------------------------------------------
 
 def test_dev_changes_after_the_plan_are_deferred_not_copied(world, tmp_path, monkeypatch):
-    from sync.promote import plan as plan_mod
 
     for n in range(1, 4):
         rich(world.dev_side, n)

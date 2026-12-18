@@ -1,12 +1,12 @@
 # deploy/prod: the production VPS stacks
 
-Design: `docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md`, section P5d. Nothing here holds a secret; filled env files and passwords live on the VPS only.
+New host? Start with `docs/sync/vps-first-rollout.md` (the whole path in order). Design: `docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md`, section P5d. Nothing here holds a secret; filled env files and passwords live on the VPS only.
 
 ## Stack map
 
 | Project | Files | Services |
 |---|---|---|
-| `memes-edge` | `edge/compose.yaml`, `edge/Caddyfile`, `env/edge.prod.env` | `caddy` (the only public ports, 80 and 443) |
+| `memes-edge` | `edge/compose.yaml`, `edge/Caddyfile`, `edge/snippets.caddy` (the site snippets the Caddyfile imports; the staging Caddyfile imports them too), `env/edge.prod.env` | `caddy` (the only public ports, 80 and 443) |
 | `memes-metal`, `memes-general`, `memes-it` | `compose.yaml`, `env/<env>.prod.env` | `db` (pgvector Postgres 18), `backend`, `metrics` (sidecar, port 9102, alias `metrics-<env>` on `memes-edge`), `migrate` (profile `ops`, a job) |
 | `memes-obs` | `obs/compose.yaml`, `obs/prometheus.yml` | `prometheus` (published on the host loopback `127.0.0.1:9090` only), `node-exporter`, `postgres-exporter-metal`, `postgres-exporter-general`, `postgres-exporter-it` |
 
@@ -31,9 +31,10 @@ Only Caddy publishes beyond the loopback (Docker publishes bypass ufw). The back
 |---|---|---|
 | `/srv/memes/<env>/images` | backend `/data/images`, **read-only** | `memesync-<env>`, 755 (files 644) |
 | `/srv/memes/<env>/bug-reports` | backend `/data/bug-reports`, read-write | uid 10001 (`SVC_UID`), group `memesync-<env>`, 2775 |
+| `/srv/memes/<env>/contributions-inbox` (`CONTRIBUTIONS_INBOX_DIR`) | backend `/data/contributions-inbox` (`CONTRIBUTIONS_INBOX_PATH`), read-write: contributor uploads (auth A6), `<contribution id>.<ext>`; one request is at most 45 MiB (47,185,920 bytes) at the edge (`max_size 45MiB`: Caddy's `MB` is SI) and in the backend | uid 10001 (`SVC_UID`), group `memesync-<env>`, 2775 (setup-host.sh; optional quota target `contributions-inbox`). Transient files, not in the prod backup (a pulled file lives on dev). Disk to watch: it fills between pulls and is drained only by the owner's pull (`sync.pull` deletes a copy after dev verified it); bounded by the per-user `contributions.upload_daily_cap` (200 files a day), per request 10 files and 45 MiB, the inbox caps `upload_inbox_max_files` 2000 and `upload_inbox_max_total_mb` 2048 (`507 inbox_full`) and the 1 GiB free-space floor (`507`); `du -sh /srv/memes/<env>/contributions-inbox` shows the backlog, and the optional quota target caps the directory itself. Release order: re-run `setup-host.sh` (it also installs gate version 2, whose `pull-list inbox`, `pull-tar inbox` and `delete-verified inbox` serve this directory; an existing `gate.conf` section needs no edit, `contributions_inbox_dir` and the `inbox_max_*` caps default to this path and 20/200 MB), set `CONTRIBUTIONS_INBOX_DIR` in the env file, then deploy the compose (it refuses to start without the key) |
 | `/srv/memes/<env>/pgdata` | db `/var/lib/postgresql` (PG18 layout; `PGDATA` is below it) | postgres uid |
 | rendered Postgres config directory (`PGCONF_DIR`) | db `/etc/memes`, read-only | root |
-| `/srv/memes/<env>/web` | caddy `/srv/memes/<env>/web`, read-only | `memesync-<env>` |
+| `/srv/memes/<env>/web` | caddy `/srv/memes/<env>/web`, read-only | root (written by `install-web.sh`) |
 | `/srv/memes/<env>/logs/backend` (`LOGS_DIR`/backend) | backend `/var/log/memes`, read-write (log files, `observability.log_file.dir`) | backend uid 10001 (`SVC_UID`), group `memesync-<env>` (read only), 2750 (setup-host.sh) |
 | `/srv/memes/<env>/logs/postgres`, `/srv/memes/edge/logs/caddy` | db `/var/log/postgresql`; caddy file log | postgres uid, 0700 (`PG_UID`); root, 0755. `memes-prune-logs@<env>.timer` (hourly) runs `prune_logs.py` on the Postgres one. `memes-facts` reports `logs.{backend,postgres,caddy}_bytes` in `disk.json`; `sync.verify` A3 warns above 80% of 115 MiB / 200 MiB / 60 MiB |
 | Grafana tunnel account `memesync-obs` | `setup-host.sh <env> --obs-key FILE`; key line `restrict,port-forwarding,permitopen="127.0.0.1:9090",command="/bin/false"` | root-owned key file `/etc/ssh/memes-keys/memesync-obs` |
@@ -53,7 +54,7 @@ The tracked overlays `environments/settings.<env>.prod.yaml` use `https://<env>.
 
 - Postgres: `pgvector/pgvector:pg18-trixie` pinned by digest in `compose.yaml` (plain `postgres:18` has no pgvector). Update: `docker pull pgvector/pgvector:pg18-trixie`, read `docker inspect --format '{{index .RepoDigests 0}}' pgvector/pgvector:pg18-trixie`, replace the digest, run `tests/sync/`. Pinned on 2026-11-16 at PostgreSQL 18.7.
 - Caddy: `caddy:2.10-alpine` pinned by digest in `edge/compose.yaml` (v2.10.2). The Caddyfile was checked with
-  `docker run --rm -v <path>/Caddyfile:/etc/caddy/Caddyfile:ro -e ACME_EMAIL=... -e METAL_HOST=... -e GENERAL_HOST=... -e IT_HOST=... caddy:2.10-alpine@sha256:... caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`
+  `docker run --rm -v <path>/Caddyfile:/etc/caddy/Caddyfile:ro -v <path>/snippets.caddy:/etc/caddy/snippets.caddy:ro -e ACME_EMAIL=... -e METAL_HOST=... -e GENERAL_HOST=... -e IT_HOST=... caddy:2.10-alpine@sha256:... caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`
   and, on a loopback port with plain-http site addresses, for the log filter (no `uri`, no `headers`, `path` appended), the 404 prefixes and the security headers. Repeat both after any Caddy bump.
 - Backend and migrate images: `memes-backend:<git sha>` and `memes-migrate:<git sha>`, built on the workstation, never `latest`, loaded with `docker save | gzip | ssh <admin> docker load`.
 
@@ -64,7 +65,7 @@ The tracked overlays `environments/settings.<env>.prod.yaml` use `https://<env>.
 docker network create --subnet 172.30.0.0/24 memes-edge
 
 # per environment <env>, on the VPS, from deploy/prod
-cp env/<env>.prod.env.example env/<env>.prod.env        # fill in, chmod 600
+cp env/<env>.prod.env.example env/<env>.prod.env        # fill in, chmod 600; the Google client and AUTH_STATE_SECRET first: see "Google sign-in (auth A1)" below
 postgres/provision.sh render <env> "$PGCONF_DIR"        # writes pg_hba.conf, pg_ident.conf and postgresql.conf
 docker compose -p memes-<env> --env-file env/<env>.prod.env up -d db
 MEMES_PW_OWNER=... MEMES_PW_APP=... MEMES_PW_SYNC_W=... MEMES_PW_SYNC_R=... MEMES_PW_RO=... postgres/provision.sh apply <env>
@@ -74,7 +75,49 @@ postgres/provision.sh grants <env>
 #   ALTER DATABASE memes_<env> SET memes.state = 'serving';
 ```
 
-Passwords match `[A-Za-z0-9+/=_.~-]{24,}` (for example `openssl rand -base64 33`), travel on psql's standard input as a psql variable, and are never written to a file or an argument list. `apply` and `grants` are idempotent; `apply` creates the database, the `vector` and `pg_trgm` extensions (as the bootstrap superuser, `vector` is not a trusted extension), applies `sql/roles.<env>.sql`, sets the passwords and the markers `memes.environment` and `memes.state = 'seeding'` (set only when absent). The role grants file is generated by `python -m sync.roles --env <env>`.
+Passwords match `[A-Za-z0-9+/=_.~-]{24,}` (for example `openssl rand -hex 24`; not base64: a `/` or `+` breaks the URL in `DATABASE_URL`), travel on psql's standard input as a psql variable, and are never written to a file or an argument list. `apply` and `grants` are idempotent; `apply` creates the database, the `vector` and `pg_trgm` extensions (as the bootstrap superuser, `vector` is not a trusted extension), applies `sql/roles.<env>.sql`, sets the passwords and the markers `memes.environment` and `memes.state = 'seeding'` (set only when absent). The role grants file is generated by `python -m sync.roles --env <env>`.
+
+## Google sign-in (auth A1)
+
+Accounts are invite-only and sign in with Google (`backend_api.md`, "Authentication and roles"). Each environment is
+independent: its own hostname, its own Google web client, its own users. Set up once per environment, before the first release
+that contains auth (compose refuses to start the backend without the three secrets, and the backend refuses a state secret
+shorter than 32 characters).
+
+1. **Google Cloud project and consent screen** (Google Cloud console, APIs & Services, OAuth consent screen): user type
+   **External**, scopes `openid`, `email`, `profile` (no sensitive scope, so no verification review). Leave it in publishing status
+   **Testing** and add every invited person's Google account under **Test users**: in Testing only test users can sign in (at
+   most 100). Switch to **In production** only when inviting people without adding them there; the app still admits only invited
+   emails (the invite is the access control, the consent screen status only decides who Google lets reach the app).
+2. **Web client** (Credentials, Create credentials, OAuth client ID, type *Web application*), one per environment:
+   - Authorized redirect URI: `https://<host>/api/auth/callback/google`, where `<host>` is the environment's hostname (the
+     first entry of `cors.origins` in `environments/settings.<env>.prod.yaml`; the backend builds the redirect URI from it, never
+     from the request). No JavaScript origin is needed.
+   - Its client id goes to `GOOGLE_OAUTH_CLIENT_ID` and its secret to `GOOGLE_OAUTH_CLIENT_SECRET`.
+3. **Android client** (same project, type *Android*): package `com.memebrowser.app`, and the SHA-1 of each signing key that
+   should sign in: the stable debug key committed as `AndroidClient/app/debug.keystore` (`keytool -list -v -keystore
+   AndroidClient/app/debug.keystore -alias androiddebugkey -storepass android`) and the release key (the keystore of
+   `ANDROID_KEYSTORE_BASE64`). One Android client per key (package + SHA-1 pair), **not per environment**: the same Android clients serve metal, general and it (and staging), and
+   all of them must live in the same Google Cloud project as the web clients (`docs/sync/vps-first-rollout.md`, section 2). Debug builds install as a separate app,
+   package `com.memebrowser.app.debug` (signed with the debug key), so they need one more Android client: that package with the
+   debug key's SHA-1. The app asks Google for an ID token whose
+   audience is the environment's **web** client id, which is what `POST /api/auth/token/google` checks; the Android client itself
+   has no secret. Put the Android client ids, comma-separated, into `GOOGLE_OAUTH_ANDROID_CLIENT_IDS` (optional, auth A7a): the
+   token route then also requires the token's `azp` (the client that asked for it) to be one of them. Empty, `azp` is not checked
+   (the audience and the server nonce still are). The app reads the web client id from `GET /api/diagnostics/capabilities`.
+4. **`AUTH_STATE_SECRET`**: random, at least 32 characters, different per environment (`openssl rand -base64 48`). It signs the
+   10-minute flow cookie; changing it only fails sign-ins that are in progress.
+5. **Bootstrap admin**: put the owner's Google email in `AUTH_BOOTSTRAP_ADMIN_EMAIL` for the first start. While no admin exists,
+   the backend keeps an admin invite open for that email at every start; the owner signs in once (web or app) and is the admin.
+   Then empty the value (it is ignored once an admin exists, and an email need not stay in the env file).
+
+The five values go into `env/<env>.prod.env` (keys in `env/<env>.prod.env.example`); `GOOGLE_OAUTH_CLIENT_ID`,
+`GOOGLE_OAUTH_CLIENT_SECRET` and `AUTH_STATE_SECRET` are required by `compose.yaml`, `AUTH_BOOTSTRAP_ADMIN_EMAIL` and
+`GOOGLE_OAUTH_ANDROID_CLIENT_IDS` are optional.
+On an existing host add them to the env file before the release. Check after the release: `https://<host>/api/auth/me` answers
+`{"user": null}`, and `https://<host>/api/auth/login/google` redirects to `accounts.google.com` with `redirect_uri` on `<host>`.
+A refusal of any kind lands on `/signin?error=not_invited`; the reason is only in `auth_signin_total{outcome}`
+(`docs/observability.md`), never in a log line.
 
 ## Release runbook
 
@@ -116,6 +159,19 @@ curl -fsS https://<host>/api/diagnostics/capabilities     # "environment" must e
 `depends_on` waits for a healthy db; the backend refuses to start on a marker mismatch (`memes.environment`). The marker is set as the bootstrap superuser over the socket (peer authentication of the OS user `postgres`); the owner role may do it too (`roles.<env>.sql` grants it `SET` on the three markers). Do the next environment only after this one is healthy.
 
 **4. Dev: sync.** `python -m sync.run --env <env>` (dry run), then with `--apply --plan-hash <hash>`, from a working tree at the released commit (H10 compares `memes.revision` with `git rev-parse HEAD` and the two `alembic_version` values). A taxonomy or settings change is a code deploy (steps 1 to 3), not a promote.
+
+### Releasing contributor uploads (auth A6) on an existing host
+
+Per environment (`metal`, `general`, `it`), in this order: (1) re-run `host/setup-host.sh <env> --admin-user NAME ...` (creates
+`/srv/memes/<env>/contributions-inbox` and installs gate version 2); (2) set `CONTRIBUTIONS_INBOX_DIR=/srv/memes/<env>/contributions-inbox`
+in `env/<env>.prod.env`; (3) deploy the compose (steps 1 to 3 above). Until step 1 has run for an environment, its gate is still version 1:
+`sync.verify` check S4 reports `gate_version_differs`, the pull's inbox step is skipped (`contribution_inbox_gate_old`), and
+`sync.run --apply` ends with exit 4 **after** its pull, files and data steps ran (the verify step fails). Nothing is lost; the fix is to
+re-run `setup-host.sh` for that environment and run the sync again.
+
+The contributions inbox is not in the prod backup (`backup.sh` covers class P tables and bug reports): uploads not yet pulled are lost with
+the VPS while their `contributions` rows are restored from the backup (the owner then sees rows whose file never arrives). Pull often and
+watch `du -sh /srv/memes/<env>/contributions-inbox`.
 
 ### First seed of an empty environment
 

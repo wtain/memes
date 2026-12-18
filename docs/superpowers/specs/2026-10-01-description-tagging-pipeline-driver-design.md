@@ -1,6 +1,6 @@
 # Description and Tagging Pipeline Driver — Design
 
-Status: approved
+Status: done
 Originates from: board/design/153-description-tagging-pipeline-orchestration.md
 Tasks: board/todo/147-description-jobs-not-run-tracked.md, board/todo/155-description-pipeline-driver.md
 Related: docs/data-flow.md, docs/superpowers/specs/2026-08-14-batch-scheduling-rollout-design.md (the `ingest_auto_prep` pattern this follows)

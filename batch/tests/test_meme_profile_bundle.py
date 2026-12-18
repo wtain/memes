@@ -1,5 +1,4 @@
 import hashlib
-import json
 
 from batch.utils.meme_profile_bundle import (
     PATH_TEXT, PATH_VISION, Bundle, BundleLimits, build_bundle, choose_path, fingerprint, truncate_at_word,

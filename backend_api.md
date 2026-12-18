@@ -29,14 +29,165 @@ All HTTP methods and headers are allowed with credentials support enabled.
 
 The production backend is the same code started with `APP_STAGE=prod` (the `Dockerfile.backend` image bakes it in). With `APP_STAGE` unset or `dev` nothing in this document changes. On prod:
 
-- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path). Only `reader` routes (24 of 97) are served; every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises.
-- Served on prod: `GET /api/images`, `/api/images/{id}` (file), `/similar`, `/descriptions`, `/api/images/meme/{id}` (+ `/popularity`, `/saves` GET and POST, `/impressions`), `/api/images/trending`, `GET /api/share/{id}`, `/api/concepts*`, `/api/recommendations`, `POST /api/bug-reports`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`, `/api/diagnostics/health` and `/capabilities`, and `/health`. Everything else (flags, description feedback, popularity PUT, duplicates, history list, ratings, comics, trends, uploads, statistics, admin) is 404, for every HTTP method: a wrong method on a path that is not served on prod (e.g. `POST /api/history`) answers the same `404 {"detail": "Not Found"}` as a missing path, not `405` with an `Allow` header. A wrong method on a served path keeps `405`.
+- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path): the **minimum role** it needs (`anon`, `user`, `contributor`, `admin`) or `dev_only`. 44 of 120 routes are served (11 `anon`, 19 `user`, 6 `contributor`, 8 `admin`); every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_contributions`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises. See [Authentication and roles](#authentication-and-roles) for who the caller is and what a refusal looks like.
+- `anon` (served to everyone): `/api/auth/*` (the six sign-in routes), `GET /api/images/{id}` (file), `GET /api/share/{id}`, `/api/diagnostics/health` and `/capabilities`, and `/health`.
+- `user` (a signed-in user or higher; lowered to `anon` when `auth.anonymous_access` is `browse`): `GET /api/images`, `/similar`, `/descriptions`, `/api/images/meme/{id}` (+ `/popularity` GET, `/saves` GET and POST, `/impressions`), `/api/images/trending`, `/api/concepts*`, `/api/recommendations`, `POST /api/bug-reports`, `POST /api/telemetry/pageview`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`.
+- `contributor` (a contributor or an admin): the six `/api/contributions/*` routes, uploads included (see [Contributions](#contributions)).
+- `admin` (an admin only): the eight `/api/people/*` routes (see [People](#people)).
+- Everything else (flags, description feedback, popularity PUT, duplicates, history list, ratings, comics, trends, uploads, statistics, admin) is `dev_only`, for every HTTP method: a wrong method on a path that is not served on prod (e.g. `POST /api/history`) answers the same `404 {"detail": "Not Found"}` as a missing path, not `405` with an `Allow` header. A wrong method on a served path answers like the gate for a caller below the path's lowest role, else `405`.
 - `/docs`, `/redoc` and `/openapi.json` are off, and a trailing slash is not redirected (`/api/images/trending/` is 404).
 - `GET /health` answers a fixed `{"detail": "Database unavailable"}` (503) on a database failure; on dev it still includes the exception text.
-- CORS allows only `cors.origins` (tracked setting, overridable by the env var `CORS__ORIGINS`), methods `GET` and `POST`, no credentials; localhost is not allowed.
+- CORS allows only `cors.origins` (tracked setting; the env var `CORS__ORIGINS` appends to the tracked list, the env var `CORS` with `dynaconf_merge=false` replaces the whole block, as the staging stack does), methods `GET` and `POST`, no credentials; localhost is not allowed. The first origin is also the environment's own origin for the Google redirect URI, and the list is the CSRF allow-list of cookie writes.
+- At startup the backend also refuses to start without `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` and `AUTH_STATE_SECRET` (at least 32 characters); while no admin exists it keeps an admin invite open for `AUTH_BOOTSTRAP_ADMIN_EMAIL` (optional).
 - No scheduler runs. At startup the backend refuses to start unless `APP_ENV` is set explicitly and the connected database's `current_setting('memes.environment')` equals `APP_ENV`.
 - Abuse bounds (settings `abuse.*`, `history.record_browse`, `popularity.impressions.max_rows_per_call`, `bug_reports.*`; all off or generous on dev): per-client token buckets (client = the address the server resolves from the trusted `X-Forwarded-For`, an IPv6 client keyed by its /64 prefix and an IPv4-mapped IPv6 address by its IPv4 address; process-local, so the limit is multiplied by the worker count) answer `429` with `Retry-After: 60` on saves, not-found and bug reports; history and impression recording over its budget is skipped while the response is still served; `GET /api/images` caps `q` and facets with `422`; `POST /api/bug-reports` answers `413` (body) and `507` (directory full). See the endpoints below.
 - Image files are served only for names that are plain files directly inside `BASE_PATH` (on every stage): a name with a path separator, NUL, `..`, an absolute path, a symbolic link or a directory is a 404.
+
+## Authentication and roles
+
+Accounts are invite-only and signed in with Google (auth A1; design `docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md`). Roles are ordered `anonymous < user < contributor < admin`. **On dev nothing is enforced**: every request is made by a built-in admin (`/api/auth/me` answers `{"user": {"displayName": "dev", "role": "admin"}}`) and no session is looked up.
+
+On prod:
+
+- **Who the caller is.** The web client carries the session in the cookie `__Host-memes_session` (Secure, HttpOnly, SameSite=Lax, Path=/, 30 days, renewed after 24 hours); Android sends `Authorization: Bearer <sessionToken>`. A bearer token wins over the cookie. A revoked or expired session, or a disabled user, is anonymous on the very next request.
+- **`401 {"detail": "Not authenticated"}`**: an anonymous caller on a route that needs a role (`user` or higher). Clients send the person to sign in.
+- **`404 {"detail": "Not Found"}`**: a `dev_only` route, a path that does not exist, and a signed-in caller whose role is below the route's verdict (a route the caller may not use looks like one that does not exist).
+- **`403 {"detail": "Bad origin"}`**: a request authenticated by the session cookie (no bearer) with a method other than `GET`/`HEAD` whose `Origin` is not one of `cors.origins` (CSRF rule; checked on every route, `anon` ones included, before anything else).
+- **`503 {"detail": "Service unavailable"}`**: the request carried a token whose session could not be checked (database down); it is never downgraded to anonymous.
+- `auth.anonymous_access: browse` lowers every `user` verdict to `anon` (anonymous browsing); `closed` (default) keeps them.
+- Privacy: no route answers with an email. The sign-in routes never log an email, name, token, nonce, code or state; `auth_signin_total{outcome}` counts each attempt (see `docs/observability.md`).
+
+The login, callback, token and nonce routes share one per-client limit, `abuse.auth_per_min` (10 per minute): over it they answer `429` (counted as outcome `rate_limited`, except a nonce call over the limit, which is not a sign-in attempt). `me` and `logout` are not limited.
+
+### Start Google sign-in (web)
+
+`GET /api/auth/login/google?next=<path>` (`anon`)
+
+- `next` (optional): where to land after sign-in; only a same-origin path is kept (one leading `/`, no `//`, no backslash, no control character, at most 512 characters), anything else becomes `/`.
+- **Response**: `302` to Google's authorization endpoint (authorization code with PKCE `S256`, `state`, `nonce`, scope `openid email profile`, `prompt=select_account`, redirect URI `<first cors.origins entry>/api/auth/callback/google`), `Cache-Control: no-store`, and the flow cookie `__Host-memes_oauth` (HMAC-signed with `AUTH_STATE_SECRET`, 10 minutes, Secure, HttpOnly, SameSite=Lax, Path=/).
+- When sign-in is not configured (no client id, state secret or origin; the placeholder `not-configured` that `python -m tools.staging init` writes for the Google client id counts as unset; a placeholder secret is refused later, at the callback): `302` to `/signin?error=not_invited`.
+
+### Google callback (web)
+
+`GET /api/auth/callback/google?code=&state=` (`anon`; called by Google, not by the clients)
+
+- Checks `state` against the flow cookie (signature, at most 10 minutes old), exchanges the code with the PKCE verifier, verifies the ID token (issuer, audience, expiry, `nonce`, verified email), then signs the person in: an existing user by Google identity, or the claim of an open invite for that email. A session the request already carried (cookie or bearer) is revoked, so a shared browser keeps no second live session.
+- **Success**: `302` to the flow's `next` path (checked again), `Cache-Control: no-store`, the session cookie `__Host-memes_session` set and the flow cookie cleared.
+- **Any refusal** (not invited, disabled, unverified email, bad or expired state, cancelled consent, a code Google refuses, Google unreachable, sign-in not configured): `302` to `/signin?error=not_invited`, the flow cookie cleared. The reason shows only in the metric outcome.
+
+### Android sign-in nonce
+
+`GET /api/auth/nonce` (`anon`; auth A7a)
+
+- **Response** `200` (`AuthNonce`, `shared/schemas/auth-nonce.schema.json`), `Cache-Control: no-store`: `{"nonce": "<opaque>"}`. The app passes it to Google (Credential Manager) when it asks for the ID token, so the token's `nonce` claim carries it.
+- Valid for 10 minutes (and up to 60 seconds "in the future", for a clock step). Stateless: `<unix seconds>.<16 random bytes>.<HMAC-SHA256 with AUTH_STATE_SECRET>`, no table. It can therefore be reused within its 10 minutes, but only inside an ID token Google signed for this environment's audience, whose own lifetime (about an hour) and audience check bound such a replay anyway.
+- **Errors**: `429` (the `auth` limit), `503 {"detail": "Service unavailable"}` when `AUTH_STATE_SECRET` is not set (prod refuses to start without it).
+
+### Exchange a Google ID token (Android)
+
+`POST /api/auth/token/google` (`anon`)
+
+- **Body** (`AuthTokenRequest`, `shared/schemas/auth-token-request.schema.json`): `{"idToken": "<Google ID token whose audience is this environment's web client id>"}`. A missing or oversized token is `422` without echoing it.
+- The token must carry, as its `nonce` claim, a nonce from `GET /api/auth/nonce` at most 10 minutes old; a missing, foreign or expired nonce is refused (outcome `invalid_token`). When `GOOGLE_OAUTH_ANDROID_CLIENT_IDS` (comma-separated Android OAuth client ids) is set, the token's `azp` must be one of them (outcome `invalid_token` otherwise); unset or empty, `azp` is not checked.
+- **Success** `200` (`AuthToken`, `shared/schemas/auth-token.schema.json`), `Cache-Control: no-store`:
+
+```json
+{"sessionToken": "<opaque, 43 characters>", "expiresAt": "2027-01-03T10:00:00Z", "user": {"displayName": "Friend Person", "role": "user"}}
+```
+
+  Send it back as `Authorization: Bearer <sessionToken>`. A session the request already carried is revoked.
+- **Any refusal**: `401 {"detail": "This account is not invited."}`, whatever the reason.
+- **Errors**: `429` (the `auth` limit), `503 {"detail": "Service unavailable"}` (database).
+
+### Sign out
+
+`POST /api/auth/logout` (`anon`)
+
+- Revokes the session of every token the request carries (the bearer and the cookie, when both are sent) and clears the session cookie. `204`, also without a session. A cookie request needs an own `Origin` (`403 Bad origin` otherwise). On dev it only clears the cookie.
+
+### Who am I
+
+`GET /api/auth/me` (`anon`)
+
+- **Response** `200` (`AuthMe`, `shared/schemas/auth-me.schema.json`), `Cache-Control: no-store`: `{"user": {"displayName": "...", "role": "user" | "contributor" | "admin"}}` for a signed-in caller, `{"user": null}` for an anonymous one. Never the email.
+
+## People
+
+Admin-only management of who may sign in (auth A2). All eight routes are `admin`: an anonymous caller gets `401 {"detail": "Not authenticated"}`, a signed-in user or contributor gets `404 {"detail": "Not Found"}`. Writes are `POST` only (the edge refuses `PUT`, `PATCH` and `DELETE`) and the routes sit outside `/api/admin*`, which is dev-only. Shared types: `people-user`, `people-invite`, `people-users-response`, `people-invites-response`, `create-invite-request`, `change-role-request`, `people-revoked-response` under `shared/schemas/`. Each write also writes one `auth_audit` row (no email in it) and counts `people_actions_total{action}`.
+
+**Privacy.** An email appears only in these answers: never in a log line or a metric label, and no answer carries a token hash or a session id. A `422` does not echo the rejected input.
+
+**Dev.** The two `GET` routes work on dev and read the `users` pulled from prod. Every `POST` answers `409 {"detail": "people_are_managed_on_prod"}`: people are managed on prod, a dev edit would be overwritten by the next pull.
+
+**Errors.** A refusal is `{"detail": "<code>"}`: `409` `self` (changing or disabling yourself), `last_admin` (demoting or disabling the only active admin), `invite_exists` (an open, unexpired invite for that email already exists), `user_exists` (that email already has an account); `404` `not_found`; `422` `bad_email` (malformed). A body that is missing a field, has a wrong type or a role outside `user`, `contributor`, `admin` is a body-validation `422` (the standard sanitised validation list, no echoed input), because the request schema's role enum rejects it first; the service's own `bad_role` code is internal and never reaches HTTP.
+
+| Route | Verdict | Body | Response |
+|---|---|---|---|
+| `GET /api/people/users` | `admin` | | `200` `{users: [{id, displayName, email, role, status, lastLoginAt, isSelf}]}`, oldest first; `isSelf` is true on the caller's own row (display names are not unique); `status` is `active` or `disabled`, `lastLoginAt` is a UTC time or `null` |
+| `GET /api/people/invites` | `admin` | | `200` `{invites: [{id, email, role, state, createdAt, expiresAt}]}`, newest first; `state` is `open`, `claimed`, `expired` or `revoked` |
+| `POST /api/people/invites` | `admin` | `{email, role}` | `201` the invite. The email is trimmed and lower-cased. An older open invite that has expired is revoked and replaced |
+| `POST /api/people/invites/{id}/revoke` | `admin` | | `204`; `404 not_found` for an unknown, claimed or already revoked invite |
+| `POST /api/people/users/{id}/role` | `admin` | `{role}` | `200` the user. Not yourself, not the last active admin; the same role is a no-op |
+| `POST /api/people/users/{id}/disable` | `admin` | | `200` the user (`status: disabled`); also revokes all its sessions. Not yourself, not the last active admin |
+| `POST /api/people/users/{id}/enable` | `admin` | | `200` the user (`status: active`) |
+| `POST /api/people/users/{id}/revoke-sessions` | `admin` | | `200` `{revoked: n}`, the number of open sessions ended |
+
+## Contributions
+
+Suggestions of readers on prod (auth A4; design `docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md`, section 7): a contributor proposes a new description note or a flag for a meme, follows the state of their own suggestions and can withdraw a pending one. Nothing changes the meme itself: the owner reviews the suggestions on dev (phase A5). A contributor can also upload new memes (auth A6, [Contributor uploads](#contributor-uploads)). All six routes are `contributor` (a contributor or an admin): an anonymous caller gets `401 {"detail": "Not authenticated"}`, a signed-in user gets `404 {"detail": "Not Found"}`, both before the path or body is validated. Writes are `POST` only (the edge answers `404` to `PUT`, `PATCH` and `DELETE`). Every answer, errors included, carries `Cache-Control: no-store`.
+
+**Privacy.** The caller is the actor; `mine`, `context` and `withdraw` only ever see the caller's own rows (another person's id answers `404 not_found`). No answer carries an email, a user id or another person's name. A note text or comment never reaches a log line or a metric label, and a `422` does not echo the rejected input.
+
+**Dev.** The four `POST`s answer `409 {"detail": "contributions_are_made_on_prod"}` (before validation and before the rate limit). `GET /api/contributions/mine` answers an empty page (the synthetic dev admin has no user id; pulled rows of others are for the owner review, A5). `GET /api/contributions/context/{imageId}` answers the live note with `pendingNote` and `pendingFlag` `null`, `404` for an unknown or non-active image.
+
+**Contribution.** `{id, kind, imageId, imageUrl, payload, status, createdAt, statusChangedAt, decision}`: `kind` is `note`, `flag` or `upload`; `imageUrl` is the relative `/api/images/{imageId}` (`imageId` and `imageUrl` are `null` for an upload); `payload` is `{text}` for a note, `{reason, comment?, duplicateOf?}` for a flag (absent keys omitted) and `{fileName, sha256, size}` for an upload (all strings: the sanitised original file name of at most 120 characters, the lowercase hex sha256 of the bytes, the byte count in decimal), and never changes once stored; `status` is `pending`, `withdrawn` or `superseded`; `decision` is `null` until the owner has decided this row, else `{result: "accepted" | "rejected", comment: string | null, decidedAt}` (`comment` is at most 300 characters, written by the owner for the contributor). The decision is shown only when it was made on this exact payload (its `payload_sha256` equals the row's), never another person's, and it wins over `status`: a row withdrawn or replaced after the owner decided still carries the decision. Decisions reach prod with the owner's promote (`contribution_decisions`), so `decision` stays `null` until then. `mine`, `context` (`pendingNote`, `pendingFlag`) and the write answers all carry it; the write answers always carry `decision: null` (a new row is never decided, and a decided row cannot be withdrawn).
+
+**Rules.** A note is the full replacement text of the meme's description note, trimmed, 1 to `contributions.note_max_chars` (1000) characters, and different from the live note and from the caller's own pending note; clearing a note is not offered (the owner does that on dev). Control characters other than newline and tab, and lone surrogates, are refused. A flag `reason` is `duplicate`, `not_a_meme`, `offensive`, `broken_image` or `other`; `duplicateOf` is required for `duplicate`, allowed only there, and must be another active meme (otherwise `422 bad_duplicate`); `comment` is at most 300 characters and required for `other`. Submitting again for the same meme and kind supersedes the pending row (it stays, `status: superseded`); an unchanged payload is `409 no_change` only while the pending row has no owner decision; after a decision the same payload is a new pending row for a separate review (the decided row becomes `superseded` and keeps its decision). The image must be active, otherwise `404 not_found`; a `duplicateOf` that is missing or not active is `422 bad_duplicate`. Line endings (CRLF and CR) are stored as LF. A user may create `contributions.daily_cap` (200) notes and flags together per UTC day, withdrawn ones included (uploads have their own cap, see [Contributor uploads](#contributor-uploads)).
+
+**Errors.** `{"detail": "<code>"}`: `404` `not_found`; `409` `no_change`, `not_pending` (withdrawing a row that is not pending, or one the owner already decided), `not_withdrawable` (withdrawing an upload: the file is already in the prod inbox), `conflict` (a concurrent submission kept winning, retry); `422` `bad_reason`, `bad_duplicate`, `comment_required`, `bad_text`, `too_long` (note or comment over its limit), `bad_cursor`, and the usual request-validation `422` for a malformed body, id, `kind` or `limit`; `429` `daily_cap` (no `Retry-After`). The four `POST`s also share one per-client limit, `abuse.contributions_per_min` (30 per minute): over it they answer `429 {"detail": "Too many requests, try again in a minute"}` with `Retry-After: 60` (`rate_limited_total{scope="contributions"}`). `mine` and `context` are not limited.
+
+| Route | Verdict | Body / query | Response |
+|---|---|---|---|
+| `POST /api/contributions/notes` | `contributor` | `{imageId, text}` | `201` the `Contribution` |
+| `POST /api/contributions/flags` | `contributor` | `{imageId, reason, comment?, duplicateOf?}` | `201` the `Contribution` |
+| `POST /api/contributions/{id}/withdraw` | `contributor` | | `200` the `Contribution` (`status: withdrawn`); `404` for an unknown id or another person's; `409 not_pending` (not pending, or already decided by the owner); `409 not_withdrawable` for an upload |
+| `POST /api/contributions/uploads` | `contributor` | multipart `files` (1 to `contributions.upload_max_files`) | `200` an [`UploadResponse`](#uploadresponse); see [Contributor uploads](#contributor-uploads) |
+| `GET /api/contributions/mine` | `contributor` | `kind` (`note`, `flag`, `upload`), `cursor`, `limit` (1 to 100, default 50) | `200` `{items: [Contribution], nextCursor: string \| null}`, newest first; an unknown `kind` is a `422` |
+| `GET /api/contributions/context/{imageId}` | `contributor` | | `200` `{note: string \| null, pendingNote: Contribution \| null, pendingFlag: Contribution \| null}`: the live note and the caller's own pending suggestions for that meme |
+
+### Contributor uploads
+
+`POST /api/contributions/uploads` (auth A6; plan `docs/superpowers/plans/2026-12-06-a6-uploads-on-prod.md`): a contributor uploads memes on prod. Each stored file is written into the prod contributions inbox (`CONTRIBUTIONS_INBOX_PATH`, a directory outside `BASE_PATH`) as `<contribution id>.<ext>` and recorded as one pending `Contribution` of kind `upload` (`imageId` `null`, payload `{fileName, sha256, size}`), in one transaction; the owner's pull brings the files into dev's ingestion inbox and the owner reviews the rows on dev. `POST /api/uploads` stays dev only (and refused at the edge).
+
+- **Request.** Multipart `files`, at most `contributions.upload_max_files` per request (50 by default, **10 on prod**; more is `422 too_many_files`), each up to 20 MB, and a request body of at most `contributions.upload_max_body_mb` (**45 MiB on prod**, 47,185,920 bytes: the backend's `contributions.upload_max_body_mb` x 1024 x 1024 and the edge's `max_size 45MiB` are the same bound; over it the backend answers `413 {"detail": "too_large"}` before the body is parsed). A client batches its files by bytes under that bound (the web Upload page of a prod build sends at most 10 files and under 45 MiB per request, one request after the other, and never sends a file over 20 MB; the capabilities answer does not carry these bounds, so the page mirrors the prod settings). A body over the bound may also be refused by the edge proxy with a bare `413` (no JSON body, no `Cache-Control`): clients must not depend on the detail of a `413`.
+- **Answer.** The [`UploadResponse`](#uploadresponse) of `POST /api/uploads`: `uploaded[]` has `status: "accepted"` (stored; `saved_as` is `<contribution id>.<ext>` and `contribution_id` the row's id) or `"duplicate"` (nothing stored, no row; `saved_as` is the sanitised original name; the same content is already in prod's `images` of any status, in an earlier upload of anyone, in the inbox, or earlier in the same request); `failed[]` is only for a permanent problem of one file (type, extension, size, magic bytes, content) with the same reasons as `POST /api/uploads`. `total_accepted` counts both `uploaded[]` statuses, as on `POST /api/uploads`.
+- **Request-level refusals** (never a `failed[]` entry, `{"detail": "<code>"}`, `Cache-Control: no-store`, nothing stored): `409 contributions_are_made_on_prod` (dev, before validation and before any write), `413 too_large`, `422 too_many_files`, `429 daily_cap` (the files that would be stored exceed what is left of `contributions.upload_daily_cap`, 200 stored files per user and UTC day, separate from the notes and flags cap; duplicates and failed files do not count), `429` with `Retry-After: 60` (the shared `abuse.contributions_per_min` limit), `503 inbox_unavailable` (`CONTRIBUTIONS_INBOX_PATH` unset, not absolute, missing, `BASE_PATH` or around it, or not writable), `503 duplicate_check_unavailable` (the duplicate lookup failed, or the request waited longer than `contributions.upload_lock_timeout_seconds`, 30 s, for the locks of another upload with the same uploader or content), `507 inbox_full` (the volume would be left with less than 1 GiB free, or the inbox would pass `contributions.upload_inbox_max_files` / `upload_inbox_max_total_mb`, 2000 files and 2048 MB on prod), `500 inbox_write_failed`.
+- **Duplicates across workers.** The request locks each content digest (in sorted order) for its transaction before it checks, so two workers given the same picture store it once.
+- **Privacy.** The original file name lives only in the payload (cut to 120 characters, control characters removed) and is never a path; no file name, digest or contribution id reaches a log line or a metric label (`contributions_total{kind="upload", outcome}` with `created`, `duplicate`, `refused`).
+
+## Contribution review (dev only)
+
+The owner's review of the contributions pulled from prod (auth A5; plan `docs/superpowers/plans/2026-12-06-a5-review-on-dev-and-sync.md`). The three routes are `dev_only`: on prod the router is not even imported and every path answers `404 {"detail": "Not Found"}`. On dev the caller is the built-in admin. Every answer, errors included, carries `Cache-Control: no-store`. A decision is written to `contribution_decisions` on dev and reaches prod with the next promote, where the contributor sees it in `decision` (see [Contributions](#contributions)).
+
+**Untrusted data.** `contributions` and `users` arrive by the pull: the payload, the comment and the display name were written by other people on prod. They are returned as data (render them as text only), never logged, never a metric label, and a `422` never echoes the request body (`finalText`, `comment`). Only display names are returned, never an email. The payload leaves the database only when its JSON text is at most 16 KiB and it is an object whose values are all strings (no number, boolean, null, object or array); a larger one, a nested or non-object one, one that is not exactly the shape of its kind, or one whose stored hash does not match its content is an unreadable suggestion (`payloadProblem`), which can only be rejected. A row with a decision row of a different payload hash (only possible for a tampered or reused row) cannot be decided again: it is listed with the decided rows (`state=decided`, `decision` `null`), never as pending.
+
+**ContributionReviewItem.** `{id, kind, contributorId, contributorName, contributorDisabled, imageId, imageUrl, payload, payloadProblem, status, createdAt, decision, earlierDecision, imageStatus, currentNote, currentlyFlagged, alreadyFlagged}`: `kind` is `note`, `flag` or `upload` (auth A6); `imageId` and `imageUrl` are `null` for an upload (it has no image, and its bytes are never served or previewed here); `contributorName` is `null` when the pulled user row is gone ("Unknown contributor"); `contributorDisabled` marks a person disabled on prod (still decidable); `payload` is `null` when `payloadProblem` is `too_large` or `invalid` (it is shown for `hash_mismatch`); an upload payload is readable only as `{fileName, sha256, size}`, all strings (`fileName` 1 to 120 characters counted as stored (nothing is trimmed), not starting with a space or a dot, not ending with a space, and no character of the Unicode categories the prod upload sanitiser drops: control characters including newline and tab, format characters such as U+202E, surrogates, private use, line and paragraph separators; `sha256` 64 lowercase hex, `size` ASCII digits from 1 to 20,971,520), anything else (a numeric `size`, an extra key, a nested value) is `invalid`; `status` is the status as pulled (`pending`, `withdrawn`, `superseded`); `decision` is `{result, comment, decidedAt}` when the owner decided this exact row (id and payload hash), else `null`; `earlierDecision` is `{result, decidedAt}` of the latest decision on an older suggestion of the same person, meme and kind (e.g. the row this one replaced), else `null` (always `null` for an upload); `imageStatus`, `currentNote` and `currentlyFlagged` describe the image on dev now (`imageStatus` `null`: the image is gone, or an upload); `alreadyFlagged` is `true` only in a decide answer whose accepted flag found the image already flagged.
+
+**Deciding.** Only a row pulled as `pending` can be decided, once (a row the contributor withdrew or replaced before the pull is `409 not_pending`). The decision row is inserted first (one per contribution); of two tabs deciding the same row one wins and the other gets `409 already_decided` without changing anything. Then, in the same transaction:
+- Accept a note: `finalText` (default: the suggested text; trimmed, line endings stored as LF, never empty: `422 bad_final_text`, over `contributions.note_max_chars` characters (1000 by default) `422 too_long`) becomes the meme's description note through the same path as an owner edit (lemmas rebuilt at once; tags and embeddings by the next `description_pipeline`). The image must exist, be `active` and not flagged on dev, otherwise `409 image_gone`.
+- Accept a flag: the image is flagged with the reason mapping `duplicate` -> `duplicate_review`, the others unchanged; a duplicate also records the popularity absorption into its keeper and counts as a confirmed library duplicate. `duplicateOf` in the request overrides the suggested keeper (duplicate flags only, not the flagged image itself: `422 bad_duplicate`); a keeper missing on dev is `409 duplicate_gone`. A missing image is `409 image_gone`. An image already flagged keeps its flag and reason (`alreadyFlagged: true`, the decision is still recorded). The image stays visible on prod.
+- Accept an upload (auth A6): only the decision is written. The file reaches dev's ingestion inbox with a pull whatever the decision says (rows and files arrive at different times, a file only once it is 60 s old on prod), and it is ingested like any other file; accept and reject never look for the file or an image, and nothing links the row to the image it becomes. `finalText` is `422 bad_final_text` and `duplicateOf` `422 bad_duplicate`.
+- Reject: only the decision is written; `finalText` and `duplicateOf` are ignored. Always allowed for a pending row, also for an unreadable suggestion or a gone image.
+- `comment` (optional, both results): shown to the contributor, trimmed, at most 300 characters (`422 bad_comment` when longer or with control characters), empty means none.
+- A refusal of the flag or note write itself is `409 apply_failed`, and nothing is written.
+
+**Errors.** `{"detail": "<code>"}`: `404` `not_found` (no such pulled row); `409` `not_pending`, `already_decided`, `image_gone`, `bad_payload` (accepting an unreadable suggestion), `duplicate_gone`, `apply_failed`; `422` `bad_final_text`, `too_long`, `bad_duplicate`, `bad_comment`, `bad_cursor`, and the usual request-validation `422` (without the input) for a malformed body, id, `kind`, `state`, `user` or `limit`.
+
+| Route | Verdict | Body / query | Response |
+|---|---|---|---|
+| `GET /api/admin/contributions` | `dev_only` | `kind` (`note`, `flag`, `upload`), `user` (a user id), `state` (`pending` default: pulled as pending and undecided; `decided`; `all`), `cursor`, `limit` (1 to 100, default 50) | `200` `{items: [ContributionReviewItem], nextCursor: string \| null}`: undecided pending rows first, then the rest, oldest first inside each |
+| `GET /api/admin/contributions/contributors` | `dev_only` | | `200` `[{userId, displayName: string \| null, disabled, pending}]`: everyone with a pulled note, flag or upload, `pending` = their undecided pending rows (uploads included); by display name. Not paged: one list of everyone who ever made a suggestion |
+| `POST /api/admin/contributions/{id}/decide` | `dev_only` | `{decision: "accepted" \| "rejected", comment?, finalText?, duplicateOf?}` | `200` the `ContributionReviewItem` after the decision |
 
 ## Data Models
 
@@ -205,7 +356,7 @@ A single recorded search event.
 
 ### UploadResponse
 
-Response from `POST /api/uploads`.
+Response from `POST /api/uploads` and `POST /api/contributions/uploads`.
 
 ```json
 {
@@ -225,7 +376,8 @@ Response from `POST /api/uploads`.
   "size_bytes": "number",
   "content_type": "string",
   "status": "accepted | duplicate",
-  "index": "number (0-based position in the request's files parts)"
+  "index": "number (0-based position in the request's files parts)",
+  "contribution_id": "string (uuid; POST /api/contributions/uploads only, on accepted files; absent otherwise)"
 }
 ```
 
@@ -317,7 +469,7 @@ Accept one or more image files and write them into the ingestion inbox (`PATH_IN
 | Max file size | 20 MB per file (read in 1 MiB chunks and stopped at 20 MB + 1 byte) |
 | Max files per request | 50 |
 | Rate limit | 10 requests per minute per client IP (a batch of 1 file therefore means at most 10 files a minute) |
-| Content | The bytes must open as a real image with Pillow, in the family the extension names (JPEG, PNG, GIF, WEBP, BMP, TIFF), with at most 100,000,000 pixels (width x height) |
+| Content | The bytes must open as a real image with Pillow in one of JPEG, PNG, GIF, WEBP, BMP, TIFF (a two-frame camera JPEG counts as JPEG), with at most 100,000,000 pixels (width x height) |
 
 **Response** `200 OK` — `UploadResponse`:
 
@@ -345,7 +497,7 @@ Accept one or more image files and write them into the ingestion inbox (`PATH_IN
 }
 ```
 
-Per-file type, size or content errors are reported in `failed[]` — the rest of the batch is still saved and the response is `200`. If every file fails, `uploaded` is an empty array. A content problem is a file that is not a real image, whose format does not match its extension (for example GIF bytes named `.jpg`: rejected, never renamed) or that exceeds the pixel cap.
+Per-file type, size or content errors are reported in `failed[]` — the rest of the batch is still saved and the response is `200`. If every file fails, `uploaded` is an empty array. A content problem is a file that is not a real image of an allowed format, or that exceeds the pixel cap. A file whose real format is another allowed one than its name says (a WebP saved as `.jpg`) is **accepted and stored under its real extension**: `saved_as` and `content_type` show it, `original_filename` stays as sent (both upload routes).
 
 **`index`** is the 0-based position of the file among the `files` parts of the request, present on every `uploaded[]` and `failed[]` entry. Clients match results to the files they sent by `index`, not by name (two files may share a name, and the two lists are separate). `original_filename` is echoed exactly as the server received it; OkHttp may percent-encode a quote (`%22`) or CR/LF in a multipart file name, so a name containing those can differ from the one the client holds. A client that built the request from a list knows the index of each file, which avoids that.
 
@@ -889,12 +1041,12 @@ Retrieve the actual image file.
 
 #### Share Page (link preview)
 
-`GET /api/share/{id}` (reader: also served on prod)
+`GET /api/share/{id}` (`anon`: also served on prod, to everyone)
 
 A chat app's preview crawler does not run JavaScript, so a pasted `/memes/{id}` link shows nothing. This route answers with a small HTML page that carries Open Graph and Twitter tags and sends a person on to the real page. Read only; the clients put `<backend base>/api/share/<id>` on the clipboard for "Copy link".
 
 - **Eligibility** (in this order, each failure is `404 {"detail": "Not Found"}` with no echo of the input): `id` is a valid UUID; the image exists and its status is `active`; it is not flagged; its file exists on disk.
-- **Response**: `200 text/html; charset=utf-8`, `Cache-Control: public, max-age=300`. Every value written into the HTML is escaped; the file name is never written.
+- **Response**: `200 text/html; charset=utf-8`, `Cache-Control: public, max-age=300` on dev; on prod `Cache-Control: private, max-age=300` and `Vary: Cookie, Authorization` (the page depends on the caller, so no shared cache keeps it). Every value written into the HTML is escaped; the file name is never written.
 - **Tags**:
 
 | Tag | Value |
@@ -907,7 +1059,8 @@ A chat app's preview crawler does not run JavaScript, so a pasted `/memes/{id}` 
 | `og:url` | the share URL itself |
 | `twitter:card` | `summary_large_image` |
 
-- **Redirect** to `/memes/{id}` (`<meta http-equiv="refresh">`, `location.replace`, and a visible "Open this meme" link): relative on prod and when `GENERAL.FRONTEND_ORIGIN` is unset; on dev with that setting, `<GENERAL.FRONTEND_ORIGIN>/memes/{id}`.
+- **Redirect** to `/memes/{id}` (`<meta http-equiv="refresh">`, `location.replace`, and a visible "Open this meme" link): relative on prod and when `GENERAL.FRONTEND_ORIGIN` is unset; on dev with that setting, `<GENERAL.FRONTEND_ORIGIN>/memes/{id}`. This is the page for dev, for a signed-in caller on prod, and for everyone when `auth.anonymous_access` is `browse`.
+- **Image-only page** (prod, anonymous caller, `auth.anonymous_access: closed`): the same tags, then the picture (`<img src="/api/images/{id}">`, its alt text the description) and a link "Sign in to see more" to `/signin?next=/memes/{id}`; no script and no meta refresh. The meme page itself stays `user`.
 - **Example**: `GET /api/share/0b9f6a52-3c1e-4c7e-9a43-1f2d3e4a5b6c`
 - **Error Responses**:
   - `404`: invalid id, unknown id, not active, flagged, or file missing
@@ -1363,20 +1516,25 @@ Returns backend liveness and a live database connectivity probe.
 
 #### Capabilities
 
-Tells a client which feature groups this backend serves and which environment and stage it is. Public, no parameters. Web and Android effective visibility is the build flag AND the capability. It deliberately carries **no** git SHA, revision or schema head (the release revision lives in the database marker `memes.revision`, the schema head in `alembic_version`).
+Tells a client which feature groups this backend serves and which environment and stage it is. Public, no parameters, but it answers for the caller (session cookie or bearer token; an invalid or missing token is anonymous), so it carries `Cache-Control: private, no-store`. Web and Android effective visibility is the build flag AND the capability. It deliberately carries **no** git SHA, revision or schema head (the release revision lives in the database marker `memes.revision`, the schema head in `alembic_version`).
 
 - **URL**: `/api/diagnostics/capabilities`
 - **Method**: `GET`
 - **Response**: `CapabilitiesResponse` (`shared/schemas/capabilitiesresponse.schema.json`)
   - `stage`: `dev` or `prod` (`APP_STAGE`; unset means `dev`)
   - `environment`: `APP_ENV` of the backend (`metal`, `general` or `it`)
-  - `features`: booleans `memeFromText` (true only when a query parser is configured, `parse.model`), `concepts`, `trends`, `comics`, `ratings`, `statistics`, `uploads`, `history`, `admin`. On `dev` every group that has routes is true; on `prod` only `concepts` can be true (and `memeFromText` where a parser is configured; the prod overlay switches it off)
+  - `features`: booleans `memeFromText` (true only when a query parser is configured, `parse.model`), `concepts`, `trends`, `comics`, `ratings`, `statistics`, `uploads` (auth A6: the caller may upload memes for review, route `POST /api/contributions/uploads`; true on prod for a contributor or an admin only; the dev web page posts to the dev-only `POST /api/uploads` instead), `history`, `admin`, plus `contribute` (the caller may submit contributions, route `POST /api/contributions/notes`) and `managePeople` (the caller may manage users, route `GET /api/people/users`). On `dev` every flag is true. On `prod` a flag is true only when every route of the group has a verdict in `ROUTE_POLICY`, none is `DEV_ONLY`, and the caller's role reaches each verdict (with `auth.anonymous_access: browse` lowering `USER` to anonymous); so an anonymous visitor of a closed server sees every flag false, and `contribute` and `managePeople` stay false until the routes of those phases exist (`memeFromText` additionally needs a configured parser; the prod overlay switches it off)
+  - `role` (auth A3): the caller's role, one of `anonymous`, `user`, `contributor`, `admin`; always `admin` on `dev`. The backend always sends `role`, `contribute` and `managePeople`; they are optional in the schema so a client still decodes an older backend's answer that omits them (a missing role means anonymous or unknown, a missing flag means false)
+  - `auth` (`CapabilitiesAuth`, `shared/schemas/capabilitiesauth.schema.json`, auth A7a; always sent, optional in the schema so clients still decode an older backend's answer): `googleWebClientId` is the Google web client id the Android app asks an ID token for (`GOOGLE_OAUTH_CLIENT_ID`; `null` when unset or the staging placeholder `not-configured`), `anonymousAccess` is `auth.anonymous_access` (`closed` or `browse`). On `dev` always `{"googleWebClientId": null, "anonymousAccess": "browse"}` (dev enforces nothing)
 - **Example**: `GET /api/diagnostics/capabilities` on a prod backend
 
 ```json
 { "stage": "prod", "environment": "general",
   "features": { "memeFromText": false, "concepts": true, "trends": false, "comics": false,
-                "ratings": false, "statistics": false, "uploads": false, "history": false, "admin": false } }
+                "ratings": false, "statistics": false, "uploads": false, "history": false, "admin": false,
+                "contribute": false, "managePeople": false },
+  "auth": { "googleWebClientId": "123-abc.apps.googleusercontent.com", "anonymousAccess": "closed" },
+  "role": "user" }
 ```
 
 #### Statistics

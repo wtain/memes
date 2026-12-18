@@ -1,6 +1,6 @@
 # Meme from text: project tracker
 
-Status: draft
+Status: done
 Originates from: docs/superpowers/specs/2026-10-02-meme-from-text/README.md
 
 Created 2026-10-02. Each project is a meaningful part of the feature, with its own design spec (written when the project is
@@ -9,7 +9,7 @@ together deliver "meme from text". Project status uses the spec lifecycle values
 `implementation`, `done`), with `not started` before a spec exists. Board tasks (`board/todo`, see `docs/process/process.md`)
 are created per project when it starts, and listed in the Tasks column.
 
-Epic-level ADRs (all `proposed`): ADR-001 flow style, ADR-002 taxonomy and representation, ADR-003 retrieval and fusion.
+Epic-level ADRs (all `accepted`): ADR-001 flow style, ADR-002 taxonomy and representation, ADR-003 retrieval and fusion.
 
 ## Projects
 

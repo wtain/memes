@@ -4,7 +4,8 @@ import type { MemesApi } from "../../api/MemesApi"
 import { countText, per100Text, stampText } from "../../discovery/format"
 import type { DiscoveryMemes, MemesParams, MemeSort } from "../../discovery/types"
 import { useDiscoveryData } from "../../discovery/useDiscoveryData"
-import { CheckField, NumberField, SelectField, SIZES } from "./fields"
+import { CheckField, NumberField, SelectField } from "./fields"
+import { SIZES } from "./sizes"
 import ResultState from "./ResultState"
 
 const SORTS: readonly MemeSort[] = ["per_100", "redrops", "redrops_window", "popularity", "saves", "impressions"]
