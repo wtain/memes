@@ -145,8 +145,3 @@ def score_candidates(arguments: Mapping, config: RetrievalConfig, similarity: Si
               for raw in arguments["candidates"]]
     return [{"imageId": item.candidate.image_id, "score": item.score, "explanation": explanation_dict(item)}
             for item in rank_candidates(scored)]
-
-
-def explain_results(arguments: Mapping) -> list[dict]:
-    """The explanation objects of already scored results (identity helper kept for the agent layer)."""
-    return [item["explanation"] for item in arguments.get("items", [])]
