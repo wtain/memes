@@ -149,10 +149,6 @@ class AuthRepository:
         stmt = select(User).where(User.id == user_id).execution_options(populate_existing=True)
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
-    async def get_invite(self, invite_id: uuid.UUID) -> Invite | None:
-        stmt = select(Invite).where(Invite.id == invite_id).execution_options(populate_existing=True)
-        return (await self.session.execute(stmt)).scalar_one_or_none()
-
     async def get_invite_for_update(self, invite_id: uuid.UUID) -> Invite | None:
         """The invite row, locked until the transaction ends and re-read, so a claim that committed first is seen."""
         stmt = select(Invite).where(Invite.id == invite_id).with_for_update().execution_options(populate_existing=True)
