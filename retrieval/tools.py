@@ -5,11 +5,10 @@ JSON-schema dictionaries like parse/tool.py's. The endpoint adds `meme` (hydrate
 from typing import Mapping
 
 from parse.schema import LANGUAGES
-from retrieval.config import AXES, RetrievalConfig
-from retrieval.fusion import explanation_dict, fuse, rank_candidates
-from retrieval.model import Candidate, Filters, QueryView
+from retrieval.config import AXES
+from retrieval.fusion import explanation_dict
+from retrieval.model import Filters
 from retrieval.pipeline import MemeFromTextPipeline, SearchRequest, SearchResult
-from retrieval.similarity import SimilarityIndex
 
 SEARCH_INPUT_SCHEMA = {
     "type": "object",
@@ -41,17 +40,6 @@ SEARCH_OUTPUT_SCHEMA = {
     },
     "required": ["items", "hasNext", "profile", "degraded", "fallback", "meta"],
 }
-
-SCORE_INPUT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "query": {"$ref": "queryprofile.schema.json"},
-        "candidates": {"type": "array", "items": {"type": "object"}},
-        "lexicalActive": {"type": "boolean"},
-    },
-    "required": ["candidates", "query"],
-}
-
 
 def _filters(raw) -> Filters:
     if raw is None:
@@ -125,23 +113,3 @@ async def search_memes_from_text(arguments, pipeline: MemeFromTextPipeline, repo
     """Raises ValueError for a malformed call (and InvalidProfile for an invalid edited profile); model failures
     come back as a degraded result."""
     return result_dict(await pipeline.search(build_request(arguments), repository))
-
-
-def _candidate_from_dict(raw: Mapping) -> Candidate:
-    return Candidate(
-        image_id=raw["imageId"], situation_text=raw.get("situationText"), use_when=raw.get("useWhen"),
-        cosine=raw.get("cosine"),
-        values={axis: tuple((key, float(confidence)) for key, confidence in pairs)
-                for axis, pairs in (raw.get("values") or {}).items()},
-        lexical=float(raw.get("lexical", 0.0)), axis_path=bool(raw.get("axisPath", True)),
-        cluster_id=raw.get("clusterId"))
-
-
-def score_candidates(arguments: Mapping, config: RetrievalConfig, similarity: SimilarityIndex) -> list[dict]:
-    """Score and rank candidate dicts against a query profile (pure; no database, no model)."""
-    query = QueryView.from_profile(arguments["query"])
-    lexical_active = bool(arguments.get("lexicalActive", False))
-    scored = [fuse(_candidate_from_dict(raw), query, config, similarity, lexical_active=lexical_active)
-              for raw in arguments["candidates"]]
-    return [{"imageId": item.candidate.image_id, "score": item.score, "explanation": explanation_dict(item)}
-            for item in rank_candidates(scored)]
