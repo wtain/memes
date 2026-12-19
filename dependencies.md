@@ -5,6 +5,14 @@ surfaced. Written 2026-07-21 after merging PRs #64–80 and hitting a `pip insta
 failure caused by the drift below. See `.github/dependabot.yml` for the live config
 and `CLAUDE.md`'s "Python environments" section for the requirements-file inventory.
 
+## Reviewing Dependabot PRs
+
+A PR is merged only when its CI is green, the release is at least 14 days old (a young release may carry a
+supply-chain attack), OSV lists no advisory for the new version, nothing installed requires a conflicting
+version, and the PR's own branch is brought up to date with `main` first, so CI tested what lands. Merge one at a
+time and pin the merge to the tested commit (`gh pr merge --match-head-commit`). A blocker (a major
+that needs a config change, a conflict) is fixed on the PR branch; Dependabot stops rebasing it after that.
+
 ## How Dependabot's pip ecosystem actually discovers files
 
 A single `dependabot.yml` entry with `package-ecosystem: pip` and a `directory:` does
