@@ -45,6 +45,14 @@ They are restored as they were and are not maintained: most predate schema and A
 | `ollama_describe_images.py` | Runs the YOLO animal and object detector over all images | no |
 | `register_images.py` | Unfinished: lists registered file names | no |
 
+Removed with the legacy rules engine; they exist at commit `f89c4f3b` (restore the same way, with `--source=f89c4f3b`). The spot checks need `rules/engine.py`, which is removed too.
+
+| File | What it did |
+|---|---|
+| `rules/engine.py`, `tests/rules/test_engine.py` | The old regex/substring tagging engine and its tests |
+| `batch/tools/convert_rules.py` | One-off converter of `rules.general.json` into the YAML tagging files |
+| `batch/tools/spot_check_{band,burzum,losses,mem,metal_losses}.py` | Compared the old engine with `ConceptTagger` on single words |
+
 | Other file | What it did |
 |---|---|
 | `embeddingutils/embeddings.py` | CLIP text-label scorer used by `embed.py` |

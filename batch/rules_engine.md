@@ -160,7 +160,7 @@ Three mechanisms, all part of the design:
    thresholds 1.0 the new engine reproduces current binary behavior exactly — a clean baseline for the diff tool).
 2. New batch (rework of `build_tags_from_ocr.py`) uses `ConceptTagger`; same `TagsSaver` integration.
    The engine is text-source-agnostic; the descriptions batch migrates the same way afterwards.
-3. Old `rules/engine.py` and `rules.general.json` are retired once the diff between old and new output is reviewed.
+3. Old `rules/engine.py` is removed; `rules.general.json` stays as the vocabulary `build_bow` compares against (`rules.file`).
 
 ## Proposed defaults (open to revision)
 
