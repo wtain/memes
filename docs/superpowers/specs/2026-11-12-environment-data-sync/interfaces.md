@@ -262,7 +262,7 @@ added and what would be overwritten. The report module is `sync/report.py` (SC);
 
 **Files** (in `runs/<runid>/`, section a): `report.json` (machine-readable, complete; only the id lists of large pulled tables are cut at `sync.report.max_ids`, with a count and range instead) and `report.md` (human; the same sections; every list capped at the first N ids, `--top N`, default `sync.report.top_n` = 50, with a line "N more in report.json").
 The same content is printed on stdout in summary form (headline counts and bytes per section, guards that would trip, plan hash, the apply command) and, if `--json PATH` is given, `report.json` is also written there. A dry run writes them into a folder
-carrying the `dry` marker (no consumer accepts it as input; the report is for the owner). An apply writes the same files into its own folder with `dry: false` and an extra `result` block (what was actually committed, per section). A run that fails the handshake or a
+carrying the `dry` marker (no consumer accepts it as input; the report is for the owner). An apply writes the same files into its own folder with `dry: false` and an extra `result` block (what was actually committed, per section). No tool compares it with the plan at run time; the tests do (`tests/sync/report_helpers.py::plan_vs_result`: a count below the plan is accepted only when the difference is listed under `skipped`). A run that fails the handshake or a
 precondition (exit 2) still writes a report holding the handshake and precondition results and nothing else.
 
 **Categories** (per tool, and within it per table or per file set; a section is one tool's part of the report):
