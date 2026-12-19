@@ -50,6 +50,7 @@ Removed with the legacy rules engine; they exist at commit `f89c4f3b` (restore t
 | File | What it did |
 |---|---|
 | `rules/engine.py`, `tests/rules/test_engine.py` | The old regex/substring tagging engine and its tests |
+| `batch/experimental/detect_embeddings.py` | Scored one image (hardcoded workstation path) against CLIP text labels with `transformers`; at commit `f5cd7330` |
 | `batch/tools/convert_rules.py` | One-off converter of `rules.general.json` into the YAML tagging files |
 | `batch/tools/spot_check_{band,burzum,losses,mem,metal_losses}.py` | Compared the old engine with `ConceptTagger` on single words |
 
