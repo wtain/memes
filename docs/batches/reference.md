@@ -212,6 +212,14 @@ check_image_popularity      → reports drift of the cached images.popularity ag
                                (not run-tracked, not admin-triggerable, not scheduled). See
                                docs/superpowers/specs/2026-10-26-meme-popularity/2026-10-26-p1-data-model-and-absorption-rules-design.md.
 
+rename_rejected_namesakes   → one-off cleanup before images.filename gets a unique index: a rejected image's file is gone but its
+                               row kept the name, and a re-ingested file was registered under it. Renames the rejected row
+                               (database only) to <stem>.rejected-<first 8 hex of id><ext>; the non-rejected row keeps the
+                               name (among rejected rows only, the oldest). A group with several non-rejected rows is reported,
+                               not renamed. Dry run by default, --apply writes in one transaction; idempotent. Shell only (not
+                               run-tracked, not admin-triggerable, not scheduled). See
+                               docs/superpowers/specs/2026-12-20-unique-image-filename.md.
+
 detect_file_duplicates      → byte-identical files: keeps the oldest, flags the rest, and records the keeper as
                                the winner of each flagged copy's popularity absorption (metrics key
                                popularity_skipped). Flagging with `duplicateOf` (mark_flagged, the /duplicates page,

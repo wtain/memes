@@ -247,7 +247,7 @@ jobs; `ingest_abort` abandons a bulk.
 `python -m evaluation` (gold-set harness, database commands need the read-only role).
 
 **Maintenance:** `detect_file_duplicates`, `deduplicate_ocr_texts`, `move_flagged`, `unregister_deleted_images`,
-`remove_singletons`, `fix_image_formats`, `check_image_popularity`, `detect_entities_and_tag`,
+`remove_singletons`, `fix_image_formats`, `check_image_popularity`, `rename_rejected_namesakes`, `detect_entities_and_tag`,
 `tag_images_from_concepts`, `reset_ocr_status`, `load_images_from_internet`.
 
 #### Before you run or change a batch job
