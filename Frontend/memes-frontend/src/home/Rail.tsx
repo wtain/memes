@@ -17,6 +17,7 @@ type RailProps = {
 }
 
 const SKELETON_COUNT = 6
+// The scroller clips on both axes, so its padding (undone by negative margins) leaves room for the hover zoom.
 const CARD_CELL = "w-40 sm:w-44 shrink-0 snap-start"
 
 export function Rail({ title, subtitle, seeAllTo, feed, memesApi, onOpenMeme, onRetry, errorMessage }: RailProps) {
@@ -25,7 +26,7 @@ export function Rail({ title, subtitle, seeAllTo, feed, memesApi, onOpenMeme, on
 
   return (
     <section aria-labelledby={headingId} aria-busy={feed.status === "loading" ? true : undefined} className="mt-8">
-      <div className="flex items-end justify-between gap-4">
+      <div className="relative z-10 flex items-end justify-between gap-4">
         <div>
           <h2 id={headingId} className="text-xl font-semibold text-fg">{title}</h2>
           {subtitle && <p className="text-sm text-fg-muted">{subtitle}</p>}
@@ -41,7 +42,7 @@ export function Rail({ title, subtitle, seeAllTo, feed, memesApi, onOpenMeme, on
           action={<Button onClick={onRetry}>Try again</Button>}
         />
       ) : (
-        <div className="mt-4 flex snap-x snap-proximity gap-4 overflow-x-auto pb-2">
+        <div className="-mx-12 -mb-14 -mt-12 flex snap-x snap-proximity scroll-px-12 gap-4 overflow-x-auto px-12 pb-16 pt-16">
           {feed.status === "loading"
             ? Array.from({ length: SKELETON_COUNT }, (_, i) => (
                 <div key={i} className={CARD_CELL}>

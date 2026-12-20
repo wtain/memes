@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react"
 import { TagList } from "./TagList"
 import { CardComicsAction } from "./comics/CardComicsAction"
 import { MemeActions } from "./MemeActions"
+import { useHoverZoom, ZOOM_SCALE } from "./useHoverZoom"
 import { useFeature } from "../features/useFeature"
 import { Badge, Button, Card, FlagIcon } from "../ui"
 import type { MemesApi } from "../api/MemesApi"
@@ -35,6 +36,7 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const descriptionId = useId()
+  const { attach, zoomed, shift, onMouseEnter, onMouseLeave, cancel } = useHoverZoom()
 
   const textLines = meme.text ?? []
   const description = textLines.join(" ").slice(0, 120)
@@ -69,7 +71,12 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
     <Card
       interactive
       data-testid="card-root"
-      className={`group relative flex h-full flex-col ${curator && isFlagged ? "ring-2! ring-danger!" : ""}`}
+      ref={attach}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onClickCapture={cancel}
+      style={zoomed ? { transform: `translate(${shift.x}px, ${shift.y}px) scale(${ZOOM_SCALE})` } : undefined}
+      className={`group relative flex h-full flex-col motion-safe:transition-[transform,box-shadow]! motion-safe:duration-200 ${zoomed ? "z-30 shadow-card-hover" : ""} ${curator && isFlagged ? "ring-2! ring-danger!" : ""}`}
     >
       <div className="relative">
         <a href={href ?? `/memes/${meme.id}`} onClick={onImageClick} className="block focus-visible:outline-offset-[-2px]">
@@ -87,7 +94,11 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
           <Badge tone="danger" className="absolute left-2 top-2">Flagged</Badge>
         )}
 
-        <div className={`absolute right-2 top-2 flex max-w-[calc(100%-1rem)] flex-col items-end gap-1 rounded-md bg-scrim has-[[data-keep-visible]]:opacity-100 ${REVEAL}`}>
+        <div
+          data-testid="card-actions"
+          style={zoomed ? { transform: `scale(${1 / ZOOM_SCALE})` } : undefined}
+          className={`absolute right-2 top-2 origin-top-right motion-safe:transition-[opacity,transform] flex max-w-[calc(100%-1rem)] flex-col items-end gap-1 rounded-md bg-scrim has-[[data-keep-visible]]:opacity-100 ${REVEAL}`}
+        >
           <MemeActions meme={meme} memesApi={memesApi} layout="bar" />
           {showBar && (
             <div role="group" aria-label="Curator actions" className="flex flex-wrap items-center justify-end gap-1">
@@ -114,7 +125,7 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
             size="sm"
             variant="ghost"
             className={`absolute bottom-2 right-2 bg-scrim text-white! hover:bg-black/70 ${REVEAL}`}
-            onClick={e => { e.stopPropagation(); setShowText(true) }}
+            onClick={e => { e.stopPropagation(); cancel(); setShowText(true) }}
           >
             OCR
           </Button>
