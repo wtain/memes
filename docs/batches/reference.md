@@ -743,7 +743,9 @@ on (never hash dedup: a resume claims no more inbox files; adding files is `inge
 and the `--status pending` jobs take `--bulk-id`; without it the pending jobs cover the pending images of every open bulk past
 `hash_dedup` (`status_condition` in `repository/images.py`). After `build_ocr_lemmas` the prep runs the enrichment steps
 (`ingestion.enrichment_steps`, default `build_tags_from_ocr --status pending`); one that fails or cannot take a pending
-status is skipped and never fails the prep. After the OCR step the prep checks that no pending image of the
+status is skipped and never fails the prep. The tagging steps (`build_tags_from_ocr`, `build_tags_from_descriptions`,
+`build_tags_from_notes`) are not even started where the environment has no tagging vocabulary (`it`: no `tags.it.yaml`), with a
+line in the log. After the OCR step the prep checks that no pending image of the
 bulk is left without OCR (an image the OCR skipped for lack of memory stays `processing`); if one is, it fails with
 `OcrIncompleteError` naming the count and `--bulk-id`, before the lemma, text-heavy and Tier A steps, so such an image cannot be
 promoted unreviewed. Resuming the prep runs the OCR step again, which picks it up. An image that can never be OCR-ed (an
