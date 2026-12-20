@@ -23,6 +23,7 @@ import numpy as np
 from concurrent.futures import ThreadPoolExecutor
 from easyocr import easyocr
 
+import gc
 import time
 import uuid
 
@@ -39,8 +40,71 @@ from metrics.listener import SimpleMetricsListener
 from Storage.db import AsyncSessionLocal
 from repository.image_procesing_status import ImageProcessingStatusRepository
 from repository.images import ImagesRepository, pending_scope_bulk_ids
+from repository.ingestion_bulks import IngestionBulkRepository
 
 PIPELINE = "easyocr:en"
+
+# Running out of memory (host RAM in numpy/cv2, or CUDA) on one image must not end a run of thousands: that image is skipped and
+# retried by the next run. A run in which this keeps happening has a real memory problem, so it stops.
+try:
+    from torch.cuda import OutOfMemoryError as _CudaOutOfMemoryError
+    OUT_OF_MEMORY_ERRORS: tuple = (MemoryError, _CudaOutOfMemoryError)
+except ImportError:  # pragma: no cover - torch is a dependency of the OCR stack
+    OUT_OF_MEMORY_ERRORS = (MemoryError,)
+MAX_CONSECUTIVE_OUT_OF_MEMORY = 5
+
+
+def _release_memory() -> None:
+    """After an out-of-memory error: drop what the failed image still holds, host side and GPU cache."""
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # never let the cleanup hide the original problem
+        pass
+
+
+def ocr_all_languages(readers: dict, trocr, file: str, img, variants, read_t: float, prep_t: float):
+    """OCR one image in every language. Returns ([(language, merged results)], total OCR seconds). Nothing is stored here:
+    the caller stores the results only when every language succeeded, so an image is never half saved."""
+    results = []
+    total_ocr_t = 0.0
+    for language, reader in readers.items():
+        t0 = time.perf_counter()
+
+        if isinstance(reader, TesseractReader):
+            merged = reader.readtext(img)
+        else:
+            variant_results = []
+            for _, variant_img in variants:
+                result = reader.readtext(variant_img)
+                variant_results.append(result)
+            merged = merge_results(variant_results)
+
+        if language == "en" and trocr is not None:
+            try:
+                merged = trocr.rerecognize(img, merged)
+            except Exception as e:
+                print(f"TrOCR rerecognize failed for {file}: {e}")
+
+        t_ocr = time.perf_counter() - t0
+        total_ocr_t += t_ocr
+
+        print(
+            f"{file} [{language}]: "
+            f"read={read_t:.3f}s "
+            f"prep={prep_t:.3f}s "
+            f"ocr={t_ocr:.3f}s "
+            f"total={read_t + prep_t + t_ocr:.3f}s"
+        )
+
+        print(f"\n=== {file} [{language}] ===")
+        for _, text, confidence in merged:
+            print(f"  {text!r} ({confidence:.2f})")
+
+        results.append((language, merged))
+    return results, total_ocr_t
 
 
 async def io_producer(path, io_queue, pipeline, metrics_listener, tracker: ProgressTracker, target_status: str = "active",
@@ -172,49 +236,33 @@ async def gpu_consumer(
     except Exception as e:
         print(f"TrOCR unavailable ({e}), skipping fallback for stylized fonts.")
 
+    consecutive_out_of_memory = 0
     while True:
         item = await queue.get()
         if item is None:
             break
 
         file, img, read_t, prep_t, image = item
-        variants = generate_variants(img)
 
-        total_ocr_t = 0.0
-        for language, reader in readers.items():
+        try:
+            variants = generate_variants(img)
+            results, total_ocr_t = ocr_all_languages(readers, trocr, file, img, variants, read_t, prep_t)
+        except OUT_OF_MEMORY_ERRORS as e:
+            consecutive_out_of_memory += 1
+            print(f"Out of memory while reading {file} ({type(e).__name__}: {e}); image skipped, the next run retries it "
+                  f"({consecutive_out_of_memory} in a row)")
+            metrics_listener.increment("skipped.out_of_memory")
+            tracker.skip()
+            _release_memory()
+            if consecutive_out_of_memory >= MAX_CONSECUTIVE_OUT_OF_MEMORY:
+                await committer.close()  # what was read before is committed, not rolled back
+                raise RuntimeError(
+                    f"{consecutive_out_of_memory} images in a row ran out of memory: stopping, free memory "
+                    f"(other OCR jobs, the GPU) and run again") from e
+            continue
+        consecutive_out_of_memory = 0
 
-            t0 = time.perf_counter()
-
-            if isinstance(reader, TesseractReader):
-                merged = reader.readtext(img)
-            else:
-                variant_results = []
-                for _, variant_img in variants:
-                    result = reader.readtext(variant_img)
-                    variant_results.append(result)
-                merged = merge_results(variant_results)
-
-            if language == "en" and trocr is not None:
-                try:
-                    merged = trocr.rerecognize(img, merged)
-                except Exception as e:
-                    print(f"TrOCR rerecognize failed for {file}: {e}")
-
-            t_ocr = time.perf_counter() - t0
-            total_ocr_t += t_ocr
-
-            print(
-                f"{file} [{language}]: "
-                f"read={read_t:.3f}s "
-                f"prep={prep_t:.3f}s "
-                f"ocr={t_ocr:.3f}s "
-                f"total={read_t + prep_t + t_ocr:.3f}s"
-            )
-
-            print(f"\n=== {file} [{language}] ===")
-            for _, text, confidence in merged:
-                print(f"  {text!r} ({confidence:.2f})")
-
+        for language, merged in results:
             metrics_listener.increment("saved")
             await committer.add_language_result(image, language, merged)
 
@@ -291,11 +339,14 @@ async def run(path: str, batch_size: int = 100, progress_every: int = 10, target
 
     tracker.summary()
     metrics_listener.print()
+    # Recorded in the run's stats (Admin, run history), not only printed: those images have no OCR text yet.
+    out_of_memory = metrics_listener.counters_dict().get("skipped.out_of_memory", 0)
+    skipped = {"skipped_out_of_memory": out_of_memory} if out_of_memory else {}
     if not refresh_stale:
-        return {}
+        return skipped
     refreshed = metrics_listener.counters_dict().get("refreshed", 0)
     return {**refresh_stats(selected=len(refresh_images), refreshed=refreshed,
-                            failed=len(refresh_images) - refreshed)}
+                            failed=len(refresh_images) - refreshed), **skipped}
 
 
 async def _process(path: str, target_status: str, refresh_stale: bool = False,
@@ -304,6 +355,23 @@ async def _process(path: str, target_status: str, refresh_stale: bool = False,
     progress_every = settings.GENERAL.PROGRESS_EVERY
     return await run(path, batch_size=batch_size, progress_every=progress_every, target_status=target_status,
                      refresh_stale=refresh_stale, bulk_id=bulk_id)
+
+
+BULK_STAT = "ocr_skipped_out_of_memory"
+
+
+async def _record_bulk_stat(bulk_id: uuid.UUID | None, target_status: str, stats: dict) -> None:
+    """Shows the images the OCR skipped for lack of memory on the ingestion bulk (the /ingestion page lists the bulk's stats).
+    Set, not added: the figure is what this run left unprocessed, and a retry that fixes it clears it. Best effort: the OCR is
+    done, a failed stats write must not fail the run."""
+    if bulk_id is None or target_status != "pending":
+        return
+    try:
+        async with AsyncSessionLocal() as session:
+            await IngestionBulkRepository(session).set_stats(bulk_id, {BULK_STAT: stats.get("skipped_out_of_memory") or None})
+            await session.commit()
+    except Exception as e:
+        print(f"Could not record {BULK_STAT} on the bulk: {type(e).__name__}: {e}")
 
 
 async def main(trigger: str = "manual", run_id: uuid.UUID | None = None,
@@ -315,13 +383,15 @@ async def main(trigger: str = "manual", run_id: uuid.UUID | None = None,
     if run_id is not None:
         async with finish_existing_run(run_id):
             stats = await _process(resolved_path, target_status, refresh_stale, bulk_id)
-            if refresh_stale and stats:
+            if stats:
                 await record_stats(run_id, stats)
+            await _record_bulk_stat(bulk_id, target_status, stats)
     else:
         async with tracked_run(kind="extract_text_from_memes", trigger=trigger) as new_run_id:
             stats = await _process(resolved_path, target_status, refresh_stale, bulk_id)
-            if refresh_stale and stats:
+            if stats:
                 await record_stats(new_run_id, stats)
+            await _record_bulk_stat(bulk_id, target_status, stats)
 
 
 """

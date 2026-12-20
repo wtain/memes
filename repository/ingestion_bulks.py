@@ -167,6 +167,22 @@ class IngestionBulkRepository:
         bulk.stats = _add_numbers(bulk.stats, stats)
         await self._session.flush()
 
+    async def set_stats(self, bulk_id: uuid.UUID, stats: dict) -> None:
+        """Sets the given keys to the given values (a value of None removes the key), unlike add_stats, which sums. For a
+        figure that describes the bulk's current state and is recomputed by each run (a retry that fixes it must be able to
+        clear it)."""
+        bulk = await self._locked(bulk_id)
+        if bulk is None:
+            return
+        out = dict(bulk.stats or {})
+        for key, value in stats.items():
+            if value is None:
+                out.pop(key, None)
+            else:
+                out[key] = value
+        bulk.stats = out
+        await self._session.flush()
+
     async def _close(self, bulk_id: uuid.UUID, status: str) -> None:
         """Only an open bulk can be closed: a completed, aborted or merged one keeps its completed_at."""
         bulk = await self._locked(bulk_id)
