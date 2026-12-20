@@ -20,10 +20,12 @@ if hasattr(sys.stdout, "reconfigure"):
 
 import cv2
 import numpy as np
+from PIL import Image as PilImage
 from concurrent.futures import ThreadPoolExecutor
 from easyocr import easyocr
 
 import gc
+import io
 import time
 import uuid
 
@@ -172,7 +174,22 @@ async def io_producer(path, io_queue, pipeline, metrics_listener, tracker: Progr
         await io_queue.put(None)
 
 
-async def cpu_worker(io_queue, cpu_queue, executor, metrics_listener):
+def decode_image(data: bytes):
+    """BGR array of the image bytes, or None when neither decoder reads them. OpenCV does not read every format
+    (a GIF came back as None, leaving the image 'processing' for ever), so Pillow gets a second try; of an animation
+    it takes the first frame."""
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if img is not None:
+        return img
+    try:
+        with PilImage.open(io.BytesIO(data)) as pil:
+            rgb = np.asarray(pil.convert("RGB"))
+    except Exception:
+        return None
+    return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+
+
+async def cpu_worker(io_queue, cpu_queue, executor, metrics_listener, tracker=None):
     loop = asyncio.get_running_loop()
 
     while True:
@@ -187,13 +204,16 @@ async def cpu_worker(io_queue, cpu_queue, executor, metrics_listener):
             t0 = time.perf_counter()
 
             try:
-                arr = np.frombuffer(data, np.uint8)
-                img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-
+                img = decode_image(data)
             except cv2.error as e:
                 print(e)
                 img = None
                 metrics_listener.increment("error.processing")
+            if img is None:
+                print(f"Error: {file} cannot be decoded, it gets no OCR text")
+                metrics_listener.increment("error.undecodable")
+                if tracker is not None:
+                    tracker.skip()
 
             return img, time.perf_counter() - t0
 
@@ -327,7 +347,7 @@ async def run(path: str, batch_size: int = 100, progress_every: int = 10, target
             )
             await asyncio.gather(
                 producer,
-                cpu_worker(io_queue, cpu_queue, cpu_executor, metrics_listener),
+                cpu_worker(io_queue, cpu_queue, cpu_executor, metrics_listener, tracker),
                 gpu_consumer(cpu_queue, PIPELINE, metrics_listener, committer, tracker, refresh=refresh_stale),
             )
             await committer.close()

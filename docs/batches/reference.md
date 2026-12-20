@@ -750,8 +750,8 @@ status is skipped and never fails the prep. The tagging steps (`build_tags_from_
 line in the log. After the OCR step the prep checks that no pending image of the
 bulk is left without OCR (an image the OCR skipped for lack of memory stays `processing`); if one is, it fails with
 `OcrIncompleteError` naming the count and `--bulk-id`, before the lemma, text-heavy and Tier A steps, so such an image cannot be
-promoted unreviewed. Resuming the prep runs the OCR step again, which picks it up. An image that can never be OCR-ed (an
-undecodable file) blocks the prep the same way until it is rejected or removed.
+promoted unreviewed. Resuming the prep runs the OCR step again, which picks it up. OpenCV decodes the file and Pillow is the second try (a GIF is not read by every OpenCV build; of an animation the first frame is read).
+An image neither can read (counted as `error.undecodable`, its file name is printed) is never OCR-ed and blocks the prep the same way until it is rejected or removed.
 
 Several bulks at once: the admin trigger of `ingest_auto_prep` takes an optional body `{bulk_id, limit, name}` and those of
 `ingest_find_duplicates_tier_b`, `ingest_text_filter` and `ingest_promote` take `{bulk_id}` only, and `/admin/batches` has a Start bulk form; `/ingestion` has a bulk selector
