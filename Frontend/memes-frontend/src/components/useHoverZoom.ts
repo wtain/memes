@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 
-export const ZOOM_DELAY_MS = 1000
-export const ZOOM_SCALE = 1.5
+export const ZOOM_DELAY_MS = 500
+export const ZOOM_SCALE = 2
 const EDGE_MARGIN = 8
 
 type Rect = { left: number; top: number; width: number; height: number }

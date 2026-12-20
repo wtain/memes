@@ -1,6 +1,7 @@
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import MemeCard from './MemeCard'
+import { ZOOM_DELAY_MS, ZOOM_SCALE } from './useHoverZoom'
 import { FeaturesContext } from '../features/useFeature'
 import { makeMockApi } from '../test/mockApi'
 import type { Meme } from '../types/generated/all'
@@ -323,18 +324,18 @@ describe('MemeCard selection (duplicates review)', () => {
       return screen.getByTestId('card-root')
     }
 
-    it('is not zoomed before one second of hover', () => {
+    it('is not zoomed before the hover delay', () => {
       const root = renderCard()
       fireEvent.pointerEnter(root)
-      act(() => { vi.advanceTimersByTime(999) })
+      act(() => { vi.advanceTimersByTime(ZOOM_DELAY_MS - 1) })
       expect(root.style.transform).toBe('')
     })
 
-    it('zooms after one second and restores on mouse leave', () => {
+    it('zooms after the hover delay and restores on mouse leave', () => {
       const root = renderCard()
       fireEvent.pointerEnter(root)
-      act(() => { vi.advanceTimersByTime(1000) })
-      expect(root.style.transform).toContain('scale(1.5)')
+      act(() => { vi.advanceTimersByTime(ZOOM_DELAY_MS) })
+      expect(root.style.transform).toContain(`scale(${ZOOM_SCALE})`)
       expect(root.className).toContain('z-30')
       fireEvent.pointerLeave(root)
       expect(root.style.transform).toBe('')
@@ -346,15 +347,15 @@ describe('MemeCard selection (duplicates review)', () => {
       const actions = screen.getByTestId('card-actions')
       expect(actions.style.transform).toBe('')
       fireEvent.pointerEnter(root)
-      act(() => { vi.advanceTimersByTime(1000) })
-      expect(actions.style.transform).toBe(`scale(${1 / 1.5})`)
+      act(() => { vi.advanceTimersByTime(ZOOM_DELAY_MS) })
+      expect(actions.style.transform).toBe(`scale(${1 / ZOOM_SCALE})`)
       expect(actions.className).toContain('origin-top-right')
     })
 
     it('un-zooms when the OCR overlay opens', () => {
       const root = renderCard()
       fireEvent.pointerEnter(root)
-      act(() => { vi.advanceTimersByTime(1000) })
+      act(() => { vi.advanceTimersByTime(ZOOM_DELAY_MS) })
       fireEvent.click(screen.getByRole('button', { name: 'OCR' }))
       expect(root.style.transform).toBe('')
     })

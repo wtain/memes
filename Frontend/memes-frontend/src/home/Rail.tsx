@@ -42,7 +42,7 @@ export function Rail({ title, subtitle, seeAllTo, feed, memesApi, onOpenMeme, on
           action={<Button onClick={onRetry}>Try again</Button>}
         />
       ) : (
-        <div className="-mx-4 -mb-14 -mt-12 flex snap-x snap-proximity scroll-px-4 gap-4 overflow-x-auto px-4 pb-16 pt-16">
+        <div className="-mx-4 -mb-[6.5rem] -mt-24 flex snap-x snap-proximity scroll-px-4 gap-4 overflow-x-auto px-4 pb-28 pt-28">
           {feed.status === "loading"
             ? Array.from({ length: SKELETON_COUNT }, (_, i) => (
                 <div key={i} className={CARD_CELL}>
