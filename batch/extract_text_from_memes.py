@@ -40,6 +40,7 @@ from metrics.listener import SimpleMetricsListener
 from Storage.db import AsyncSessionLocal
 from repository.image_procesing_status import ImageProcessingStatusRepository
 from repository.images import ImagesRepository, pending_scope_bulk_ids
+from repository.ingestion_bulks import IngestionBulkRepository
 
 PIPELINE = "easyocr:en"
 
@@ -356,6 +357,23 @@ async def _process(path: str, target_status: str, refresh_stale: bool = False,
                      refresh_stale=refresh_stale, bulk_id=bulk_id)
 
 
+BULK_STAT = "ocr_skipped_out_of_memory"
+
+
+async def _record_bulk_stat(bulk_id: uuid.UUID | None, target_status: str, stats: dict) -> None:
+    """Shows the images the OCR skipped for lack of memory on the ingestion bulk (the /ingestion page lists the bulk's stats).
+    Set, not added: the figure is what this run left unprocessed, and a retry that fixes it clears it. Best effort: the OCR is
+    done, a failed stats write must not fail the run."""
+    if bulk_id is None or target_status != "pending":
+        return
+    try:
+        async with AsyncSessionLocal() as session:
+            await IngestionBulkRepository(session).set_stats(bulk_id, {BULK_STAT: stats.get("skipped_out_of_memory") or None})
+            await session.commit()
+    except Exception as e:
+        print(f"Could not record {BULK_STAT} on the bulk: {type(e).__name__}: {e}")
+
+
 async def main(trigger: str = "manual", run_id: uuid.UUID | None = None,
                path: str | None = None, target_status: str = "active", refresh_stale: bool = False,
                bulk_id: uuid.UUID | None = None) -> None:
@@ -367,11 +385,13 @@ async def main(trigger: str = "manual", run_id: uuid.UUID | None = None,
             stats = await _process(resolved_path, target_status, refresh_stale, bulk_id)
             if stats:
                 await record_stats(run_id, stats)
+            await _record_bulk_stat(bulk_id, target_status, stats)
     else:
         async with tracked_run(kind="extract_text_from_memes", trigger=trigger) as new_run_id:
             stats = await _process(resolved_path, target_status, refresh_stale, bulk_id)
             if stats:
                 await record_stats(new_run_id, stats)
+            await _record_bulk_stat(bulk_id, target_status, stats)
 
 
 """

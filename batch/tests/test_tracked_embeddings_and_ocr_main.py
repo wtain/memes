@@ -93,3 +93,43 @@ class TestExtractTextRecordsSkippedImages:
             await ocr_module.main(trigger="manual", run_id=uuid.uuid4())
 
         record.assert_not_awaited()
+
+
+class TestExtractTextShowsSkippedImagesOnTheBulk:
+    BULK = uuid.uuid4()
+
+    @pytest.mark.asyncio
+    async def test_the_count_is_set_on_the_bulk_of_a_pending_run(self):
+        session = MagicMock(commit=AsyncMock())
+        repo = MagicMock(set_stats=AsyncMock())
+        with patch.object(ocr_module, "AsyncSessionLocal", MagicMock(return_value=_ctx(session))), \
+             patch.object(ocr_module, "IngestionBulkRepository", MagicMock(return_value=repo)):
+            await ocr_module._record_bulk_stat(self.BULK, "pending", {"skipped_out_of_memory": 2})
+
+        repo.set_stats.assert_awaited_once_with(self.BULK, {"ocr_skipped_out_of_memory": 2})
+        session.commit.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_a_clean_run_clears_the_figure(self):
+        repo = MagicMock(set_stats=AsyncMock())
+        with patch.object(ocr_module, "AsyncSessionLocal", MagicMock(return_value=_ctx(MagicMock(commit=AsyncMock())))), \
+             patch.object(ocr_module, "IngestionBulkRepository", MagicMock(return_value=repo)):
+            await ocr_module._record_bulk_stat(self.BULK, "pending", {})
+
+        repo.set_stats.assert_awaited_once_with(self.BULK, {"ocr_skipped_out_of_memory": None})
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bulk_id,status", [(None, "pending"), (BULK, "active")])
+    async def test_nothing_is_written_without_a_bulk_or_outside_a_pending_run(self, bulk_id, status):
+        opened = MagicMock()
+        with patch.object(ocr_module, "AsyncSessionLocal", opened):
+            await ocr_module._record_bulk_stat(bulk_id, status, {"skipped_out_of_memory": 2})
+
+        opened.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_failed_write_does_not_fail_the_run(self, capsys):
+        with patch.object(ocr_module, "AsyncSessionLocal", MagicMock(side_effect=RuntimeError("db down"))):
+            await ocr_module._record_bulk_stat(self.BULK, "pending", {"skipped_out_of_memory": 2})
+
+        assert "Could not record ocr_skipped_out_of_memory" in capsys.readouterr().out

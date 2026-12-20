@@ -26,6 +26,8 @@ extract_text_from_memes    → registers images + EasyOCR (EN/ES/RU). Run-tracke
                               stored, in any language. 5 such images in a row stop the run (after committing what was done):
                               the memory problem is real (other OCR jobs, the GPU), free it and run again
                               The count is saved in the run's stats as skipped_out_of_memory (only when not zero)
+                              With --status pending --bulk-id it is also set (not added, so a retry that fixes it clears it) as
+                              ocr_skipped_out_of_memory on the ingestion bulk's stats, which the /ingestion page lists
 build_image_embeddings     → CLIP 512-dim vectors. Run-tracked and admin-triggerable (always incremental,
                               --status active there; a full rebuild stays shell-only), manual-trigger only. --status also takes cut_proposed
                               (recut cuts: --status cut_proposed --incremental, shell only)
