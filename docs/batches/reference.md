@@ -21,6 +21,10 @@ extract_text_from_memes    → registers images + EasyOCR (EN/ES/RU). Run-tracke
                               from /admin/batches (always --status active there), manual-trigger only.
                               Skips hidden files (names starting with a dot, metric skipped.hidden), such as the
                               temporary .comics-build-* file of a comics build
+                              An image whose OCR runs out of memory (host or CUDA) is logged with its file name, skipped and
+                              left unprocessed, so the next run retries it (metric skipped.out_of_memory); nothing of it is
+                              stored, in any language. 5 such images in a row stop the run (after committing what was done):
+                              the memory problem is real (other OCR jobs, the GPU), free it and run again
 build_image_embeddings     → CLIP 512-dim vectors. Run-tracked and admin-triggerable (always incremental,
                               --status active there; a full rebuild stays shell-only), manual-trigger only. --status also takes cut_proposed
                               (recut cuts: --status cut_proposed --incremental, shell only)

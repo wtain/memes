@@ -23,6 +23,7 @@ import numpy as np
 from concurrent.futures import ThreadPoolExecutor
 from easyocr import easyocr
 
+import gc
 import time
 import uuid
 
@@ -41,6 +42,68 @@ from repository.image_procesing_status import ImageProcessingStatusRepository
 from repository.images import ImagesRepository, pending_scope_bulk_ids
 
 PIPELINE = "easyocr:en"
+
+# Running out of memory (host RAM in numpy/cv2, or CUDA) on one image must not end a run of thousands: that image is skipped and
+# retried by the next run. A run in which this keeps happening has a real memory problem, so it stops.
+try:
+    from torch.cuda import OutOfMemoryError as _CudaOutOfMemoryError
+    OUT_OF_MEMORY_ERRORS: tuple = (MemoryError, _CudaOutOfMemoryError)
+except ImportError:  # pragma: no cover - torch is a dependency of the OCR stack
+    OUT_OF_MEMORY_ERRORS = (MemoryError,)
+MAX_CONSECUTIVE_OUT_OF_MEMORY = 5
+
+
+def _release_memory() -> None:
+    """After an out-of-memory error: drop what the failed image still holds, host side and GPU cache."""
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # never let the cleanup hide the original problem
+        pass
+
+
+def ocr_all_languages(readers: dict, trocr, file: str, img, variants, read_t: float, prep_t: float):
+    """OCR one image in every language. Returns ([(language, merged results)], total OCR seconds). Nothing is stored here:
+    the caller stores the results only when every language succeeded, so an image is never half saved."""
+    results = []
+    total_ocr_t = 0.0
+    for language, reader in readers.items():
+        t0 = time.perf_counter()
+
+        if isinstance(reader, TesseractReader):
+            merged = reader.readtext(img)
+        else:
+            variant_results = []
+            for _, variant_img in variants:
+                result = reader.readtext(variant_img)
+                variant_results.append(result)
+            merged = merge_results(variant_results)
+
+        if language == "en" and trocr is not None:
+            try:
+                merged = trocr.rerecognize(img, merged)
+            except Exception as e:
+                print(f"TrOCR rerecognize failed for {file}: {e}")
+
+        t_ocr = time.perf_counter() - t0
+        total_ocr_t += t_ocr
+
+        print(
+            f"{file} [{language}]: "
+            f"read={read_t:.3f}s "
+            f"prep={prep_t:.3f}s "
+            f"ocr={t_ocr:.3f}s "
+            f"total={read_t + prep_t + t_ocr:.3f}s"
+        )
+
+        print(f"\n=== {file} [{language}] ===")
+        for _, text, confidence in merged:
+            print(f"  {text!r} ({confidence:.2f})")
+
+        results.append((language, merged))
+    return results, total_ocr_t
 
 
 async def io_producer(path, io_queue, pipeline, metrics_listener, tracker: ProgressTracker, target_status: str = "active",
@@ -172,49 +235,33 @@ async def gpu_consumer(
     except Exception as e:
         print(f"TrOCR unavailable ({e}), skipping fallback for stylized fonts.")
 
+    consecutive_out_of_memory = 0
     while True:
         item = await queue.get()
         if item is None:
             break
 
         file, img, read_t, prep_t, image = item
-        variants = generate_variants(img)
 
-        total_ocr_t = 0.0
-        for language, reader in readers.items():
+        try:
+            variants = generate_variants(img)
+            results, total_ocr_t = ocr_all_languages(readers, trocr, file, img, variants, read_t, prep_t)
+        except OUT_OF_MEMORY_ERRORS as e:
+            consecutive_out_of_memory += 1
+            print(f"Out of memory while reading {file} ({type(e).__name__}: {e}); image skipped, the next run retries it "
+                  f"({consecutive_out_of_memory} in a row)")
+            metrics_listener.increment("skipped.out_of_memory")
+            tracker.skip()
+            _release_memory()
+            if consecutive_out_of_memory >= MAX_CONSECUTIVE_OUT_OF_MEMORY:
+                await committer.close()  # what was read before is committed, not rolled back
+                raise RuntimeError(
+                    f"{consecutive_out_of_memory} images in a row ran out of memory: stopping, free memory "
+                    f"(other OCR jobs, the GPU) and run again") from e
+            continue
+        consecutive_out_of_memory = 0
 
-            t0 = time.perf_counter()
-
-            if isinstance(reader, TesseractReader):
-                merged = reader.readtext(img)
-            else:
-                variant_results = []
-                for _, variant_img in variants:
-                    result = reader.readtext(variant_img)
-                    variant_results.append(result)
-                merged = merge_results(variant_results)
-
-            if language == "en" and trocr is not None:
-                try:
-                    merged = trocr.rerecognize(img, merged)
-                except Exception as e:
-                    print(f"TrOCR rerecognize failed for {file}: {e}")
-
-            t_ocr = time.perf_counter() - t0
-            total_ocr_t += t_ocr
-
-            print(
-                f"{file} [{language}]: "
-                f"read={read_t:.3f}s "
-                f"prep={prep_t:.3f}s "
-                f"ocr={t_ocr:.3f}s "
-                f"total={read_t + prep_t + t_ocr:.3f}s"
-            )
-
-            print(f"\n=== {file} [{language}] ===")
-            for _, text, confidence in merged:
-                print(f"  {text!r} ({confidence:.2f})")
-
+        for language, merged in results:
             metrics_listener.increment("saved")
             await committer.add_language_result(image, language, merged)
 
