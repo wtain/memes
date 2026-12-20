@@ -11,6 +11,10 @@
     "created_at": { "type": "string", "format": "date-time" },
     "completed_at": { "type": ["string", "null"], "format": "date-time" },
     "error": { "type": ["string", "null"] },
+    "stats": {
+      "type": ["object", "null"], "additionalProperties": true,
+      "description": "What the run recorded about itself (counters, step results, notes); free-form and different per batch, null when it recorded none. Optional for older servers."
+    },
     "progress": {
       "oneOf": [{ "$ref": "./batchprogress.schema.json" }, { "type": "null" }],
       "description": "Latest progress of a tracked run, null when the batch reports none"
