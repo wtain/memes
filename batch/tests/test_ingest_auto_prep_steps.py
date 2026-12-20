@@ -20,6 +20,7 @@ def events(monkeypatch):
     monkeypatch.setattr(module, "_attach_run", AsyncMock())
     monkeypatch.setattr(module, "_bulk_stage", AsyncMock(return_value="hash_dedup"))
     monkeypatch.setattr(module, "_enrichment_plan", lambda: [])
+    monkeypatch.setattr(module, "_require_ocr_complete", AsyncMock())
     for name in NAMES:
         mod = getattr(module, name)
         monkeypatch.setattr(mod, "main", AsyncMock(

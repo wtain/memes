@@ -101,3 +101,36 @@ async def test_the_count_in_a_row_is_reset_by_a_success():
 
     assert metrics.counters_dict()["skipped.out_of_memory"] == 2 * len(names)
     assert committer.on_image_done.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_run_returns_the_skipped_count_so_that_it_reaches_the_run_stats(tmp_path):
+    session = MagicMock(rollback=AsyncMock())
+    status_repo = MagicMock(count_unprocessed=AsyncMock(return_value=3))
+
+    class _Ctx:
+        async def __aenter__(self_inner):
+            return session
+
+        async def __aexit__(self_inner, *exc_info):
+            return False
+
+    async def fake_producer(*args, **kwargs):
+        return None
+
+    async def fake_cpu_worker(*args, **kwargs):
+        return None
+
+    async def fake_gpu_consumer(queue, pipeline, metrics, committer, tracker, refresh=False):
+        metrics.increment("skipped.out_of_memory")
+        metrics.increment("skipped.out_of_memory")
+
+    with patch.object(module, "AsyncSessionLocal", MagicMock(return_value=_Ctx())), \
+         patch.object(module, "ImageProcessingStatusRepository", MagicMock(return_value=status_repo)), \
+         patch.object(module, "BatchCommitter", MagicMock(return_value=MagicMock(close=AsyncMock()))), \
+         patch.object(module, "io_producer", fake_producer), \
+         patch.object(module, "cpu_worker", fake_cpu_worker), \
+         patch.object(module, "gpu_consumer", fake_gpu_consumer):
+        stats = await module.run(str(tmp_path), target_status="pending")
+
+    assert stats == {"skipped_out_of_memory": 2}

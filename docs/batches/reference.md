@@ -25,6 +25,7 @@ extract_text_from_memes    → registers images + EasyOCR (EN/ES/RU). Run-tracke
                               left unprocessed, so the next run retries it (metric skipped.out_of_memory); nothing of it is
                               stored, in any language. 5 such images in a row stop the run (after committing what was done):
                               the memory problem is real (other OCR jobs, the GPU), free it and run again
+                              The count is saved in the run's stats as skipped_out_of_memory (only when not zero)
 build_image_embeddings     → CLIP 512-dim vectors. Run-tracked and admin-triggerable (always incremental,
                               --status active there; a full rebuild stays shell-only), manual-trigger only. --status also takes cut_proposed
                               (recut cuts: --status cut_proposed --incremental, shell only)
@@ -742,7 +743,11 @@ on (never hash dedup: a resume claims no more inbox files; adding files is `inge
 and the `--status pending` jobs take `--bulk-id`; without it the pending jobs cover the pending images of every open bulk past
 `hash_dedup` (`status_condition` in `repository/images.py`). After `build_ocr_lemmas` the prep runs the enrichment steps
 (`ingestion.enrichment_steps`, default `build_tags_from_ocr --status pending`); one that fails or cannot take a pending
-status is skipped and never fails the prep.
+status is skipped and never fails the prep. After the OCR step the prep checks that no pending image of the
+bulk is left without OCR (an image the OCR skipped for lack of memory stays `processing`); if one is, it fails with
+`OcrIncompleteError` naming the count and `--bulk-id`, before the lemma, text-heavy and Tier A steps, so such an image cannot be
+promoted unreviewed. Resuming the prep runs the OCR step again, which picks it up. An image that can never be OCR-ed (an
+undecodable file) blocks the prep the same way until it is rejected or removed.
 
 Several bulks at once: the admin trigger of `ingest_auto_prep` takes an optional body `{bulk_id, limit, name}` and those of
 `ingest_find_duplicates_tier_b`, `ingest_text_filter` and `ingest_promote` take `{bulk_id}` only, and `/admin/batches` has a Start bulk form; `/ingestion` has a bulk selector

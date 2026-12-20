@@ -49,7 +49,7 @@ class TestExtractTextFromMemesMain:
     async def test_wrapper_call_scans_base_path_with_active_status(self):
         run_id = uuid.uuid4()
         with patch.object(ocr_module, "finish_existing_run", return_value=_ctx()) as finish, \
-             patch.object(ocr_module, "_process", AsyncMock()) as process, \
+             patch.object(ocr_module, "_process", AsyncMock(return_value={})) as process, \
              patch.object(ocr_module.settings, "BASE_PATH", "/fake/base"):
             await ocr_module.main(trigger="manual", run_id=run_id)
 
@@ -59,7 +59,7 @@ class TestExtractTextFromMemesMain:
     @pytest.mark.asyncio
     async def test_self_tracked_under_its_own_kind(self):
         with patch.object(ocr_module, "tracked_run", return_value=_ctx()) as tracked, \
-             patch.object(ocr_module, "_process", AsyncMock()) as process:
+             patch.object(ocr_module, "_process", AsyncMock(return_value={})) as process:
             await ocr_module.main(trigger="manual", path="/some/dir", target_status="pending")
 
         tracked.assert_called_once_with(kind="extract_text_from_memes", trigger="manual")
@@ -68,3 +68,28 @@ class TestExtractTextFromMemesMain:
     def test_registered_in_batch_registry(self):
         assert BatchRegistry().get("extract_text_from_memes") == {
             "module": "batch.extract_text_from_memes", "kind": "extract_text_from_memes"}
+
+
+class TestExtractTextRecordsSkippedImages:
+    @pytest.mark.asyncio
+    async def test_skipped_out_of_memory_is_recorded_in_the_run_stats(self):
+        run_id = uuid.uuid4()
+        record = AsyncMock()
+        with patch.object(ocr_module, "finish_existing_run", return_value=_ctx()), \
+             patch.object(ocr_module, "_process", AsyncMock(return_value={"skipped_out_of_memory": 2})), \
+             patch.object(ocr_module, "record_stats", record), \
+             patch.object(ocr_module.settings, "BASE_PATH", "/fake/base"):
+            await ocr_module.main(trigger="manual", run_id=run_id)
+
+        record.assert_awaited_once_with(run_id, {"skipped_out_of_memory": 2})
+
+    @pytest.mark.asyncio
+    async def test_nothing_is_recorded_when_nothing_was_skipped(self):
+        record = AsyncMock()
+        with patch.object(ocr_module, "finish_existing_run", return_value=_ctx()), \
+             patch.object(ocr_module, "_process", AsyncMock(return_value={})), \
+             patch.object(ocr_module, "record_stats", record), \
+             patch.object(ocr_module.settings, "BASE_PATH", "/fake/base"):
+            await ocr_module.main(trigger="manual", run_id=uuid.uuid4())
+
+        record.assert_not_awaited()

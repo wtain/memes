@@ -338,11 +338,14 @@ async def run(path: str, batch_size: int = 100, progress_every: int = 10, target
 
     tracker.summary()
     metrics_listener.print()
+    # Recorded in the run's stats (Admin, run history), not only printed: those images have no OCR text yet.
+    out_of_memory = metrics_listener.counters_dict().get("skipped.out_of_memory", 0)
+    skipped = {"skipped_out_of_memory": out_of_memory} if out_of_memory else {}
     if not refresh_stale:
-        return {}
+        return skipped
     refreshed = metrics_listener.counters_dict().get("refreshed", 0)
     return {**refresh_stats(selected=len(refresh_images), refreshed=refreshed,
-                            failed=len(refresh_images) - refreshed)}
+                            failed=len(refresh_images) - refreshed), **skipped}
 
 
 async def _process(path: str, target_status: str, refresh_stale: bool = False,
@@ -362,12 +365,12 @@ async def main(trigger: str = "manual", run_id: uuid.UUID | None = None,
     if run_id is not None:
         async with finish_existing_run(run_id):
             stats = await _process(resolved_path, target_status, refresh_stale, bulk_id)
-            if refresh_stale and stats:
+            if stats:
                 await record_stats(run_id, stats)
     else:
         async with tracked_run(kind="extract_text_from_memes", trigger=trigger) as new_run_id:
             stats = await _process(resolved_path, target_status, refresh_stale, bulk_id)
-            if refresh_stale and stats:
+            if stats:
                 await record_stats(new_run_id, stats)
 
 
