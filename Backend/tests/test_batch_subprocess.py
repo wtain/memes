@@ -83,6 +83,7 @@ class TestSpawnAndTrack:
 
         _args, kwargs = popen_mock.call_args
         assert kwargs["env"]["PYTHONIOENCODING"] == "utf-8"
+        assert kwargs["env"]["PYTHONUNBUFFERED"] == "1"
         # The rest of the parent's environment must still reach the child -- this isn't a
         # replacement env, just an addition.
         for key, value in os.environ.items():
