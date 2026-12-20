@@ -1,4 +1,4 @@
-# A unique index on `images.filename`
+# A unique index on `images.filename`, and one registrar for image names
 
 Status: draft
 Originates from: the `extract_text_from_memes` failure on `general` (bulk `14fedd04`, 2026-12-20), fixed at the symptom by PR #293
@@ -13,88 +13,128 @@ it too). Nothing in the database says a name belongs to one row: `images.filenam
 unique constraint. Each writer has to remember to pick a free name, and the one that did not (the ingestion registration, which only
 looked at the disk) produced duplicate rows that crashed the OCR step.
 
-Goal: make the database refuse a second row with the same name, so a writer that forgets fails at the insert, with the name in the
-message, instead of corrupting a later job.
+Goals:
+1. The database refuses a second row whose name is the same, **ignoring case**, so a writer that forgets fails at the insert, with the
+   name in the message, instead of corrupting a later job.
+2. One place decides names (the **image registrar**, section 4.3): every writer asks it for a free name or a rename, and the rule
+   "on a collision, rename gracefully" lives once.
 
-Not a goal: renaming files, changing how names are chosen on a collision (`available_filename`, numeric suffix), or
-case-insensitive uniqueness (open question 2).
+Not a goal: changing the suffix rule itself (`available_filename`, `name_1.ext`).
 
 ## 2. Evidence (read-only queries, 2026-12-20)
 
-| Env | `images` rows | Rows sharing an exact name | Case-insensitive duplicate names among non-rejected rows | Rejected rows |
+| Env | `images` rows | Rows sharing an exact name | Rows sharing a name ignoring case (all statuses) | Rejected rows |
 |---|---|---|---|---|
 | metal | 19,854 | 0 | 0 | 1 |
-| general | 51,556 | 9 names, 18 rows (9 `rejected` + 9 `pending` of bulk `14fedd04`) | 0 | 4,403 |
+| general | 51,556 | 9 names, 18 rows (9 `rejected` + 9 `pending` of bulk `14fedd04`) | the same 9 names, no extra | 4,403 |
 | it | 3,137 | 0 | 0 | 0 |
 
-- All 9 `general` pairs are a rejected row whose file is gone from disk plus a re-ingested file. Eight have the same `content_hash`
-  (the same file coming back; hash dedup only treats `active` and open-bulk `pending` images as keepers, deliberately), one is a
-  different image that shares the name.
-- So only `general` needs a data fix before a unique index can be created, and it is the 9 rejected rows or the 9 pending rows.
+- All 9 `general` pairs are a rejected row whose **file is gone from disk** (checked: not in `BASE_PATH`, not in `rejected/`) plus a
+  re-ingested file. Eight have the same `content_hash` (the same file coming back; hash dedup only treats `active` and open-bulk
+  `pending` images as keepers, deliberately), one is a different image that shares the name.
+- Going case-insensitive adds no new conflict today. Only `general` needs a data fix before the index can be created.
 
-## 3. Options
+## 3. Decisions (owner, 2026-12-20)
 
-| Option | Index | For | Against |
-|---|---|---|---|
-| A (recommended) | unique on `filename`, all statuses | simplest rule: a name is taken while any row has it; `find_image_by_filename` can stay as the plain lookup (the rejected-namesake tolerance of #293 becomes dead code, remove it) | a rejected row keeps its name for ever, so a re-ingested file gets a `_1` suffix (what #293 already does) |
-| B | unique on `filename` where `status <> 'rejected'` | rejected rows (4,403 on `general`) never hold a name; the 9 pairs need no cleanup | a rejected row changed back to another status can collide; `find_image_by_filename` keeps its tolerance for the rejected namesake; the "name is free after rejection" rule is one more thing every writer must know |
-| C | unique on `lower(filename)` or on the sync `collision_key` (NFC + casefold) | also blocks names that collide on NTFS (dev) or ext4 (prod) | a bigger change (the lookup must use the same expression to hit the index); no case-only duplicate exists today |
+| Question | Decision |
+|---|---|
+| Which index | Case-insensitive unique on all statuses (the more restrictive, so the safer one). |
+| A name held on prod when dev promotes a same-named image | Rename the incoming image, through the registrar. |
+| Is the original name of a rejected row worth keeping | No. |
+| Cleanup of the 9 pairs on `general` | **Open, to discuss** (section 6, question 1). |
 
-Recommendation: A now. C is a follow-up if a case-only collision shows up (the sync manifest already leaves such names out with
-`normalisation_collision`, so it is caught on the way to prod).
+## 4. Design
 
-## 4. Design (option A)
+### 4.1 The index
 
-1. **Data fix on `general`, before the migration.** Pick one, owner's choice (open question 1):
-   - rename the 9 `rejected` rows (no file exists, so only the database changes), e.g. `<stem>.rejected-<first 8 of id><ext>`; or
-   - rename the 9 `pending` rows and their files in `BASE_PATH` (the `_1` suffix rule).
-   The first is cheaper and touches nothing on disk, at the cost of the tombstone no longer carrying its original name. Write it as
-   a one-off, idempotent script with a dry run and a printed plan (the repo's convention for destructive maintenance); never inside
-   the migration.
-2. **Migration** (`Storage/alembic`): drop `ix_images_filename`, create `uq_images_filename` (unique btree on `filename`). The
-   migration first checks for duplicates and aborts with the offending names and counts if any exist, so a non-clean environment
-   fails with a message instead of a bare `UniqueViolation`. Same lookup speed as today (a unique btree is still a btree).
-   `Storage/models.py`: `filename = Column(String, nullable=False, unique=True)` or an explicit `Index(..., unique=True)`.
-3. **Writers** (audit, each must pick a name no row has, or fail clearly):
-   - `repository/images.py` `register_image` (callers: `extract_text_from_memes` auto-register of an unregistered file,
-     `ingest_hash_dedup`; the latter is done by #293). `extract_text_from_memes` registers a file that already sits in `BASE_PATH`, so
-     it cannot rename; on a name conflict it should fail the file with the name, not the run (check against how it handles other
-     per-file failures).
-   - `batch/create_recut_cuts.py`, `Backend/app/services/recut_adjust_service.py`, `Backend/app/services/comics_build_service.py`
-     (the last already checks the name against the table): same rule, via one shared helper
-     `ImagesRepository.free_filename(dest_dir, wanted)` instead of three copies of the loop in #293.
-   - `batch/utils/image_format_fix.py` and `ingest_validate_formats` rename files and rows: a rename can now conflict; use the same
-     helper.
-   - Anything that updates `images.filename` in SQL (grep before implementing; none found in `batch/`, `repository/`, `Backend/app/`
-     on 2026-12-20 apart from the above).
-4. **Simplify** `find_image_by_filename` back to `scalar_one_or_none` and delete `AmbiguousFilenameError` once the index is in (the
-   database now guarantees it); keep the error text of the unique violation readable (see 6).
-5. **Prod.** `images` is class D, promoted by id (`sync.promote`); prod holds a subset of dev's rows, and nothing is ever removed from
-   prod (decision 27). The migration is the same on prod. Two cases need a ruling (open question 3): a row dev rejected after it was
-   promoted stays on prod with its name, and `unregister_deleted_images` deletes rows on dev, freeing a name that prod still holds.
-   A promotion that hits the index must end that image as skipped with a reason in the report, not abort the batch.
+- Migration (`Storage/alembic`): drop `ix_images_filename`, create `uq_images_filename_ci`, a unique btree on the case-folded name.
+  The expression must match what the application folds with. The sync file manifest already folds with `collision_key`
+  (`unicodedata` NFC, then `casefold`, `sync/files/manifest.py`); Postgres `lower()` is not `casefold()` (for example `ß`), so use one
+  rule everywhere: either an index on `lower(normalize(filename, NFC))` with the registrar folding the same way in Python, or the
+  folded value in a generated column. To settle in the plan with a test over a table of tricky names; the sync manifest then keeps
+  its own check as the second line.
+- The migration first checks for duplicates and aborts naming them (counts, then the names), so a dirty environment fails with
+  a message instead of a bare `UniqueViolation`.
+- Lookups by name must use the same expression to hit the index: `find_image_by_filename` becomes `lower(normalize(filename)) = fold(:name)`
+  and returns at most one row, so it is a plain `scalar_one_or_none` again. #293's tolerance of a rejected namesake and
+  `AmbiguousFilenameError` are removed in the same change (the database now guarantees it).
+- `Storage/models.py`: the explicit `Index(..., unique=True)` replaces `index=True` on the column.
+
+### 4.2 Why a registrar and not three more copies of the loop
+
+#293 puts the "free name" loop in `register_and_move_to_base_path`. The other writers each have their own way:
+
+| Writer | Today |
+|---|---|
+| `repository/images.py` `register_image` (`extract_text_from_memes` auto-register, `ingest_hash_dedup`) | no check; #293 adds it in ingest only |
+| `batch/create_recut_cuts.py`, `Backend/app/services/recut_adjust_service.py` | name from the cut file; no check seen |
+| `Backend/app/services/comics_build_service.py` | checks content hash or name against the table |
+| `batch/utils/image_format_fix.py`, `ingest_validate_formats` | rename files; collisions against the disk only |
+| `sync.promote` (prod) | upsert by id; a same-named other row is a conflict (4.4) |
+
+(Grep again before implementing: no SQL that sets `images.filename` was found in `batch/`, `repository/`, `Backend/app/` on 2026-12-20.)
+
+### 4.3 The image registrar
+
+A small service next to the repository (`repository/image_registry.py`, async, takes the session, never commits, like the other
+repositories):
+
+- `free_name(dest_dir, wanted) -> str`: the first of `wanted`, `stem_1.ext`, `stem_2.ext`, … that no row holds (folded comparison,
+  any status) and that is not on disk in `dest_dir` (the existing `available_filename` rule, truncation included).
+- `register(wanted, dest_dir, *, status, content_hash, ingestion_batch_id, ...) -> Image`: `free_name`, then the insert. Returns the
+  row, whose `filename` is the final name; callers that move a file use it.
+- `rename(image, wanted, dest_dir) -> str`: a collision-safe rename of the row; the caller moves the file (or the registrar does
+  both when given the source path, so a file and its row cannot disagree).
+- Races: two processes can both see a name free. The unique index is the arbiter; `register` catches the `UniqueViolation` for this
+  index, takes the next suffix and retries (bounded), instead of failing the run. Hence "rename gracefully".
+- A writer that has a file already in place and cannot move it (`extract_text_from_memes` registering a file found in `BASE_PATH`) asks
+  for the row only; on a conflict it reports the name and skips that file, it does not fail the run.
+
+All writers in 4.2 become thin callers; #293's loop in `ingest_hash_dedup` is replaced by `register`.
+
+### 4.4 Prod and sync
+
+`images` is class D, promoted by id; prod holds a subset of dev's rows, and nothing is ever removed from prod (decision 27). The
+migration is the same on prod. The decision is that a promoted image whose name a prod row holds (a row dev rejected after it was
+promoted, or one `unregister_deleted_images` deleted on dev) is **renamed on prod** through the registrar. That has consequences the
+plan must settle before any code:
+- the prod name then differs from the dev name for the same id. Everything that compares or keys on `filename` across stages
+  (the verify digest, the file manifest and file promotion, `sync.files`, any report) must key on the id and the content hash, or map the
+  name;
+- the file is uploaded under the new name, so the rename happens in the promote plan (visible in the dry run report, with a count),
+  not silently at apply time;
+- a name swap between two images in one batch is a transient violation; apply orders or defers it.
+These belong in `docs/sync/` and the epic's interfaces contract (`interfaces.md`), with `tests/sync/` coverage.
 
 ## 5. Tests
 
-- Unit: the free-name helper (database taken, disk taken, both, long names).
-- Integration (`tests/integration/`): the index exists and rejects a second row of the same name in every status combination;
-  each writer in 3 picks a free name when a rejected row holds the name; the migration refuses to run on duplicates and names them.
-- `tests/docs/`: `docs/schema.md` lists the index if it lists indexes (check).
-- Sync: `tests/sync/` for the promotion skip on a unique violation, once the ruling in 4.5 is made.
+- Unit: the folding (a table of tricky names), `free_name` (database taken, disk taken, both, case-only, long names).
+- Integration (`tests/integration/`): the index rejects a case-only duplicate in every status combination; each writer in 4.2 gets a
+  free name when a rejected row holds the name; a forced race (`UniqueViolation`) ends with the next suffix; the migration refuses to
+  run on duplicates and names them.
+- `tests/sync/`: a promotion into a held name renames the incoming image and reports it in the dry run.
+- `tests/docs/`: the schema page lists the index if it lists indexes (check).
 
 ## 6. Rollout
 
-1. Owner picks the cleanup (open question 1); run the cleanup script on `general` (dry run first, read the plan).
-2. Merge the code (shared helper, writers) before the migration, so no writer inserts a duplicate between the cleanup and the index.
-3. Run the migration on metal, it, general (each is a separate database; the always-on backends need no restart for an index).
-4. Prod: after dev, with the sync dry run read first (`docs/sync/`); the VPS migration runs with the release.
-5. Then remove the #293 tolerance and `AmbiguousFilenameError` (a small PR).
+1. Cleanup of `general` (question 1), dry run first, read the plan.
+2. Merge the registrar and move the writers onto it, before the migration, so no writer inserts a duplicate between the cleanup and
+   the index.
+3. Migrate metal, it, general (separate databases; the always-on backends need no restart for an index).
+4. Prod: the sync design for 4.4 first, then the VPS migration with the release, after a sync dry run read in full.
+5. Remove #293's tolerance and `AmbiguousFilenameError` (part of the lookup change in 4.1).
 
 ## 7. Open questions
 
-1. Cleanup on `general`: rename the 9 rejected rows (database only), or the 9 pending rows with their files?
-2. Case-insensitive uniqueness now (option C) or later? Dev runs on NTFS, so a case-only duplicate would already misbehave on disk.
-3. Prod: how should a promotion treat an image whose name a (dev-rejected or dev-deleted) prod row still holds: skip with a reason,
-   or rename the incoming row?
-4. Is the rejected row's original name worth keeping? If so, the tombstone rename in 4.1 should keep it in another column or in the
-   script's printed plan only.
+1. **Cleanup of the 9 pairs on `general`.** The owner's proposal was to rename both rows and their files so that they match. The
+   rejected rows have no file, so only the 9 pending rows can have a file renamed (the `_1` rule: file and row together, in one
+   script with a dry run). What remains to settle: should the 9 rejected rows also be renamed (database only, to a tombstone name)? If
+   the pending rows are renamed, the rejected ones keep the plain name and the case-insensitive index would still see two rows with it,
+   so one side must change either way. Options: (a) rename the 9 pending rows and their files and also the 9 rejected rows to a
+   tombstone name; (b) rename only the 9 rejected rows (database only, no file touched: smallest change, and the original name says
+   nothing per decision 3); (c) delete the 9 rejected rows, which cascades to their derived data (`docs/image-derived-data.md`) and
+   is the heaviest. (b) is the smallest, (a) is the only one that renames files.
+2. The exact fold (4.1): `lower(normalize(...))` versus a generated column, and whether Postgres `normalize()` is immutable on the
+   production image version (verify on `pgvector/pgvector:pg18-trixie`).
+3. The sync consequences of a renamed-on-prod image (4.4): which comparisons break, and whether the rename should instead be
+   decided on dev, at promote time, so dev and prod keep the same name.
