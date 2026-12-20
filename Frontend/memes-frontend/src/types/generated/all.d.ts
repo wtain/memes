@@ -1640,6 +1640,12 @@ export interface RunStatusResponse {
   completed_at: string | null;
   error: string | null;
   /**
+   * What the run recorded about itself (counters, step results, notes); free-form and different per batch, null when it recorded none. Optional for older servers.
+   */
+  stats?: {
+    [k: string]: unknown;
+  } | null;
+  /**
    * Latest progress of a tracked run, null when the batch reports none
    */
   progress: BatchProgress | null;

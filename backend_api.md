@@ -2117,12 +2117,17 @@ observed by polling `GET .../runs/{run_id}` or `GET .../runs`. Output is also wr
     "rate_per_min": 340.5,
     "step": { "index": 2, "count": 8, "label": "build_image_embeddings" },
     "updated_at": "2026-07-28T10:16:30Z"
-  }
+  },
+  "stats": { "skipped_out_of_memory": 2 }
 }
 ```
 
 `status` is one of `running`, `completed`, `failed` (the stored `aborted` is passed through as `aborted`). `error` is populated only when `status`
 is `failed`.
+
+`stats` is what the run recorded about itself (`batch_runs.stats`): a free-form object, different per batch (counters, step results, short notes),
+or `null` when the run recorded none. The same field is on every item of `GET /api/admin/batches/runs`. The Admin batches page shows its flat
+entries in a Stats column and the whole object in the tooltip. Do not depend on particular keys across batches.
 
 `progress` (`BatchProgress`, always present) is the latest progress the run reported, written
 by the batch while it runs. It is `null` when the batch never reported any (an untracked or

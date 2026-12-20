@@ -934,6 +934,7 @@ data class RunStatusResponse(
     @SerialName("created_at") val created_at: String,
     @SerialName("completed_at") val completed_at: String?,
     @SerialName("error") val error: String?,
+    @SerialName("stats") val stats: JsonObject? = null,
     @SerialName("progress") val progress: BatchProgress?
 )
 
