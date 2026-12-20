@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import MemeCard from './MemeCard'
 import { FeaturesContext } from '../features/useFeature'
@@ -312,5 +312,51 @@ describe('MemeCard selection (duplicates review)', () => {
     render(<MemeCard meme={meme} memesApi={api} similarity={0.82} />)
 
     expect(screen.getByText('Caption match: 82%')).toBeInTheDocument()
+  })
+
+  describe('hover zoom', () => {
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+
+    const renderCard = () => {
+      render(<MemeCard meme={mockMeme} memesApi={cardApi()} />)
+      return screen.getByTestId('card-root')
+    }
+
+    it('is not zoomed before one second of hover', () => {
+      const root = renderCard()
+      fireEvent.pointerEnter(root)
+      act(() => { vi.advanceTimersByTime(999) })
+      expect(root.style.transform).toBe('')
+    })
+
+    it('zooms after one second and restores on mouse leave', () => {
+      const root = renderCard()
+      fireEvent.pointerEnter(root)
+      act(() => { vi.advanceTimersByTime(1000) })
+      expect(root.style.transform).toContain('scale(1.5)')
+      expect(root.className).toContain('z-30')
+      fireEvent.pointerLeave(root)
+      expect(root.style.transform).toBe('')
+      expect(root.className).not.toContain('z-30')
+    })
+
+    it('keeps the quick actions at their size by counter-scaling them only while zoomed', () => {
+      const root = renderCard()
+      const actions = screen.getByTestId('card-actions')
+      expect(actions.style.transform).toBe('')
+      fireEvent.pointerEnter(root)
+      act(() => { vi.advanceTimersByTime(1000) })
+      expect(actions.style.transform).toBe(`scale(${1 / 1.5})`)
+      expect(actions.className).toContain('origin-top-right')
+    })
+
+    it('un-zooms when the OCR overlay opens', () => {
+      const root = renderCard()
+      fireEvent.pointerEnter(root)
+      act(() => { vi.advanceTimersByTime(1000) })
+      fireEvent.click(screen.getByRole('button', { name: 'OCR' }))
+      expect(root.style.transform).toBe('')
+    })
   })
 })
