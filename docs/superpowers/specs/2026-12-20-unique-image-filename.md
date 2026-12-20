@@ -113,7 +113,9 @@ maintenance that changes data), not part of the migration:
 - selects the `rejected` rows whose folded name is also held by another row (9 today);
 - renames each to `<stem>.rejected-<first 8 hex of its id><ext>` (unique by construction, no file exists for a rejected row, so
   nothing on disk changes), and prints the plan: count, then old and new name per row;
-- refuses to touch a row that is not `rejected` or whose file exists in `BASE_PATH`;
+- the row that keeps the name is the non-rejected one (its file is the one in `BASE_PATH`; a rejected row has no file); among rejected
+  rows only, the oldest; a group with several non-rejected rows is reported and left alone; each update re-checks `status = 'rejected'`
+  and the old name, so a stale plan changes nothing; implemented as `batch/rename_rejected_namesakes.py`;
 - run on `general` only (metal and it have none), by the owner, with the dry run read first; it runs with the owner's database role,
   never an agent's.
 
