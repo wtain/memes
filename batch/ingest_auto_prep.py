@@ -151,6 +151,8 @@ async def _run_prep_chain(bulk_id: uuid.UUID | None = None, limit: int | None = 
 
     for index, (name, step, optional) in enumerate(steps, 2):
         report_step(index, step_count, name)
+        # The steps share this one log file: a banner per step says which one a traceback or a silence belongs to.
+        print(f"ingest_auto_prep: step {index}/{step_count} {name}", flush=True)
         try:
             await step()
         except BatchAlreadyRunningError as e:
@@ -169,6 +171,7 @@ async def _run_prep_chain(bulk_id: uuid.UUID | None = None, limit: int | None = 
             return
         except Exception as e:
             if not optional:
+                print(f"ingest_auto_prep: step {name} failed ({type(e).__name__}: {e})", flush=True)
                 raise
             # Never fail the prep or block Tier A over an enrichment step; the step's own run carries the detail.
             print(f"ingest_auto_prep: enrichment step {name} failed, continuing ({type(e).__name__}: {e})")
