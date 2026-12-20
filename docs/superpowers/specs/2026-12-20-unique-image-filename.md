@@ -41,7 +41,7 @@ Not a goal: changing the suffix rule itself (`available_filename`, `name_1.ext`)
 | Which index | Case-insensitive unique on all statuses (the more restrictive, so the safer one). |
 | A name held on prod when dev promotes a same-named image | Rename the incoming image, through the registrar. |
 | Is the original name of a rejected row worth keeping | No. |
-| Cleanup of the 9 pairs on `general` | **Open, to discuss** (section 6, question 1). |
+| Cleanup of the 9 pairs on `general` | Option (b): rename the 9 `rejected` rows, database only; no file is touched (section 4.5). |
 
 ## 4. Design
 
@@ -106,6 +106,17 @@ plan must settle before any code:
 - a name swap between two images in one batch is a transient violation; apply orders or defers it.
 These belong in `docs/sync/` and the epic's interfaces contract (`interfaces.md`), with `tests/sync/` coverage.
 
+### 4.5 Cleanup of `general` (before the migration)
+
+A one-off, idempotent script (`python -m batch.<name> --env general`, dry run by default, `--apply` to write; the repo's convention for
+maintenance that changes data), not part of the migration:
+- selects the `rejected` rows whose folded name is also held by another row (9 today);
+- renames each to `<stem>.rejected-<first 8 hex of its id><ext>` (unique by construction, no file exists for a rejected row, so
+  nothing on disk changes), and prints the plan: count, then old and new name per row;
+- refuses to touch a row that is not `rejected` or whose file exists in `BASE_PATH`;
+- run on `general` only (metal and it have none), by the owner, with the dry run read first; it runs with the owner's database role,
+  never an agent's.
+
 ## 5. Tests
 
 - Unit: the folding (a table of tricky names), `free_name` (database taken, disk taken, both, case-only, long names).
@@ -117,7 +128,7 @@ These belong in `docs/sync/` and the epic's interfaces contract (`interfaces.md`
 
 ## 6. Rollout
 
-1. Cleanup of `general` (question 1), dry run first, read the plan.
+1. Cleanup of `general` (4.5), dry run first, read the plan.
 2. Merge the registrar and move the writers onto it, before the migration, so no writer inserts a duplicate between the cleanup and
    the index.
 3. Migrate metal, it, general (separate databases; the always-on backends need no restart for an index).
@@ -126,14 +137,8 @@ These belong in `docs/sync/` and the epic's interfaces contract (`interfaces.md`
 
 ## 7. Open questions
 
-1. **Cleanup of the 9 pairs on `general`.** The owner's proposal was to rename both rows and their files so that they match. The
-   rejected rows have no file, so only the 9 pending rows can have a file renamed (the `_1` rule: file and row together, in one
-   script with a dry run). What remains to settle: should the 9 rejected rows also be renamed (database only, to a tombstone name)? If
-   the pending rows are renamed, the rejected ones keep the plain name and the case-insensitive index would still see two rows with it,
-   so one side must change either way. Options: (a) rename the 9 pending rows and their files and also the 9 rejected rows to a
-   tombstone name; (b) rename only the 9 rejected rows (database only, no file touched: smallest change, and the original name says
-   nothing per decision 3); (c) delete the 9 rejected rows, which cascades to their derived data (`docs/image-derived-data.md`) and
-   is the heaviest. (b) is the smallest, (a) is the only one that renames files.
+1. ~~Cleanup of the 9 pairs on `general`~~: decided, option (b) (section 3 and 4.5). Rejected as alternatives: renaming the pending rows and their
+   files (a), deleting the rejected rows (c).
 2. The exact fold (4.1): `lower(normalize(...))` versus a generated column, and whether Postgres `normalize()` is immutable on the
    production image version (verify on `pgvector/pgvector:pg18-trixie`).
 3. The sync consequences of a renamed-on-prod image (4.4): which comparisons break, and whether the rename should instead be
