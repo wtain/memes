@@ -29,5 +29,7 @@ The quick-action box keeps its pixel size (it only moves with the card corner), 
 ## Implementation notes
 - `home/Rail.tsx` scrolls with `overflow-x-auto`, which clips on both axes: the scroller got padding undone by negative margins, and the header got `relative z-10` so it stays clickable.
 - The hook exposes a callback ref (`attach`) and `MemeCard` destructures the result: the React Compiler lint rejects a hook result whose `ref` property is passed to `ref=`.
-- Not clipped by anything else in the list pages. The related-memes strip inside the `MemeDetails` modal scrolls (`lg:overflow-y-auto`), so edge cards may be clipped there.
+- The shift is clamped against the viewport cut down by every clipping ancestor (`clipBounds`), so the Rail padding is only `px-4` and the modal strip is covered too.
+- Zoom is driven by pointer events (`pointerType` touch is ignored) and also cancelled on blur, scroll, a changed meme and reduced motion turning on.
+- Not clipped by anything else in the list pages.
 - No visual check in a browser: the dev backends' CORS allow only their own frontend ports. Covered by vitest only.

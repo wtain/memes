@@ -25,8 +25,10 @@ type Props = {
   href?: string
 }
 
-const REVEAL =
-  "opacity-0 motion-safe:transition-opacity motion-safe:duration-150 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100"
+const REVEAL_VISIBILITY = "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100"
+const REVEAL = `${REVEAL_VISIBILITY} motion-safe:transition-opacity motion-safe:duration-150`
+// The actions also counter-scale with the card zoom: one transition (and the card's duration) keeps them in step.
+const ACTIONS_REVEAL = `${REVEAL_VISIBILITY} motion-safe:transition-[opacity,transform] motion-safe:duration-200`
 
 export default function MemeCard({ meme, memesApi, onClick, variant = "square", selectable = false, selected = false, onToggleSelect, isKeeper = false, onSetKeeper, similarity, comicsAction = false, href }: Props) {
   const curator = useFeature("curator")
@@ -36,7 +38,7 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const descriptionId = useId()
-  const { attach, zoomed, shift, onMouseEnter, onMouseLeave, cancel } = useHoverZoom()
+  const { attach, zoomed, shift, onPointerEnter, onPointerLeave, onBlur, cancel } = useHoverZoom(meme.id)
 
   const textLines = meme.text ?? []
   const description = textLines.join(" ").slice(0, 120)
@@ -72,8 +74,9 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
       interactive
       data-testid="card-root"
       ref={attach}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+      onBlur={onBlur}
       onClickCapture={cancel}
       style={zoomed ? { transform: `translate(${shift.x}px, ${shift.y}px) scale(${ZOOM_SCALE})` } : undefined}
       className={`group relative flex h-full flex-col motion-safe:transition-[transform,box-shadow]! motion-safe:duration-200 ${zoomed ? "z-30 shadow-card-hover" : ""} ${curator && isFlagged ? "ring-2! ring-danger!" : ""}`}
@@ -97,7 +100,7 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
         <div
           data-testid="card-actions"
           style={zoomed ? { transform: `scale(${1 / ZOOM_SCALE})` } : undefined}
-          className={`absolute right-2 top-2 origin-top-right motion-safe:transition-[opacity,transform] flex max-w-[calc(100%-1rem)] flex-col items-end gap-1 rounded-md bg-scrim has-[[data-keep-visible]]:opacity-100 ${REVEAL}`}
+          className={`absolute right-2 top-2 origin-top-right flex max-w-[calc(100%-1rem)] flex-col items-end gap-1 rounded-md bg-scrim has-[[data-keep-visible]]:opacity-100 ${ACTIONS_REVEAL}`}
         >
           <MemeActions meme={meme} memesApi={memesApi} layout="bar" />
           {showBar && (

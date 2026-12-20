@@ -17,7 +17,7 @@ type RailProps = {
 }
 
 const SKELETON_COUNT = 6
-// The scroller clips on both axes, so its padding (undone by negative margins) leaves room for the hover zoom.
+// The scroller clips on both axes, so its padding (undone by negative margins, and no wider than the page's px-4) leaves room for the hover zoom; the zoom shifts inward where there is less.
 const CARD_CELL = "w-40 sm:w-44 shrink-0 snap-start"
 
 export function Rail({ title, subtitle, seeAllTo, feed, memesApi, onOpenMeme, onRetry, errorMessage }: RailProps) {
@@ -42,7 +42,7 @@ export function Rail({ title, subtitle, seeAllTo, feed, memesApi, onOpenMeme, on
           action={<Button onClick={onRetry}>Try again</Button>}
         />
       ) : (
-        <div className="-mx-12 -mb-14 -mt-12 flex snap-x snap-proximity scroll-px-12 gap-4 overflow-x-auto px-12 pb-16 pt-16">
+        <div className="-mx-4 -mb-14 -mt-12 flex snap-x snap-proximity scroll-px-4 gap-4 overflow-x-auto px-4 pb-16 pt-16">
           {feed.status === "loading"
             ? Array.from({ length: SKELETON_COUNT }, (_, i) => (
                 <div key={i} className={CARD_CELL}>
