@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from sync import report as R
+from tests.sync.report_helpers import plan_vs_result
 
 RUN_ID = "20261113T101500Z-0a1b2c3d"
 SENTINEL = "SENTINEL secret \"text\" `x` ünï ключ"
@@ -250,12 +251,12 @@ def test_result_block_in_apply_report_and_plan_comparison():
     res = {"data": {"images": R.ResultEntry(added=3, overwritten=3, skipped={"missing_file": [3, 4], "name_problem": [8]}),
                     "tags": R.ResultEntry(added=2)}}
     # plan: images added 3 + overwritten 3 + skipped(not in plan counts) -> result adds skipped ids on top
-    assert R.plan_vs_result(sec, {"images": res["data"]["images"], "tags": res["data"]["tags"]}) == ["images:count"]
+    assert plan_vs_result(sec, {"images": res["data"]["images"], "tags": res["data"]["tags"]}) == ["images:count"]
     ok = R.ResultEntry(added=3, overwritten=3)
-    assert R.plan_vs_result(sec, {"images": ok, "tags": R.ResultEntry(added=2)}) == []
+    assert plan_vs_result(sec, {"images": ok, "tags": R.ResultEntry(added=2)}) == []
     gate_miss = R.ResultEntry(added=2, overwritten=3, skipped={"files_gate_miss": [10]})
-    assert R.plan_vs_result(sec, {"images": gate_miss, "tags": R.ResultEntry(added=2)}) == []
-    assert R.plan_vs_result(sec, {"tags": R.ResultEntry(added=2)}) == ["images:missing"]
+    assert plan_vs_result(sec, {"images": gate_miss, "tags": R.ResultEntry(added=2)}) == []
+    assert plan_vs_result(sec, {"tags": R.ResultEntry(added=2)}) == ["images:missing"]
     d = doc(dry=False, result={"data": {"images": gate_miss}})
     j = json.loads(R.render_json(d))
     assert j["dry"] is False and j["result"]["data"]["images"]["skipped_with_reason"]["files_gate_miss"] == {"count": 1, "ids": [10]}

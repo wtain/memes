@@ -94,6 +94,9 @@ class AuthRepositoryTest {
 
         val client = OkHttpClient.Builder()
             .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+            // A dropped connection must fail at once. With the retry on, OkHttp reconnects, the mock server has nothing queued
+            // and the call waits out the 10 s read timeout; the stuck handler then made server.shutdown() time out (flaky).
+            .retryOnConnectionFailure(false)
             .addInterceptor { chain -> beforeRewrite(); chain.proceed(chain.request()) }
             .addInterceptor(NetworkModule.baseUrlInterceptor(urls))
             .addInterceptor(AuthInterceptor(sessions, urls, clock) {})

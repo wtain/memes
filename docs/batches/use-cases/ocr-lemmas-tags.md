@@ -66,7 +66,7 @@ Ownership rule for tags: every job owns exactly one `source` string and a full r
 `rules/concept_tagger.py` (concept voting, YAML in `batch/data/tagging/`: `concepts.<profile>.yaml` and
 `tags.<profile>.yaml`). Used by `build_tags_from_ocr`, `build_tags_from_descriptions`, `build_tags_from_notes`.
 Profile = `GENERAL.TAGGING_PROFILE`. Files exist for `metal` and `general` only, so these three jobs cannot run
-on `it`. The legacy `rules/engine.py` is used only by dev tools (`diff_rules`, `batch/tools/*`).
+on `it`. The legacy `rules/engine.py` is removed.
 `rules/normalize.py` is shared by both engines and `build_bow`; after changing it, run the whole
 `tests/integration/` root (see CLAUDE.md gotchas).
 

@@ -80,6 +80,9 @@ class MemeDetailViewModelTest {
         withTimeout(10_000) { viewModel.state.first { !it.isSaving && (it.saveSuccess || it.error != null) } }
     }
 
+    // recordSave runs right after the state update, so the first verify waits for it. It must be atLeast: MockK's
+    // timeout with `exactly` waits the whole timeout to prove no further call arrives (5 s per test). Exactly-once
+    // is then checked at once.
     @Test
     fun `save reports the save once after the gallery write`() = runTest {
         val context = stubSaveEnvironment()
@@ -88,7 +91,9 @@ class MemeDetailViewModelTest {
         viewModel.saveToGallery(context)
         awaitSaveSettled()
 
-        coVerify(exactly = 1, timeout = 5_000) { repo.recordSave("meme-1") }
+        coVerify(atLeast = 1, timeout = 5_000) { repo.recordSave("meme-1") }
+
+        coVerify(exactly = 1) { repo.recordSave("meme-1") }
         coVerifyOrder {
             saveImageToGallery(any(), any(), any(), any(), any())
             repo.recordSave("meme-1")
@@ -105,7 +110,9 @@ class MemeDetailViewModelTest {
         viewModel.saveToGallery(context)
         awaitSaveSettled()
 
-        coVerify(exactly = 1, timeout = 5_000) { repo.recordSave("meme-1", "s1") }
+        coVerify(atLeast = 1, timeout = 5_000) { repo.recordSave("meme-1", "s1") }
+
+        coVerify(exactly = 1) { repo.recordSave("meme-1", "s1") }
     }
 
     @Test
@@ -117,7 +124,9 @@ class MemeDetailViewModelTest {
         viewModel.saveToGallery(context)
         awaitSaveSettled()
 
-        coVerify(exactly = 1, timeout = 5_000) { repo.recordSave("meme-1") }
+        coVerify(atLeast = 1, timeout = 5_000) { repo.recordSave("meme-1") }
+
+        coVerify(exactly = 1) { repo.recordSave("meme-1") }
         assertTrue(viewModel.state.value.saveSuccess)
         assertNull(viewModel.state.value.error)
     }
@@ -131,7 +140,9 @@ class MemeDetailViewModelTest {
         viewModel.saveToGallery(context)
         awaitSaveSettled()
 
-        coVerify(exactly = 1, timeout = 5_000) { repo.recordSave("meme-1") }
+        coVerify(atLeast = 1, timeout = 5_000) { repo.recordSave("meme-1") }
+
+        coVerify(exactly = 1) { repo.recordSave("meme-1") }
         assertTrue(viewModel.state.value.saveSuccess)
         assertNull(viewModel.state.value.error)
     }
