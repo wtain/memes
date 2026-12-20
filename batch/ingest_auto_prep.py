@@ -38,12 +38,16 @@ from batch.registry import BatchRegistry
 from batch.run_tracking import finish_existing_run, tracked_run
 from batch.utils.cli_args import positive_int
 from batch.utils.run_progress import report_step
+from batch.utils.tagging_config import tagging_configured
 from config.settings import load_env, settings
 from repository.batch_runs import BatchAlreadyRunningError, BatchRunRepository
 from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
 from Storage.db import AsyncSessionLocal
 
 DEFAULT_ENRICHMENT_STEPS = ["build_tags_from_ocr"]
+# Enrichment steps that read the environment's tagging vocabulary (tags/concepts YAML); `it` has none, so they would
+# fail there with FileNotFoundError and leave a failed run behind.
+_NEEDS_TAGGING_VOCABULARY = {"build_tags_from_ocr", "build_tags_from_descriptions", "build_tags_from_notes"}
 # Resolution errors that mean "this bulk has nothing left to prepare" (closed, or none open), as opposed to
 # an operator naming a bulk that does not exist or leaving the choice ambiguous.
 _NOTHING_TO_DO = ("no_open_bulk", "not_open")
@@ -84,6 +88,9 @@ def _enrichment_plan() -> list[tuple[str, object, dict]]:
         entry = registry.get(name)
         if entry is None:
             print(f"ingest_auto_prep: enrichment step {name} skipped (not in the batch registry)")
+            continue
+        if name in _NEEDS_TAGGING_VOCABULARY and not tagging_configured():
+            print(f"ingest_auto_prep: enrichment step {name} skipped (this environment has no tagging vocabulary)")
             continue
         step_main = importlib.import_module(entry["module"]).main
         kwargs = _pending_kwargs(step_main)
