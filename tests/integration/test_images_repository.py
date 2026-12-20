@@ -8,7 +8,7 @@ import uuid
 import pytest
 
 from repository.image_procesing_status import ImageProcessingStatusRepository
-from repository.images import ImagesRepository, OCR_LEMMAS_PIPELINE
+from repository.images import AmbiguousFilenameError, ImagesRepository, OCR_LEMMAS_PIPELINE
 from repository.ocr_text import OCRTextRepository
 from Storage.models import Image
 
@@ -163,3 +163,43 @@ async def test_update_filename_and_hash_updates_both_when_hash_given(db_session)
     refreshed = await db_session.get(Image, image.id)
     assert refreshed.filename == "a.jpg"
     assert refreshed.content_hash == "new-hash"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_find_image_by_filename_ignores_a_rejected_namesake(db_session):
+    """A rejected image's file is no longer in BASE_PATH, so a file found there belongs to the other row."""
+    name = f"{uuid.uuid4()}.jpg"
+    db_session.add(Image(filename=name, status="rejected"))
+    live = Image(filename=name, status="pending")
+    db_session.add(live)
+    await db_session.flush()
+
+    found = await ImagesRepository(db_session).find_image_by_filename(name)
+
+    assert found.id == live.id
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_find_image_by_filename_returns_a_lone_rejected_image(db_session):
+    name = f"{uuid.uuid4()}.jpg"
+    only = Image(filename=name, status="rejected")
+    db_session.add(only)
+    await db_session.flush()
+
+    found = await ImagesRepository(db_session).find_image_by_filename(name)
+
+    assert found.id == only.id
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_find_image_by_filename_names_the_file_when_ambiguous(db_session):
+    name = f"{uuid.uuid4()}.jpg"
+    db_session.add(Image(filename=name, status="active"))
+    db_session.add(Image(filename=name, status="pending"))
+    await db_session.flush()
+
+    with pytest.raises(AmbiguousFilenameError) as exc:
+        await ImagesRepository(db_session).find_image_by_filename(name)
+
+    assert name in str(exc.value)
+    assert "active" in str(exc.value) and "pending" in str(exc.value)

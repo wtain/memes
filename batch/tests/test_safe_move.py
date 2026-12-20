@@ -119,3 +119,9 @@ def test_truncated_name_still_gets_a_suffix_on_collision(tmp_path, monkeypatch):
     assert result == f"{truncated_stem}_1{ext}"
     assert (dest_dir / result).read_bytes() == b"new"
     assert (dest_dir / f"{truncated_stem}{ext}").read_bytes() == b"existing"
+
+
+def test_available_filename_skips_reserved_names(tmp_path):
+    result = available_filename(str(tmp_path), "a.jpg", reserved={"a.jpg", "a_1.jpg"})
+
+    assert result == "a_2.jpg"
