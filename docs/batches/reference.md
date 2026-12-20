@@ -738,7 +738,9 @@ on (never hash dedup: a resume claims no more inbox files; adding files is `inge
 and the `--status pending` jobs take `--bulk-id`; without it the pending jobs cover the pending images of every open bulk past
 `hash_dedup` (`status_condition` in `repository/images.py`). After `build_ocr_lemmas` the prep runs the enrichment steps
 (`ingestion.enrichment_steps`, default `build_tags_from_ocr --status pending`); one that fails or cannot take a pending
-status is skipped and never fails the prep.
+status is skipped and never fails the prep. The tagging steps (`build_tags_from_ocr`, `build_tags_from_descriptions`,
+`build_tags_from_notes`) are not even started where the environment has no tagging vocabulary (`it`: no `tags.it.yaml`), with a
+line in the log.
 
 Several bulks at once: the admin trigger of `ingest_auto_prep` takes an optional body `{bulk_id, limit, name}` and those of
 `ingest_find_duplicates_tier_b`, `ingest_text_filter` and `ingest_promote` take `{bulk_id}` only, and `/admin/batches` has a Start bulk form; `/ingestion` has a bulk selector
