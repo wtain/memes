@@ -72,7 +72,11 @@ export default function LookReviewPage({ memesApi }: Props) {
         <button type="button" disabled={name.trim() === "" || name === concept.name} onClick={() => void rename()}
                 className="min-h-11 rounded border px-3 disabled:opacity-50">Rename</button>
         {confirm === "concept" ? (
-          <button type="button" onClick={() => void deleteConcept()} className="min-h-11 rounded border px-3">Really delete concept</button>
+          <>
+            {/* Cancel takes the place of the first button, so a double click deletes nothing. */}
+            <button type="button" onClick={() => setConfirm(null)} className="min-h-11 rounded border px-3">Cancel</button>
+            <button type="button" onClick={() => void deleteConcept()} className="min-h-11 rounded border px-3">Really delete concept</button>
+          </>
         ) : (
           <button type="button" onClick={() => setConfirm("concept")} className="min-h-11 rounded border px-3">Delete concept</button>
         )}
@@ -88,7 +92,11 @@ export default function LookReviewPage({ memesApi }: Props) {
                       className={`min-h-11 rounded border px-3 ${item.id === look.id ? "bg-blue-100" : ""}`}>{`Look ${index + 1}`}</button>
             ))}
             {confirm === "look" ? (
-              <button type="button" onClick={() => void deleteLook(look.id)} className="min-h-11 rounded border px-3">Really delete this look</button>
+              <>
+                <button type="button" onClick={() => setConfirm(null)} className="min-h-11 rounded border px-3">Cancel</button>
+                <button type="button" onClick={() => void deleteLook(look.id)} className="min-h-11 rounded border px-3">Really delete this look</button>
+                <span className="self-center text-sm">Approved images stay in the concept.</span>
+              </>
             ) : (
               <button type="button" onClick={() => setConfirm("look")} className="min-h-11 rounded border px-3">Delete this look</button>
             )}

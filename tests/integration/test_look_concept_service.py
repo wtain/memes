@@ -152,3 +152,36 @@ async def test_suggestions_are_listed_paged_and_dismissed(db_session):
     await service.dismiss(suggestion.id)
     assert (await service.suggestions(0, 20))["items"] == []
     await _fails(service.dismiss(999999), 404, "not_found")
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_an_approved_image_can_always_be_found_again_and_rejected(db_session):
+    service, concept, _, images = await _create(db_session)
+    suggestion, others = await _suggestion(db_session, 90, 92)
+    two = await service.add_look(concept["id"], suggestion.id, [i.id for i in others], [])
+    first, second = two["looks"][0]["id"], two["looks"][1]["id"]
+
+    listed = {i["id"] for i in (await service.candidates(concept["id"], first, 0, 50))["items"]}
+    assert str(others[0].id) not in listed  # it belongs to the other look and is far from this one
+
+    await service.delete_look(concept["id"], second)  # now no look would show them
+    listed = {i["id"]: i["verdict"] for i in (await service.candidates(concept["id"], first, 0, 50))["items"]}
+    assert listed[str(others[0].id)] == "approved"
+    after = await service.apply(concept["id"], first, [], [others[0].id], None, 0.12)
+    assert after["approved"] == 4
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_an_image_approved_into_a_look_is_listed_even_when_the_centre_moved_away(db_session):
+    service, concept, _, images = await _create(db_session)
+    look = concept["looks"][0]["id"]
+    odd = await image(db_session, 80)
+    await service.apply(concept["id"], look, [odd.id], [], None, 0.12)
+    listed = {i["id"] for i in (await service.candidates(concept["id"], look, 0, 50))["items"]}
+    assert str(odd.id) in listed
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_the_concept_names_its_rejected_images(db_session):
+    _, concept, _, images = await _create(db_session)
+    assert concept["rejectedIds"] == [str(images[3].id)]

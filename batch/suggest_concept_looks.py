@@ -84,7 +84,7 @@ def looks_settings() -> dict:
 def params_from_settings() -> dict:
     looks = looks_settings()
     if not looks.get("enabled"):
-        raise SystemExit("concepts.looks.enabled is false for this environment")
+        raise RuntimeError("concepts.looks.enabled is false for this environment")
     return {key: looks[key] for key in ("cluster_distance", "duplicate_distance", "min_distinct", "dismissed_distance",
                                         "prefill_distance")}
 
@@ -98,11 +98,11 @@ async def _execute(run_id: uuid.UUID, params: dict) -> SimpleMetricsListener:
 
 
 async def main(trigger: str = "manual", run_id: uuid.UUID | None = None) -> None:
-    params = params_from_settings()
     if run_id is not None:
-        async with finish_existing_run(run_id):
-            metrics = await _execute(run_id, params)
+        async with finish_existing_run(run_id):  # checked inside, so a refusal closes the run the caller created
+            metrics = await _execute(run_id, params_from_settings())
     else:
+        params = params_from_settings()
         async with tracked_run(kind=KIND, trigger=trigger) as new_run_id:
             metrics = await _execute(new_run_id, params)
     print("Concept look suggestion results:")

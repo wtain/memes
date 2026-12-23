@@ -925,7 +925,8 @@ data class LookConcept(
     @SerialName("approved") val approved: Int,
     @SerialName("sure") val sure: Int,
     @SerialName("possible") val possible: Int,
-    @SerialName("looks") val looks: List<LookConceptLook>
+    @SerialName("looks") val looks: List<LookConceptLook>,
+    @SerialName("rejectedIds") val rejectedIds: List<String>
 )
 
 @Serializable

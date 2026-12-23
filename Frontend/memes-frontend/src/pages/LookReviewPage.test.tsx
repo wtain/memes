@@ -8,7 +8,7 @@ import type { LookImage } from "../types/generated/all"
 const img = (id: string, distance: number, verdict: string | null = null): LookImage =>
   ({ id, filename: `${id}.jpg`, width: 10, height: 10, distance, verdict })
 const detail = {
-  id: 3, kind: "subject", name: "cats", approved: 1, sure: 1, possible: 1,
+  id: 3, kind: "subject", name: "cats", approved: 1, sure: 1, possible: 1, rejectedIds: [],
   looks: [{ id: 7, sureMax: 0.05, possibleMax: 0.1, approvedCount: 1 }, { id: 8, sureMax: null, possibleMax: 0.12, approvedCount: 2 }],
 }
 const page = {
@@ -90,6 +90,39 @@ describe("LookReviewPage", () => {
     await ready()
     await userEvent.click(screen.getByRole("button", { name: "Look 2" }))
     await vi.waitFor(() => expect(api.listLookCandidates).toHaveBeenLastCalledWith(3, 8, 0, 100))
+  })
+
+  it("draws no line after the last loaded image while more are on the server", async () => {
+    setup({ listLookCandidates: vi.fn().mockResolvedValue({
+      ...page, items: page.items.slice(0, 2), hasMore: true }) })
+    await ready()
+    expect(order()).toEqual(["a.jpg", "b.jpg"])
+    expect(screen.getByText("The line after sure is further down.", { exact: false })).toBeInTheDocument()
+  })
+
+  it("reloads as many images as were loaded after Apply", async () => {
+    const many = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => img(`m${from + i}`, 0.02))
+    const listLookCandidates = vi.fn().mockImplementation(
+      (_c: number, _l: number, offset: number, limit: number) =>
+        Promise.resolve({ ...page, items: many(offset, Math.min(offset + limit, 450)), hasMore: offset + limit < 450 }))
+    setup({ listLookCandidates })
+    await screen.findByAltText("m0.jpg")
+    await userEvent.click(screen.getByRole("button", { name: "Show more" }))
+    await userEvent.click(screen.getByRole("button", { name: "Show more" }))
+    await screen.findByAltText("m299.jpg")
+    listLookCandidates.mockClear()
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }))
+    await vi.waitFor(() => expect(listLookCandidates.mock.calls).toEqual([[3, 7, 0, 200], [3, 7, 200, 100]]))
+    expect(await screen.findByAltText("m299.jpg")).toBeInTheDocument()
+  }, 30000)
+
+  it("says that deleting a look keeps the approved images, and a double click on delete does nothing", async () => {
+    const api = setup()
+    await ready()
+    await userEvent.dblClick(screen.getByRole("button", { name: "Delete concept" }))
+    expect(api.deleteLookConcept).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole("button", { name: "Delete this look" }))
+    expect(screen.getByText("Approved images stay in the concept.")).toBeInTheDocument()
   })
 
   it("renames, and deletes only after a second click", async () => {

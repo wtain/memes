@@ -93,13 +93,15 @@ class LookConceptService:
         concept = await self._concept(concept_id)
         number = (await self.repo.member_counts()).get(concept_id, {})
         approved: dict[int, int] = {}
-        for decision in await self.repo.decisions(concept_id):
+        decisions = await self.repo.decisions(concept_id)
+        for decision in decisions:
             if decision.verdict == Verdict.APPROVED and decision.look_id is not None:
                 approved[decision.look_id] = approved.get(decision.look_id, 0) + 1
         return {"id": concept.id, "kind": concept.kind, "name": concept.name, "approved": number.get("approved", 0),
                 "sure": number.get("sure", 0), "possible": number.get("possible", 0),
                 "looks": [{"id": look.id, "sureMax": look.sure_max, "possibleMax": look.possible_max,
-                           "approvedCount": approved.get(look.id, 0)} for look in await self.repo.looks(concept_id)]}
+                           "approvedCount": approved.get(look.id, 0)} for look in await self.repo.looks(concept_id)],
+                "rejectedIds": sorted(str(d.image_id) for d in decisions if d.verdict == Verdict.REJECTED)}
 
     async def create(self, kind: str, name: str, suggestion_id: int, approved: list[uuid.UUID],
                      rejected: list[uuid.UUID]) -> dict:
@@ -138,8 +140,11 @@ class LookConceptService:
     async def candidates(self, concept_id: int, look_id: int, offset: int, limit: int) -> dict:
         look = await self._look(concept_id, look_id)
         reach = max(look.possible_max, _cluster_distance()) + REACH_BEYOND
-        rows = await self.repo.candidates(look, reach, offset, limit + 1)
         decisions = await self.repo.decisions(concept_id)
+        # Images approved into this look, or into a look that was deleted, are listed however far they are: otherwise a
+        # wrong approval could not be taken back.
+        kept = [d.image_id for d in decisions if d.verdict == Verdict.APPROVED and d.look_id in (look_id, None)]
+        rows = await self.repo.candidates(look, reach, offset, limit + 1, kept)
         verdicts = {d.image_id: d.verdict for d in decisions}
         own = [d.image_id for d in decisions if d.verdict == Verdict.APPROVED and d.look_id == look_id]
         rejected = [d.image_id for d in decisions if d.verdict == Verdict.REJECTED]

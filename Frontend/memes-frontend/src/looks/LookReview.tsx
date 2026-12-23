@@ -4,6 +4,7 @@ import type { LookCandidatePage, LookConcept, LookImage } from "../types/generat
 import { describeLookError } from "./lookErrors"
 
 const PAGE_SIZE = 100
+const MAX_PAGE = 200 // the server's largest page
 
 type Props = { memesApi: MemesApi; conceptId: number; lookId: number; onApplied: (concept: LookConcept) => void }
 type Verdict = "approved" | "rejected"
@@ -19,23 +20,30 @@ export default function LookReview({ memesApi, conceptId, lookId, onApplied }: P
   const [possible, setPossible] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [applied, setApplied] = useState(0)
+  // After Apply the list comes back as long as it was, so a review of a large group is not thrown to the start.
+  const [reload, setReload] = useState({ count: 0, wanted: PAGE_SIZE })
 
   useEffect(() => {
     let cancelled = false
-    memesApi.listLookCandidates(conceptId, lookId, 0, PAGE_SIZE).then(
-      (loaded) => {
-        if (cancelled) return
-        setPage(loaded)
-        setItems(loaded.items)
-        setSure(asText(loaded.sureMax))
-        setPossible(asText(loaded.possibleMax))
-        setChanges({})
-      },
-      (failure) => { if (!cancelled) setError(describeLookError(failure)) },
-    )
+    async function load() {
+      const all: LookImage[] = []
+      let loaded: LookCandidatePage
+      let added: LookImage[]
+      do {
+        loaded = await memesApi.listLookCandidates(conceptId, lookId, all.length, Math.min(MAX_PAGE, reload.wanted - all.length))
+        added = loaded.items.filter((more) => !all.some((image) => image.id === more.id))
+        all.push(...added)
+      } while (loaded.hasMore && added.length > 0 && all.length < reload.wanted)
+      if (cancelled) return
+      setPage(loaded)
+      setItems(all)
+      setSure(asText(loaded.sureMax))
+      setPossible(asText(loaded.possibleMax))
+      setChanges({})
+    }
+    load().catch((failure) => { if (!cancelled) setError(describeLookError(failure)) })
     return () => { cancelled = true }
-  }, [memesApi, conceptId, lookId, applied])
+  }, [memesApi, conceptId, lookId, reload])
 
   if (page === null) {
     return error === null ? <p role="status">Loading images...</p> : <p role="alert">{error}</p>
@@ -73,7 +81,7 @@ export default function LookReview({ memesApi, conceptId, lookId, onApplied }: P
         approvedIds: chosen("approved"), rejectedIds: chosen("rejected"), sureMax, possibleMax,
       })
       onApplied(concept)
-      setApplied((n) => n + 1)
+      setReload((previous) => ({ count: previous.count + 1, wanted: Math.max(items.length, PAGE_SIZE) }))
     } catch (failure) {
       setError(describeLookError(failure))
     } finally {
@@ -81,16 +89,18 @@ export default function LookReview({ memesApi, conceptId, lookId, onApplied }: P
     }
   }
 
-  // Each line goes before the first image beyond it, or at the end.
+  // Each line goes before the first image beyond it, or at the end once everything is loaded.
   const lineAt = (limit: number | null) => {
     if (limit === null || Number.isNaN(limit)) return null
     const index = items.findIndex((image) => (image.distance ?? 0) > limit)
-    return index < 0 ? items.length : index
+    if (index >= 0) return index
+    return page?.hasMore ? null : items.length
   }
   const lines = [
-    { at: lineAt(sureMax), label: "Sure up to here" },
-    { at: lineAt(possibleMax), label: "Possible up to here" },
+    { at: lineAt(sureMax), limit: sureMax, label: "Sure up to here", name: "sure" },
+    { at: lineAt(possibleMax), limit: possibleMax, label: "Possible up to here", name: "possible" },
   ]
+  const further = lines.filter((line) => line.at === null && line.limit !== null && !Number.isNaN(line.limit))
   const linesAt = (index: number) => lines.filter((line) => line.at === index).map((line) => (
     <li key={line.label} aria-label={line.label} className="basis-full border-t-2 border-dashed text-xs">{line.label}</li>
   ))
@@ -141,6 +151,9 @@ export default function LookReview({ memesApi, conceptId, lookId, onApplied }: P
         })}
         {linesAt(items.length)}
       </ul>
+      {further.map((line) => (
+        <p key={line.name} className="mt-2 text-xs">{`The line after ${line.name} is further down. Show more to reach it.`}</p>
+      ))}
       {page.hasMore && (
         <button type="button" onClick={() => void showMore()} className="mt-3 min-h-11 rounded border px-3">Show more</button>
       )}

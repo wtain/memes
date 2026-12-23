@@ -17,6 +17,7 @@ function setup(overrides: Parameters<typeof makeMockApi>[0] = {}) {
     getLookSuggestion: vi.fn().mockResolvedValue({ ...suggestion, images: [img("a"), img("b")], hasMore: true }),
     createLookConcept: vi.fn().mockResolvedValue({ ...concept, id: 9, looks: [] }),
     addConceptLook: vi.fn().mockResolvedValue({ ...concept, looks: [] }),
+    getLookConcept: vi.fn().mockResolvedValue({ ...concept, looks: [], rejectedIds: [] }),
     ...overrides,
   })
   render(
@@ -70,6 +71,29 @@ describe("LookConceptsPage", () => {
     const api = setup()
     await userEvent.click(within(await group()).getByRole("button", { name: "Add to concept" }))
     await userEvent.selectOptions(await screen.findByLabelText("Concept"), "3")
+    await userEvent.click(screen.getByRole("button", { name: "Add" }))
+    expect(api.addConceptLook).toHaveBeenCalledWith(3, { suggestionId: 5, approvedIds: ["a", "b"], rejectedIds: [] })
+  })
+
+  it("starts images already rejected for the chosen concept unticked, and marks them", async () => {
+    const api = setup({
+      getLookConcept: vi.fn().mockResolvedValue({ ...concept, looks: [], rejectedIds: ["b"] }),
+    })
+    await userEvent.click(within(await group()).getByRole("button", { name: "Add to concept" }))
+    await userEvent.selectOptions(await screen.findByLabelText("Concept"), "3")
+    expect(await screen.findByRole("button", { name: "Include b.jpg" })).toHaveAttribute("aria-pressed", "false")
+    expect(screen.getByText("rejected earlier")).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Add" }))
+    expect(api.addConceptLook).toHaveBeenCalledWith(3, { suggestionId: 5, approvedIds: ["a"], rejectedIds: ["b"] })
+  })
+
+  it("approves a rejected image again only when it is ticked", async () => {
+    const api = setup({
+      getLookConcept: vi.fn().mockResolvedValue({ ...concept, looks: [], rejectedIds: ["b"] }),
+    })
+    await userEvent.click(within(await group()).getByRole("button", { name: "Add to concept" }))
+    await userEvent.selectOptions(await screen.findByLabelText("Concept"), "3")
+    await userEvent.click(await screen.findByRole("button", { name: "Include b.jpg" }))
     await userEvent.click(screen.getByRole("button", { name: "Add" }))
     expect(api.addConceptLook).toHaveBeenCalledWith(3, { suggestionId: 5, approvedIds: ["a", "b"], rejectedIds: [] })
   })

@@ -29,6 +29,12 @@
       "items": {
         "$ref": "./lookconceptlook.schema.json"
       }
+    },
+    "rejectedIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [
@@ -38,6 +44,7 @@
     "approved",
     "sure",
     "possible",
-    "looks"
+    "looks",
+    "rejectedIds"
   ]
 }

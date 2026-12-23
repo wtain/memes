@@ -2316,6 +2316,7 @@ export interface LookConcept {
   sure: number;
   possible: number;
   looks: LookConceptLook[];
+  rejectedIds: string[];
 }
 /**
  * A concept in the list

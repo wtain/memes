@@ -2046,12 +2046,12 @@ Templates and subjects built from groups of similar images (docs/superpowers/spe
 | `POST /api/look-concepts/suggestions/{id}/dismiss` | | `204`; the group is not suggested again |
 | `GET /api/look-concepts` | | `LookConceptList` with member counts per level |
 | `POST /api/look-concepts` | `{ kind, name, suggestionId, approvedIds, rejectedIds }` | `201` `LookConcept`; images in neither list get no decision |
-| `GET /api/look-concepts/{id}` | | `LookConcept` |
+| `GET /api/look-concepts/{id}` | | `LookConcept`, including `rejectedIds` |
 | `PATCH /api/look-concepts/{id}` | `{ name }` | `LookConcept`; the `LOOK` tags are renamed |
 | `DELETE /api/look-concepts/{id}` | | `204`; its tags, looks and decisions go with it |
 | `POST /api/look-concepts/{id}/looks` | `{ suggestionId, approvedIds, rejectedIds }` | `201` `LookConcept` |
 | `DELETE /api/look-concepts/{id}/looks/{lookId}` | | `204`; decisions stay, approved images remain members |
-| `GET /api/look-concepts/{id}/looks/{lookId}/candidates` | `offset`, `limit` (1-200, default 100) | `LookCandidatePage`: active images up to a little past the possible line, nearest first, with `verdict`, current and proposed thresholds |
+| `GET /api/look-concepts/{id}/looks/{lookId}/candidates` | `offset`, `limit` (1-200, default 100) | `LookCandidatePage`: active images up to a little past the possible line, nearest first, with `verdict`, current and proposed thresholds. Images approved into this look, or into a deleted one, are listed however far they are |
 | `POST /api/look-concepts/{id}/looks/{lookId}/apply` | `{ approvedIds, rejectedIds, sureMax, possibleMax }` | `LookConcept`; the centre moves to the approved images and members and tags are rebuilt |
 
 Errors are `{ "detail": { "code" } }`: `404` `not_found`; `409` `name_taken` (same kind, ignoring case), `suggestion_used`; `422` `invalid_name` (empty, over 80 characters, or containing `,` or `:`), `no_approved_images`, `conflicting_decisions`, `invalid_thresholds`. Ids of deleted images are skipped.

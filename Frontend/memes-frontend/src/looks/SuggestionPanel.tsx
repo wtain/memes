@@ -18,7 +18,9 @@ type Props = {
 export default function SuggestionPanel({ memesApi, suggestion, mode, concepts, onDone, onCancel }: Props) {
   const [images, setImages] = useState<LookImage[] | null>(null)
   const [hasMore, setHasMore] = useState(false)
-  const [off, setOff] = useState<string[]>([])
+  // Ticks the owner set by hand; an untouched image is ticked unless this concept already rejected it.
+  const [touched, setTouched] = useState<Record<string, boolean>>({})
+  const [known, setKnown] = useState<{ conceptId: string; rejected: string[] } | null>(null)
   const [name, setName] = useState(suggestion.suggestedName ?? "")
   const [kind, setKind] = useState<"template" | "subject">("subject")
   const [conceptId, setConceptId] = useState("")
@@ -33,6 +35,19 @@ export default function SuggestionPanel({ memesApi, suggestion, mode, concepts, 
     )
     return () => { cancelled = true }
   }, [memesApi, suggestion.id])
+
+  useEffect(() => {
+    if (conceptId === "") return
+    let cancelled = false
+    memesApi.getLookConcept(Number(conceptId)).then(
+      (concept) => { if (!cancelled) setKnown({ conceptId, rejected: concept.rejectedIds }) },
+      (failure) => { if (!cancelled) setError(describeLookError(failure)) },
+    )
+    return () => { cancelled = true }
+  }, [memesApi, conceptId])
+
+  const rejected = mode === "add" && known?.conceptId === conceptId ? known.rejected : []
+  const isTicked = (id: string) => touched[id] ?? !rejected.includes(id)
 
   async function showMore() {
     if (images === null) return
@@ -51,8 +66,8 @@ export default function SuggestionPanel({ memesApi, suggestion, mode, concepts, 
     setError(null)
     // Only what was shown gets a decision: unticked images are rejected, images never loaded are left alone.
     const decisions = {
-      approvedIds: images.filter((image) => !off.includes(image.id)).map((image) => image.id),
-      rejectedIds: images.filter((image) => off.includes(image.id)).map((image) => image.id),
+      approvedIds: images.filter((image) => isTicked(image.id)).map((image) => image.id),
+      rejectedIds: images.filter((image) => !isTicked(image.id)).map((image) => image.id),
     }
     try {
       const concept = mode === "new"
@@ -65,23 +80,24 @@ export default function SuggestionPanel({ memesApi, suggestion, mode, concepts, 
     }
   }
 
-  const ready = images !== null && images.some((image) => !off.includes(image.id))
-    && (mode === "new" ? name.trim() !== "" : conceptId !== "")
+  const ready = images !== null && images.some((image) => isTicked(image.id))
+    && (mode === "new" ? name.trim() !== "" : conceptId !== "" && known?.conceptId === conceptId)
 
   return (
     <div className="mt-3">
       {images === null && error === null && <p role="status">Loading images...</p>}
       <ul className="flex flex-wrap gap-2">
         {(images ?? []).map((image) => {
-          const isOff = off.includes(image.id)
+          const isOff = !isTicked(image.id)
           return (
             <li key={image.id}>
               <button type="button" aria-pressed={!isOff} aria-label={`${isOff ? "Include" : "Exclude"} ${image.filename}`}
-                      onClick={() => setOff(isOff ? off.filter((id) => id !== image.id) : [...off, image.id])}
+                      onClick={() => setTouched({ ...touched, [image.id]: isOff })}
                       className={`block rounded ${isOff ? "opacity-30" : ""}`}>
                 <img src={memesApi.getImageUrlById(image.id)} alt={image.filename} loading="lazy"
                      className="h-28 w-28 rounded object-cover" />
               </button>
+              {rejected.includes(image.id) && <span className="block text-xs text-red-700">rejected earlier</span>}
             </li>
           )
         })}

@@ -11,7 +11,8 @@ from Backend.app.services.look_concept_service import LookConceptError
 
 IID = str(uuid.uuid4())
 LOOK = {"id": 7, "sureMax": None, "possibleMax": 0.12, "approvedCount": 1}
-DETAIL = {"id": 3, "kind": "subject", "name": "cats", "approved": 1, "sure": 0, "possible": 2, "looks": [LOOK]}
+DETAIL = {"id": 3, "kind": "subject", "name": "cats", "approved": 1, "sure": 0, "possible": 2, "looks": [LOOK],
+          "rejectedIds": []}
 METHODS = ("suggestions", "suggestion", "dismiss", "list", "detail", "create", "add_look", "candidates", "apply",
            "rename", "delete", "delete_look")
 

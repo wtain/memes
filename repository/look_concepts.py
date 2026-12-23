@@ -204,11 +204,13 @@ class LookConceptsRepository:
             .where(ConceptMember.concept_id == concept_id, ConceptMember.level == MemberLevel.APPROVED)
             .order_by(ConceptMember.distance.asc().nulls_last(), ConceptMember.image_id).limit(1))).scalar_one_or_none()
 
-    async def candidates(self, look: ConceptLook, reach: float, offset: int, limit: int) -> list:
-        """(Image, distance) of active images within `reach` of the look's centre, nearest first. Exact, not indexed."""
+    async def candidates(self, look: ConceptLook, reach: float, offset: int, limit: int, always=()) -> list:
+        """(Image, distance) of active images within `reach` of the look's centre, plus the `always` ids, nearest first.
+        Exact, not indexed."""
         distance = Embedding.embedding.cosine_distance(look.centre)
         nearest = (select(Embedding.image_id, func.min(distance).label("distance"))
-                   .where(distance <= reach).group_by(Embedding.image_id).subquery())
+                   .where(or_(distance <= reach, Embedding.image_id.in_(list(always))))
+                   .group_by(Embedding.image_id).subquery())
         return (await self.session.execute(
             select(Image, nearest.c.distance).join(nearest, nearest.c.image_id == Image.id)
             .where(Image.status == ImageStatus.ACTIVE)
