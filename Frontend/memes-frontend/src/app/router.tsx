@@ -33,6 +33,8 @@ import MySuggestionsPage from "../pages/MySuggestionsPage";
 import ComicsListPage from "../pages/ComicsListPage";
 import ComicsEditorPage from "../pages/ComicsEditorPage";
 import ComicsCandidatesPage from "../pages/ComicsCandidatesPage";
+import LookConceptsPage from "../pages/LookConceptsPage";
+import LookReviewPage from "../pages/LookReviewPage";
 
 
 // const baseUrl = "http://127.0.0.1:8081";
@@ -68,6 +70,8 @@ export const router = createBrowserRouter([
       { path: "/admin/discovery", element: <DiscoveryPage memesApi={memesApi} /> },
       { path: "/admin/people", element: <AdminPeoplePage memesApi={memesApi} /> },
       { path: "/admin/contributions", element: <AdminContributionsPage memesApi={memesApi} /> },
+      { path: "/admin/concepts", element: <LookConceptsPage memesApi={memesApi} /> },
+      { path: "/admin/concepts/:id", element: <LookReviewPage memesApi={memesApi} /> },
       { path: "/my-suggestions", element: <MySuggestionsPage memesApi={memesApi} /> },
       { path: "/admin/comics", element: <ComicsListPage memesApi={memesApi} /> },
       { path: "/admin/comics/candidates", element: <ComicsCandidatesPage memesApi={memesApi} /> },

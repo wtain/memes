@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import select
 
 from repository.cut_copier import CutCopier
-from Storage.models import (DescriptionLemma, DescriptionNote, DescriptionNoteEmbedding, DescriptionNoteLemma,
+from Storage.models import (ConceptDecision, ConceptLook, ConceptMember, LookConcept, DescriptionLemma, DescriptionNote, DescriptionNoteEmbedding, DescriptionNoteLemma,
                             Embedding, Image, ImageClassification, ImageDescription, ImageDescriptionEmbedding,
                             ImageDescriptionFeedback, ImageExtras, ImageTag, MemeProfile, MemeProfileValue,
                             OCRLemma, OCRText)
@@ -121,3 +121,28 @@ async def test_a_source_with_nothing_to_copy_copies_nothing(db_session):
     src, cut = await _image(db_session), await _image(db_session, status="cut_proposed")
     counts = await CutCopier(db_session).copy(src.id, cut.id, CROP)
     assert sum(counts.values()) == 0
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_concept_decisions_are_copied_but_members_and_look_tags_are_not(db_session):
+    src, cut = await _image(db_session), await _image(db_session, status="cut_proposed")
+    concept = LookConcept(kind="subject", name="cats")
+    db_session.add(concept)
+    await db_session.flush()
+    look = ConceptLook(concept_id=concept.id, centre=[0.1] * 512, possible_max=0.12)
+    db_session.add(look)
+    await db_session.flush()
+    db_session.add_all([
+        ConceptDecision(concept_id=concept.id, image_id=src.id, verdict="approved", look_id=look.id),
+        ConceptMember(concept_id=concept.id, image_id=src.id, level="approved", distance=0.01, look_id=look.id),
+        ImageTag(image_id=src.id, key="subject", value="cats", source="LOOK"),
+    ])
+    await db_session.flush()
+
+    counts = await CutCopier(db_session).copy(src.id, cut.id, CROP)
+
+    (decision,) = await _rows(db_session, ConceptDecision, cut.id)
+    assert (decision.concept_id, decision.verdict, decision.look_id) == (concept.id, "approved", look.id)
+    assert counts["concept_decisions"] == 1
+    assert await _rows(db_session, ConceptMember, cut.id) == []
+    assert await _rows(db_session, ImageTag, cut.id) == []

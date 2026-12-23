@@ -47,6 +47,9 @@ The cut's `images` row: new `id` and `filename`; `created_at` inherited from the
 | `duplicate_decisions` | none | Not copied | not applicable |
 | `processing_errors` | none | Not copied | produced by the jobs |
 | `image_metrics` | none | Not copied | produced by the jobs |
+| `concept_decisions` | 1 | Copied: the owner's approve or reject of a concept does not depend on the crop | none |
+| `concept_members` | 2 | Not copied (rebuilt from looks, decisions and the CLIP vector) | applying a review of the concept |
+| `look_suggestion_images` | none | Not copied; a review suggestion | the next `suggest_concept_looks` run |
 | `popularity_absorptions` | none | Not copied; it has no foreign key to `images` (plain ids, so history survives deletion). A cut's `images.popularity` is set by the recut approval edge (popularity epic P2), never copied | not applicable |
 | `meme_saves` | none | Not copied; it has no foreign key to `images` (plain ids, so history survives deletion). A cut starts with no saves. Its `search_history_id` links a save to the search that led to it (S6), also without a foreign key | not applicable |
 | `meme_impressions` | none | Not copied; it has no foreign keys (plain image and search-history ids, so history survives deletion and a cleared search history). A cut starts with no impressions | not applicable |
@@ -63,6 +66,7 @@ The cut's `images` row: new `id` and `filename`; `created_at` inherited from the
 | `Note` | 1 | Copied (derived from the copied note, not from pixels) | none |
 | `YOLO` | 2 | Not copied; not derived at proposal time | `detect_entities_and_tag`: the next full run covers the cut once it is `active` |
 | `CONCEPT` | 2 | Not copied; not derived at proposal time | `tag_images_from_concepts`: the next full run covers the cut once it is `active` |
+| `LOOK` | 2 | Not copied; derived from concept membership | applying a review of the concept |
 | `OCR` | 3 | Copied, `stale = true` | `build_tags_from_ocr --refresh-stale` (implemented in R3c) |
 | `Ollama` | 3 | Copied, `stale = true` | `build_tags_from_descriptions --refresh-stale` (implemented in R3c) |
 

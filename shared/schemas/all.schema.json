@@ -135,6 +135,19 @@
     "ContributionReviewItem":         { "$ref": "contribution-review-item.schema.json" },
     "ContributionReviewPage":         { "$ref": "contribution-review-page.schema.json" },
     "ContributionDecideRequest":      { "$ref": "contribution-decide-request.schema.json" },
-    "ContributionContributor":        { "$ref": "contribution-contributor.schema.json" }
+    "ContributionContributor":        { "$ref": "contribution-contributor.schema.json" },
+    "LookImage": { "$ref": "lookimage.schema.json" },
+    "LookSuggestion": { "$ref": "looksuggestion.schema.json" },
+    "LookSuggestionPage": { "$ref": "looksuggestionpage.schema.json" },
+    "LookSuggestionDetail": { "$ref": "looksuggestiondetail.schema.json" },
+    "LookConceptLook": { "$ref": "lookconceptlook.schema.json" },
+    "LookConcept": { "$ref": "lookconcept.schema.json" },
+    "LookConceptSummary": { "$ref": "lookconceptsummary.schema.json" },
+    "LookConceptList": { "$ref": "lookconceptlist.schema.json" },
+    "LookCandidatePage": { "$ref": "lookcandidatepage.schema.json" },
+    "LookConceptCreateRequest": { "$ref": "lookconceptcreaterequest.schema.json" },
+    "ConceptLookCreateRequest": { "$ref": "conceptlookcreaterequest.schema.json" },
+    "LookApplyRequest": { "$ref": "lookapplyrequest.schema.json" },
+    "LookConceptRenameRequest": { "$ref": "lookconceptrenamerequest.schema.json" }
   }
 }

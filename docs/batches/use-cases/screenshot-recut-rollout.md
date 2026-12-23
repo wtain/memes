@@ -31,6 +31,7 @@ between the recut ones. All twenty add tables, columns, constraints and indexes;
 18. `d3a7f2c9b814` auth audit (A2): `auth_audit` (new, empty table; written only by the prod backend, backed up, never synced)
 19. `e4b9c2d7a135` contributions (A4): `contributions` (new, empty table with its CHECKs and partial unique indexes; written only by the prod backend, pulled to dev for owner review)
 20. `f5c8a2d9e316` contribution decisions (A5): `contribution_decisions` (new, empty table with two CHECKs and no foreign key; written on prod only by the promote's `sync_writer`, the backend only reads it)
+21. `a7c3e1f9b2d4` concept looks: `look_concepts`, `concept_looks`, `concept_decisions`, `concept_members`, `look_suggestions` and `look_suggestion_images` (new, empty tables; dev only for now)
 
 `tools/rollout_preflight.py` reads the same chain from `Storage/alembic`; a test fails when this list and the chain differ.
 Migrations 10 to 12 are the comics migrations; the comics-specific steps (what the build triggers, the smoke build, the
@@ -67,9 +68,9 @@ Replace `general` and port `5434` (metal 5432, it 5436) as needed.
    The backend's own scheduler also writes (for example `build_statistics` hourly): do the upgrade away from a tick, or stop that
    backend until step 6, because the DDL needs exclusive locks on `images` and other tables.
 4. **Upgrade.** From `Storage/`, with that environment's variables loaded as in CLAUDE.md ("Database migrations"): `alembic upgrade head`.
-   *If this fails midway:* `Storage/alembic/env.py` runs the whole upgrade in one transaction, so a failure rolls all twenty
+   *If this fails midway:* `Storage/alembic/env.py` runs the whole upgrade in one transaction, so a failure rolls all twenty-one
    back and the database stays at the starting revision; read the error and rerun the preflight to confirm. Never edit `alembic_version` by hand.
-5. **Preflight after.** Same command as step 1. Expect `READY` and `at head f5c8a2d9e316`.
+5. **Preflight after.** Same command as step 1. Expect `READY` and `at head a7c3e1f9b2d4`.
 6. **Restart the backend** of that environment on matching code. Where an image is used, rebuild it first: it now needs Pillow,
    `batch/utils/{__init__,recut_cut,file_hash}.py` and write access to `BASE_PATH`. Smoke test:
    `/api/diagnostics/health`, `/api/images?limit=1`, `GET /api/admin/batches/metrics?process=recut`, and `/admin/batches` showing
