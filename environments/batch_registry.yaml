@@ -118,6 +118,3 @@ export_ratings:
 import_judgments:
   module: batch.import_judgments
   kind: import_judgments
-suggest_concept_looks:
-  module: batch.suggest_concept_looks
-  kind: suggest_concept_looks

@@ -98,6 +98,11 @@ describe("LookConceptsPage", () => {
     expect(api.addConceptLook).toHaveBeenCalledWith(3, { suggestionId: 5, approvedIds: ["a", "b"], rejectedIds: [] })
   })
 
+  it("says the feature is off where the environment does not have it", async () => {
+    setup({ listLookConcepts: vi.fn().mockRejectedValue(new LookConceptRequestError(404)) })
+    expect(await screen.findByRole("alert")).toHaveTextContent("Concept looks are not enabled for this environment.")
+  })
+
   it("says why a name was refused and stays", async () => {
     setup({ createLookConcept: vi.fn().mockRejectedValue(new LookConceptRequestError(409, "name_taken")) })
     await userEvent.click(within(await group()).getByRole("button", { name: "New concept" }))

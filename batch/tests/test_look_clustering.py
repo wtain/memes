@@ -53,3 +53,10 @@ def test_bigger_and_cleaner_groups_come_first():
 def test_an_empty_library_gives_nothing():
     assert build_suggestions(np.zeros((0, 512), dtype=np.float32), **PARAMS) == []
     assert build_suggestions(_at(0), **PARAMS) == []
+
+
+def test_the_neighbour_search_reports_every_row():
+    x = np.eye(5, dtype=np.float32)
+    counted = []
+    build_suggestions(x, max_distance=0.1, dup_distance=0.01, min_distinct=2, on_neighbours=counted.append)
+    assert sum(counted) == 5

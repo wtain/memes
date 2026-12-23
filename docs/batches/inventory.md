@@ -31,7 +31,7 @@ Legend for the access columns:
 | Class | Count | Scripts |
 |---|---|---|
 | Scheduled (and admin) | 4 | `trends_batch`, `build_statistics` (all environments), `export_ratings`, `import_judgments` (`general` only) |
-| Admin-triggerable, manual only | 37 | everything else in the registry (`fix_image_formats`, `build_image_embeddings` and `extract_text_from_memes` were registered 2026-10-10, `detect_recut_crops` 2026-10-25, `create_recut_cuts` 2026-10-26, `refresh_recut_cuts` 2026-10-26, `recut_pipeline` 2026-10-29, `comics_pipeline` 2026-11-06, `detect_comics_candidates` 2026-11-08, `ingest_post_promote` 2026-11-29, `suggest_concept_looks` 2026-12-23); the registry holds 41 entries in all |
+| Admin-triggerable, manual only | 37 | everything else in the registry (`fix_image_formats`, `build_image_embeddings` and `extract_text_from_memes` were registered 2026-10-10, `detect_recut_crops` 2026-10-25, `create_recut_cuts` 2026-10-26, `refresh_recut_cuts` 2026-10-26, `recut_pipeline` 2026-10-29, `comics_pipeline` 2026-11-06, `detect_comics_candidates` 2026-11-08, `ingest_post_promote` 2026-11-29, `suggest_concept_looks` 2026-12-23); the registry holds 41 entries in all, `suggest_concept_looks` in `batch_registry.general.yaml` |
 | Run-tracked but not in registry (shell only) | 0 | `ingest_hash_dedup` no longer writes a long-lived `ingestion` row: a bulk's lifecycle lives on `ingestion_bulks` (see [execution-model.md](execution-model.md)) |
 | Shell-only, untracked | the rest | see sections below |
 

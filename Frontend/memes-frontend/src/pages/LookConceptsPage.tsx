@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
+import { LookConceptRequestError } from "../api/errors"
 import type { MemesApi } from "../api/MemesApi"
 import { describeLookError } from "../looks/lookErrors"
 import SuggestionPanel from "../looks/SuggestionPanel"
@@ -26,7 +27,12 @@ export default function LookConceptsPage({ memesApi }: Props) {
         setSuggestions(page.items)
         setHasMore(page.hasMore)
       },
-      (failure) => { if (!cancelled) setError(describeLookError(failure)) },
+      (failure) => {
+        if (cancelled) return
+        // The list routes answer 404 only where concepts.looks.enabled is off.
+        setError(failure instanceof LookConceptRequestError && failure.status === 404
+          ? "Concept looks are not enabled for this environment." : describeLookError(failure))
+      },
     )
     return () => { cancelled = true }
   }, [memesApi])

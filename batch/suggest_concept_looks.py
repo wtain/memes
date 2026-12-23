@@ -25,15 +25,22 @@ _PROGRESS_SECONDS = 5
 
 async def _cluster(x: np.ndarray, **params):
     """Clustering in a thread, so the event loop stays free to write the progress."""
-    done = [0]
+    compared, grouped = [0], [0]
+
+    def neighbours(rows):
+        compared[0] += rows
 
     def step():
-        done[0] += 1
+        grouped[0] += 1
 
-    task = asyncio.create_task(asyncio.to_thread(build_suggestions, x, on_step=step, **params))
+    task = asyncio.create_task(
+        asyncio.to_thread(build_suggestions, x, on_step=step, on_neighbours=neighbours, **params))
     while not task.done():
         await asyncio.wait([task], timeout=_PROGRESS_SECONDS)
-        report_progress(KIND, "images", done[0], len(x))
+        if grouped[0]:
+            report_progress("grouping images", "images", grouped[0], len(x))
+        else:
+            report_progress("comparing images", "images", compared[0], len(x))
     return task.result()
 
 

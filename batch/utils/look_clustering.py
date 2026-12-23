@@ -20,7 +20,7 @@ class Suggestion:
     share: float  # mean fraction of a member's neighbours that are members too
 
 
-def knn(x: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
+def knn(x: np.ndarray, k: int, on_rows=None) -> tuple[np.ndarray, np.ndarray]:
     """Indices and similarities of each row's k nearest other rows, nearest first (fewer when there are fewer rows)."""
     n = len(x)
     k = max(0, min(k, n - 1))
@@ -36,6 +36,8 @@ def knn(x: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
         top = np.take_along_axis(top, np.argsort(-np.take_along_axis(scores, top, axis=1), axis=1), axis=1)
         idx[start:start + len(scores)] = top
         sim[start:start + len(scores)] = np.take_along_axis(scores, top, axis=1)
+        if on_rows:
+            on_rows(len(scores))
     return idx, sim
 
 
@@ -63,11 +65,11 @@ def leader_clusters(x: np.ndarray, order: np.ndarray, max_distance: float, on_st
 
 
 def build_suggestions(x: np.ndarray, *, max_distance: float, dup_distance: float, min_distinct: int,
-                      on_step=None) -> list[Suggestion]:
+                      on_step=None, on_neighbours=None) -> list[Suggestion]:
     """Groups with at least min_distinct different images, ordered by neighbour share and size together."""
     if len(x) < 2:
         return []
-    neighbours, similarity = knn(x, NEIGHBOURS)
+    neighbours, similarity = knn(x, NEIGHBOURS, on_neighbours)
     order = np.argsort(1.0 - similarity.mean(axis=1), kind="stable")  # densest first
     labels = leader_clusters(x, order, max_distance, on_step)
 

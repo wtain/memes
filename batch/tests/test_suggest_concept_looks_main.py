@@ -1,15 +1,42 @@
+import time
 import uuid
 from contextlib import asynccontextmanager
 
+import numpy as np
 import pytest
 
 import batch.suggest_concept_looks as module
 from batch.registry import BatchRegistry
 
 
-def test_registered_in_batch_registry():
+def test_registered_in_batch_registry_for_general_only(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "general")
     assert BatchRegistry().get("suggest_concept_looks") == {
         "module": "batch.suggest_concept_looks", "kind": "suggest_concept_looks"}
+    for env in ("metal", "it"):  # the feature is off there, so the job is not offered
+        monkeypatch.setenv("APP_ENV", env)
+        assert BatchRegistry().get("suggest_concept_looks") is None
+
+
+@pytest.mark.asyncio
+async def test_progress_is_reported_while_neighbours_are_searched_and_while_grouping(monkeypatch):
+    seen = []
+
+    def slow_suggestions(x, on_step, on_neighbours, **params):
+        for _ in range(2):
+            on_neighbours(2)
+            time.sleep(0.05)
+        for _ in range(4):
+            on_step()
+        time.sleep(0.05)
+        return []
+
+    monkeypatch.setattr(module, "build_suggestions", slow_suggestions)
+    monkeypatch.setattr(module, "report_progress", lambda label, unit, done, total: seen.append((label, done, total)))
+    monkeypatch.setattr(module, "_PROGRESS_SECONDS", 0.01)
+    assert await module._cluster(np.zeros((4, 2))) == []
+    assert ("comparing images", 2, 4) in seen
+    assert seen[-1] == ("grouping images", 4, 4)
 
 
 def test_the_job_refuses_an_environment_without_the_feature(monkeypatch):
