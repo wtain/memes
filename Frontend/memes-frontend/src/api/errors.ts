@@ -55,6 +55,18 @@ export class ComicsRequestError extends Error {
   }
 }
 
+/** A concept-looks call failed. `code` is the server's reason code (`detail.code`). */
+export class LookConceptRequestError extends Error {
+  readonly status: number
+  readonly code?: string
+  constructor(status: number, code?: string) {
+    super(`Concept request failed (HTTP ${status})`)
+    this.name = "LookConceptRequestError"
+    this.status = status
+    this.code = code
+  }
+}
+
 /** A people-management call failed. `code` is the server's reason code (a string `detail`); the message is fixed text and never carries an email. */
 export class PeopleRequestError extends Error {
   readonly status: number

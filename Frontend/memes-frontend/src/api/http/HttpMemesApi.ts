@@ -17,13 +17,17 @@ import type {
   Contribution, ContributionContext, ContributionFlagRequest, ContributionNoteRequest, ContributionPage,
   ContributionContributor, ContributionDecideRequest, ContributionReviewItem, ContributionReviewPage,
 } from "../../types/generated/all"
+import type {
+  LookConcept, LookConceptList, LookSuggestionPage, LookSuggestionDetail, LookCandidatePage, LookConceptCreateRequest,
+  ConceptLookCreateRequest, LookApplyRequest,
+} from "../../types/generated/all"
 import type { Category } from "../../curator/types"
 import {
   DiscoveryRequestError,
   type DiscoveryMemes, type DiscoveryMisses, type DiscoveryQueries,
   type MemesParams, type MissesParams, type QueriesParams,
 } from "../../discovery/types"
-import { MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, PeopleRequestError, ContributionRequestError } from "../errors"
+import { MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, LookConceptRequestError, PeopleRequestError, ContributionRequestError } from "../errors"
 
 const bulkQuery = (bulkId?: string) => (bulkId ? `?bulk_id=${encodeURIComponent(bulkId)}` : "")
 
@@ -757,6 +761,67 @@ export class HttpMemesApi implements MemesApi {
 
   comicsPreviewUrl(id: string, maxWidth: number, version: string): string {
     return `${this.baseUrl}/api/comics/${encodeURIComponent(id)}/preview?maxWidth=${maxWidth}&v=${encodeURIComponent(version)}`
+  }
+
+  listLookSuggestions(offset = 0, limit = 20): Promise<LookSuggestionPage> {
+    return this.lookJson(`/suggestions?offset=${offset}&limit=${limit}`)
+  }
+
+  getLookSuggestion(id: number, offset = 0, limit = 100): Promise<LookSuggestionDetail> {
+    return this.lookJson(`/suggestions/${id}?offset=${offset}&limit=${limit}`)
+  }
+
+  async dismissLookSuggestion(id: number): Promise<void> {
+    await this.lookFetch(`/suggestions/${id}/dismiss`, "POST")
+  }
+
+  listLookConcepts(): Promise<LookConceptList> {
+    return this.lookJson("")
+  }
+
+  getLookConcept(id: number): Promise<LookConcept> {
+    return this.lookJson(`/${id}`)
+  }
+
+  createLookConcept(request: LookConceptCreateRequest): Promise<LookConcept> {
+    return this.lookJson("", "POST", request)
+  }
+
+  addConceptLook(conceptId: number, request: ConceptLookCreateRequest): Promise<LookConcept> {
+    return this.lookJson(`/${conceptId}/looks`, "POST", request)
+  }
+
+  renameLookConcept(id: number, name: string): Promise<LookConcept> {
+    return this.lookJson(`/${id}`, "PATCH", { name })
+  }
+
+  async deleteLookConcept(id: number): Promise<void> {
+    await this.lookFetch(`/${id}`, "DELETE")
+  }
+
+  async deleteConceptLook(conceptId: number, lookId: number): Promise<void> {
+    await this.lookFetch(`/${conceptId}/looks/${lookId}`, "DELETE")
+  }
+
+  listLookCandidates(conceptId: number, lookId: number, offset = 0, limit = 100): Promise<LookCandidatePage> {
+    return this.lookJson(`/${conceptId}/looks/${lookId}/candidates?offset=${offset}&limit=${limit}`)
+  }
+
+  applyLookReview(conceptId: number, lookId: number, request: LookApplyRequest): Promise<LookConcept> {
+    return this.lookJson(`/${conceptId}/looks/${lookId}/apply`, "POST", request)
+  }
+
+  private async lookFetch(path: string, method = "GET", body?: unknown): Promise<Response> {
+    const response = await this.send(`/api/look-concepts${path}`, method, body)
+    if (!response.ok) {
+      const { code } = await readDetailObject(response)
+      throw new LookConceptRequestError(response.status, typeof code === "string" ? code : undefined)
+    }
+    return response
+  }
+
+  private async lookJson<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+    return (await this.lookFetch(path, method, body)).json()
   }
 
   async listPeopleUsers(): Promise<PeopleUsersResponse> {
