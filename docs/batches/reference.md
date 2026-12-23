@@ -193,6 +193,13 @@ detect_comics_candidates   → multi-image comics (C9, migration a9d3e6b1c847): 
                               or shares two images with a dismissed/accepted candidate is skipped; max_candidates_per_run
                               keeps the strongest. Run-tracked, admin-triggerable from /admin/batches, manual-trigger only,
                               not scheduled; changes only the two candidate tables. See docs/batches/use-cases/comics-candidates.md.
+suggest_concept_looks      → concept looks (general only, migration a7c3e1f9b2d4): groups active images whose CLIP vector is within
+                              concepts.looks.cluster_distance of a group's running centre (densest first), keeps groups with at
+                              least min_distinct different images, and stores them in look_suggestions /
+                              look_suggestion_images with their neighbour share. Replaces pending suggestions only; skips a
+                              group an existing look covers or a dismissed one. Run-tracked, manual-trigger only, no flags
+                              besides --env; about 40,000 images take a few minutes on CPU. See
+                              docs/superpowers/specs/2026-12-23-concept-looks-design.md
 build_concept_embeddings   → concept CLIP embeddings + mappings; also runs tag_images_from_concepts
                               automatically afterward (--no-chain skips this); both are
                               admin-triggerable, manual-trigger only, not scheduled

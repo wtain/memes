@@ -243,7 +243,8 @@ jobs; `ingest_abort` abandons a bulk.
 **Comics:** `comics_pipeline` (after a build), `detect_comics_candidates` (suggested groups).
 
 **Other:** `trends_batch`; `export_ratings` and `import_judgments` (`general` only, ratings to the gold set);
-`build_lemma_clusters` → `draft_concepts_from_clusters` (concept discovery); `build_bow`, `build_taxonomy_similarity`;
+`build_lemma_clusters` → `draft_concepts_from_clusters` (concept discovery);
+`suggest_concept_looks` (`general` only, groups of similar images to name as concepts); `build_bow`, `build_taxonomy_similarity`;
 `python -m evaluation` (gold-set harness, database commands need the read-only role).
 
 **Maintenance:** `detect_file_duplicates`, `deduplicate_ocr_texts`, `move_flagged`, `unregister_deleted_images`,
