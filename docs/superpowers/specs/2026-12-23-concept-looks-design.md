@@ -1,6 +1,8 @@
 # Concepts built from looks: review clusters, name them, filter by template or subject
 
-Status: draft
+Status: implementation
+
+Plan: `docs/superpowers/plans/2026-12-23-concept-looks-stage-1.md` (stage 1)
 
 ## Intent
 
@@ -159,15 +161,16 @@ matching `LOOK` tags exist.
 
 ## Stage 2: use
 
-- The image list and search accept one concept filter, with or without a text query. Results are `approved` and `sure`
-  members only.
+- Filtering needs no new code: the existing tag filter (`/api/images?facets=template:drake`, sidebar on the search
+  page) reads the `LOOK` tags, several at once, with or without a text query. Results are `approved` and `sure` members
+  only.
 - Without a text query, a marked "Possibly (N)" section follows, nearest first, with approve and reject on each.
 - With a text query, a link shows how many possible matches the concept has and opens its review.
 - The `/concepts` page lists the new concepts.
 - On prod the filter shows the same sure results and never returns `possible` or review controls.
 
 Typing a one-word concept name in the search box finds it through the tags. A multi-word name is not promised to match;
-the filter is the reliable way.
+the filter is the reliable way. The filter separates values with `,` and `:`, so a concept name cannot contain either.
 
 **Done when:** filtering by a concept shows its sure members, possible ones appear marked on dev, and a decision made
 there changes the result.
@@ -177,7 +180,8 @@ there changes the result.
 - Matching new images against existing looks runs after ingestion promotion (`ingest_post_promote`) and can be run by
   hand for the whole library. It uses the membership rules and never changes a centre, threshold or decision.
 - Add the tables to `sync/registry.py`; run the prod migration before the first promote.
-- `general` stops running `build_concept_embeddings` and `tag_images_from_concepts`, and its `CONCEPT` tags are removed.
+- `general` stops running `build_concept_embeddings` and `tag_images_from_concepts`. Its `CONCEPT` tags are removed in
+  stage 1, because they share the `template` key and would show up in the filter.
 
 **Done when:** a newly promoted meme of a known template appears in its concept, and prod's filter matches dev's sure
 results.
@@ -195,7 +199,7 @@ results.
    `general` only. Old code removal is a later task.
 2. A look's centre comes from approved images only, and creating a look approves only the images shown.
 3. Before a sure threshold is set, nothing is accepted automatically.
-4. One concept filter at a time.
+4. Filtering uses the existing tag filter (corrected 2026-12-23: an earlier version said there was none).
 5. A text query with a concept filter does not list possible matches inline.
 6. Recut copies decisions to the cut.
 7. The job values 0.12, 0.03 and minimum 5 are tracked settings, and can be tuned after real use.
