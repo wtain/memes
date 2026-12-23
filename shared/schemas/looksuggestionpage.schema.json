@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "looksuggestionpage.schema.json",
+  "title": "LookSuggestionPage",
+  "description": "Pending suggestions, best first",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "./looksuggestion.schema.json"
+      }
+    },
+    "hasMore": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "items",
+    "hasMore"
+  ]
+}

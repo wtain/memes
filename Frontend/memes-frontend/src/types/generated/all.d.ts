@@ -2238,3 +2238,166 @@ export interface ContributionContributor {
    */
   pending: number;
 }
+/**
+ * An image shown while reviewing concept looks
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookImage".
+ */
+export interface LookImage {
+  id: string;
+  filename: string;
+  width: number | null;
+  height: number | null;
+  distance: number | null;
+  verdict: string | null;
+}
+/**
+ * A suggested group of similar images, with its first images
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookSuggestion".
+ */
+export interface LookSuggestion {
+  id: number;
+  size: number;
+  share: number;
+  suggestedName: string | null;
+  imageCount: number;
+  images: LookImage[];
+}
+/**
+ * Pending suggestions, best first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookSuggestionPage".
+ */
+export interface LookSuggestionPage {
+  items: LookSuggestion[];
+  hasMore: boolean;
+}
+/**
+ * One suggestion with a page of its images, nearest the centre first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookSuggestionDetail".
+ */
+export interface LookSuggestionDetail {
+  id: number;
+  size: number;
+  share: number;
+  suggestedName: string | null;
+  images: LookImage[];
+  hasMore: boolean;
+}
+/**
+ * One look of a concept
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookConceptLook".
+ */
+export interface LookConceptLook {
+  id: number;
+  sureMax: number | null;
+  possibleMax: number;
+  approvedCount: number;
+}
+/**
+ * A concept with its looks and member counts
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookConcept".
+ */
+export interface LookConcept {
+  id: number;
+  kind: string;
+  name: string;
+  approved: number;
+  sure: number;
+  possible: number;
+  looks: LookConceptLook[];
+}
+/**
+ * A concept in the list
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookConceptSummary".
+ */
+export interface LookConceptSummary {
+  id: number;
+  kind: string;
+  name: string;
+  lookCount: number;
+  approved: number;
+  sure: number;
+  possible: number;
+  coverImageId: string | null;
+}
+/**
+ * All concepts
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookConceptList".
+ */
+export interface LookConceptList {
+  items: LookConceptSummary[];
+}
+/**
+ * Images around one look, nearest first, with the current and proposed thresholds
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookCandidatePage".
+ */
+export interface LookCandidatePage {
+  items: LookImage[];
+  hasMore: boolean;
+  sureMax: number | null;
+  possibleMax: number;
+  proposedSureMax: number | null;
+  proposedPossibleMax: number | null;
+}
+/**
+ * Create a concept from a suggestion
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookConceptCreateRequest".
+ */
+export interface LookConceptCreateRequest {
+  kind: "template" | "subject";
+  name: string;
+  suggestionId: number;
+  approvedIds: string[];
+  rejectedIds: string[];
+}
+/**
+ * Add a suggestion to a concept as another look
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ConceptLookCreateRequest".
+ */
+export interface ConceptLookCreateRequest {
+  suggestionId: number;
+  approvedIds: string[];
+  rejectedIds: string[];
+}
+/**
+ * Apply one review of a look
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookApplyRequest".
+ */
+export interface LookApplyRequest {
+  approvedIds: string[];
+  rejectedIds: string[];
+  sureMax: number | null;
+  possibleMax: number;
+}
+/**
+ * Rename a concept
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookConceptRenameRequest".
+ */
+export interface LookConceptRenameRequest {
+  name: string;
+}

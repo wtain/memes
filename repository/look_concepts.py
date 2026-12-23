@@ -3,7 +3,8 @@ import uuid
 from dataclasses import dataclass
 
 import numpy as np
-from sqlalchemy import delete, insert, or_, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from repository.look_membership import Look, member_level
 from Storage.models import (ConceptDecision, ConceptImage, ConceptLook, ConceptMember, Embedding, Image, ImageStatus,
@@ -146,3 +147,117 @@ class LookConceptsRepository:
             .join(Image, Image.id == Embedding.image_id)
             .where(Image.status == ImageStatus.ACTIVE, or_(near, Embedding.image_id.in_(always))))).all()
         return [(row.image_id, float(row.distance)) for row in rows]
+
+    # ---- reading, for the review screens ---------------------------------------------------------------------------
+
+    async def pending_suggestions(self, offset: int, limit: int) -> list[LookSuggestion]:
+        order = (LookSuggestion.share * func.ln(LookSuggestion.size)).desc()
+        return list((await self.session.execute(
+            select(LookSuggestion).where(LookSuggestion.state == SuggestionState.PENDING)
+            .order_by(order, LookSuggestion.id).offset(offset).limit(limit))).scalars().all())
+
+    async def suggestion_images(self, suggestion_id: int, offset: int, limit: int) -> list:
+        """(Image, distance) of the suggestion's images that are still active, nearest the centre first."""
+        return (await self.session.execute(
+            select(Image, LookSuggestionImage.distance)
+            .join(LookSuggestionImage, LookSuggestionImage.image_id == Image.id)
+            .where(LookSuggestionImage.suggestion_id == suggestion_id, Image.status == ImageStatus.ACTIVE)
+            .order_by(LookSuggestionImage.distance, Image.id).offset(offset).limit(limit))).all()
+
+    async def suggestion_image_count(self, suggestion_id: int) -> int:
+        return (await self.session.execute(
+            select(func.count()).select_from(LookSuggestionImage)
+            .join(Image, Image.id == LookSuggestionImage.image_id)
+            .where(LookSuggestionImage.suggestion_id == suggestion_id, Image.status == ImageStatus.ACTIVE))).scalar_one()
+
+    async def concepts(self) -> list[LookConcept]:
+        return list((await self.session.execute(
+            select(LookConcept).order_by(LookConcept.kind, func.lower(LookConcept.name)))).scalars().all())
+
+    async def name_taken(self, kind: str, name: str, except_id: int | None = None) -> bool:
+        query = select(LookConcept.id).where(LookConcept.kind == kind, func.lower(LookConcept.name) == name.lower())
+        if except_id is not None:
+            query = query.where(LookConcept.id != except_id)
+        return (await self.session.execute(query.limit(1))).first() is not None
+
+    async def looks(self, concept_id: int) -> list[ConceptLook]:
+        return list((await self.session.execute(
+            select(ConceptLook).where(ConceptLook.concept_id == concept_id).order_by(ConceptLook.id))).scalars().all())
+
+    async def decisions(self, concept_id: int) -> list[ConceptDecision]:
+        return list((await self.session.execute(
+            select(ConceptDecision).where(ConceptDecision.concept_id == concept_id))).scalars().all())
+
+    async def member_counts(self) -> dict[int, dict[str, int]]:
+        rows = await self.session.execute(
+            select(ConceptMember.concept_id, ConceptMember.level, func.count())
+            .group_by(ConceptMember.concept_id, ConceptMember.level))
+        counts: dict[int, dict[str, int]] = {}
+        for concept_id, level, number in rows:
+            counts.setdefault(concept_id, {})[level] = number
+        return counts
+
+    async def cover(self, concept_id: int) -> uuid.UUID | None:
+        """The approved member nearest its look's centre."""
+        return (await self.session.execute(
+            select(ConceptMember.image_id)
+            .where(ConceptMember.concept_id == concept_id, ConceptMember.level == MemberLevel.APPROVED)
+            .order_by(ConceptMember.distance.asc().nulls_last(), ConceptMember.image_id).limit(1))).scalar_one_or_none()
+
+    async def candidates(self, look: ConceptLook, reach: float, offset: int, limit: int) -> list:
+        """(Image, distance) of active images within `reach` of the look's centre, nearest first. Exact, not indexed."""
+        distance = Embedding.embedding.cosine_distance(look.centre)
+        nearest = (select(Embedding.image_id, func.min(distance).label("distance"))
+                   .where(distance <= reach).group_by(Embedding.image_id).subquery())
+        return (await self.session.execute(
+            select(Image, nearest.c.distance).join(nearest, nearest.c.image_id == Image.id)
+            .where(Image.status == ImageStatus.ACTIVE)
+            .order_by(nearest.c.distance, Image.id).offset(offset).limit(limit))).all()
+
+    async def distances_from(self, look: ConceptLook, image_ids) -> dict[uuid.UUID, float]:
+        if not image_ids:
+            return {}
+        vectors = await self._active_vectors(image_ids)
+        centre = np.array(look.centre, dtype=np.float32)
+        return {image_id: float(1.0 - centre @ v / (np.linalg.norm(v) * np.linalg.norm(centre)))
+                for image_id, v in vectors.items()}
+
+    # ---- writing the owner's review --------------------------------------------------------------------------------
+
+    async def add_concept(self, kind: str, name: str) -> LookConcept:
+        concept = LookConcept(kind=kind, name=name)
+        self.session.add(concept)
+        await self.session.flush()
+        return concept
+
+    async def add_look(self, concept_id: int, image_ids, possible_max: float) -> ConceptLook:
+        vectors = await self._active_vectors(image_ids)
+        mean = np.sum([v / np.linalg.norm(v) for v in vectors.values()], axis=0)
+        look = ConceptLook(concept_id=concept_id, centre=(mean / np.linalg.norm(mean)).tolist(),
+                           possible_max=possible_max)
+        self.session.add(look)
+        await self.session.flush()
+        return look
+
+    async def usable_images(self, image_ids) -> set[uuid.UUID]:
+        """Of the ids, the active images that have a CLIP vector."""
+        return set(await self._active_vectors(image_ids))
+
+    async def existing_images(self, image_ids) -> set[uuid.UUID]:
+        if not image_ids:
+            return set()
+        return set((await self.session.execute(select(Image.id).where(Image.id.in_(image_ids)))).scalars().all())
+
+    async def decide(self, concept_id: int, image_ids, verdict: str, look_id: int | None) -> None:
+        """The owner's latest decision replaces an earlier one."""
+        if not image_ids:
+            return
+        statement = pg_insert(ConceptDecision).values(
+            [{"concept_id": concept_id, "image_id": i, "verdict": verdict, "look_id": look_id} for i in image_ids])
+        await self.session.execute(statement.on_conflict_do_update(
+            index_elements=["concept_id", "image_id"],
+            set_={"verdict": verdict, "look_id": look_id, "decided_at": func.now()}))
+
+    async def delete_look(self, look_id: int) -> None:
+        await self.session.execute(delete(ConceptLook).where(ConceptLook.id == look_id))
+        await self.session.flush()

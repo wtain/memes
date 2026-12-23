@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "lookconceptlist.schema.json",
+  "title": "LookConceptList",
+  "description": "All concepts",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "./lookconceptsummary.schema.json"
+      }
+    }
+  },
+  "required": [
+    "items"
+  ]
+}

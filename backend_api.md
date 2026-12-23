@@ -2035,6 +2035,29 @@ Groups of images that were saved seconds apart and look alike, found by the `det
 
 ---
 
+### Look concepts (dev only)
+
+Templates and subjects built from groups of similar images (docs/superpowers/specs/2026-12-23-concept-looks-design.md). Every route answers `404` where `concepts.looks.enabled` is false (only `general` has it) and on prod. A concept is a union of **looks**; a look has `sureMax` (null until set) and `possibleMax`, both cosine distances from its centre. `sure` and `approved` members also become tags (`key` = `template`|`subject`, `value` = name, source `LOOK`), so `GET /api/images?facets=subject:cats` filters by them.
+
+| Method and URL | Body / query | Response |
+|---|---|---|
+| `GET /api/look-concepts/suggestions` | `offset`, `limit` (1-100, default 20) | `LookSuggestionPage`: pending groups, best first, with their first 12 images |
+| `GET /api/look-concepts/suggestions/{id}` | `offset`, `limit` (1-200, default 100) | `LookSuggestionDetail`: the group's images nearest its centre first |
+| `POST /api/look-concepts/suggestions/{id}/dismiss` | | `204`; the group is not suggested again |
+| `GET /api/look-concepts` | | `LookConceptList` with member counts per level |
+| `POST /api/look-concepts` | `{ kind, name, suggestionId, approvedIds, rejectedIds }` | `201` `LookConcept`; images in neither list get no decision |
+| `GET /api/look-concepts/{id}` | | `LookConcept` |
+| `PATCH /api/look-concepts/{id}` | `{ name }` | `LookConcept`; the `LOOK` tags are renamed |
+| `DELETE /api/look-concepts/{id}` | | `204`; its tags, looks and decisions go with it |
+| `POST /api/look-concepts/{id}/looks` | `{ suggestionId, approvedIds, rejectedIds }` | `201` `LookConcept` |
+| `DELETE /api/look-concepts/{id}/looks/{lookId}` | | `204`; decisions stay, approved images remain members |
+| `GET /api/look-concepts/{id}/looks/{lookId}/candidates` | `offset`, `limit` (1-200, default 100) | `LookCandidatePage`: active images up to a little past the possible line, nearest first, with `verdict`, current and proposed thresholds |
+| `POST /api/look-concepts/{id}/looks/{lookId}/apply` | `{ approvedIds, rejectedIds, sureMax, possibleMax }` | `LookConcept`; the centre moves to the approved images and members and tags are rebuilt |
+
+Errors are `{ "detail": { "code" } }`: `404` `not_found`; `409` `name_taken` (same kind, ignoring case), `suggestion_used`; `422` `invalid_name` (empty, over 80 characters, or containing `,` or `:`), `no_approved_images`, `conflicting_decisions`, `invalid_thresholds`. Ids of deleted images are skipped.
+
+---
+
 ### Admin
 
 Manual triggers for every batch job registered in `environments/batch_registry.yaml` /
