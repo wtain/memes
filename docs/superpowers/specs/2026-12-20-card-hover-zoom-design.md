@@ -34,3 +34,4 @@ The quick-action box keeps its pixel size (it only moves with the card corner), 
 - Not clipped by anything else in the list pages.
 - No visual check in a browser: the dev backends' CORS allow only their own frontend ports. Covered by vitest only.
 - Tuned after first use: 500 ms delay and 2x (was 1 s and 1.5x). The Rail vertical padding grew to 7rem to fit the larger zoom.
+- Cards with a Select row (`selectable`, the duplicates review) never zoom: the checkbox must not move away from the pointer.
