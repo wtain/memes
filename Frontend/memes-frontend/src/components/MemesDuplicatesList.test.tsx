@@ -504,6 +504,20 @@ describe('MemesDuplicatesList partial selection', () => {
     expect(api.unmarkImageIsFlagged).not.toHaveBeenCalledWith('a')
   })
 
+  it('shows a one-line hint on how Select, Keeper and Flag fit together', async () => {
+    const api = makeMockApi({
+      iterateDuplicates: vi.fn().mockResolvedValue({
+        items: [clusterMeme('a', 1), clusterMeme('b', 1)],
+        facets: [], hasNext: false,
+      }),
+    })
+    render(<MemesDuplicatesList memesApi={api} />)
+
+    const hint = await screen.findByTestId('duplicates-hint')
+    expect(hint).toHaveTextContent('Select the images to judge')
+    expect(hint).toHaveTextContent('Flag')
+  })
+
   it('"Select all" toggles off an already-fully-selected row instead of being a no-op', async () => {
     const api = makeMockApi({
       iterateDuplicates: vi.fn().mockResolvedValue({

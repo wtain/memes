@@ -53,9 +53,9 @@ function matches(query: string): boolean {
 /**
  * Zooms an element after it has been hovered for ZOOM_DELAY_MS. Real mouse (or pen) hover only: a tap that
  * synthesises a pointerenter, a device without hover and reduced motion never zoom. `resetKey` identifies the
- * content: a zoom started for another key no longer counts.
+ * content: a zoom started for another key no longer counts. `enabled: false` turns the zoom off.
  */
-export function useHoverZoom(resetKey: string = "") {
+export function useHoverZoom(resetKey: string = "", enabled: boolean = true) {
   const elRef = useRef<HTMLDivElement | null>(null)
   /** Callback ref: keeps the element private so callers never hold a ref object during render. */
   const attach = useCallback((el: HTMLDivElement | null) => { elRef.current = el }, [])
@@ -77,7 +77,7 @@ export function useHoverZoom(resetKey: string = "") {
 
   const onPointerEnter = useCallback((e?: { pointerType?: string }) => {
     clearTimer()
-    if (e?.pointerType === "touch" || matches(NO_HOVER) || matches(REDUCED_MOTION)) return
+    if (!enabled || e?.pointerType === "touch" || matches(NO_HOVER) || matches(REDUCED_MOTION)) return
     timerRef.current = setTimeout(() => {
       timerRef.current = null
       const el = elRef.current
@@ -85,7 +85,7 @@ export function useHoverZoom(resetKey: string = "") {
       setShift(computeShift(el.getBoundingClientRect(), clipBounds(el)))
       setZoomKey(resetKey)
     }, ZOOM_DELAY_MS)
-  }, [clearTimer, resetKey])
+  }, [clearTimer, resetKey, enabled])
 
   // Pending timer on unmount.
   useEffect(() => clearTimer, [clearTimer])
