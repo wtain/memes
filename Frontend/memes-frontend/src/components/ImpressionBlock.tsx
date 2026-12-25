@@ -1,6 +1,7 @@
 import { useState } from "react"
 import type { MemesApi } from "../api/MemesApi"
 import type { MemeImpressions } from "../types/generated/all"
+import { useI18n } from "../i18n/useI18n"
 import { useFetchById } from "../utils/useFetchById"
 
 interface Props {
@@ -14,6 +15,7 @@ interface Props {
  * keys it by image id.
  */
 export function ImpressionBlock({ imageId, memesApi }: Props) {
+  const { t, formatDate } = useI18n()
   const [data, setData] = useState<MemeImpressions | null>(null)
 
   useFetchById(
@@ -28,15 +30,15 @@ export function ImpressionBlock({ imageId, memesApi }: Props) {
   return (
     <div className="space-y-1">
       <div className="flex items-baseline gap-2">
-        <span className="font-semibold">Shown</span>
+        <span className="font-semibold">{t("impressions.title")}</span>
         <span data-testid="impression-count">{data.count}</span>
         <span data-testid="impression-window" className="text-sm text-gray-500">
-          {`(${data.countWindow} in the last ${data.windowDays} days)`}
+          {t("impressions.window", { shown: data.countWindow, count: data.windowDays })}
         </span>
       </div>
       {data.lastShownAt && (
         <p data-testid="impression-last-shown" className="text-sm text-gray-500">
-          {`last shown ${new Date(data.lastShownAt).toLocaleDateString()}`}
+          {t("impressions.lastShown", { date: formatDate(new Date(data.lastShownAt)) })}
         </p>
       )}
     </div>

@@ -47,7 +47,9 @@ function renderApp(path: string, stage: Stage, load?: () => Promise<Capabilities
 }
 
 function groupButtons() {
-  return within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("button").map(b => b.textContent?.replace("▾", "").trim())
+  const buttons = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("button")
+  // The nav also holds the language switch; only the group buttons open a menu.
+  return buttons.filter(b => b.getAttribute("aria-haspopup") === "menu").map(b => b.textContent?.replace("▾", "").trim())
 }
 
 function open(group: string) {

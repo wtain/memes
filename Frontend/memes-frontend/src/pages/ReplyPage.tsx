@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import type { MemesApi } from "../api/MemesApi"
+import { useI18n } from "../i18n/useI18n"
 import ActiveFilters from "../components/reply/ActiveFilters"
 import AxisFacets from "../components/reply/AxisFacets"
 import MessageBox from "../components/reply/MessageBox"
@@ -24,6 +25,7 @@ type Props = {
 }
 
 export default function ReplyPage({ memesApi }: Props) {
+  const { t, lang } = useI18n()
   const search = useMessageSearch(memesApi)
   const { state } = search
   const profile = search.activeProfile
@@ -54,15 +56,14 @@ export default function ReplyPage({ memesApi }: Props) {
     else resultsRef.current?.focus()
   }, [state.items.length, state.loadingMore, state.status])
 
-  const labelOf = (axis: string, key: string) => labelFor(taxonomy, axis, key)
+  const labelOf = (axis: string, key: string) => labelFor(taxonomy, axis, key, lang)
   const finished = state.status === "ready" || state.status === "degraded"
   const busy = state.status === "reading" || state.status === "refining"
   // The results area exists as long as a list does (even an empty one), so a refine never unmounts it.
   const showResults = (state.hasList && state.status !== "unavailable") || (busy && state.items.length > 0)
   const filterCount = countFilters(state.filters)
   const count = state.items.length
-  const noun = count === 1 ? "meme" : "memes"
-  const countText = finished ? (state.hasNext ? `${count} ${noun} shown, more available` : `${count} ${noun} found`) : ""
+  const countText = finished ? t(state.hasNext ? "reply.shownMore" : "reply.found", { count }) : ""
 
   // The text that was searched (never the box's current text), the list as shown and the reading that produced it.
   const ratingContext = (rank: number): RatingContext => ({
@@ -94,7 +95,7 @@ export default function ReplyPage({ memesApi }: Props) {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
-      <h1 className="text-2xl font-bold">Find a meme for a message</h1>
+      <h1 className="text-2xl font-bold">{t("reply.title")}</h1>
 
       <MessageBox value={state.text} onChange={search.setText} onSubmit={search.find} />
 
@@ -127,12 +128,12 @@ export default function ReplyPage({ memesApi }: Props) {
               onClick={() => setFiltersOpen((open) => !open)}
               className="mb-2 min-h-11 w-full rounded-md border bg-white px-3 text-left md:hidden"
             >
-              {`Filters${filterCount > 0 ? ` (${filterCount})` : ""}`}
+              {`${t("filters.title")}${filterCount > 0 ? ` (${filterCount})` : ""}`}
             </button>
             <section
               id="reply-filters"
               role="region"
-              aria-label="Filters"
+              aria-label={t("filters.title")}
               className={`${filtersOpen ? "block" : "hidden"} rounded-xl bg-white p-4 shadow-sm md:block`}
             >
               <AxisFacets
@@ -146,7 +147,7 @@ export default function ReplyPage({ memesApi }: Props) {
             </section>
           </aside>
 
-          <section ref={resultsRef} tabIndex={-1} className="flex-1 focus:outline-none" aria-label="Results">
+          <section ref={resultsRef} tabIndex={-1} className="flex-1 focus:outline-none" aria-label={t("reply.results")}>
             <ActiveFilters filters={state.filters} taxonomy={taxonomy} onRemove={removeFilter} />
 
             {/* The slot is always there while results show, so the first rating cannot push the cards down under the pointer. */}
@@ -158,8 +159,8 @@ export default function ReplyPage({ memesApi }: Props) {
 
             {state.items.length === 0 && finished && (
               <div className="rounded-xl bg-white p-6 text-center shadow-sm">
-                <p className="font-medium">No memes fit</p>
-                {hasFilters(state.filters) && <p className="text-sm text-gray-600">Try removing a filter above.</p>}
+                <p className="font-medium">{t("reply.empty")}</p>
+                {hasFilters(state.filters) && <p className="text-sm text-gray-600">{t("reply.emptyHint")}</p>}
               </div>
             )}
 
@@ -188,7 +189,7 @@ export default function ReplyPage({ memesApi }: Props) {
                   aria-disabled={state.loadingMore}
                   className="min-h-11 rounded-md border bg-white px-4 py-2"
                 >
-                  {state.loadingMore ? "Loading…" : "Show more"}
+                  {t(state.loadingMore ? "reply.loading" : "common.showMore")}
                 </button>
               </div>
             )}

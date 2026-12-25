@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
+import { useI18n } from "../i18n/useI18n"
 
 type Props = {
   availableDates: Set<string>  // YYYY-MM-DD strings
@@ -18,14 +19,15 @@ function toYMD(year: number, month: number, day: number) {
   return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`
 }
 
-const MONTH_NAMES = ["January","February","March","April","May","June","July","August","September","October","November","December"]
-const DAY_NAMES = ["Su","Mo","Tu","We","Th","Fr","Sa"]
-
 export function TrendsCalendar({ availableDates, selectedDate }: Props) {
   const today = new Date()
   const [year, setYear] = useState(today.getFullYear())
   const [month, setMonth] = useState(today.getMonth())
   const navigate = useNavigate()
+  const { t, formatDate } = useI18n()
+  // Russian month names come in lower case; as a heading they start with a capital.
+  const monthName = formatDate(new Date(year, month, 1), { month: "long" })
+  const heading = `${monthName.charAt(0).toUpperCase()}${monthName.slice(1)} ${year}`
 
   const days = daysInMonth(year, month)
   const startDow = firstDayOfWeek(year, month)
@@ -48,13 +50,13 @@ export function TrendsCalendar({ availableDates, selectedDate }: Props) {
       {/* Header */}
       <div className="flex items-center justify-between mb-2">
         <button onClick={prevMonth} className="px-2 py-0.5 rounded hover:bg-gray-100 text-gray-600">‹</button>
-        <span className="font-medium text-sm">{MONTH_NAMES[month]} {year}</span>
+        <span className="font-medium text-sm">{heading}</span>
         <button onClick={nextMonth} className="px-2 py-0.5 rounded hover:bg-gray-100 text-gray-600">›</button>
       </div>
 
       {/* Grid */}
       <div className="grid grid-cols-7 gap-0.5 text-xs">
-        {DAY_NAMES.map(d => (
+        {t("trends.weekdays").split(" ").map(d => (
           <div key={d} className="text-center text-gray-400 py-1 font-medium">{d}</div>
         ))}
         {cells.map((day, i) => {

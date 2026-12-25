@@ -1,0 +1,147 @@
+import { StrictMode, useState, type ReactElement } from "react"
+import { fireEvent, render, screen, within } from "@testing-library/react"
+import { MemoryRouter, Route, Routes } from "react-router-dom"
+import AppLayout from "../app/AppLayout"
+import type { AuthValue } from "../auth/useAuth"
+import type { FeaturesValue } from "../features/useFeature"
+import { expectNoLatin, renderRussian } from "../test/russian"
+import { I18nProvider } from "./I18nProvider"
+import { LANGUAGE_STORAGE_KEY } from "./language"
+
+beforeEach(() => {
+  localStorage.clear()
+  vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"])
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+/** Holds typed text: it is lost if the page remounts. */
+function Page() {
+  const [text, setText] = useState("")
+  return <input aria-label="draft" value={text} onChange={e => setText(e.target.value)} />
+}
+
+const app = (): ReactElement => (
+  <MemoryRouter initialEntries={["/"]}>
+    <Routes>
+      <Route element={<AppLayout />}>
+        <Route path="/" element={<Page />} />
+      </Route>
+    </Routes>
+  </MemoryRouter>
+)
+
+const renderApp = () => render(<StrictMode><I18nProvider>{app()}</I18nProvider></StrictMode>)
+
+const button = (name: string) => screen.getByRole("button", { name })
+
+const open = (group: string) => fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${group}`) }))
+
+const entries = (group: string) =>
+  within(screen.getByRole("menu", { name: group })).getAllByRole("menuitem").map(a => a.textContent)
+
+describe("language switch", () => {
+  it("switches the header in place, saves the choice and marks the current language", () => {
+    renderApp()
+    expect(button("EN")).toHaveAttribute("aria-pressed", "true")
+    expect(button("RU")).toHaveAttribute("aria-pressed", "false")
+    const draft = screen.getByRole("textbox")
+    fireEvent.change(draft, { target: { value: "typed" } })
+
+    fireEvent.click(button("RU"))
+
+    expect(screen.getByRole("link", { name: "Главная" })).toBeInTheDocument()
+    expect(screen.getByRole("group", { name: "Язык" })).toBeInTheDocument()
+    expect(button("RU")).toHaveAttribute("aria-pressed", "true")
+    expect(button("EN")).toHaveAttribute("aria-pressed", "false")
+    expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("ru")
+    expect(screen.getByRole("textbox")).toBe(draft)
+    expect(draft).toHaveValue("typed")
+  })
+
+  it("stays Russian on a fresh render", () => {
+    const first = renderApp()
+    fireEvent.click(button("RU"))
+    first.unmount()
+
+    renderApp()
+    expect(screen.getByRole("link", { name: "Главная" })).toBeInTheDocument()
+    expect(button("RU")).toHaveAttribute("aria-pressed", "true")
+  })
+
+  it("keeps an open menu open and translates it", () => {
+    renderApp()
+    open("Find")
+    fireEvent.mouseDown(button("RU"))
+    fireEvent.click(button("RU"))
+    expect(screen.getByRole("menu", { name: "Найти" })).toBeInTheDocument()
+  })
+
+  it("is at the right end of the header on a dev build, which has no account menu", () => {
+    renderApp()
+    const nav = screen.getByRole("navigation", { name: "Main" })
+    expect(nav.lastElementChild).toContainElement(screen.getByRole("group", { name: "Language" }))
+  })
+
+  it("is left of the account menu", () => {
+    renderRussian(app())
+    const language = screen.getByRole("group", { name: "Язык" })
+    const account = screen.getByRole("button", { name: /Мария/ })
+    expect(language.compareDocumentPosition(account) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
+describe("Russian header", () => {
+  it("has no English text for an ordinary user, with every menu open", () => {
+    const { container } = renderRussian(app())
+    expectNoLatin(container, ["draft"])
+    for (const group of ["Найти", "Библиотека"]) {
+      open(group)
+      expectNoLatin(container, ["draft"])
+    }
+    fireEvent.click(screen.getByRole("button", { name: /Мария/ }))
+    expect(screen.getByRole("menu", { name: "Аккаунт" })).toBeInTheDocument()
+    expect(screen.getByRole("menuitem", { name: "Выйти" })).toBeInTheDocument()
+    expectNoLatin(container, ["draft"])
+  })
+
+  it("translates the user entries and keeps the contributor and admin ones English", () => {
+    renderRussian(app(), { features: { stage: "dev" } })
+    open("Найти")
+    expect(entries("Найти")).toEqual(
+      ["Поиск", "Ответ мемом", "Рекомендации", "Обзор", "Тренды", "Популярные мемы"])
+    open("Библиотека")
+    expect(entries("Библиотека")).toEqual(["Upload", "Концепты", "Статистика"])
+    open("Cleanup")
+    expect(entries("Cleanup")).toEqual(["Untagged", "No OCR", "Flagged", "Duplicates", "Ingestion"])
+    open("Admin")
+    expect(entries("Admin")).toEqual(
+      ["Batches", "Profiles", "Recut", "Comics", "Concept looks", "Discovery", "People", "Contributions"])
+  })
+
+  it("keeps My suggestions English", () => {
+    renderRussian(app(), { features: { capabilities: { contribute: true } as FeaturesValue["capabilities"] } })
+    open("Библиотека")
+    expect(screen.getByRole("menuitem", { name: "My suggestions" })).toBeInTheDocument()
+  })
+
+  it.each([
+    ["anonymous", "Гость"], ["user", "Пользователь"], ["contributor", "Участник"], ["admin", "Администратор"],
+  ] as const)("names the %s role", (role, label) => {
+    const auth: Partial<AuthValue> = { user: { displayName: "Мария", role } }
+    renderRussian(app(), { auth })
+    expect(screen.getByRole("button", { name: /Мария/ })).toHaveTextContent(label)
+  })
+
+  it("offers sign in to an anonymous visitor", () => {
+    const { container } = renderRussian(app(), {
+      features: { auth: { googleWebClientId: null, anonymousAccess: "browse" } },
+      auth: { status: "anonymous", user: null },
+    })
+    expect(screen.getByRole("link", { name: "Войти" })).toBeInTheDocument()
+    expectNoLatin(container, ["draft"])
+  })
+})
+

@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react"
 import type { MemesApi } from "../api/MemesApi"
+import { useI18n } from "../i18n/useI18n"
+import type { TextKey } from "../i18n/translate"
 import { useMemeActions, type ActionKind } from "../memeActions/useMemeActions"
 import type { Meme } from "../types/generated/all"
 import { Button, ButtonLink, CheckIcon, CopyIcon, DownloadIcon, ExternalIcon, LinkIcon, ShareIcon } from "../ui"
@@ -11,11 +13,11 @@ type Props = {
 }
 
 const ICONS = { copyImage: CopyIcon, download: DownloadIcon, copyLink: LinkIcon, share: ShareIcon } as const
-const LABELS: Record<ActionKind, string> = {
-  copyImage: "Copy image",
-  download: "Download",
-  copyLink: "Copy link",
-  share: "Share",
+const LABELS: Record<ActionKind, TextKey> = {
+  copyImage: "actions.copyImage",
+  download: "actions.download",
+  copyLink: "actions.copyLink",
+  share: "actions.share",
 }
 
 function isCoarsePointer(): boolean {
@@ -31,6 +33,7 @@ function isSaveData(): boolean {
 export function MemeActions({ meme, memesApi, layout }: Props) {
   const { run, busy, done, warm, canShare } = useMemeActions(meme, memesApi)
   const bar = layout === "bar"
+  const { t } = useI18n()
   const warmTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   function cancelWarm() {
@@ -58,7 +61,7 @@ export function MemeActions({ meme, memesApi, layout }: Props) {
 
   function renderButton(kind: ActionKind) {
     const Icon = done === kind ? CheckIcon : ICONS[kind]
-    const label = LABELS[kind]
+    const label = t(LABELS[kind])
     const onClick = (e: React.MouseEvent) => {
       e.stopPropagation()
       run(kind)
@@ -91,7 +94,7 @@ export function MemeActions({ meme, memesApi, layout }: Props) {
   return (
     <div
       role="group"
-      aria-label="Share actions"
+      aria-label={t("actions.label")}
       className={bar ? "flex flex-wrap items-center justify-end gap-1" : "flex flex-wrap gap-2"}
       onPointerEnter={startWarm}
       onPointerLeave={cancelWarm}
@@ -107,7 +110,7 @@ export function MemeActions({ meme, memesApi, layout }: Props) {
           onClick={(e) => e.stopPropagation()}
         >
           <ExternalIcon />
-          Open image
+          {t("actions.openImage")}
         </ButtonLink>
       )}
     </div>

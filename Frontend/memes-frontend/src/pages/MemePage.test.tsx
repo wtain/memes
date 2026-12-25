@@ -5,6 +5,7 @@ import { createMemoryRouter, Link, MemoryRouter, Route, Routes, RouterProvider }
 import MemePage from './MemePage'
 import { makeMockApi, DEFAULT_MOCK_MEME } from '../test/mockApi'
 import { useFeature } from '../features/useFeature'
+import { expectNoLatin, renderRussian } from '../test/russian'
 
 vi.mock('../features/useFeature', async importOriginal => {
   const actual = await importOriginal<typeof import('../features/useFeature')>()
@@ -131,5 +132,32 @@ describe('MemePage', () => {
     expect(screen.queryByText('Meme a')).not.toBeInTheDocument()
     await act(async () => { resolveB({ ...DEFAULT_MOCK_MEME, id: 'b' }) })
     expect(await screen.findByText('Meme b')).toBeInTheDocument()
+  })
+})
+
+describe('MemePage in Russian', () => {
+  const meme = { ...DEFAULT_MOCK_MEME, id: 'мем-1' }
+  const router = (getMeme: () => Promise<typeof meme>) => createMemoryRouter(
+    [{ path: '/memes/:id', element: <MemePage memesApi={makeMockApi({ getMeme })} /> }],
+    { initialEntries: ['/memes/мем-1'] },
+  )
+
+  it('leaves no English on the loaded meme', async () => {
+    const { container } = renderRussian(<RouterProvider router={router(() => Promise.resolve(meme))} />)
+    expect(await screen.findByRole('heading', { name: 'Мем мем-1' })).toBeInTheDocument()
+    await act(async () => {})
+    expectNoLatin(container)
+  })
+
+  it('leaves no English on the loading placeholder', () => {
+    const { container } = renderRussian(<RouterProvider router={router(() => new Promise(() => {}))} />)
+    expect(screen.getByText('Загрузка...')).toBeInTheDocument()
+    expectNoLatin(container)
+  })
+
+  it('leaves no English on the load error', async () => {
+    const { container } = renderRussian(<RouterProvider router={router(() => Promise.reject(new Error('boom')))} />)
+    expect(await screen.findByRole('link', { name: 'К обзору' })).toBeInTheDocument()
+    expectNoLatin(container)
   })
 })

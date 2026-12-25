@@ -12,6 +12,8 @@ import type { Concept, ImageDescription, Meme } from "../types/generated/all"
 import { ConceptRow } from "./ConceptRow"
 import { useNavigate } from "react-router-dom"
 import { useFetchById } from "../utils/useFetchById"
+import { useI18n } from "../i18n/useI18n"
+import type { TextKey } from "../i18n/translate"
 import { useFeature } from "../features/useFeature"
 import { Tabs, panelId, tabId } from "../ui"
 
@@ -22,6 +24,11 @@ type Props = {
   layout?: "modal" | "page"
   /** Rendered inside the image box (the quick-look arrows). */
   imageOverlay?: ReactNode
+}
+
+/** Prompt keys with their own wording; any other is humanized. */
+const PROMPT_LABELS: Partial<Record<string, TextKey>> = {
+  general_description: "details.prompt.general_description",
 }
 
 function humanizePromptKey(promptKey: string): string {
@@ -36,12 +43,13 @@ type TabPanels = { info: ReactNode; similar: ReactNode; stats: ReactNode; curate
 // an inactive one is only hidden.
 function PanelTabs({ panels }: { panels: TabPanels }) {
   const [active, setActive] = useState("info")
+  const { t } = useI18n()
   const idPrefix = useId()
 
   const tabs = [
-    { id: "info", label: "Info", panel: panels.info },
-    { id: "similar", label: "Similar", panel: panels.similar },
-    { id: "stats", label: "Stats", panel: panels.stats },
+    { id: "info", label: t("details.tabInfo"), panel: panels.info },
+    { id: "similar", label: t("details.tabSimilar"), panel: panels.similar },
+    { id: "stats", label: t("details.tabStats"), panel: panels.stats },
     ...(panels.curate !== null ? [{ id: "curate", label: "Curate", panel: panels.curate }] : []),
   ]
 
@@ -52,18 +60,18 @@ function PanelTabs({ panels }: { panels: TabPanels }) {
         value={active}
         onChange={setActive}
         idPrefix={idPrefix}
-        aria-label="Meme information"
+        aria-label={t("details.tabsLabel")}
       />
-      {tabs.map(t => (
+      {tabs.map(tab => (
         <div
-          key={t.id}
+          key={tab.id}
           role="tabpanel"
-          id={panelId(idPrefix, t.id)}
-          aria-labelledby={tabId(idPrefix, t.id)}
-          hidden={t.id !== active}
+          id={panelId(idPrefix, tab.id)}
+          aria-labelledby={tabId(idPrefix, tab.id)}
+          hidden={tab.id !== active}
           className="pt-4 text-sm space-y-4"
         >
-          {t.panel}
+          {tab.panel}
         </div>
       ))}
     </div>
@@ -94,6 +102,7 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
   const navigate = useNavigate()
   const curator = useFeature("curator")
   const comicsOn = useFeature("comics")
+  const { t, formatNumber } = useI18n()
 
   useFetchById(
     `${meme.id}:${similarSource}`,
@@ -134,10 +143,15 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
     memesApi.deleteDescriptionNote(meme.id).then(() => setNoteText(""))
   }
 
+  function promptLabel(promptKey: string): string {
+    const key = Object.hasOwn(PROMPT_LABELS, promptKey) ? PROMPT_LABELS[promptKey] : undefined
+    return key ? t(key) : humanizePromptKey(promptKey)
+  }
+
   const infoPanel = (
     <>
       <div>
-        <strong>ID:</strong>
+        <strong>{t("details.id")}</strong>
           <a className="hover:underline" href={`/memes/${meme.id}`}>{meme.id}</a>
           <span
               onClick={() => {
@@ -152,26 +166,26 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
           }}
           className="cursor-pointer hover:bg-gray-100 transition"
         >
-          <strong>File name: </strong>{meme.originalFileName} <br />
+          <strong>{t("details.fileName")}</strong>{meme.originalFileName} <br />
         </div>
       </div>
 
       <div>
-        <strong>Text Lines:</strong>
+        <strong>{t("details.textLines")}</strong>
         <ul className="list-disc ml-6">
           {meme.text!.map((line, i) => <li key={i}>{line}</li>)}
         </ul>
       </div>
 
       <div>
-        <strong>Descriptions:</strong>
+        <strong>{t("details.descriptions")}</strong>
         {descriptions.length === 0 ? (
-          <p className="text-gray-400">No description available</p>
+          <p className="text-gray-400">{t("details.noDescription")}</p>
         ) : (
           <ul className="ml-2 space-y-2">
             {descriptions.map(d => (
               <li key={d.promptKey}>
-                <span className="font-medium">{humanizePromptKey(d.promptKey)}:</span> {d.text}
+                <span className="font-medium">{promptLabel(d.promptKey)}:</span> {d.text}
                 {curator && <button
                   onClick={() => setDescriptionFeedback(d.promptKey, "approve")}
                   aria-label={`Approve ${humanizePromptKey(d.promptKey)}`}
@@ -193,7 +207,7 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
       </div>
 
       <div>
-        <strong>Tags:</strong>
+        <strong>{t("details.tags")}</strong>
         <TagList tags={meme.tags!} />
       </div>
     </>
@@ -206,20 +220,20 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
           onClick={() => setSimilarSource("image")}
           className={`px-3 py-1 text-xs rounded border ${similarSource === "image" ? "bg-gray-800 text-white border-gray-800" : "border-gray-300 text-gray-600 hover:bg-gray-100"}`}
         >
-          Visual
+          {t("details.visual")}
         </button>
         <button
           onClick={() => setSimilarSource("description")}
           className={`px-3 py-1 text-xs rounded border ${similarSource === "description" ? "bg-gray-800 text-white border-gray-800" : "border-gray-300 text-gray-600 hover:bg-gray-100"}`}
         >
-          Semantic
+          {t("details.semantic")}
         </button>
       </div>
       {similarMemes.length === 0 ? (
         <p className="text-gray-400 text-sm">
           {similarSource === "description"
-            ? "No semantic similarity available for this image yet"
-            : "No similar images found"}
+            ? t("details.noSemantic")
+            : t("details.noSimilar")}
         </p>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
@@ -227,7 +241,7 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
             <div key={m.id}>
               <MemeCard meme={m} memesApi={memesApi} onClick={() => navigate(`/memes/${m.id}`)} comicsAction />
               {typeof m.cosineDistance === "number" && (
-                <p className="text-center text-xs text-gray-400 mt-1">{m.cosineDistance.toFixed(2)}</p>
+                <p className="text-center text-xs text-gray-400 mt-1">{formatNumber(m.cosineDistance, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
               )}
             </div>
           ))}
@@ -248,8 +262,8 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
           <table className="w-full border">
             <thead>
               <tr className="text-left bg-gray-100">
-                <th className="p-3">ID</th>
-                <th className="p-3">Name</th>
+                <th className="p-3">{t("details.conceptId")}</th>
+                <th className="p-3">{t("details.conceptName")}</th>
               </tr>
             </thead>
             <tbody>

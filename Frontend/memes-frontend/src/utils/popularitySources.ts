@@ -1,14 +1,16 @@
-const SOURCE_LABELS: Record<string, string> = {
-  own: "The image itself",
-  hash_in_batch: "Identical files dropped together",
-  hash_cross_corpus: "Identical files dropped again",
-  ingest_tier_a: "Ingestion review, close match",
-  ingest_tier_b: "Ingestion review, looser match",
-  cluster_review: "Duplicates page",
-  agent_review: "Duplicate review command",
-  file_duplicates: "Identical files found in the collection",
-  adjustment: "Manual adjustment",
-  comics_build: "Comics built",
+import type { TextKey, TextParams } from "../i18n/translate"
+
+const SOURCE_LABELS: Record<string, TextKey> = {
+  own: "popularity.source.own",
+  hash_in_batch: "popularity.source.hash_in_batch",
+  hash_cross_corpus: "popularity.source.hash_cross_corpus",
+  ingest_tier_a: "popularity.source.ingest_tier_a",
+  ingest_tier_b: "popularity.source.ingest_tier_b",
+  cluster_review: "popularity.source.cluster_review",
+  agent_review: "popularity.source.agent_review",
+  file_duplicates: "popularity.source.file_duplicates",
+  adjustment: "popularity.source.adjustment",
+  comics_build: "popularity.source.comics_build",
 }
 
 /** Count as shown in the breakdown: only the adjustment is signed (+28, -4); the other sources are never negative. */
@@ -17,6 +19,6 @@ export function formatSourceCount(source: string, count: number): string {
 }
 
 /** Label for a breakdown source; an unknown key (a source added later) shows as is. */
-export function sourceLabel(source: string): string {
-  return SOURCE_LABELS[source] ?? source
+export function sourceLabel(source: string, t: (key: TextKey, params?: TextParams) => string): string {
+  return Object.hasOwn(SOURCE_LABELS, source) ? t(SOURCE_LABELS[source]) : source
 }

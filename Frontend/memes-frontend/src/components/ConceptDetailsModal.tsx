@@ -2,6 +2,7 @@ import type { Concept } from "../types/generated/all"
 import type { MemesApi } from "../api/MemesApi"
 import { Modal } from "./Modal"
 import { ConceptDetails } from "./ConceptDetails"
+import { useI18n } from "../i18n/useI18n"
 
 type Props = {
   concept: Concept
@@ -14,10 +15,12 @@ export function ConceptDetailsModal({
   memesApi,
   onClose,
 }: Props) {
+  const { t } = useI18n()
+
   return (
     <Modal
       onClose={onClose}
-      title={`Concept: ${concept.name}`}
+      title={t("concepts.modalTitle", { name: concept.name })}
     >
       <ConceptDetails
         concept={concept}

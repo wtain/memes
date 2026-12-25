@@ -5,12 +5,14 @@ import { Rail } from "../home/Rail"
 import { ReplyShortcut } from "../home/ReplyShortcut"
 import { SearchHero } from "../home/SearchHero"
 import { useHomeFeeds } from "../home/useHomeFeeds"
+import { useI18n } from "../i18n/useI18n"
 import { EmptyState, buttonClasses } from "../ui"
 
 type Props = { memesApi: MemesApi }
 
 export default function HomePage({ memesApi }: Props) {
   const navigate = useNavigate()
+  const { t } = useI18n()
   const canUpload = useFeature("upload")
   const { recent, trending, retry } = useHomeFeeds(memesApi)
 
@@ -25,7 +27,7 @@ export default function HomePage({ memesApi }: Props) {
       <ReplyShortcut />
       {nothingToShow ? (
         <EmptyState
-          title={canUpload ? "No memes yet." : "Nothing here yet, check back soon."}
+          title={t(canUpload ? "home.noMemes" : "home.nothingYet")}
           action={
             canUpload ? (
               <Link to="/upload" className={buttonClasses({ variant: "primary" })}>
@@ -37,23 +39,23 @@ export default function HomePage({ memesApi }: Props) {
       ) : (
         <>
           <Rail
-            title="Recently added"
+            title={t("home.recent")}
             seeAllTo="/explore"
             feed={recent}
             memesApi={memesApi}
             onOpenMeme={id => navigate(`/memes/${id}`)}
             onRetry={() => retry("recent")}
-            errorMessage="Could not load recent memes."
+            errorMessage={t("home.recentFailed")}
           />
           <Rail
-            title="Trending"
-            subtitle="Memes that keep coming back."
+            title={t("home.trending")}
+            subtitle={t("home.trendingHint")}
             seeAllTo="/trending-memes"
             feed={trending}
             memesApi={memesApi}
             onOpenMeme={id => navigate(`/memes/${id}`)}
             onRetry={() => retry("trending")}
-            errorMessage="Could not load trending memes."
+            errorMessage={t("trending.loadFailed")}
           />
         </>
       )}

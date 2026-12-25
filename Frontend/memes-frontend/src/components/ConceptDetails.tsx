@@ -3,6 +3,7 @@ import type { Concept, Meme } from "../types/generated/all"
 import type { MemesApi } from "../api/MemesApi"
 import MemeCard from "./MemeCard"
 import { useNavigate } from "react-router-dom"
+import { useI18n } from "../i18n/useI18n"
 
 type Props = {
   concept: Concept
@@ -10,6 +11,7 @@ type Props = {
 }
 
 export function ConceptDetails({ concept, memesApi }: Props) {
+  const { t } = useI18n()
   const [memes, setMemes] = useState<Meme[]>([])
   // Track which concept ID the current memes belong to so loading is derived,
   // avoiding a synchronous setState call inside the effect body.
@@ -34,7 +36,7 @@ export function ConceptDetails({ concept, memesApi }: Props) {
   return (
     <div>
       {loading ? (
-        <div>Loading...</div>
+        <div>{t("common.loadingMore")}</div>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
           {memes.map(meme => (
@@ -50,7 +52,7 @@ export function ConceptDetails({ concept, memesApi }: Props) {
 
       {memes.length === 0 && !loading && (
         <div className="h-10 flex items-center justify-center">
-          <span>Nothing to show</span>
+          <span>{t("list.empty")}</span>
         </div>
       )}
     </div>
