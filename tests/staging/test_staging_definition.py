@@ -18,8 +18,8 @@ STAGING = ROOT / "deploy" / "staging"
 
 # sha256 of the effective prod Caddyfile: before the snippets moved to snippets.caddy (commit 798d5018) it was
 # 9d0b9a500db3e34225d512c98aab67bc92771ea624f2ecf610e0dcdb7d2ed954; auth A6 added the 45MiB handle of /api/contributions/uploads
-# (a deliberate change of the edge; re-pin only with such a change).
-EFFECTIVE_PROD_CADDYFILE_SHA256 = "9b7c1f1316e8b8582f35a2303e017bf18d506657324bd1e2971e68fe53e7ec86"
+# (a deliberate change of the edge); the site files of other applications added the last import (re-pin only with such a change).
+EFFECTIVE_PROD_CADDYFILE_SHA256 = "8283e14978ec47b4d379613dcff4ad499399b8d38d9e6a18881e5e5ddc74f814"
 
 
 # ------------------------------------------------------------------------------------------------ compose loading and merging
@@ -166,6 +166,14 @@ def test_no_port_binds_beyond_loopback():
     # without the LAN overlay only the loopback bind is left (prod's 80/443 are overridden, not merged)
     edge = merge(load(PROD / "edge" / "compose.yaml"), load(STAGING / "edge" / "compose.staging.yaml"))
     assert edge["services"]["caddy"]["ports"] == ["127.0.0.1:${STAGING_HTTPS_PORT:?set STAGING_HTTPS_PORT}:443"]
+
+
+def test_staging_caddy_stays_off_the_prod_networks_and_site_folder():
+    caddy = merged_edge()["services"]["caddy"]
+    assert caddy["networks"] == ["edge"], "edge-apps exists only on the VPS"
+    sites = [v for v in caddy["volumes"] if v.endswith(":/etc/caddy/sites.d:ro")]
+    assert sites == ["../../staging/edge/sites.d:/etc/caddy/sites.d:ro"]
+    assert (STAGING / "edge" / "sites.d" / ".gitkeep").is_file()
 
 
 def test_network_names_are_staging_only():

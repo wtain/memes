@@ -28,6 +28,8 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       # The site snippets (quiet_log, memes_site) imported by the Caddyfile; the staging Caddyfile imports the same file.
       - ./snippets.caddy:/etc/caddy/snippets.caddy:ro
+      # One site file per application of another repository (APPS.md); written only by host/install-site.sh.
+      - /srv/edge/sites.d:/etc/caddy/sites.d:ro
       - caddy_data:/data
       - caddy_config:/config
       # File access log (observability.md): host directory created by setup-host.sh, writable by the container's user.
@@ -48,7 +50,7 @@ services:
     logging:
       driver: json-file
       options: {max-size: "10m", max-file: "3"}
-    networks: [edge]
+    networks: [edge, apps]
 
 volumes:
   caddy_data: {}
@@ -57,4 +59,9 @@ volumes:
 networks:
   edge:
     name: memes-edge
+    external: true
+  # The applications of other repositories. They never join memes-edge: the backends trust forwarded client addresses from it and
+  # Prometheus on it has no authentication.
+  apps:
+    name: edge-apps
     external: true

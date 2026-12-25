@@ -16,6 +16,9 @@ def effective_prod_caddyfile() -> str:
     return text.replace(IMPORT_BLOCK, SNIPPETS.read_text(encoding="utf-8"))
 
 
-def caddy_mounts() -> list[str]:
+def caddy_mounts(sites: Path | None = None) -> list[str]:
     """docker run -v arguments that mount the prod Caddyfile and its snippet file like the edge compose file does."""
-    return ["-v", f"{CADDYFILE}:/etc/caddy/Caddyfile:ro", "-v", f"{SNIPPETS}:/etc/caddy/snippets.caddy:ro"]
+    mounts = ["-v", f"{CADDYFILE}:/etc/caddy/Caddyfile:ro", "-v", f"{SNIPPETS}:/etc/caddy/snippets.caddy:ro"]
+    if sites is not None:
+        mounts += ["-v", f"{sites}:/etc/caddy/sites.d:ro"]
+    return mounts
