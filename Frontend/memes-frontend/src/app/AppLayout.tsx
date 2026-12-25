@@ -4,6 +4,9 @@ import { AccountMenu } from "../auth/AccountMenu"
 import { FeatureRouteGuard } from "../features/FeaturesProvider"
 import { FeaturesContext, useFeatureCheck } from "../features/useFeature"
 import type { Feature, Stage } from "../features/visibility"
+import { LanguageSwitch } from "../i18n/LanguageSwitch"
+import type { TextKey } from "../i18n/translate"
+import { useI18n } from "../i18n/useI18n"
 import { sendPageview } from "../telemetry/pageview"
 
 // handleListNavClick below is wired up on the NavLinks marked `list` in MENU -- /explore,
@@ -13,55 +16,61 @@ import { sendPageview } from "../telemetry/pageview"
 // scroll position/pagination state on these pages was otherwise unreachable except via a full
 // page refresh.
 
-type MenuLink = { to: string; label: string; end?: boolean; list?: boolean; feature?: Feature; prodOnly?: boolean }
+/** A catalog key, or the fixed English of a contributor or admin control, which is not translated. */
+type Label = { key: TextKey } | { english: string }
+type MenuLink = { to: string; label: Label; end?: boolean; list?: boolean; feature?: Feature; prodOnly?: boolean }
 type MenuEntry = MenuLink | "separator"
-type MenuGroup = { label: string; entries: MenuEntry[]; feature?: Feature }
+type MenuGroup = { id: string; label: Label; entries: MenuEntry[]; feature?: Feature }
 
 const MENU: MenuGroup[] = [
   {
-    label: "Find",
+    id: "find",
+    label: { key: "nav.find" },
     entries: [
-      { to: "/search", label: "Search", list: true },
-      { to: "/reply", label: "Reply", feature: "reply" },
-      { to: "/recommendations", label: "Recommendations", list: true },
-      { to: "/explore", label: "Explore", list: true },
+      { to: "/search", label: { key: "nav.search" }, list: true },
+      { to: "/reply", label: { key: "nav.reply" }, feature: "reply" },
+      { to: "/recommendations", label: { key: "nav.recommendations" }, list: true },
+      { to: "/explore", label: { key: "nav.explore" }, list: true },
       "separator",
-      { to: "/trends", label: "Trends", feature: "trends" },
-      { to: "/trending-memes", label: "Trending memes" },
+      { to: "/trends", label: { key: "nav.trends" }, feature: "trends" },
+      { to: "/trending-memes", label: { key: "nav.trendingMemes" } },
     ],
   },
   {
-    label: "Library",
+    id: "library",
+    label: { key: "nav.library" },
     entries: [
-      { to: "/upload", label: "Upload", feature: "upload" },
-      { to: "/concepts", label: "Concepts", feature: "concepts" },
-      { to: "/my-suggestions", label: "My suggestions", feature: "contribute", prodOnly: true },
-      { to: "/statistics", label: "Statistics", feature: "statistics" },
+      { to: "/upload", label: { english: "Upload" }, feature: "upload" },
+      { to: "/concepts", label: { key: "nav.concepts" }, feature: "concepts" },
+      { to: "/my-suggestions", label: { english: "My suggestions" }, feature: "contribute", prodOnly: true },
+      { to: "/statistics", label: { key: "nav.statistics" }, feature: "statistics" },
     ],
   },
   {
-    label: "Cleanup",
+    id: "cleanup",
+    label: { english: "Cleanup" },
     feature: "cleanup",
     entries: [
-      { to: "/untagged", label: "Untagged", list: true },
-      { to: "/no-ocr", label: "No OCR", list: true },
-      { to: "/flagged", label: "Flagged", list: true },
-      { to: "/duplicates", label: "Duplicates", list: true },
-      { to: "/ingestion", label: "Ingestion" },
+      { to: "/untagged", label: { english: "Untagged" }, list: true },
+      { to: "/no-ocr", label: { english: "No OCR" }, list: true },
+      { to: "/flagged", label: { english: "Flagged" }, list: true },
+      { to: "/duplicates", label: { english: "Duplicates" }, list: true },
+      { to: "/ingestion", label: { english: "Ingestion" } },
     ],
   },
   {
-    label: "Admin",
+    id: "admin",
+    label: { english: "Admin" },
     // No group-level feature: People is shown on prod while the rest of the group is dev-only, and a group with no visible entry is dropped.
     entries: [
-      { to: "/admin", label: "Batches", end: true, feature: "admin" },
-      { to: "/admin/profiles", label: "Profiles", feature: "admin" },
-      { to: "/admin/recut", label: "Recut", feature: "admin" },
-      { to: "/admin/comics", label: "Comics", feature: "admin" },
-      { to: "/admin/concepts", label: "Concept looks", feature: "admin" },
-      { to: "/admin/discovery", label: "Discovery", feature: "admin" },
-      { to: "/admin/people", label: "People", feature: "people" },
-      { to: "/admin/contributions", label: "Contributions", feature: "admin" },
+      { to: "/admin", label: { english: "Batches" }, end: true, feature: "admin" },
+      { to: "/admin/profiles", label: { english: "Profiles" }, feature: "admin" },
+      { to: "/admin/recut", label: { english: "Recut" }, feature: "admin" },
+      { to: "/admin/comics", label: { english: "Comics" }, feature: "admin" },
+      { to: "/admin/concepts", label: { english: "Concept looks" }, feature: "admin" },
+      { to: "/admin/discovery", label: { english: "Discovery" }, feature: "admin" },
+      { to: "/admin/people", label: { english: "People" }, feature: "people" },
+      { to: "/admin/contributions", label: { english: "Contributions" }, feature: "admin" },
     ],
   },
 ]
@@ -93,6 +102,8 @@ function visibleMenu(isVisible: (feature: Feature) => boolean, stage: Stage): Me
 export default function AppLayout() {
   const location = useLocation()
   const isVisible = useFeatureCheck()
+  const { t } = useI18n()
+  const text = (label: Label) => ("key" in label ? t(label.key) : label.english)
   const { stage } = useContext(FeaturesContext)
   const menu = visibleMenu(isVisible, stage)
   const navigate = useNavigate()
@@ -147,35 +158,35 @@ export default function AppLayout() {
   return (
     <div className="min-h-screen bg-gray-100 text-gray-900">
       <header className="border-b bg-white sticky top-0 z-50">
-        <nav ref={navRef} aria-label="Main" className="mx-auto max-w-6xl px-4 py-3 flex flex-wrap gap-x-6 gap-y-2">
+        <nav ref={navRef} aria-label={t("nav.label")} className="mx-auto max-w-6xl px-4 py-3 flex flex-wrap gap-x-6 gap-y-2">
           <NavLink
             to="/"
             end
             onClick={() => setOpened(null)}
             className={({ isActive }) => (isActive ? "font-semibold text-blue-600" : "text-gray-600")}
           >
-            Home
+            {t("nav.home")}
           </NavLink>
           {menu.map((group) => {
-            const open = openGroup === group.label
+            const open = openGroup === group.id
             const active = group.entries.some((entry) => isLink(entry) && isCurrent(entry))
             return (
-              <div key={group.label} className="relative">
+              <div key={group.id} className="relative">
                 <button
                   type="button"
                   aria-haspopup="menu"
                   aria-expanded={open}
                   data-active={active ? "true" : undefined}
-                  onClick={() => setOpened(open ? null : { group: group.label, path: location.pathname })}
+                  onClick={() => setOpened(open ? null : { group: group.id, path: location.pathname })}
                   className={`flex items-center gap-1 ${active ? "font-semibold text-blue-600" : "text-gray-600"}`}
                 >
-                  {group.label}
+                  {text(group.label)}
                   <span aria-hidden="true" className="text-xs">▾</span>
                 </button>
                 {open && (
                   <ul
                     role="menu"
-                    aria-label={group.label}
+                    aria-label={text(group.label)}
                     className="absolute left-0 top-full mt-2 min-w-44 rounded-md border bg-white py-1 shadow-lg"
                   >
                     {group.entries.map((entry, i) =>
@@ -190,7 +201,7 @@ export default function AppLayout() {
                               `block px-4 py-2 hover:bg-gray-100 ${isActive ? "font-semibold text-blue-600" : "text-gray-700"}`
                             }
                           >
-                            {entry.label}
+                            {text(entry.label)}
                           </NavLink>
                         </li>
                       ) : (
@@ -202,7 +213,10 @@ export default function AppLayout() {
               </div>
             )
           })}
-          <AccountMenu />
+          <div className="ml-auto flex items-center gap-4">
+            <LanguageSwitch />
+            <AccountMenu />
+          </div>
         </nav>
       </header>
 

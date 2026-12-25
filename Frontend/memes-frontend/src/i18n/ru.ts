@@ -11,6 +11,42 @@ export type RuCatalog = {
 export const ru: RuCatalog = {
   // common
   "common.memeCount": { one: "{count} мем", few: "{count} мема", many: "{count} мемов", other: "{count} мема" },
+  "common.loading": "Загрузка",
+  "common.tryAgain": "Попробовать снова",
+
+  // language switch
+  "language.label": "Язык",
+
+  // header
+  "nav.label": "Основное меню",
+  "nav.home": "Главная",
+  "nav.find": "Найти",
+  "nav.library": "Библиотека",
+  "nav.search": "Поиск",
+  "nav.reply": "Ответ мемом",
+  "nav.recommendations": "Рекомендации",
+  "nav.explore": "Обзор",
+  "nav.trends": "Тренды",
+  "nav.trendingMemes": "Популярные мемы",
+  "nav.concepts": "Концепты",
+  "nav.statistics": "Статистика",
+
+  // account menu
+  "account.label": "Аккаунт",
+  "account.signIn": "Войти",
+  "account.signOut": "Выйти",
+  "role.anonymous": "Гость",
+  "role.user": "Пользователь",
+  "role.contributor": "Участник",
+  "role.admin": "Администратор",
+
+  // sign-in and unreachable screens
+  "signin.title": "Вход",
+  "signin.invitation": "Доступ только по приглашению.",
+  "signin.notInvited": "Этот аккаунт не приглашён.",
+  "signin.failed": "Не удалось войти. Попробуйте ещё раз.",
+  "signin.google": "Войти через Google",
+  "unreachable.message": "Не удаётся связаться с сервером.",
 
   // concepts
   "concepts.modalTitle": "Концепт: {name}",

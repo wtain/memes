@@ -85,6 +85,8 @@ describe("translate", () => {
   it("leaves a placeholder without a value as written, including inherited names", () => {
     expect(translate("en", "concepts.modalTitle")).toBe("Concept: {name}")
     expect(translate("en", "concepts.modalTitle", {})).toBe("Concept: {name}")
+    // Only the params' own properties count, not what they inherit.
+    expect(translate("en", "concepts.modalTitle", Object.create({ name: "inherited" }))).toBe("Concept: {name}")
   })
 })
 
