@@ -161,6 +161,19 @@ From `deploy/prod/` on the VPS.
 9. **First seed** ([first-seed-and-routine.md](first-seed-and-routine.md)): dry run, read the report, apply, rebuild indexes, then
    `ALTER DATABASE memes_it SET memes.state = 'serving'`.
 
+### Bringing the stack up before there is a domain
+
+Done once for `it` on 2026-12-25. What differs from the steps above:
+
+- Edge: `IT_HOST` is `it.<server-ip>.sslip.io` (Caddy gets a real certificate for it); an environment that is not up yet gets
+  `http://<env>.invalid`, so no certificate is requested. The hostname stays in `env/edge.prod.env` on the server, never in the repository.
+- `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` are `not-configured`: the backend starts and refuses every sign-in, so
+  only anonymous routes answer.
+- `setup-host.sh` for an environment without its stack: no key options, with `--skip-systemd`.
+- The backend logs `Control server error: [Errno 30] Read-only file system: '/.gunicorn'` once at start; requests are not affected.
+- Memory with `it` and the edge running, before any data: about 1 GB used on the host (backend 190 MiB, Postgres 56 MiB,
+  metrics 21 MiB, Caddy 13 MiB).
+
 ## 6. First sign-in and the day after
 
 1. Open `https://<host>/api/auth/me`: `{"user": null}`. Open `https://<host>/`: the sign-in page. "Sign in with Google" lands at Google with
