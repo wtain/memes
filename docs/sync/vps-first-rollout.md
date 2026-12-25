@@ -123,7 +123,8 @@ sudo timedatectl set-timezone UTC                                               
 ```
 
 - ssh: key login only. `setup-host.sh` writes the sshd drop-in for the sync, upload and tunnel users; for your admin login set `PasswordAuthentication no` and
-  `PermitRootLogin no` in a second drop-in, run `sudo sshd -t`, reload, and **test a new login from another terminal before closing the one you are in**.
+  `PermitRootLogin no` in a second drop-in named `/etc/ssh/sshd_config.d/00-hardening.conf` (sshd keeps the first value it reads, and
+  `setup-host.sh`'s `00-memes-sync.conf` says `PermitRootLogin prohibit-password`, so your file has to sort before it), run `sudo sshd -t`, reload, and **test a new login from another terminal before closing the one you are in**.
 - ufw does not filter ports that Docker publishes. The compose files publish Postgres on `127.0.0.1` only, the backend not at all (Caddy reaches it on the `memes-edge` network) and Caddy on 80/443; after bring-up
   check from outside (`nmap -Pn <vps>` from another network: only 22, 80, 443).
 - Keep the admin login's ssh key and the provider's console/rescue access in your password manager: a locked-out sshd is recovered from the console.
