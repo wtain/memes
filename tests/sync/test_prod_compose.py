@@ -94,9 +94,16 @@ def test_migrate_has_no_network_and_is_an_ops_profile_job(stack):
     assert migrate["restart"] == "no"
 
 
-def test_caddy_joins_only_the_edge_network(edge):
-    assert edge["services"]["caddy"]["networks"] == ["edge"]
+def test_caddy_joins_the_memes_edge_and_the_network_of_other_apps(edge):
+    assert edge["services"]["caddy"]["networks"] == ["edge", "apps"]
     assert edge["networks"]["edge"] == {"name": "memes-edge", "external": True}
+    assert edge["networks"]["apps"] == {"name": "edge-apps", "external": True}
+
+
+def test_caddy_loads_one_site_file_per_app_from_a_read_only_folder(edge):
+    assert "/srv/edge/sites.d:/etc/caddy/sites.d:ro" in edge["services"]["caddy"]["volumes"]
+    lines = (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8").strip().splitlines()
+    assert lines[-1] == "import sites.d/*.caddy", "last, so that a site file cannot open a global options block"
 
 
 def test_readme_validation_command_mounts_the_shared_snippet():

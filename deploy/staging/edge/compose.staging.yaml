@@ -17,6 +17,9 @@ services:
       STAGING_LAN_HOST: ${STAGING_LAN_HOST:?set STAGING_LAN_HOST (127.0.0.1 without --lan-ip)}
     volumes:
       - ../../staging/edge/Caddyfile:/etc/caddy/Caddyfile:ro
+      # No other applications on staging: an empty folder in place of the VPS one.
+      - ../../staging/edge/sites.d:/etc/caddy/sites.d:ro
+    networks: !override [edge]
 
 networks:
   edge:

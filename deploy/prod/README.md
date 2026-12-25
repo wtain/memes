@@ -1,12 +1,12 @@
 # deploy/prod: the production VPS stacks
 
-New host? Start with `docs/sync/vps-first-rollout.md` (the whole path in order). Design: `docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md`, section P5d. Nothing here holds a secret; filled env files and passwords live on the VPS only.
+New host? Start with `docs/sync/vps-first-rollout.md` (the whole path in order). Another application on the same host: `edge/APPS.md`. Design: `docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md`, section P5d. Nothing here holds a secret; filled env files and passwords live on the VPS only.
 
 ## Stack map
 
 | Project | Files | Services |
 |---|---|---|
-| `memes-edge` | `edge/compose.yaml`, `edge/Caddyfile`, `edge/snippets.caddy` (the site snippets the Caddyfile imports; the staging Caddyfile imports them too), `env/edge.prod.env` | `caddy` (the only public ports, 80 and 443) |
+| `memes-edge` | `edge/compose.yaml`, `edge/Caddyfile` (which also loads `/srv/edge/sites.d/*.caddy`, the sites of other applications on network `edge-apps`, `172.30.1.0/24`), `edge/snippets.caddy` (the site snippets the Caddyfile imports; the staging Caddyfile imports them too), `env/edge.prod.env` | `caddy` (the only public ports, 80 and 443) |
 | `memes-metal`, `memes-general`, `memes-it` | `compose.yaml`, `env/<env>.prod.env` | `db` (pgvector Postgres 18), `backend`, `metrics` (sidecar, port 9102, alias `metrics-<env>` on `memes-edge`), `migrate` (profile `ops`, a job) |
 | `memes-obs` | `obs/compose.yaml`, `obs/prometheus.yml` | `prometheus` (published on the host loopback `127.0.0.1:9090` only), `node-exporter`, `postgres-exporter-metal`, `postgres-exporter-general`, `postgres-exporter-it` |
 
@@ -63,6 +63,7 @@ The tracked overlays `environments/settings.<env>.prod.yaml` use `https://<env>.
 ```
 # once per host
 docker network create --subnet 172.30.0.0/24 memes-edge
+docker network create --subnet 172.30.1.0/24 edge-apps
 
 # per environment <env>, on the VPS, from deploy/prod
 cp env/<env>.prod.env.example env/<env>.prod.env        # fill in, chmod 600; the Google client and AUTH_STATE_SECRET first: see "Google sign-in (auth A1)" below

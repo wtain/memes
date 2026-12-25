@@ -213,6 +213,13 @@ def test_setup_host_sets_the_documented_modes_and_network():
     assert "docker network inspect memes-edge" in text  # created only if absent
 
 
+def test_setup_host_creates_the_site_folder_and_the_network_of_other_apps():
+    text = (DEPLOY / "host" / "setup-host.sh").read_text(encoding="utf-8")
+    assert "install -d -m 0755 -o root -g root /srv/edge /srv/edge/sites.d" in text
+    assert "docker network inspect edge-apps" in text
+    assert "docker network create --subnet 172.30.1.0/24 edge-apps" in text
+
+
 def test_setup_host_creates_the_log_directories_and_the_obs_account():
     text = (DEPLOY / "host" / "setup-host.sh").read_text(encoding="utf-8")
     for expected in ('mk 0755 root root "$ENV_ROOT/logs"', 'mk 2750 "$BACKEND_UID" "$GROUP" "$ENV_ROOT/logs/backend"',

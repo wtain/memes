@@ -492,3 +492,40 @@ def test_contributor_uploads_pass_with_45mb_while_the_dev_upload_route_stays_ref
     finally:
         subprocess.run(["docker", "rm", "-f", edge, upstream], capture_output=True)
         subprocess.run(["docker", "network", "rm", network], capture_output=True)
+
+
+# ------------------------------------------------------------------------------------------------- site files of other applications
+
+_HOSTS = ["-e", "ACME_EMAIL=ops@example.test", "-e", "METAL_HOST=http://:8080", "-e", "GENERAL_HOST=http://:8081", "-e", "IT_HOST=http://:8082"]
+
+
+@pytest.mark.skipif(not (IMAGE and _docker_ok()), reason="needs docker and the pinned caddy image")
+def test_an_empty_sites_folder_is_a_valid_configuration(tmp_path):
+    run = subprocess.run(["docker", "run", "--rm", *_HOSTS, *caddy_mounts(tmp_path), IMAGE,
+                          "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"],
+                         capture_output=True, text=True, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
+    assert run.returncode == 0, run.stderr[-2000:]
+
+
+@pytest.mark.skipif(not (IMAGE and _docker_ok()), reason="needs docker and the pinned caddy image")
+def test_a_site_file_of_another_app_is_served(tmp_path):
+    (tmp_path / "other.caddy").write_text('http://:8090 {\n\trespond "hello-from-app"\n}\n', encoding="utf-8")
+    name = "edge-sites-" + uuid.uuid4().hex[:8]
+    try:
+        run = subprocess.run(["docker", "run", "-d", "--name", name, "-p", "127.0.0.1::8090", *_HOSTS, *caddy_mounts(tmp_path), IMAGE],
+                             capture_output=True, text=True, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
+        if run.returncode != 0:
+            pytest.skip("cannot start the pinned caddy image here: " + run.stderr[-200:])
+        port = None
+        for _ in range(30):
+            out = subprocess.run(["docker", "port", name, "8090/tcp"], capture_output=True, text=True).stdout.strip()
+            if out:
+                port = out.splitlines()[0].rsplit(":", 1)[1]
+                break
+            time.sleep(0.3)
+        assert port
+        time.sleep(2)
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=30) as response:
+            assert response.read() == b"hello-from-app"
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)

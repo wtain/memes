@@ -123,7 +123,8 @@ sudo timedatectl set-timezone UTC                                               
 ```
 
 - ssh: key login only. `setup-host.sh` writes the sshd drop-in for the sync, upload and tunnel users; for your admin login set `PasswordAuthentication no` and
-  `PermitRootLogin no` in a second drop-in, run `sudo sshd -t`, reload, and **test a new login from another terminal before closing the one you are in**.
+  `PermitRootLogin no` in a second drop-in named `/etc/ssh/sshd_config.d/00-hardening.conf` (sshd keeps the first value it reads, and
+  `setup-host.sh`'s `00-memes-sync.conf` says `PermitRootLogin prohibit-password`, so your file has to sort before it), run `sudo sshd -t`, reload, and **test a new login from another terminal before closing the one you are in**.
 - ufw does not filter ports that Docker publishes. The compose files publish Postgres on `127.0.0.1` only, the backend not at all (Caddy reaches it on the `memes-edge` network) and Caddy on 80/443; after bring-up
   check from outside (`nmap -Pn <vps>` from another network: only 22, 80, 443).
 - Keep the admin login's ssh key and the provider's console/rescue access in your password manager: a locked-out sshd is recovered from the console.
@@ -159,6 +160,19 @@ From `deploy/prod/` on the VPS.
 8. **Sync access test from the workstation.** `ssh memes-prod-it-sync handshake`, then `python -m sync.doctor --env it` (before the first seed it exits 2 with exactly one failure, H9 `state_seeding_want_serving`: expected, the state becomes `serving` in step 9; anything else is a real problem), `python -m sync.verify --env it`.
 9. **First seed** ([first-seed-and-routine.md](first-seed-and-routine.md)): dry run, read the report, apply, rebuild indexes, then
    `ALTER DATABASE memes_it SET memes.state = 'serving'`.
+
+### Bringing the stack up before there is a domain
+
+Done once for `it` on 2026-12-25. What differs from the steps above:
+
+- Edge: `IT_HOST` is `it.<server-ip>.sslip.io` (Caddy gets a real certificate for it); an environment that is not up yet gets
+  `http://<env>.invalid`, so no certificate is requested. The hostname stays in `env/edge.prod.env` on the server, never in the repository.
+- `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` are `not-configured`: the backend starts and refuses every sign-in, so
+  only anonymous routes answer.
+- `setup-host.sh` for an environment without its stack: no key options, with `--skip-systemd`.
+- The backend logs `Control server error: [Errno 30] Read-only file system: '/.gunicorn'` once at start; requests are not affected.
+- Memory with `it` and the edge running, before any data: about 1 GB used on the host (backend 190 MiB, Postgres 56 MiB,
+  metrics 21 MiB, Caddy 13 MiB).
 
 ## 6. First sign-in and the day after
 

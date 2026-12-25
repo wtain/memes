@@ -10,7 +10,7 @@
 # /srv/memes/<env>/{images,bug-reports,contributions-inbox,work,retired,staging/incoming,pgdata,backups,web} with the owners and modes of interfaces.md d;
 # /opt/memes (gate, facts writer, backup, restore, install-web); /etc/memes/gate.conf (section of this environment, secrets: none) and /etc/memes/<env>/
 # (0700, where the owner puts backup.env and restore.env by hand); /var/lib/memes/<env> (the facts files); the sshd drop-in and the key files;
-# the systemd units and timers; XFS project quotas when asked and possible; the docker network memes-edge when absent.
+# the systemd units and timers; XFS project quotas when asked and possible; the docker networks memes-edge and edge-apps and /srv/edge/sites.d when absent.
 # Nothing here holds a password or a private key. Public keys come from files given on the command line.
 #
 # Deviation from the design text, on purpose: memesync-<env> gets the shell /bin/sh, not nologin. sshd runs a forced command through the
@@ -288,12 +288,19 @@ if [ "$SKIP_SSHD" = 0 ]; then
   rm -f "$new"
 fi
 
+# ---------------------------------------------------------------------------------------------------------------- shared edge
+# Site files of other applications, read by the edge Caddy; written by install-site.sh only.
+install -d -m 0755 -o root -g root /srv/edge /srv/edge/sites.d
+
 # ---------------------------------------------------------------------------------------------------------------- docker network
 if command -v docker >/dev/null; then
   docker network inspect memes-edge >/dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 memes-edge >/dev/null
   say "docker network memes-edge present"
+  docker network inspect edge-apps >/dev/null 2>&1 || docker network create --subnet 172.30.1.0/24 edge-apps >/dev/null
+  say "docker network edge-apps present"
 else
   say "NOTE docker is not installed: memes-edge not created (docker network create --subnet 172.30.0.0/24 memes-edge)"
+  say "NOTE edge-apps not created either (docker network create --subnet 172.30.1.0/24 edge-apps)"
 fi
 
 # ---------------------------------------------------------------------------------------------------------------- systemd

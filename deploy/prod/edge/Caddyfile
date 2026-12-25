@@ -60,3 +60,7 @@ import snippets.caddy
 http://:9180 {
 	metrics
 }
+
+# Sites of other applications (APPS.md). Keep this import last: the files must not be able to open a global options block.
+# An empty or missing folder is valid.
+import sites.d/*.caddy
