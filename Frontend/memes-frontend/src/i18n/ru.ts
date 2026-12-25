@@ -50,4 +50,106 @@ export const ru: RuCatalog = {
 
   // concepts
   "concepts.modalTitle": "Концепт: {name}",
+
+  // shared states
+  "common.loadingMore": "Загрузка...",
+
+  // meme card
+  "card.imageAlt": "Мем",
+  "card.closeHint": "(нажмите, чтобы закрыть)",
+  "card.cluster": "Кластер {id}",
+  "card.copyId": "Скопировать идентификатор изображения",
+  "card.copied": "Скопировано",
+
+  // meme actions
+  "actions.label": "Действия с мемом",
+  "actions.copyImage": "Копировать картинку",
+  "actions.download": "Скачать",
+  "actions.copyLink": "Копировать ссылку",
+  "actions.share": "Поделиться",
+  "actions.openImage": "Открыть картинку",
+  "actions.imageCopied": "Картинка скопирована",
+  "actions.linkCopied": "Ссылка скопирована",
+  "actions.noImageCopy": "Для копирования картинки нужен HTTPS или браузер поновее. Вместо неё скопирована ссылка.",
+  "actions.animatedGif": "Анимированный GIF нельзя скопировать как картинку. Скопирована ссылка; чтобы сохранить анимацию, скачайте файл или поделитесь им.",
+  "actions.animatedGifFailed": "Анимированные GIF нельзя скопировать как картинку. Скачайте файл или скопируйте ссылку.",
+  "actions.blocked": "Браузер запретил копирование. Попробуйте ещё раз или скачайте файл.",
+  "actions.network": "Не удалось загрузить картинку для копирования.",
+  "actions.convert": "Не удалось преобразовать картинку. Скачайте файл.",
+  "actions.tooLarge": "Слишком большая картинка для копирования. Скачайте файл.",
+  "actions.unsupported": "Не удалось скопировать. Скачайте файл или скопируйте ссылку из адресной строки.",
+  "actions.downloadStarted": "Скачивание началось",
+  "actions.downloadFallback": "Не удалось скачать напрямую, открываем картинку в новой вкладке. Если ничего не открылось, разрешите всплывающие окна.",
+  "actions.shareFailed": "Не удалось поделиться.",
+
+  // pop-ups and toasts
+  "modal.details": "Подробности",
+  "modal.close": "Закрыть",
+  "toast.dismiss": "Скрыть",
+  "details.modalTitle": "О меме",
+  "details.previous": "Предыдущий мем",
+  "details.next": "Следующий мем",
+
+  // meme details
+  "details.tabsLabel": "Информация о меме",
+  "details.tabInfo": "Сведения",
+  "details.tabSimilar": "Похожие",
+  "details.tabStats": "Цифры",
+  "details.id": "Идентификатор:",
+  "details.fileName": "Имя файла: ",
+  "details.textLines": "Строки текста:",
+  "details.descriptions": "Описания:",
+  "details.noDescription": "Описания пока нет",
+  "details.tags": "Теги:",
+  "details.visual": "По картинке",
+  "details.semantic": "По смыслу",
+  "details.noSemantic": "Для этого изображения пока нет сходства по смыслу",
+  "details.noSimilar": "Похожих изображений не найдено",
+  "details.conceptId": "Номер",
+  "details.conceptName": "Название",
+
+  // tags
+  "tags.showLess": "свернуть",
+  "tags.more": "+{n} ещё",
+
+  // meme figures
+  "popularity.title": "Популярность",
+  "popularity.status.flagged": "помечен",
+  "popularity.status.discarded": "объединён с другим",
+  "popularity.source.own": "Само изображение",
+  "popularity.source.hash_in_batch": "Одинаковые файлы, добавленные вместе",
+  "popularity.source.hash_cross_corpus": "Одинаковые файлы, добавленные повторно",
+  "popularity.source.ingest_tier_a": "Проверка при загрузке, близкое совпадение",
+  "popularity.source.ingest_tier_b": "Проверка при загрузке, неточное совпадение",
+  "popularity.source.cluster_review": "Страница дубликатов",
+  "popularity.source.agent_review": "Команда проверки дубликатов",
+  "popularity.source.file_duplicates": "Одинаковые файлы, найденные в коллекции",
+  "popularity.source.adjustment": "Ручная корректировка",
+  "popularity.source.comics_build": "Сборка комикса",
+  "saves.title": "Сохранения",
+  "saves.lastSaved": "последнее сохранение {date}",
+  "impressions.title": "Показы",
+  "impressions.window": { one: "({shown} за последний {count} день)", few: "({shown} за последние {count} дня)", many: "({shown} за последние {count} дней)", other: "({shown} за последние {count} дня)" },
+  "impressions.lastShown": "последний показ {date}",
+
+  // lists
+  "list.loadFailed": "Не удалось загрузить мемы",
+  "list.noMatch": "Подходящих мемов нет",
+  "list.noMatchHint": "Попробуйте меньше слов или снимите фильтр.",
+  "list.empty": "Здесь пока пусто",
+
+  // filters
+  "filters.title": "Фильтры",
+  "filters.clear": "Сбросить фильтры",
+  "filters.close": "Закрыть фильтры",
+  "filters.none": "(не выбрано)",
+  "filters.many": "(несколько)",
+  "filters.clearSelection": "Очистить выбор",
+  "filters.placeholder": "Фильтр...",
+  "filters.noResults": "Ничего не найдено",
+
+  // "I didn't find it"
+  "notFound.button": "Я это не нашёл",
+  "notFound.noted": "Записали",
+  "notFound.failed": "Не удалось отправить, попробуйте ещё раз",
 }

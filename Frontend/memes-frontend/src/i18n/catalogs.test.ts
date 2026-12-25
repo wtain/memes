@@ -10,12 +10,12 @@ const forms = (entry: Entry) => Object.entries(typeof entry === "string" ? { tex
 function mismatches(source: Entry, translated: Entry): string[] {
   const english = forms(source).map(([, template]) => names(template))
   const expected = new Set(english.flatMap(set => [...set]))
-  // A form may leave the number out ("один мем") only when an English form does too.
+  // Only the Russian `one` form may leave the number out ("один мем"), and only when an English form does too.
   const countOptional = expected.has("count") && english.some(set => !set.has("count"))
   return forms(translated)
-    .filter(([, template]) => {
+    .filter(([form, template]) => {
       const actual = names(template)
-      if (countOptional) actual.add("count")
+      if (countOptional && form === "one") actual.add("count")
       return [...actual].sort().join() !== [...expected].sort().join()
     })
     .map(([form]) => form)
@@ -32,6 +32,8 @@ describe("catalog placeholders", () => {
     ["an extra placeholder", "Hi", "Привет, {name}", ["text"]],
     ["a form without the number", { one: "{count} a", other: "{count} b" }, { one: "а", few: "{count} б" }, ["one"]],
     ["the number left out as in English", { one: "one a", other: "{count} b" }, { one: "а", few: "{count} б" }, []],
+    ["the number left out of another form", { one: "one a", other: "{count} b" },
+      { one: "а", few: "б", many: "в", other: "г" }, ["few", "many", "other"]],
   ])("detects %s", (_, source, translated, expected) => {
     expect(mismatches(source, translated)).toEqual(expected)
   })

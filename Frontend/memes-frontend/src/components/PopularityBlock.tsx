@@ -1,9 +1,11 @@
 import { useState } from "react"
 import type { MemesApi } from "../api/MemesApi"
 import type { MemePopularity } from "../types/generated/all"
+import { useI18n } from "../i18n/useI18n"
 import { useFeature } from "../features/useFeature"
 import { useFetchById } from "../utils/useFetchById"
 import { formatSourceCount, sourceLabel } from "../utils/popularitySources"
+import type { TextKey } from "../i18n/translate"
 
 interface Props {
   imageId: string
@@ -13,6 +15,12 @@ interface Props {
 const MIN_POPULARITY = 1
 const MAX_POPULARITY = 1000000
 
+/** Statuses with their own word; any other is shown as received. */
+const STATUS_KEYS: Partial<Record<string, TextKey>> = {
+  flagged: "popularity.status.flagged",
+  discarded: "popularity.status.discarded",
+}
+
 /**
  * Popularity number and breakdown by source, with a control to set the number by hand
  * (not for a discarded image). Renders nothing while loading and on any read error, so a
@@ -20,6 +28,7 @@ const MAX_POPULARITY = 1000000
  */
 export function PopularityBlock({ imageId, memesApi }: Props) {
   const canSet = useFeature("curator")
+  const { t } = useI18n()
   const [data, setData] = useState<MemePopularity | null>(null)
   const [draft, setDraft] = useState("")
   const [saving, setSaving] = useState(false)
@@ -36,6 +45,8 @@ export function PopularityBlock({ imageId, memesApi }: Props) {
   )
 
   if (!data) return null
+
+  const statusKey = STATUS_KEYS[data.status]
 
   const target = draft.trim() === "" ? NaN : Number(draft)
   const valid = Number.isInteger(target) && target >= MIN_POPULARITY && target <= MAX_POPULARITY
@@ -58,16 +69,16 @@ export function PopularityBlock({ imageId, memesApi }: Props) {
   return (
     <div className="space-y-1">
       <div className="flex items-baseline gap-2">
-        <span className="font-semibold">Popularity</span>
+        <span className="font-semibold">{t("popularity.title")}</span>
         <span data-testid="popularity-value">{data.popularity}</span>
         {data.status !== "normal" && (
-          <span data-testid="popularity-status" className="text-xs text-gray-500">{data.status}</span>
+          <span data-testid="popularity-status" className="text-xs text-gray-500">{statusKey ? t(statusKey) : data.status}</span>
         )}
       </div>
       {data.breakdown.length > 0 && (
         <ul className="text-sm text-gray-700">
           {data.breakdown.map(row => (
-            <li key={row.source}>{`${sourceLabel(row.source)}: ${formatSourceCount(row.source, row.count)}`}</li>
+            <li key={row.source}>{`${sourceLabel(row.source, t)}: ${formatSourceCount(row.source, row.count)}`}</li>
           ))}
         </ul>
       )}
