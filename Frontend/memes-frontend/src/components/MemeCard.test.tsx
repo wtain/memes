@@ -91,6 +91,11 @@ describe('MemeCard', () => {
     expect(screen.queryByRole('button', { name: 'OCR' })).not.toBeInTheDocument()
   })
 
+  it('flag button says what flagging does', () => {
+    render(<MemeCard meme={mockMeme} memesApi={cardApi()} />)
+    expect(screen.getByRole('button', { name: 'Flag' })).toHaveAttribute('title', expect.stringContaining('moved out of the library'))
+  })
+
   it('flag toggle is not pressed when meme is not flagged', () => {
     render(<MemeCard meme={{ ...mockMeme, flagged: false }} memesApi={cardApi()} />)
     expect(screen.getByRole('button', { name: 'Flag' })).toHaveAttribute('aria-pressed', 'false')
@@ -307,6 +312,15 @@ describe('MemeCard selection (duplicates review)', () => {
     expect(onSetKeeper).toHaveBeenCalledTimes(1)
   })
 
+  it('explains Select and Keeper with tooltips and a visible keeper label', () => {
+    const meme = { id: 'a', imageUrl: '/a.jpg', text: [], tags: [] }
+    render(<MemeCard meme={meme} memesApi={makeMockApi()} selectable selected onToggleSelect={vi.fn()} onSetKeeper={vi.fn()} />)
+
+    expect(screen.getByRole('checkbox', { name: 'Select' }).closest('label')).toHaveAttribute('title', expect.stringContaining('action buttons'))
+    expect(screen.getByRole('radio', { name: 'Keeper' }).closest('label')).toHaveTextContent('Keeper (best)')
+    expect(screen.getByRole('radio', { name: 'Keeper' }).closest('label')).toHaveAttribute('title', expect.stringContaining('flagged'))
+  })
+
   it('renders a similarity badge when a similarity score is provided', () => {
     const api = makeMockApi()
     const meme = { id: 'a', imageUrl: '/a.jpg', text: [], tags: [] }
@@ -350,6 +364,14 @@ describe('MemeCard selection (duplicates review)', () => {
       act(() => { vi.advanceTimersByTime(ZOOM_DELAY_MS) })
       expect(actions.style.transform).toBe(`scale(${1 / ZOOM_SCALE})`)
       expect(actions.className).toContain('origin-top-right')
+    })
+
+    it('never zooms a selectable card, so its Select row stays where the pointer aims', () => {
+      render(<MemeCard meme={mockMeme} memesApi={cardApi()} selectable />)
+      const root = screen.getByTestId('card-root')
+      fireEvent.pointerEnter(root)
+      act(() => { vi.advanceTimersByTime(ZOOM_DELAY_MS * 3) })
+      expect(root.style.transform).toBe('')
     })
 
     it('un-zooms when the OCR overlay opens', () => {

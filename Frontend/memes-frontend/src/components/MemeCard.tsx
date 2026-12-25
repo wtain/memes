@@ -38,7 +38,7 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const descriptionId = useId()
-  const { attach, zoomed, shift, onPointerEnter, onPointerLeave, onBlur, cancel } = useHoverZoom(meme.id)
+  const { attach, zoomed, shift, onPointerEnter, onPointerLeave, onBlur, cancel } = useHoverZoom(meme.id, !selectable)  // a Select row must not move away from the pointer
 
   const textLines = meme.text ?? []
   const description = textLines.join(" ").slice(0, 120)
@@ -112,6 +112,7 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
                   variant="ghost"
                   pressed={isFlagged}
                   aria-label="Flag"
+                  title="Flag: this image will be moved out of the library"
                   className={isFlagged ? "text-on-danger! bg-danger!" : "text-white! hover:bg-white/20"}
                   onClick={toggleFlag}
                 >
@@ -171,7 +172,7 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
       )}
       {selectable && (
         <div className="px-4 py-1 flex items-center gap-3 border-b">
-          <label className="flex items-center gap-1 text-xs">
+          <label className="flex items-center gap-1 text-xs" title="Include this image in the action buttons under the row">
             <input
               type="checkbox"
               aria-label="Select"
@@ -181,7 +182,7 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
             Select
           </label>
           {selected && (
-            <label className="flex items-center gap-1 text-xs">
+            <label className="flex items-center gap-1 text-xs" title="The image to keep: the other selected images get flagged as its duplicates">
               <input
                 type="radio"
                 name={`keeper-${meme.clusterId ?? "unknown"}`}
@@ -189,7 +190,7 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
                 checked={isKeeper}
                 onChange={() => onSetKeeper?.()}
               />
-              Keeper
+              Keeper (best)
             </label>
           )}
         </div>
