@@ -28,6 +28,7 @@ on:
       - 'deploy/prod/**'
       - 'docs/sync-registry.md'
       - 'docs/schema.md'
+      - 'requirements.txt'
       - '.github/workflows/integration-tests.yml'
   pull_request:
     branches: [ main, develop ]
@@ -56,6 +57,7 @@ on:
       - 'deploy/prod/**'
       - 'docs/sync-registry.md'
       - 'docs/schema.md'
+      - 'requirements.txt'
       - '.github/workflows/integration-tests.yml'
 
 jobs:
