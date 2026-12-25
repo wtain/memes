@@ -1,6 +1,8 @@
 # Web UI in English and Russian
 
-Status: draft
+Status: implementation
+
+Plan: `docs/superpowers/plans/2026-12-25-web-ui-i18n.md`
 
 Decision record: `docs/adr/adr-2026-12-25-web-ui-translation.md`
 
