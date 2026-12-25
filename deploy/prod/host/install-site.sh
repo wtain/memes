@@ -34,7 +34,7 @@ fi
 TARGET="$SITES/$APP.caddy"
 
 if command -v flock >/dev/null; then
-  exec 9>"$SITES/.install-site.lock"
+  exec 9<"$SITES"                                              # the folder itself is the lock: no file left in it
   flock -n 9 || die "another install-site is running"
 fi
 

@@ -146,6 +146,19 @@ def test_a_crash_looping_edge_does_not_get_the_bad_file_put_back(box):
     assert "not running" in out.stdout
 
 
+@pytest.mark.skipif(shutil.which("flock") is None, reason="needs flock (Linux)")
+def test_a_second_install_at_the_same_time_is_refused(box):
+    import fcntl
+    held = os.open(box / "sites.d", os.O_RDONLY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        out = run(box, "blog", site(box, SITE), **fake(box))
+    finally:
+        os.close(held)
+    assert out.returncode != 0 and "another install-site" in out.stderr, out.stderr
+    assert installed(box) == {}
+
+
 def test_script_has_lf_endings_only():
     assert b"\r" not in SCRIPT.read_bytes()
 
