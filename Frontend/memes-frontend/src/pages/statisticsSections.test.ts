@@ -1,5 +1,6 @@
 import type { StatisticsResponse } from "../types/generated/all"
-import { buildSections, changedCellLabels } from "./statisticsSections"
+import { translate } from "../i18n/translate"
+import { buildSections, changedCellIds } from "./statisticsSections"
 
 function makeStats(over: { memes?: object; content?: object } = {}): StatisticsResponse {
   return {
@@ -22,15 +23,24 @@ function makeStats(over: { memes?: object; content?: object } = {}): StatisticsR
   }
 }
 
+const formatNumber = (n: number, options?: Intl.NumberFormatOptions) =>
+  new Intl.NumberFormat("en-US", options).format(n)
+
+/** The sections as the English page words them. */
+const english = (stats: StatisticsResponse) => buildSections(stats, formatNumber).map(section => ({
+  title: translate("en", section.title),
+  cells: section.cells.map(({ label, value }) => ({ label: translate("en", label), value })),
+}))
+
 describe("buildSections", () => {
   it("returns the five sections in order", () => {
-    expect(buildSections(makeStats()).map((s) => s.title)).toEqual([
+    expect(english(makeStats()).map((s) => s.title)).toEqual([
       "Library", "Pipeline coverage", "Tags", "Knowledge base", "Comics",
     ])
   })
 
   it("shows the comics counts", () => {
-    expect(buildSections(makeStats())[4].cells).toEqual([
+    expect(english(makeStats())[4].cells).toEqual([
       { label: "Draft comics", value: "2" },
       { label: "Built comics", value: "3" },
       { label: "Kept panels", value: "7" },
@@ -41,11 +51,11 @@ describe("buildSections", () => {
 
   it("leaves the comics section out of a snapshot that predates the block", () => {
     const old = { ...makeStats(), comics: undefined } as unknown as StatisticsResponse
-    expect(buildSections(old).map((s) => s.title)).not.toContain("Comics")
+    expect(english(old).map((s) => s.title)).not.toContain("Comics")
   })
 
   it("formats cells exactly as the page does", () => {
-    const [library, pipeline, tags, kb] = buildSections(makeStats())
+    const [library, pipeline, tags, kb] = english(makeStats())
     expect(library.cells).toEqual([
       { label: "Total memes", value: "10" },
       { label: "Tagged", value: "4 (40.0%)" },
@@ -80,38 +90,38 @@ describe("buildSections", () => {
   })
 
   it("shows an em dash for average tags when no memes are tagged", () => {
-    const tags = buildSections(makeStats({ memes: { with_tags: 0 } }))[2]
+    const tags = english(makeStats({ memes: { with_tags: 0 } }))[2]
     expect(tags.cells[1]).toEqual({ label: "Avg tags / tagged meme", value: "—" })
   })
 
   it("shows 0.0% when total is zero", () => {
-    const library = buildSections(makeStats({ memes: { total: 0, with_tags: 0 } }))[0]
+    const library = english(makeStats({ memes: { total: 0, with_tags: 0 } }))[0]
     expect(library.cells[1].value).toBe("0 (0.0%)")
   })
 
-  it("uses unique labels across all sections", () => {
-    const labels = buildSections(makeStats()).flatMap((s) => s.cells.map((c) => c.label))
-    expect(new Set(labels).size).toBe(labels.length)
+  it("uses unique ids across all sections", () => {
+    const ids = buildSections(makeStats(), formatNumber).flatMap((s) => s.cells.map((c) => c.id))
+    expect(new Set(ids).size).toBe(ids.length)
   })
 })
 
-describe("changedCellLabels", () => {
+describe("changedCellIds", () => {
   it("is empty for identical stats", () => {
-    expect(changedCellLabels(makeStats(), makeStats()).size).toBe(0)
+    expect(changedCellIds(makeStats(), makeStats()).size).toBe(0)
   })
 
-  it("lists labels of cells whose formatted value differs", () => {
+  it("lists ids of cells whose formatted value differs", () => {
     const after = makeStats({ memes: { flagged: 5 }, content: { concepts: 9 } })
-    expect(changedCellLabels(makeStats(), after)).toEqual(new Set(["Flagged", "Concepts"]))
+    expect(changedCellIds(makeStats(), after)).toEqual(new Set(["flagged", "concepts"]))
   })
 
   it("includes derived cells", () => {
     const after = makeStats({ memes: { with_tags: 5 } })
-    const changed = changedCellLabels(makeStats(), after)
-    expect(changed.has("Tagged")).toBe(true)
-    expect(changed.has("Not tagged")).toBe(true)
-    expect(changed.has("With tags")).toBe(true)
-    expect(changed.has("Avg tags / tagged meme")).toBe(true)
-    expect(changed.has("Flagged")).toBe(false)
+    const changed = changedCellIds(makeStats(), after)
+    expect(changed.has("tagged")).toBe(true)
+    expect(changed.has("notTagged")).toBe(true)
+    expect(changed.has("withTags")).toBe(true)
+    expect(changed.has("avgTags")).toBe(true)
+    expect(changed.has("flagged")).toBe(false)
   })
 })
