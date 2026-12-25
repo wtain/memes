@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
+import { useI18n } from "../i18n/useI18n"
 import type { MemesApi } from "../api/MemesApi"
 import type { Meme } from "../types/generated/all"
 import { Button, Skeleton, buttonClasses } from "../ui"
@@ -20,6 +21,7 @@ function searchPath(query: string): string {
 
 export function SearchHero({ memesApi, candidatesSource }: Props) {
   const navigate = useNavigate()
+  const { t } = useI18n()
   const inputRef = useRef<HTMLInputElement>(null)
   const [recent, setRecent] = useState(readRecentSearches)
   const [cached] = useState(readCachedExamples)
@@ -65,8 +67,8 @@ export function SearchHero({ memesApi, candidatesSource }: Props) {
   let chips: React.ReactNode = null
   if (recent.length > 0) {
     chips = (
-      <div role="group" aria-label="Your last searches" className="mt-3 flex flex-wrap items-center gap-2">
-        <span className="text-sm text-fg-muted">Your last searches</span>
+      <div role="group" aria-label={t("home.lastSearches")} className="mt-3 flex flex-wrap items-center gap-2">
+        <span className="text-sm text-fg-muted">{t("home.lastSearches")}</span>
         {recent.map(query => (
           <Link
             key={query}
@@ -78,8 +80,8 @@ export function SearchHero({ memesApi, candidatesSource }: Props) {
             {shortenForChip(query)}
           </Link>
         ))}
-        <Button variant="ghost" size="lg" aria-label="Clear last searches" onClick={onClear}>
-          Clear
+        <Button variant="ghost" size="lg" aria-label={t("home.clearLabel")} onClick={onClear}>
+          {t("home.clear")}
         </Button>
       </div>
     )
@@ -93,8 +95,8 @@ export function SearchHero({ memesApi, candidatesSource }: Props) {
     )
   } else if (examples.length > 0) {
     chips = (
-      <div role="group" aria-label="Example searches" className="mt-3 flex flex-wrap items-center gap-2">
-        <span className="text-sm text-fg-muted">Try:</span>
+      <div role="group" aria-label={t("home.examples")} className="mt-3 flex flex-wrap items-center gap-2">
+        <span className="text-sm text-fg-muted">{t("home.try")}</span>
         {examples.map(word => (
           <Link key={word} to={searchPath(word)} className={buttonClasses({ size: "lg", className: CHIP })}>
             {word}
@@ -106,22 +108,22 @@ export function SearchHero({ memesApi, candidatesSource }: Props) {
 
   return (
     <section className="pt-8 sm:pt-12">
-      <h1 className="text-3xl font-semibold text-fg sm:text-4xl">Find the right meme for any moment</h1>
+      <h1 className="text-3xl font-semibold text-fg sm:text-4xl">{t("home.title")}</h1>
       <p className="mt-2 text-base text-fg-muted">
-        Search the meme library by the words on a meme, what it shows, or a feeling.
+        {t("home.subtitle")}
       </p>
       <form role="search" onSubmit={onSubmit} className="mt-6 flex flex-col gap-2 sm:flex-row">
         <input
           ref={inputRef}
           type="search"
           name="q"
-          aria-label="Search memes"
-          placeholder="Search memes..."
+          aria-label={t("home.searchLabel")}
+          placeholder={t("search.placeholder")}
           autoComplete="off"
           className="min-h-12 w-full flex-1 rounded-md bg-surface px-4 text-base text-fg ring-1 ring-inset ring-line-strong placeholder:text-fg-subtle"
         />
         <Button type="submit" variant="primary" size="lg" className="min-h-12">
-          Search
+          {t("home.submit")}
         </Button>
       </form>
       {chips}

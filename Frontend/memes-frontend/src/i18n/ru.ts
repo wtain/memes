@@ -153,4 +153,43 @@ export const ru: RuCatalog = {
   "notFound.button": "Нужного здесь нет",
   "notFound.noted": "Записали",
   "notFound.failed": "Не удалось отправить, попробуйте ещё раз",
+
+  // home rails
+  "rail.seeAll": "Смотреть все",
+  "home.title": "Найдите подходящий мем на любой случай",
+  "home.subtitle": "Ищите в библиотеке мемов по тексту на меме, по тому, что на нём изображено, или по настроению.",
+  "home.searchLabel": "Поиск мемов",
+  "home.submit": "Найти",
+  "home.lastSearches": "Недавние запросы",
+  "home.clear": "Очистить",
+  "home.clearLabel": "Очистить историю запросов",
+  "home.examples": "Примеры запросов",
+  "home.try": "Например:",
+  "home.replyTitle": "Ответьте мемом",
+  "home.replyHint": "Вставьте сообщение, на которое хотите ответить, и получите подходящие мемы.",
+  "home.replyOpen": "Открыть",
+  "home.noMemes": "Мемов пока нет.",
+  "home.nothingYet": "Здесь пока пусто, загляните позже.",
+  "home.recent": "Недавно добавленные",
+  "home.recentFailed": "Не удалось загрузить новые мемы.",
+  "home.trending": "Популярное",
+  "home.trendingHint": "Мемы, которые всплывают снова и снова.",
+
+  // search and recommendations
+  "search.placeholder": "Поиск мемов...",
+  "recommendations.placeholder": "Фильтр рекомендаций...",
+
+  // trending memes
+  "trending.window": "Период",
+  "trending.allTime": "За всё время",
+  "trending.last30": "За 30 дней",
+  "trending.loadFailed": "Не удалось загрузить популярные мемы.",
+  "trending.retry": "Повторить",
+  "trending.gain": "+{gain} за 30 дней",
+  "trending.popularity": "Популярность {popularity}",
+  "trending.empty": "Популярных мемов пока нет",
+  "trending.empty30": "За последние 30 дней популярных мемов нет",
+  "trending.emptyHint": "Мемы попадают сюда, когда объединяются их дубликаты: чем больше копий мема встречается, тем он популярнее.",
+  "trending.browse": "Смотреть мемы",
+  "trending.showMore": "Показать ещё",
 }

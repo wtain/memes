@@ -147,4 +147,43 @@ export const en = {
   "notFound.button": "I didn't find it",
   "notFound.noted": "Noted",
   "notFound.failed": "Couldn't send, try again",
+
+  // home rails
+  "rail.seeAll": "See all",
+  "home.title": "Find the right meme for any moment",
+  "home.subtitle": "Search the meme library by the words on a meme, what it shows, or a feeling.",
+  "home.searchLabel": "Search memes",
+  "home.submit": "Search",
+  "home.lastSearches": "Your last searches",
+  "home.clear": "Clear",
+  "home.clearLabel": "Clear last searches",
+  "home.examples": "Example searches",
+  "home.try": "Try:",
+  "home.replyTitle": "Reply with a meme",
+  "home.replyHint": "Paste a message you want to answer and get matching memes.",
+  "home.replyOpen": "Open Reply",
+  "home.noMemes": "No memes yet.",
+  "home.nothingYet": "Nothing here yet, check back soon.",
+  "home.recent": "Recently added",
+  "home.recentFailed": "Could not load recent memes.",
+  "home.trending": "Trending",
+  "home.trendingHint": "Memes that keep coming back.",
+
+  // search and recommendations
+  "search.placeholder": "Search memes...",
+  "recommendations.placeholder": "Filter recommendations...",
+
+  // trending memes
+  "trending.window": "Time window",
+  "trending.allTime": "All time",
+  "trending.last30": "Last 30 days",
+  "trending.loadFailed": "Could not load trending memes.",
+  "trending.retry": "Retry",
+  "trending.gain": "+{gain} in 30 days",
+  "trending.popularity": "Popularity {popularity}",
+  "trending.empty": "Nothing trending yet",
+  "trending.empty30": "Nothing trending in the last 30 days",
+  "trending.emptyHint": "Memes climb here when their duplicates are merged: the more copies of a meme show up, the more popular it is.",
+  "trending.browse": "Browse memes",
+  "trending.showMore": "Show more",
 } satisfies Record<string, string | { one: string; other: string }>

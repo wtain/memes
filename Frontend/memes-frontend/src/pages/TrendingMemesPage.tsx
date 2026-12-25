@@ -5,6 +5,8 @@ import MemeCard from "../components/MemeCard"
 import { MemeDetailsModal } from "../components/MemeDetailsModal"
 import { neighborsOf } from "../components/memeNeighbors"
 import type { MemesApi } from "../api/MemesApi"
+import type { TextKey } from "../i18n/translate"
+import { useI18n } from "../i18n/useI18n"
 import type { Meme, TrendingMemeItem } from "../types/generated/all"
 
 const PAGE_SIZE = 24
@@ -16,13 +18,14 @@ type List = { window: TrendingWindow; items: TrendingMemeItem[] }
 
 type Props = { memesApi: MemesApi }
 
-const OPTIONS: { value: TrendingWindow; label: string }[] = [
-  { value: "all", label: "All time" },
-  { value: "30d", label: "Last 30 days" },
+const OPTIONS: { value: TrendingWindow; label: TextKey }[] = [
+  { value: "all", label: "trending.allTime" },
+  { value: "30d", label: "trending.last30" },
 ]
 
 export default function TrendingMemesPage({ memesApi }: Props) {
   const [searchParams, setSearchParams] = useSearchParams()
+  const { t } = useI18n()
   const timeWindow: TrendingWindow = searchParams.get("window") === "30d" ? "30d" : "all"
 
   const [list, setList] = useState<List>({ window: timeWindow, items: [] })
@@ -85,9 +88,9 @@ export default function TrendingMemesPage({ memesApi }: Props) {
 
   return (
     <div className="p-4">
-      <h1 className="text-xl font-semibold mb-4">Trending memes</h1>
+      <h1 className="text-xl font-semibold mb-4">{t("nav.trendingMemes")}</h1>
 
-      <div className="mb-4 flex gap-2" role="group" aria-label="Time window">
+      <div className="mb-4 flex gap-2" role="group" aria-label={t("trending.window")}>
         {OPTIONS.map(option => (
           <button
             key={option.value}
@@ -99,20 +102,20 @@ export default function TrendingMemesPage({ memesApi }: Props) {
             }`}
             onClick={() => choose(option.value)}
           >
-            {option.label}
+            {t(option.label)}
           </button>
         ))}
       </div>
 
       {error && !stale && (
         <div role="alert" className="mb-4 text-red-600">
-          Could not load trending memes.
+          {t("trending.loadFailed")}
           <Button
             size="sm"
             className="ml-3"
             onClick={() => load(timeWindow, items.length > 0 ? nextCursor : undefined)}
           >
-            Retry
+            {t("trending.retry")}
           </Button>
         </div>
       )}
@@ -124,11 +127,11 @@ export default function TrendingMemesPage({ memesApi }: Props) {
             <div className="flex flex-wrap gap-1">
               {timeWindow === "30d" && windowGain !== undefined && (
                 <span className="rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-800">
-                  +{windowGain} in 30 days
+                  {t("trending.gain", { gain: windowGain })}
                 </span>
               )}
               <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
-                Popularity {popularity}
+                {t("trending.popularity", { popularity })}
               </span>
             </div>
           </div>
@@ -137,7 +140,7 @@ export default function TrendingMemesPage({ memesApi }: Props) {
 
       {isLoading && items.length === 0 && (
         <>
-          <span role="status" className="sr-only">Loading...</span>
+          <span role="status" className="sr-only">{t("common.loadingMore")}</span>
           <div className={GRID_CLASSES}>
             {Array.from({ length: SKELETON_COUNT }, (_, i) => <MemeCardSkeleton key={i} />)}
           </div>
@@ -145,14 +148,14 @@ export default function TrendingMemesPage({ memesApi }: Props) {
       )}
 
       {isLoading && items.length > 0 && (
-        <div className="h-10 flex items-center justify-center"><span role="status">Loading...</span></div>
+        <div className="h-10 flex items-center justify-center"><span role="status">{t("common.loadingMore")}</span></div>
       )}
 
       {!isLoading && !error && items.length === 0 && (
         <EmptyState
-          title={timeWindow === "30d" ? "Nothing trending in the last 30 days" : "Nothing trending yet"}
-          description="Memes climb here when their duplicates are merged: the more copies of a meme show up, the more popular it is."
-          action={<Link to="/explore" className={buttonClasses()}>Browse memes</Link>}
+          title={t(timeWindow === "30d" ? "trending.empty30" : "trending.empty")}
+          description={t("trending.emptyHint")}
+          action={<Link to="/explore" className={buttonClasses()}>{t("trending.browse")}</Link>}
         />
       )}
 
@@ -162,7 +165,7 @@ export default function TrendingMemesPage({ memesApi }: Props) {
             className="rounded border border-gray-300 px-4 py-2 min-h-11 hover:bg-gray-50"
             onClick={() => load(timeWindow, nextCursor)}
           >
-            Show more
+            {t("trending.showMore")}
           </button>
         </div>
       )}
