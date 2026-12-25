@@ -19,6 +19,10 @@ desktop width, and home, Reply, the meme page and statistics at 375px.
   numbers follow the chosen language.
 - The unused `common.memeCount` key is removed; the plural tests use `reply.found`.
 - The spec's claim that Reply shows server validation details was wrong. The UI never did; the spec was corrected.
+- A test name in `browsePages.russian.test` claimed more than it checked ("keeps its state"): renamed.
+- Reply's "Show more" reused `trending.showMore`: both pages now use `common.showMore`.
+- `stats.avgTags` dropped "average" in Russian: it now says "В среднем ...".
+- The Reply degraded title "Упрощённое понимание." is now "Сообщение понято не полностью.".
 
 ## Not fixed, and why
 
@@ -28,10 +32,9 @@ desktop width, and home, Reply, the meme page and statistics at 375px.
 - `ChipGroup` and `ValuePicker` follow the chosen language inside the English curator profile editor: they are shared
   components. Forcing English would need a prop.
 - Test gaps: no page test switches language mid-page; the Reply switch test edits no filter or reading; no Russian
-  assertions for the Reply reading, unavailable, edited and rating-failure states; one test name in
-  `browsePages.russian.test` ("keeps its state") claims more than it checks.
-- Catalog tidiness and wording for the owner's `ru.ts` review: `AXIS_LABELS` duplicates `reply.axis.*`; Reply's "Show
-  more" reuses `trending.showMore`; `stats.avgTags` drops "average" in Russian; "Упрощённое понимание." and "Сойдёт".
+  assertions for the Reply reading, unavailable, edited and rating-failure states.
+- Catalog tidiness and wording for the owner's `ru.ts` review: `AXIS_LABELS` duplicates `reply.axis.*`; the wording
+  "Сойдёт".
 
 ## Intentionally ignored (pre-existing)
 
