@@ -33,6 +33,8 @@ concepts:
   text_concepts_templates_file: data/text-concepts.templates.general.json
   images_dir: images-general
   mapping_file: data/concepts-to-tags.general.json
+  looks:
+    enabled: true
 
 lemma_clustering:
   # Empirically validated for this environment's OCR data (see CLAUDE.md's

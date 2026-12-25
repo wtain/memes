@@ -243,11 +243,12 @@ jobs; `ingest_abort` abandons a bulk.
 **Comics:** `comics_pipeline` (after a build), `detect_comics_candidates` (suggested groups).
 
 **Other:** `trends_batch`; `export_ratings` and `import_judgments` (`general` only, ratings to the gold set);
-`build_lemma_clusters` → `draft_concepts_from_clusters` (concept discovery); `build_bow`, `build_taxonomy_similarity`;
+`build_lemma_clusters` → `draft_concepts_from_clusters` (concept discovery);
+`suggest_concept_looks` (`general` only, groups of similar images to name as concepts); `build_bow`, `build_taxonomy_similarity`;
 `python -m evaluation` (gold-set harness, database commands need the read-only role).
 
 **Maintenance:** `detect_file_duplicates`, `deduplicate_ocr_texts`, `move_flagged`, `unregister_deleted_images`,
-`remove_singletons`, `fix_image_formats`, `check_image_popularity`, `detect_entities_and_tag`,
+`remove_singletons`, `fix_image_formats`, `check_image_popularity`, `rename_rejected_namesakes`, `detect_entities_and_tag`,
 `tag_images_from_concepts`, `reset_ocr_status`, `load_images_from_internet`.
 
 #### Before you run or change a batch job

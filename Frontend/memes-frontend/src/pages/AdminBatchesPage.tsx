@@ -4,6 +4,7 @@ import type { IngestionBulk, RunStatusResponse, RunTriggerRequest } from "../typ
 import BusinessMetricsPanel from "../components/BusinessMetricsPanel"
 import DuplicateDecisionsPanel from "../components/DuplicateDecisionsPanel"
 import { describeProgress, tableFigure } from "./batchProgress"
+import { statsSummary, statsTitle } from "./batchStats"
 import { formatAbsolute, formatDuration, formatRelative, runDurationMs } from "./batchTime"
 
 type Props = { memesApi: MemesApi }
@@ -458,6 +459,7 @@ export default function AdminBatchesPage({ memesApi }: Props) {
               <th>Trigger</th>
               <th>Status</th>
               <th>Progress</th>
+              <th>Stats</th>
               <th>Created</th>
               <th>Completed</th>
               <th>Duration</th>
@@ -471,6 +473,7 @@ export default function AdminBatchesPage({ memesApi }: Props) {
                 <td>{run.trigger}</td>
                 <td><StatusBadge status={run.status} /></td>
                 <td>{tableFigure(run.progress)}</td>
+                <td title={statsTitle(run.stats)}>{statsSummary(run.stats, 40)}</td>
                 <td><Timestamp iso={run.created_at} now={now} /></td>
                 <td>{run.completed_at ? <Timestamp iso={run.completed_at} now={now} /> : "—"}</td>
                 <td>{(() => {

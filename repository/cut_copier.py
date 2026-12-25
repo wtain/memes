@@ -11,7 +11,7 @@ from sqlalchemy import func, insert, select
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 
 from batch.utils.recut_cut import shift_bbox
-from Storage.models import (DescriptionLemma, DescriptionNote, DescriptionNoteEmbedding, DescriptionNoteLemma,
+from Storage.models import (ConceptDecision, DescriptionLemma, DescriptionNote, DescriptionNoteEmbedding, DescriptionNoteLemma,
                             ImageDescription, ImageDescriptionEmbedding, ImageDescriptionFeedback, ImageExtras,
                             ImageTag, MemeProfile, MemeProfileSituationEmbedding, MemeProfileValue, OCRLemma, OCRText)
 
@@ -20,12 +20,13 @@ COPIED_TABLES = frozenset({
     "description_notes", "description_note_lemmas", "description_note_embeddings", "image_extras", "tags",
     "meme_profiles", "meme_profile_values", "meme_profile_situation_embeddings",
     "ocr_texts", "ocr_lemmas", "image_descriptions", "image_description_embeddings", "image_description_feedback",
-    "description_lemmas",
+    "description_lemmas", "concept_decisions",
 })
 NOT_COPIED_TABLES = frozenset({
     "image_cuts", "meme_text_ratings", "embeddings", "image_classifications", "ocr_text_embeddings",
     "image_processing_status", "tmp_duplicates", "tmp_clusters", "duplicate_decisions", "processing_errors",
     "image_metrics", "popularity_absorptions", "meme_saves", "meme_impressions",
+    "concept_members", "look_suggestion_images",
     "search_not_found", "comics", "comics_panels", "comics_candidates", "comics_candidate_images",
 })
 
@@ -76,6 +77,9 @@ class CutCopier:
         note_tags = await self._run(clone_rows(
             ImageTag, sa.and_(ImageTag.image_id == source_id, ImageTag.source == "Note"),
             {"id": new_pk, "image_id": new, "stale": sa.false()}))
+
+        counts["concept_decisions"] = await self._run(clone_rows(
+            ConceptDecision, ConceptDecision.image_id == source_id, {"image_id": new}))
 
         # Group 3: copied stale.
         counts["ocr_texts"] = await self._copy_ocr_texts(source_id, cut_id, crop)

@@ -41,6 +41,13 @@ concepts:
   lookup: false
   threshold: 0.2
   limit: 50
+  looks:                     # concepts built from reviewed image groups (docs/superpowers/specs/2026-12-23-concept-looks-design.md)
+    enabled: false
+    cluster_distance: 0.12   # an image joins a group when this close to the group's centre
+    duplicate_distance: 0.03 # closer images count as one
+    min_distinct: 5          # different images a suggested group needs
+    dismissed_distance: 0.05 # a group this close to a dismissed one is not suggested again
+    prefill_distance: 0.07   # an old reference picture this close pre-fills the name
 
 ollama:
   model: qwen2

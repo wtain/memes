@@ -15,6 +15,8 @@
 # Dockerfile.backend builds wheels with --no-deps, so this list must be the
 # full closure (direct + transitive) — regenerate via a clean-venv `pip freeze`
 # after changing any pin here, don't hand-edit individual versions.
+# numpy is another such exception: the concept-looks screens (repository/look_concepts.py) average and compare
+# image vectors on the server. It has no dependencies of its own.
 # PyJWT[crypto] (Google ID token verification, auth A1) pulls cryptography -> cffi -> pycparser; cffi and
 # pycparser are pinned to the versions of requirements.txt (a clean-venv freeze picks newer ones; both satisfy
 # cryptography's cffi>=2.0.0).
@@ -32,7 +34,8 @@ fastapi==0.141.1
 greenlet==3.5.5
 gunicorn==27.0.1
 h11==0.16.0
-idna==3.20
+idna==3.22
+numpy==2.2.6
 packaging==26.4
 pgvector==0.5.1
 pillow==13.0.0

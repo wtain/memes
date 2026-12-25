@@ -21,6 +21,13 @@ extract_text_from_memes    → registers images + EasyOCR (EN/ES/RU). Run-tracke
                               from /admin/batches (always --status active there), manual-trigger only.
                               Skips hidden files (names starting with a dot, metric skipped.hidden), such as the
                               temporary .comics-build-* file of a comics build
+                              An image whose OCR runs out of memory (host or CUDA) is logged with its file name, skipped and
+                              left unprocessed, so the next run retries it (metric skipped.out_of_memory); nothing of it is
+                              stored, in any language. 5 such images in a row stop the run (after committing what was done):
+                              the memory problem is real (other OCR jobs, the GPU), free it and run again
+                              The count is saved in the run's stats as skipped_out_of_memory (only when not zero)
+                              With --status pending --bulk-id it is also set (not added, so a retry that fixes it clears it) as
+                              ocr_skipped_out_of_memory on the ingestion bulk's stats, which the /ingestion page lists
 build_image_embeddings     → CLIP 512-dim vectors. Run-tracked and admin-triggerable (always incremental,
                               --status active there; a full rebuild stays shell-only), manual-trigger only. --status also takes cut_proposed
                               (recut cuts: --status cut_proposed --incremental, shell only)
@@ -186,6 +193,13 @@ detect_comics_candidates   → multi-image comics (C9, migration a9d3e6b1c847): 
                               or shares two images with a dismissed/accepted candidate is skipped; max_candidates_per_run
                               keeps the strongest. Run-tracked, admin-triggerable from /admin/batches, manual-trigger only,
                               not scheduled; changes only the two candidate tables. See docs/batches/use-cases/comics-candidates.md.
+suggest_concept_looks      → concept looks (general only, registered in batch_registry.general.yaml, migration a7c3e1f9b2d4): groups active images whose CLIP vector is within
+                              concepts.looks.cluster_distance of a group's running centre (densest first), keeps groups with at
+                              least min_distinct different images, and stores them in look_suggestions /
+                              look_suggestion_images with their neighbour share. Replaces pending suggestions only; skips a
+                              group an existing look covers or a dismissed one. Run-tracked, manual-trigger only, no flags
+                              besides --env; about 40,000 images take a few minutes on CPU. See
+                              docs/superpowers/specs/2026-12-23-concept-looks-design.md
 build_concept_embeddings   → concept CLIP embeddings + mappings; also runs tag_images_from_concepts
                               automatically afterward (--no-chain skips this); both are
                               admin-triggerable, manual-trigger only, not scheduled
@@ -211,6 +225,14 @@ check_image_popularity      → reports drift of the cached images.popularity ag
                                --fix rewrites the cache to the expected value. Shell only
                                (not run-tracked, not admin-triggerable, not scheduled). See
                                docs/superpowers/specs/2026-10-26-meme-popularity/2026-10-26-p1-data-model-and-absorption-rules-design.md.
+
+rename_rejected_namesakes   → one-off cleanup before images.filename gets a unique index: a rejected image's file is gone but its
+                               row kept the name, and a re-ingested file was registered under it. Renames the rejected row
+                               (database only) to <stem>.rejected-<first 8 hex of id><ext>; the non-rejected row keeps the
+                               name (among rejected rows only, the oldest). A group with several non-rejected rows is reported,
+                               not renamed. Dry run by default, --apply writes in one transaction; idempotent. Shell only (not
+                               run-tracked, not admin-triggerable, not scheduled). See
+                               docs/superpowers/specs/2026-12-20-unique-image-filename.md.
 
 detect_file_duplicates      → byte-identical files: keeps the oldest, flags the rest, and records the keeper as
                                the winner of each flagged copy's popularity absorption (metrics key
@@ -730,7 +752,13 @@ on (never hash dedup: a resume claims no more inbox files; adding files is `inge
 and the `--status pending` jobs take `--bulk-id`; without it the pending jobs cover the pending images of every open bulk past
 `hash_dedup` (`status_condition` in `repository/images.py`). After `build_ocr_lemmas` the prep runs the enrichment steps
 (`ingestion.enrichment_steps`, default `build_tags_from_ocr --status pending`); one that fails or cannot take a pending
-status is skipped and never fails the prep.
+status is skipped and never fails the prep. The tagging steps (`build_tags_from_ocr`, `build_tags_from_descriptions`,
+`build_tags_from_notes`) are not even started where the environment has no tagging vocabulary (`it`: no `tags.it.yaml`), with a
+line in the log. After the OCR step the prep checks that no pending image of the
+bulk is left without OCR (an image the OCR skipped for lack of memory stays `processing`); if one is, it fails with
+`OcrIncompleteError` naming the count and `--bulk-id`, before the lemma, text-heavy and Tier A steps, so such an image cannot be
+promoted unreviewed. Resuming the prep runs the OCR step again, which picks it up. OpenCV decodes the file and Pillow is the second try (a GIF is not read by every OpenCV build; of an animation the first frame is read).
+An image neither can read (counted as `error.undecodable`, its file name is printed) is never OCR-ed and blocks the prep the same way until it is rejected or removed.
 
 Several bulks at once: the admin trigger of `ingest_auto_prep` takes an optional body `{bulk_id, limit, name}` and those of
 `ingest_find_duplicates_tier_b`, `ingest_text_filter` and `ingest_promote` take `{bulk_id}` only, and `/admin/batches` has a Start bulk form; `/ingestion` has a bulk selector

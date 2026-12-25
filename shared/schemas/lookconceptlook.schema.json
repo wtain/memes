@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "lookconceptlook.schema.json",
+  "title": "LookConceptLook",
+  "description": "One look of a concept",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "sureMax": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "possibleMax": {
+      "type": "number"
+    },
+    "approvedCount": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "sureMax",
+    "possibleMax",
+    "approvedCount"
+  ]
+}

@@ -135,6 +135,14 @@ _ENTRIES = (
     _x("comics_candidates", "review suggestions"),
     _x("comics_candidate_images", "review suggestions"),
     _x("image_cuts", "recut proposals, admin only"),
+    # concept looks, stage 1: dev only; look_concepts and concept_members become class D in stage 3 (their sure matches
+    # already reach prod as LOOK rows of tags)
+    _x("look_concepts", "named concepts; class D from stage 3"),
+    _x("concept_looks", "centres and thresholds of the looks"),
+    _x("concept_decisions", "owner approve/reject; back up on dev"),
+    _x("concept_members", "rebuilt from looks and decisions; class D from stage 3"),
+    _x("look_suggestions", "review suggestions"),
+    _x("look_suggestion_images", "review suggestions"),
     _x("trend_sources", "trends_batch stays on dev; hidden on prod"),
     _x("trends_run_results", "trends_batch stays on dev; hidden on prod"),
 )

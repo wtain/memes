@@ -98,6 +98,19 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("POST", "/api/telemetry/pageview"): USER,
     # bug_reports.py
     ("POST", "/api/bug-reports"): USER,
+    # look_concepts.py (concept looks stage 1: reviewed and edited on dev only)
+    ("GET", "/api/look-concepts"): DEV_ONLY,
+    ("POST", "/api/look-concepts"): DEV_ONLY,
+    ("GET", "/api/look-concepts/suggestions"): DEV_ONLY,
+    ("GET", "/api/look-concepts/suggestions/{suggestion_id}"): DEV_ONLY,
+    ("POST", "/api/look-concepts/suggestions/{suggestion_id}/dismiss"): DEV_ONLY,
+    ("GET", "/api/look-concepts/{concept_id}"): DEV_ONLY,
+    ("PATCH", "/api/look-concepts/{concept_id}"): DEV_ONLY,
+    ("DELETE", "/api/look-concepts/{concept_id}"): DEV_ONLY,
+    ("POST", "/api/look-concepts/{concept_id}/looks"): DEV_ONLY,
+    ("DELETE", "/api/look-concepts/{concept_id}/looks/{look_id}"): DEV_ONLY,
+    ("GET", "/api/look-concepts/{concept_id}/looks/{look_id}/candidates"): DEV_ONLY,
+    ("POST", "/api/look-concepts/{concept_id}/looks/{look_id}/apply"): DEV_ONLY,
     # comics.py (decision 22: comics are not shipped)
     ("GET", "/api/comics"): DEV_ONLY,
     ("POST", "/api/comics"): DEV_ONLY,
@@ -205,7 +218,7 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
 # carry DEV_ONLY verdicts above, as a second layer in case a module is ever mounted by mistake.
 DEV_ONLY_ROUTER_MODULES = frozenset({
     "admin", "admin_contributions", "admin_discovery", "admin_profiles", "ingestion", "recut", "comics",
-    "meme_profiles", "trends", "uploads", "meme_text_ratings",
+    "meme_profiles", "trends", "uploads", "meme_text_ratings", "look_concepts",
 })
 
 

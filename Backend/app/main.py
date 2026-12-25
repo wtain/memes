@@ -60,6 +60,7 @@ if not is_prod():
     from Backend.app.api.admin import router as admin_router
     from Backend.app.api.recut import router as recut_router
     from Backend.app.api.comics import router as comics_router
+    from Backend.app.api.look_concepts import router as look_concepts_router
 
 _LOG_FORMAT = "%(asctime)s %(levelname)-8s [pid:%(process)d] [%(request_id)s] %(name)s: %(message)s"
 _LOG_DATEFMT = "%Y-%m-%dT%H:%M:%S"
@@ -285,6 +286,7 @@ if not is_prod():
     app.include_router(admin_router, prefix="/api")
     app.include_router(recut_router, prefix="/api")
     app.include_router(comics_router, prefix="/api")
+    app.include_router(look_concepts_router, prefix="/api")
 
 # The root /health lives on a router of its own, mounted without a prefix, so that it is a StageRoute like every
 # other route (policy key ("GET", "/health")).

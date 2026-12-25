@@ -40,6 +40,11 @@ async def pending_scope_bulk_ids(session, bulk_id: uuid.UUID | None = None) -> s
     return set((await session.execute(_scope_bulks())).scalars())
 
 
+class AmbiguousFilenameError(Exception):
+    """More than one non-rejected image row carries the same filename, so the file in BASE_PATH cannot be tied
+    to one row. Names the file and the statuses (no ids) so the log alone says what to look at."""
+
+
 class ImagesRepository:
 
     def __init__(self, session):
@@ -283,10 +288,28 @@ class ImagesRepository:
         # Deliberately not status-filtered -- callers (e.g. extract_text_from_memes.py's
         # registration/skip check) need to find a matching row regardless of pending/active/
         # rejected, then decide what to do based on its status themselves.
-        result = await self.session.execute(
+        #
+        # `filename` is not unique: a rejected image's file leaves BASE_PATH but its row keeps the name.
+        # The file a caller found on disk therefore belongs to the non-rejected row; a rejected row is
+        # returned only when it is the sole one. Several non-rejected rows is a data error and raises.
+        rows = (await self.session.execute(
             select(Image).where(Image.filename == filename)
-        )
-        return result.scalar_one_or_none()
+        )).scalars().all()
+        if len(rows) > 1:
+            rows = [row for row in rows if row.status != "rejected"]
+        if len(rows) > 1:
+            statuses = ", ".join(sorted(row.status for row in rows))
+            raise AmbiguousFilenameError(
+                f"{len(rows)} images share the filename {filename!r} (statuses: {statuses}); "
+                f"the file cannot be tied to one row, fix or remove the extra rows"
+            )
+        return rows[0] if rows else None
+
+    async def filename_taken(self, filename: str) -> bool:
+        """True when any image row, whatever its status, already has this filename."""
+        return (await self.session.execute(
+            select(Image.id).where(Image.filename == filename).limit(1)
+        )).first() is not None
 
     async def register_image(self, file, status: str = "active", content_hash: str | None = None,
                               ingestion_batch_id=None):

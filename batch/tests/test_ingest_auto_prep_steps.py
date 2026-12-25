@@ -20,6 +20,7 @@ def events(monkeypatch):
     monkeypatch.setattr(module, "_attach_run", AsyncMock())
     monkeypatch.setattr(module, "_bulk_stage", AsyncMock(return_value="hash_dedup"))
     monkeypatch.setattr(module, "_enrichment_plan", lambda: [])
+    monkeypatch.setattr(module, "_require_ocr_complete", AsyncMock())
     for name in NAMES:
         mod = getattr(module, name)
         monkeypatch.setattr(mod, "main", AsyncMock(
@@ -82,3 +83,15 @@ async def test_resume_does_not_report_or_run_hash_dedup(events, monkeypatch, sta
 
     assert [e[3] for e in events if e[0] == "report"] == NAMES[1:]
     assert ("run", "ingest_hash_dedup") not in events
+
+
+@pytest.mark.asyncio
+async def test_log_names_each_step_and_the_step_that_failed(events, monkeypatch, capsys):
+    monkeypatch.setattr(module.extract_text_from_memes, "main", AsyncMock(side_effect=ValueError("boom")))
+
+    with pytest.raises(ValueError):
+        await module._run_prep_chain()
+
+    out = capsys.readouterr().out
+    assert "ingest_auto_prep: step 4/8 extract_text_from_memes" in out
+    assert "ingest_auto_prep: step extract_text_from_memes failed (ValueError: boom)" in out

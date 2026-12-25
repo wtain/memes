@@ -21,6 +21,7 @@ EXPECTED_X = {
     "image_classifications", "tmp_duplicates", "tmp_clusters", "duplicate_decisions", "comics_candidates",
     "comics_candidate_images", "image_cuts", "trend_sources", "trends_run_results",
     "comics", "comics_panels", "statistics_snapshots", "ingestion_bulks",
+    "look_concepts", "concept_looks", "concept_decisions", "concept_members", "look_suggestions", "look_suggestion_images",
 }
 EXPECTED_D = set(TABLES) - PULLED - EXPECTED_X - PROD_ONLY
 # D tables outside the image scope that are append-only or a single row: upsert is enough, nothing to prune.

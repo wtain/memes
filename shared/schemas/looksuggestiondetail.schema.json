@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "looksuggestiondetail.schema.json",
+  "title": "LookSuggestionDetail",
+  "description": "One suggestion with a page of its images, nearest the centre first",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "size": {
+      "type": "integer"
+    },
+    "share": {
+      "type": "number"
+    },
+    "suggestedName": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "$ref": "./lookimage.schema.json"
+      }
+    },
+    "hasMore": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "id",
+    "size",
+    "share",
+    "suggestedName",
+    "images",
+    "hasMore"
+  ]
+}

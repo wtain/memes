@@ -38,12 +38,17 @@ from batch.registry import BatchRegistry
 from batch.run_tracking import finish_existing_run, tracked_run
 from batch.utils.cli_args import positive_int
 from batch.utils.run_progress import report_step
+from batch.utils.tagging_config import tagging_configured
 from config.settings import load_env, settings
 from repository.batch_runs import BatchAlreadyRunningError, BatchRunRepository
 from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
+from repository.image_procesing_status import ImageProcessingStatusRepository
 from Storage.db import AsyncSessionLocal
 
 DEFAULT_ENRICHMENT_STEPS = ["build_tags_from_ocr"]
+# Enrichment steps that read the environment's tagging vocabulary (tags/concepts YAML); `it` has none, so they would
+# fail there with FileNotFoundError and leave a failed run behind.
+_NEEDS_TAGGING_VOCABULARY = {"build_tags_from_ocr", "build_tags_from_descriptions", "build_tags_from_notes"}
 # Resolution errors that mean "this bulk has nothing left to prepare" (closed, or none open), as opposed to
 # an operator naming a bulk that does not exist or leaving the choice ambiguous.
 _NOTHING_TO_DO = ("no_open_bulk", "not_open")
@@ -61,6 +66,28 @@ async def _bulk_stage(bulk_id: uuid.UUID) -> str:
     """The stage of an open bulk; BulkResolutionError when it is unknown or closed."""
     async with AsyncSessionLocal() as session:
         return (await IngestionBulkRepository(session).resolve(bulk_id)).stage
+
+
+class OcrIncompleteError(RuntimeError):
+    """Pending images of the bulk still have no OCR text after the OCR step."""
+
+
+async def _require_ocr_complete(bulk_id: uuid.UUID) -> None:
+    """Stop the prep before Tier A when an image of the bulk has no OCR text yet (typically one the OCR skipped for lack of
+    memory): the lemma, text-heavy and OCR-text duplicate steps would silently leave it out and it could be promoted
+    unreviewed. Resuming the prep (--bulk-id) runs the OCR step again, which picks those images up."""
+    async with AsyncSessionLocal() as session:
+        missing = await ImageProcessingStatusRepository(session, extract_text_from_memes.PIPELINE).count_unprocessed(
+            "pending", bulk_id)
+    if missing:
+        raise OcrIncompleteError(
+            f"{missing} pending image(s) of the bulk have no OCR text after the OCR step (see skipped_out_of_memory and "
+            f"the errors in the log of extract_text_from_memes): free memory and resume the prep with --bulk-id {bulk_id}")
+
+
+async def _ocr_step(bulk_id: uuid.UUID) -> None:
+    await extract_text_from_memes.main(path=settings.BASE_PATH, target_status="pending", bulk_id=bulk_id)
+    await _require_ocr_complete(bulk_id)
 
 
 def _pending_kwargs(step_main) -> dict | None:
@@ -84,6 +111,9 @@ def _enrichment_plan() -> list[tuple[str, object, dict]]:
         entry = registry.get(name)
         if entry is None:
             print(f"ingest_auto_prep: enrichment step {name} skipped (not in the batch registry)")
+            continue
+        if name in _NEEDS_TAGGING_VOCABULARY and not tagging_configured():
+            print(f"ingest_auto_prep: enrichment step {name} skipped (this environment has no tagging vocabulary)")
             continue
         step_main = importlib.import_module(entry["module"]).main
         kwargs = _pending_kwargs(step_main)
@@ -136,8 +166,7 @@ async def _run_prep_chain(bulk_id: uuid.UUID | None = None, limit: int | None = 
         ("ingest_validate_formats", lambda: ingest_validate_formats.main(env=None, bulk_id=bulk_id), False),
         ("build_image_embeddings", lambda: build_image_embeddings.main(
             incremental=True, target_status="pending", bulk_id=bulk_id), False),
-        ("extract_text_from_memes", lambda: extract_text_from_memes.main(
-            path=settings.BASE_PATH, target_status="pending", bulk_id=bulk_id), False),
+        ("extract_text_from_memes", lambda: _ocr_step(bulk_id), False),
         ("build_ocr_lemmas", lambda: build_ocr_lemmas.main(status="pending", bulk_id=bulk_id), False),
     ]
     steps += [(name, (lambda m=step_main, kw=kwargs: m(**kw, bulk_id=bulk_id)), True)
@@ -151,6 +180,8 @@ async def _run_prep_chain(bulk_id: uuid.UUID | None = None, limit: int | None = 
 
     for index, (name, step, optional) in enumerate(steps, 2):
         report_step(index, step_count, name)
+        # The steps share this one log file: a banner per step says which one a traceback or a silence belongs to.
+        print(f"ingest_auto_prep: step {index}/{step_count} {name}", flush=True)
         try:
             await step()
         except BatchAlreadyRunningError as e:
@@ -169,6 +200,7 @@ async def _run_prep_chain(bulk_id: uuid.UUID | None = None, limit: int | None = 
             return
         except Exception as e:
             if not optional:
+                print(f"ingest_auto_prep: step {name} failed ({type(e).__name__}: {e})", flush=True)
                 raise
             # Never fail the prep or block Tier A over an enrichment step; the step's own run carries the detail.
             print(f"ingest_auto_prep: enrichment step {name} failed, continuing ({type(e).__name__}: {e})")

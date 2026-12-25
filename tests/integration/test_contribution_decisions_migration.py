@@ -60,7 +60,7 @@ def test_the_migration_is_the_single_head_on_top_of_contributions():
     config = Config(str(ROOT / "Storage" / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "Storage" / "alembic"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == [REVISION]
+    assert len(script.get_heads()) == 1  # the head itself is asserted by the newest migration's test
     assert _load().down_revision == "e4b9c2d7a135"
 
 

@@ -216,4 +216,5 @@ class AdminBatchService:
             "completed_at": run.completed_at,
             "error": run.error,
             "progress": _normalise_progress(run.progress),
+            "stats": run.stats or None,
         }
