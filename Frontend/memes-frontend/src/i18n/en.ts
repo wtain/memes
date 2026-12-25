@@ -45,6 +45,12 @@ export const en = {
   // concepts
   "concepts.modalTitle": "Concept: {name}",
 
+  // meme page
+  "meme.title": "Meme {id}",
+  "meme.loadFailed": "Could not load this meme",
+  "meme.loadFailedHint": "It may have been removed, or the connection failed.",
+  "meme.backToExplore": "Back to Explore",
+
   // shared states
   "common.loadingMore": "Loading...",
 

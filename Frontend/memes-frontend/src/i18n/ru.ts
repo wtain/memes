@@ -51,6 +51,12 @@ export const ru: RuCatalog = {
   // concepts
   "concepts.modalTitle": "Концепт: {name}",
 
+  // meme page
+  "meme.title": "Мем {id}",
+  "meme.loadFailed": "Не удалось загрузить этот мем",
+  "meme.loadFailedHint": "Возможно, его удалили или произошёл сбой соединения.",
+  "meme.backToExplore": "К обзору",
+
   // shared states
   "common.loadingMore": "Загрузка...",
 

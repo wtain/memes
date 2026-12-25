@@ -6,6 +6,7 @@ import { MemeDetails } from "../components/MemeDetails"
 import ProfileEditor from "../components/curator/ProfileEditor"
 import type { Meme } from "../types/generated/all"
 import { useFeature } from "../features/useFeature"
+import { useI18n } from "../i18n/useI18n"
 import { useFetchById } from "../utils/useFetchById"
 import { Button, EmptyState, Skeleton, buttonClasses } from "../ui"
 
@@ -23,6 +24,7 @@ type Loaded =
 function MemeLoader({ id, memesApi, onRetry }: { id: string; memesApi: MemesApi; onRetry: () => void }) {
   const [state, setState] = useState<Loaded>({ status: "loading" })
   const curator = useFeature("curator")
+  const { t } = useI18n()
 
   useFetchById(
     id,
@@ -34,7 +36,7 @@ function MemeLoader({ id, memesApi, onRetry }: { id: string; memesApi: MemesApi;
   if (state.status === "loading") {
     return (
       <div role="status" className="max-w-5xl mx-auto">
-        <span className="sr-only">Loading...</span>
+        <span className="sr-only">{t("common.loadingMore")}</span>
         <Skeleton className="aspect-square w-full" />
         <Skeleton className="mt-4 h-5 w-1/2" />
         <Skeleton className="mt-2 h-5 w-1/3" />
@@ -46,12 +48,12 @@ function MemeLoader({ id, memesApi, onRetry }: { id: string; memesApi: MemesApi;
     return (
       <EmptyState
         tone="error"
-        title="Could not load this meme"
-        description="It may have been removed, or the connection failed."
+        title={t("meme.loadFailed")}
+        description={t("meme.loadFailedHint")}
         action={
           <div className="flex items-center gap-2">
-            <Button onClick={onRetry}>Try again</Button>
-            <Link to="/explore" className={buttonClasses({ variant: "ghost" })}>Back to Explore</Link>
+            <Button onClick={onRetry}>{t("common.tryAgain")}</Button>
+            <Link to="/explore" className={buttonClasses({ variant: "ghost" })}>{t("meme.backToExplore")}</Link>
           </div>
         }
       />
@@ -62,7 +64,7 @@ function MemeLoader({ id, memesApi, onRetry }: { id: string; memesApi: MemesApi;
   return (
     <div className="max-w-7xl mx-auto">
       <h1 className="text-2xl font-bold mb-4">
-        Meme {meme.id}
+        {t("meme.title", { id: meme.id })}
       </h1>
 
       <MemeDetails meme={meme} memesApi={memesApi} />

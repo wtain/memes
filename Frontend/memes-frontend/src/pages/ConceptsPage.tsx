@@ -3,12 +3,14 @@ import { ConceptRow } from "../components/ConceptRow"
 import { ConceptDetailsModal } from "../components/ConceptDetailsModal"
 import type { MemesApi } from "../api/MemesApi"
 import type { Concept } from "../types/generated/all"
+import { useI18n } from "../i18n/useI18n"
 
 type Props = {
   memesApi: MemesApi
 }
 
 export default function ConceptsPage({ memesApi }: Props) {
+  const { t } = useI18n()
   const [concepts, setConcepts] = useState<Concept[]>([])
   const [selectedConcept, setSelectedConcept] = useState<Concept | null>(null)
 
@@ -22,13 +24,13 @@ export default function ConceptsPage({ memesApi }: Props) {
 
   return (
     <div>
-      <h1 className="text-2xl font-bold mb-4">Concepts</h1>
+      <h1 className="text-2xl font-bold mb-4">{t("nav.concepts")}</h1>
 
       <table className="w-full border">
         <thead>
           <tr className="text-left bg-gray-100">
-            <th className="p-3">ID</th>
-            <th className="p-3">Name</th>
+            <th className="p-3">{t("details.conceptId")}</th>
+            <th className="p-3">{t("details.conceptName")}</th>
           </tr>
         </thead>
 

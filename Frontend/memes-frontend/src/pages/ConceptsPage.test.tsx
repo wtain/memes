@@ -1,8 +1,10 @@
 import { render, screen, act, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import ConceptsPage from './ConceptsPage'
 import { makeMockApi } from '../test/mockApi'
+import { expectNoLatin, renderRussian } from '../test/russian'
 
 describe('ConceptsPage', () => {
   it('calls listConcepts once per mount (production behaviour)', async () => {
@@ -37,5 +39,20 @@ describe('ConceptsPage', () => {
     )
     await waitFor(() => expect(screen.getByText('cats')).toBeInTheDocument())
     expect(screen.getAllByText('cats')).toHaveLength(1)
+  })
+})
+
+describe('ConceptsPage in Russian', () => {
+  it('leaves no English on the table and the concept pop-up', async () => {
+    const api = makeMockApi({ listConcepts: vi.fn().mockResolvedValue([{ id: 1, name: 'коты' }]) })
+    const { container } = renderRussian(<MemoryRouter><ConceptsPage memesApi={api} /></MemoryRouter>)
+    const row = await screen.findByText('коты')
+    expect(screen.getByRole('columnheader', { name: 'Название' })).toBeInTheDocument()
+    expectNoLatin(container)
+
+    await userEvent.click(row)
+    expect(await screen.findByText('Здесь пока пусто')).toBeInTheDocument()
+    expect(screen.getByText('Концепт: коты')).toBeInTheDocument()
+    expectNoLatin(document.body)
   })
 })
