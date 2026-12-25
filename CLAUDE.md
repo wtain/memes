@@ -313,7 +313,7 @@ Two venvs exist: `.venv` (Python 3.13) and `.venv311` (Python 3.11). The project
 | File | Use |
 |------|-----|
 | `Backend/requirements-backend.txt` | FastAPI server only — single source of truth for both CI (tests/coverage/integration) and `Dockerfile.backend` (production image). Built with `pip wheel --no-deps`, so this file must be the full closure (direct + transitive pins), not just top-level packages — regenerate via a clean-venv `pip freeze` when changing it, don't hand-edit individual versions. |
-| `requirements.txt` (root) | Full ML/batch stack, CPU PyTorch — no dev tools |
+| `requirements.txt` (root) | Full ML/batch stack, CPU PyTorch — no dev tools. Pins every package that `Backend/requirements-backend.txt` pins at the **same version** (the dev backends run from the root venv): when one of the two files changes a shared pin, change the other in the same PR |
 | `requirements-cuda.txt` (root) | Overrides for NVIDIA GPU — includes `--extra-index-url` for PyTorch |
 | `requirements-dev.txt` (root) | Dev tools: `autoflake`, `black`, `isort`, `pytest*`, `coverage` |
 
