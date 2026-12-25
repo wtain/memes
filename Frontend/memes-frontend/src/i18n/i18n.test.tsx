@@ -12,7 +12,7 @@ function Probe() {
   return (
     <>
       <p data-testid="lang">{lang}</p>
-      <p data-testid="count">{t("common.memeCount", { count: 2 })}</p>
+      <p data-testid="count">{t("reply.found", { count: 2 })}</p>
       <p data-testid="number">{formatNumber(1234.5)}</p>
       <p data-testid="percent">{formatNumber(0.5, { style: "percent" })}</p>
       <p data-testid="date">{formatDate(DATE)}</p>
@@ -66,14 +66,14 @@ describe("translate", () => {
   const COUNTS = [0, 1, 2, 5, 11, 14, 21, 22, 25]
 
   it("picks the Russian plural form", () => {
-    expect(COUNTS.map(count => translate("ru", "common.memeCount", { count })).join(", ")).toBe(
-      "0 мемов, 1 мем, 2 мема, 5 мемов, 11 мемов, 14 мемов, 21 мем, 22 мема, 25 мемов",
+    expect(COUNTS.map(count => translate("ru", "reply.found", { count })).join(", ")).toBe(
+      "Найдено 0 мемов, Найден 1 мем, Найдено 2 мема, Найдено 5 мемов, Найдено 11 мемов, Найдено 14 мемов, Найден 21 мем, Найдено 22 мема, Найдено 25 мемов",
     )
   })
 
   it("picks the English plural form", () => {
-    expect([0, 1, 2, 21].map(count => translate("en", "common.memeCount", { count })).join(", ")).toBe(
-      "0 memes, 1 meme, 2 memes, 21 memes",
+    expect([0, 1, 2, 21].map(count => translate("en", "reply.found", { count })).join(", ")).toBe(
+      "0 memes found, 1 meme found, 2 memes found, 21 memes found",
     )
   })
 
@@ -96,7 +96,7 @@ describe("I18nProvider and useI18n", () => {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, "ru")
     render(<Probe />)
     expect(text("lang")).toBe("en")
-    expect(text("count")).toBe("2 memes")
+    expect(text("count")).toBe("2 memes found")
   })
 
   it("follows the browser on the first visit and does not save it", () => {
@@ -128,7 +128,7 @@ describe("I18nProvider and useI18n", () => {
     const node = screen.getByTestId("count")
 
     fireEvent.click(screen.getByRole("button", { name: "ru" }))
-    expect(text("count")).toBe("2 мема")
+    expect(text("count")).toBe("Найдено 2 мема")
     expect(screen.getByTestId("count")).toBe(node)
     expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("ru")
     expect(document.documentElement.lang).toBe("ru")

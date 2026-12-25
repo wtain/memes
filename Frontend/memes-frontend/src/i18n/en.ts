@@ -4,7 +4,6 @@
  */
 export const en = {
   // common
-  "common.memeCount": { one: "{count} meme", other: "{count} memes" },
   "common.loading": "Loading",
   "common.tryAgain": "Try again",
   "common.showMore": "Show more",

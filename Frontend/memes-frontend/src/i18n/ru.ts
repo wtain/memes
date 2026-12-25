@@ -10,7 +10,6 @@ export type RuCatalog = {
 
 export const ru: RuCatalog = {
   // common
-  "common.memeCount": { one: "{count} мем", few: "{count} мема", many: "{count} мемов", other: "{count} мема" },
   "common.loading": "Загрузка",
   "common.tryAgain": "Попробовать снова",
   "common.showMore": "Показать ещё",
@@ -100,7 +99,7 @@ export const ru: RuCatalog = {
 
   // meme details
   "details.tabsLabel": "Информация о меме",
-  "details.tabInfo": "Сведения",
+  "details.tabInfo": "Инфо",
   "details.tabSimilar": "Похожие",
   "details.tabStats": "Статистика",
   "details.id": "Идентификатор:",

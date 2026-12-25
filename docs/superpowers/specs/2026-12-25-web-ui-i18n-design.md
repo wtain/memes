@@ -55,7 +55,7 @@ Server-provided text:
   Their definitions (hover text) exist only in English and stay so.
 - Raw error messages shown today (Trends, Trend history, Statistics) are replaced by a translated fixed message.
 - A rejected Reply request shows a translated fixed message, as before; the server's validation details are not shown.
-- Values the UI maps to words (popularity source names, roles, run states) are translated in the UI; an unknown value is
+- Values the UI maps to words (popularity source names, roles) are translated in the UI; an unknown value is
   shown as received.
 
 ## Approaches
@@ -99,8 +99,9 @@ Home   Find ▾   Library ▾                      EN | RU    Name ▾
 
 ### Formats
 
-Dates, times, numbers and "updated N ago" follow the chosen language, not the browser locale. Trend dates shown as the
-server's `YYYY-MM-DD` stay as they are.
+Dates, times and "updated N ago" follow the chosen language, not the browser locale. So do the numbers in statistics,
+trend counts and similarity figures. Other small counts (popularity, saves, impressions, trending gain, Search and Reply facet
+counts) are shown as plain digits. Trend dates shown as the server's `YYYY-MM-DD` stay as they are.
 
 ## Checks
 
