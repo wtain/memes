@@ -13,6 +13,7 @@ import { ConceptRow } from "./ConceptRow"
 import { useNavigate } from "react-router-dom"
 import { useFetchById } from "../utils/useFetchById"
 import { useI18n } from "../i18n/useI18n"
+import type { TextKey } from "../i18n/translate"
 import { useFeature } from "../features/useFeature"
 import { Tabs, panelId, tabId } from "../ui"
 
@@ -23,6 +24,11 @@ type Props = {
   layout?: "modal" | "page"
   /** Rendered inside the image box (the quick-look arrows). */
   imageOverlay?: ReactNode
+}
+
+/** Prompt keys with their own wording; any other is humanized. */
+const PROMPT_LABELS: Partial<Record<string, TextKey>> = {
+  general_description: "details.prompt.general_description",
 }
 
 function humanizePromptKey(promptKey: string): string {
@@ -137,6 +143,11 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
     memesApi.deleteDescriptionNote(meme.id).then(() => setNoteText(""))
   }
 
+  function promptLabel(promptKey: string): string {
+    const key = Object.hasOwn(PROMPT_LABELS, promptKey) ? PROMPT_LABELS[promptKey] : undefined
+    return key ? t(key) : humanizePromptKey(promptKey)
+  }
+
   const infoPanel = (
     <>
       <div>
@@ -174,7 +185,7 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
           <ul className="ml-2 space-y-2">
             {descriptions.map(d => (
               <li key={d.promptKey}>
-                <span className="font-medium">{humanizePromptKey(d.promptKey)}:</span> {d.text}
+                <span className="font-medium">{promptLabel(d.promptKey)}:</span> {d.text}
                 {curator && <button
                   onClick={() => setDescriptionFeedback(d.promptKey, "approve")}
                   aria-label={`Approve ${humanizePromptKey(d.promptKey)}`}

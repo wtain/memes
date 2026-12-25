@@ -95,6 +95,7 @@ export const en = {
   "details.descriptions": "Descriptions:",
   "details.noDescription": "No description available",
   "details.tags": "Tags:",
+  "details.prompt.general_description": "General description",
   "details.visual": "Visual",
   "details.semantic": "Semantic",
   "details.noSemantic": "No semantic similarity available for this image yet",

@@ -58,7 +58,7 @@ describe("shared components in Russian", () => {
 
   it("details pop-up with tags, figures and similar memes", async () => {
     const memesApi = api({
-      getDescriptions: vi.fn().mockResolvedValue([{ promptKey: "описание", text: "Кот сидит" }]),
+      getDescriptions: vi.fn().mockResolvedValue([{ promptKey: "general_description", text: "Кот сидит" }]),
       getTopConceptsForImage: vi.fn().mockResolvedValue([{ id: 3, name: "коты" }]),
       similarMemes: vi.fn().mockResolvedValue({
         items: [{ ...meme, id: "мем-2", cosineDistance: 0.25 }], facets: [], hasNext: false,
@@ -83,9 +83,19 @@ describe("shared components in Russian", () => {
     expect(await screen.findByText("0,25")).toBeInTheDocument()
     expect(await screen.findByText("коты")).toBeInTheDocument()
     expect(await screen.findByText("Кот сидит")).toBeInTheDocument()
+    expect(screen.getByText("Общее описание:")).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole("button", { name: "+1 ещё" })[0])
     expect(screen.getByRole("button", { name: "свернуть" })).toBeInTheDocument()
     expectNoLatin(document.body)
+  })
+
+  it("shows an unknown prompt key humanized, also one named like a prototype member", async () => {
+    const memesApi = api({
+      getDescriptions: vi.fn().mockResolvedValue(["constructor", "другой_ключ"].map(promptKey => ({ promptKey, text: "Кот" }))),
+    })
+    renderRussian(page(<MemeDetailsModal meme={meme} memesApi={memesApi} onClose={() => undefined} />))
+    expect(await screen.findByText("Constructor:")).toBeInTheDocument()
+    expect(screen.getByText("Другой ключ:")).toBeInTheDocument()
   })
 
   it("details pop-up with nothing to show", async () => {
@@ -93,9 +103,9 @@ describe("shared components in Russian", () => {
       <MemeDetailsModal meme={{ ...meme, text: [], tags: [] }} memesApi={api()} onClose={() => undefined} />,
     ))
     expect(screen.getByText("Описания пока нет")).toBeInTheDocument()
-    expect(screen.getByText("Похожих изображений не найдено")).toBeInTheDocument()
+    expect(screen.getByText("Похожих картинок не найдено")).toBeInTheDocument()
     fireEvent.click(screen.getByText("По смыслу"))
-    expect(screen.getByText("Для этого изображения пока нет сходства по смыслу")).toBeInTheDocument()
+    expect(screen.getByText("Для этой картинки пока нет сходства по смыслу")).toBeInTheDocument()
     expect(await screen.findByText("Сохранения")).toBeInTheDocument()
     expectNoLatin(document.body)
   })
@@ -149,7 +159,7 @@ describe("shared components in Russian", () => {
   ])("not-found button", async (report, outcome) => {
     const memesApi = api({ reportNotFound: vi.fn(report) })
     const { container } = renderRussian(<NotFoundButton memesApi={memesApi} searchId="1" />)
-    fireEvent.click(screen.getByRole("button", { name: "Я это не нашёл" }))
+    fireEvent.click(screen.getByRole("button", { name: "Нужного здесь нет" }))
     expect(await screen.findByText(outcome)).toBeInTheDocument()
     expectNoLatin(container)
   })

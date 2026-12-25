@@ -58,7 +58,7 @@ export const ru: RuCatalog = {
   "card.imageAlt": "Мем",
   "card.closeHint": "(нажмите, чтобы закрыть)",
   "card.cluster": "Кластер {id}",
-  "card.copyId": "Скопировать идентификатор изображения",
+  "card.copyId": "Скопировать идентификатор картинки",
   "card.copied": "Скопировано",
 
   // meme actions
@@ -94,17 +94,18 @@ export const ru: RuCatalog = {
   "details.tabsLabel": "Информация о меме",
   "details.tabInfo": "Сведения",
   "details.tabSimilar": "Похожие",
-  "details.tabStats": "Цифры",
+  "details.tabStats": "Статистика",
   "details.id": "Идентификатор:",
   "details.fileName": "Имя файла: ",
   "details.textLines": "Строки текста:",
   "details.descriptions": "Описания:",
   "details.noDescription": "Описания пока нет",
   "details.tags": "Теги:",
+  "details.prompt.general_description": "Общее описание",
   "details.visual": "По картинке",
   "details.semantic": "По смыслу",
-  "details.noSemantic": "Для этого изображения пока нет сходства по смыслу",
-  "details.noSimilar": "Похожих изображений не найдено",
+  "details.noSemantic": "Для этой картинки пока нет сходства по смыслу",
+  "details.noSimilar": "Похожих картинок не найдено",
   "details.conceptId": "Номер",
   "details.conceptName": "Название",
 
@@ -116,7 +117,7 @@ export const ru: RuCatalog = {
   "popularity.title": "Популярность",
   "popularity.status.flagged": "помечен",
   "popularity.status.discarded": "объединён с другим",
-  "popularity.source.own": "Само изображение",
+  "popularity.source.own": "Сама картинка",
   "popularity.source.hash_in_batch": "Одинаковые файлы, добавленные вместе",
   "popularity.source.hash_cross_corpus": "Одинаковые файлы, добавленные повторно",
   "popularity.source.ingest_tier_a": "Проверка при загрузке, близкое совпадение",
@@ -149,7 +150,7 @@ export const ru: RuCatalog = {
   "filters.noResults": "Ничего не найдено",
 
   // "I didn't find it"
-  "notFound.button": "Я это не нашёл",
+  "notFound.button": "Нужного здесь нет",
   "notFound.noted": "Записали",
   "notFound.failed": "Не удалось отправить, попробуйте ещё раз",
 }
