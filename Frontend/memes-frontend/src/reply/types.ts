@@ -9,9 +9,9 @@ export type Grade = 0 | 1 | 2
 
 /** Buttons of the rating bar, best first; the grade is the gold-set grade it maps to. */
 export const GRADE_CHOICES = [
-  { grade: 2 as const, label: "Good fit" },
-  { grade: 1 as const, label: "Acceptable" },
-  { grade: 0 as const, label: "Not a fit" },
+  { grade: 2 as const, labelKey: "reply.rating.good" as const },
+  { grade: 1 as const, labelKey: "reply.rating.acceptable" as const },
+  { grade: 0 as const, labelKey: "reply.rating.bad" as const },
 ] as const
 
 /** Everything a rating records about the search besides which meme and which grade. */
