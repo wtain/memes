@@ -48,7 +48,8 @@ sudo host/install-site.sh blog --remove
 ```
 
 The script validates the whole configuration with the new file, installs it as `/srv/edge/sites.d/blog.caddy` and reloads Caddy. A
-refused file changes nothing. **Do not copy files into the folder by hand**: a bad one stops Caddy at its next restart, and every
+refused file changes nothing. A file that names a hostname already served (memes or another application), with any
+scheme, port or path, is refused. **Do not copy files into the folder by hand**: a bad one stops Caddy at its next restart, and every
 site with it.
 
 **Read a site file before installing it.** It becomes part of the proxy's configuration: it can forward to any container Caddy
