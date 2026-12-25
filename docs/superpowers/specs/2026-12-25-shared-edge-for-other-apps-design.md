@@ -1,6 +1,7 @@
 # Shared edge Caddy for other applications, and VPS bring-up without a domain
 
-Status: draft
+Status: implementation
+Plan: [shared edge and bring-up](../plans/2026-12-25-shared-edge.md)
 Originates from: [environment data sync, P5](2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md)
 
 ## Intent
