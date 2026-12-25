@@ -13,6 +13,7 @@ export const ru: RuCatalog = {
   "common.memeCount": { one: "{count} мем", few: "{count} мема", many: "{count} мемов", other: "{count} мема" },
   "common.loading": "Загрузка",
   "common.tryAgain": "Попробовать снова",
+  "common.showMore": "Показать ещё",
 
   // language switch
   "language.label": "Язык",
@@ -198,7 +199,6 @@ export const ru: RuCatalog = {
   "trending.empty30": "За последние 30 дней популярных мемов нет",
   "trending.emptyHint": "Мемы попадают сюда, когда объединяются их дубликаты: чем больше копий мема встречается, тем он популярнее.",
   "trending.browse": "Смотреть мемы",
-  "trending.showMore": "Показать ещё",
 
   // reply page
   "reply.title": "Подобрать мем к сообщению",
@@ -222,7 +222,7 @@ export const ru: RuCatalog = {
   // reply status
   "reply.status.reading": "Читаем ваше сообщение…",
   "reply.status.unavailable": "Поиск по сообщению здесь недоступен.",
-  "reply.degraded.title": "Упрощённое понимание.",
+  "reply.degraded.title": "Сообщение понято не полностью.",
   "reply.degraded.text": "Использован более простой подбор. Результаты могут быть менее точными.",
   "reply.degraded.textWithReasons": "Использован более простой подбор: {reasons}. Результаты могут быть менее точными.",
   "reply.reason.unavailable": "языковая модель недоступна",
@@ -326,7 +326,7 @@ export const ru: RuCatalog = {
   "stats.noTextEmbeddings": "С большим объёмом текста без эмбеддингов OCR-текста",
   "stats.noLemmas": "С эмбеддингами без OCR-лемм",
   "stats.totalTags": "Всего тегов",
-  "stats.avgTags": "Тегов на мем с тегами",
+  "stats.avgTags": "В среднем тегов на мем с тегами",
   "stats.tagCategories": "Категории тегов",
   "stats.tagValues": "Уникальные значения тегов",
   "stats.ocrBlocks": "Блоки OCR-текста",

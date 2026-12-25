@@ -189,7 +189,7 @@ export default function ReplyPage({ memesApi }: Props) {
                   aria-disabled={state.loadingMore}
                   className="min-h-11 rounded-md border bg-white px-4 py-2"
                 >
-                  {t(state.loadingMore ? "reply.loading" : "trending.showMore")}
+                  {t(state.loadingMore ? "reply.loading" : "common.showMore")}
                 </button>
               </div>
             )}

@@ -54,7 +54,7 @@ describe("StatisticsPage in Russian", () => {
     expect(screen.getByRole("heading", { name: "Статистика" })).toBeInTheDocument()
     expect(value("Всего мемов")).toBe(number(12345))
     expect(value("С тегами")).toBe("4 (0,0%)")
-    expect(value("Тегов на мем с тегами")).toBe("2,0")
+    expect(value("В среднем тегов на мем с тегами")).toBe("2,0")
     expect(screen.getByText(/Обновлено \d+ дн\. назад/)).toBeInTheDocument()
     expect(screen.getByRole("status")).toHaveTextContent("Обновление…")
     expectNoLatin(container)

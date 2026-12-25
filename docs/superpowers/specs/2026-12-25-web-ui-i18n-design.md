@@ -54,7 +54,7 @@ Server-provided text:
 - Reply's emotion, intent, topic and similar value labels use `labels.ru` from the taxonomy the backend already serves.
   Their definitions (hover text) exist only in English and stay so.
 - Raw error messages shown today (Trends, Trend history, Statistics) are replaced by a translated fixed message.
-- Reply's validation details from the server stay as sent, under a translated heading.
+- A rejected Reply request shows a translated fixed message, as before; the server's validation details are not shown.
 - Values the UI maps to words (popularity source names, roles, run states) are translated in the UI; an unknown value is
   shown as received.
 

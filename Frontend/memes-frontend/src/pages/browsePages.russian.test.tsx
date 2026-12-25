@@ -159,7 +159,7 @@ describe("Recommendations in Russian", () => {
 describe("Trending memes in Russian", () => {
   const items = [{ meme: meme("м1"), popularity: 12, windowGain: 4 }]
 
-  it("cards with figures and Show more, and the window switch keeps its state", async () => {
+  it("cards with figures and Show more, and the window switch marks the pressed option", async () => {
     const getTrendingMemes = vi.fn().mockResolvedValue({ items, hasNext: true, nextCursor: "далее" })
     const { container } = show(TrendingMemesPage, makeMockApi({ getTrendingMemes }), "/trending-memes?window=30d")
     expect(await screen.findByRole("button", { name: "Показать ещё" })).toBeInTheDocument()

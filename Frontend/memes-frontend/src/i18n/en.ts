@@ -7,6 +7,7 @@ export const en = {
   "common.memeCount": { one: "{count} meme", other: "{count} memes" },
   "common.loading": "Loading",
   "common.tryAgain": "Try again",
+  "common.showMore": "Show more",
 
   // language switch
   "language.label": "Language",
@@ -192,7 +193,6 @@ export const en = {
   "trending.empty30": "Nothing trending in the last 30 days",
   "trending.emptyHint": "Memes climb here when their duplicates are merged: the more copies of a meme show up, the more popular it is.",
   "trending.browse": "Browse memes",
-  "trending.showMore": "Show more",
 
   // reply page
   "reply.title": "Find a meme for a message",

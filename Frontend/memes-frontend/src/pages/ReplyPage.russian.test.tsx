@@ -108,7 +108,7 @@ describe("ReplyPage in Russian", () => {
     renderPage(vi.fn().mockResolvedValue(response([], { degraded: true, fallback: "timeout" })))
     await search(user)
     expect(await screen.findByText("Подходящих мемов нет")).toBeInTheDocument()
-    expect(screen.getByText("Упрощённое понимание.")).toBeInTheDocument()
+    expect(screen.getByText("Сообщение понято не полностью.")).toBeInTheDocument()
     await act(async () => {})
     expectNoLatin(document.body, KEYS)
   })

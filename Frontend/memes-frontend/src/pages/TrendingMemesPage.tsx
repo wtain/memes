@@ -165,7 +165,7 @@ export default function TrendingMemesPage({ memesApi }: Props) {
             className="rounded border border-gray-300 px-4 py-2 min-h-11 hover:bg-gray-50"
             onClick={() => load(timeWindow, nextCursor)}
           >
-            {t("trending.showMore")}
+            {t("common.showMore")}
           </button>
         </div>
       )}
