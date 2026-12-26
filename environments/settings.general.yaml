@@ -64,5 +64,6 @@ sync:
     ssh_alias: memes-prod-general
     gate_alias: memes-prod-general-sync
     upload_alias: memes-prod-general-up
+    api_url: https://general.ramiz.fyi
     local_port: 16434
     pg_port: 6434

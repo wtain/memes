@@ -30,5 +30,6 @@ sync:
     ssh_alias: memes-prod-metal
     gate_alias: memes-prod-metal-sync
     upload_alias: memes-prod-metal-up
+    api_url: https://metal.ramiz.fyi
     local_port: 16432
     pg_port: 6432

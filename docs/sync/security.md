@@ -84,7 +84,7 @@ can be assumed either way: the next pull sends the pairs again and the gate answ
 - **Never in the repo, the state directory, reports, logs, exceptions, the command line or shell history.** Database errors are reduced to SQLSTATE,
   constraint name and table name; ssh stderr goes to a temp file; reports hold ids, counts and reason codes only (a test feeds sentinel text through every
   source and asserts it is absent from `report.json`, `report.md` and stdout).
-- The repo carries only placeholders: `deploy/prod/env/*.example`, `https://<env>.example.invalid` hostnames, templates for keys. Real hostnames, passwords and keys
+- The repo carries only placeholders: `deploy/prod/env/*.example`, the public hostnames `<env>.ramiz.fyi` (public in DNS and certificate logs anyway), templates for keys. The server's address, passwords and keys
   go in the VPS env files and the workstation's secret file.
 
 ## Untrusted text pulled from prod
