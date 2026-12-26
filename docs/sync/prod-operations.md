@@ -39,7 +39,7 @@ Do these in order; each step names where its detail lives. `<env>` is one enviro
 4. **Compose stack.** The backend and migrate images are built on the workstation, tagged with the full commit sha and loaded over ssh (README release step 1); set `BACKEND_TAG` in the env file.
 5. **Edge.** Fill `env/edge.prod.env` (`ACME_EMAIL`, the three hostnames, the three `WEB_ROOT_*` directories) once, then
    `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d` from `deploy/prod/edge`. Hostnames must already resolve to the VPS so Caddy can obtain certificates.
-   The repo uses `https://<env>.example.invalid` placeholders; set the real hostnames in the same change in `environments/settings.<env>.prod.yaml` (`cors.origins`) and the edge env file.
+   The hosts are `<env>.ramiz.fyi` (`deploy/prod/README.md`, "Public hostnames").
    The web build (`VITE_STAGE=prod`) goes into `/srv/memes/<env>/web`; `python -m tools.prod_web --env <env>` builds and packs it and prints the `scp` and `sudo /opt/memes/install-web.sh <env> <archive>` lines
    (atomic swap, previous build kept as `web.prev`; `docs/sync/vps-first-rollout.md` section 3 step 4; `install-web.sh <env> --rollback` goes back).
 6. **First migration.** README release steps 2 and 2b: `docker compose ... --profile ops run --rm migrate` (migrate, grants, verify-grants), then
@@ -100,4 +100,4 @@ Everything here is built and covered by tests with fakes, containers or loopback
 - The backup timer, the restore drill, and `sync.fetch_backup` against a real gate over ssh (it is tested against the real gate file on a temporary tree).
 - `install-web.sh` on a real VPS (it is tested on a temporary tree), and a real Android build pointed at prod.
 - Image-path containment on dev (a dev symlink scan for the new containment rule has not been done).
-- The real hostnames, `sync.prod.api_url`, `sync.dev.database` values: not filled; `sync.doctor` fails on them until they are.
+- `sync.dev.database` values: not filled; `sync.doctor` fails on them until they are.

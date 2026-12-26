@@ -13,5 +13,6 @@ sync:
     ssh_alias: memes-prod-it
     gate_alias: memes-prod-it-sync
     upload_alias: memes-prod-it-up
+    api_url: https://it.ramiz.fyi
     local_port: 16436
     pg_port: 6436

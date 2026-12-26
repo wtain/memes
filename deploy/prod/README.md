@@ -46,9 +46,11 @@ The backend runs as `10001:<gid of memesync-<env>>` (`SVC_GID`), read-only root 
 
 The `metrics` service (same image, `python -m Backend.app.observability.exporter`, 64 MB, read-only volume `metrics_mp`) serves `/metrics` on port 9102 as alias `metrics-<env>` on the shared `memes-edge` network only (not on the project network, so it cannot reach Postgres), where the Prometheus of the `memes-obs` project scrapes it. It publishes no port and has no Caddy route.
 
-## Placeholder hostnames
+## Public hostnames
 
-The tracked overlays `environments/settings.<env>.prod.yaml` use `https://<env>.example.invalid` (the reserved `.invalid` TLD never resolves). The real hostnames go into two places in the same change: those overlays (`cors.origins`) and `env/edge.prod.env` (`METAL_HOST`, `GENERAL_HOST`, `IT_HOST`). Until then CORS refuses every browser origin.
+The domain is `ramiz.fyi` (DNS at Cloudflare). Each environment has its own host, `<env>.ramiz.fyi`, written in three places that must agree: `cors.origins` in `environments/settings.<env>.prod.yaml` (baked into the image), `sync.prod.api_url` in `environments/settings.<env>.yaml` (used by the dev tools) and `METAL_HOST`, `GENERAL_HOST`, `IT_HOST` in `env/edge.prod.env` on the server.
+
+DNS: one `A` record per environment, `metal`, `general` and `it`, each pointing at the server, with the Cloudflare proxy **off** ("DNS only"). Behind the proxy Cloudflare terminates TLS and every request arrives from a Cloudflare address, so the per-client limits would count all visitors as a few clients. Add no `AAAA` record unless IPv6 is firewalled like IPv4. Other applications take their own subdomain (`edge/APPS.md`).
 
 ## Pinned images
 

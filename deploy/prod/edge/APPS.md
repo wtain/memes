@@ -18,9 +18,9 @@ In the steps below the application is called `blog`. Replace `<vps>` with the se
 
 ## 1. Pick the hostname
 
-Point a DNS `A` record (for example `blog.<domain>`) at the server **before** step 4, or Caddy cannot get a certificate. Without a
-domain, `blog.<server-ip>.sslip.io` resolves to the server and gets a real certificate. Keep a hostname that contains the address out
-of public repositories. Each application needs its own hostname.
+Give each application its own subdomain, for example `blog.ramiz.fyi`. In Cloudflare add an `A` record `blog` pointing at the
+server, with the proxy **off** ("DNS only"), **before** step 4, or Caddy cannot get a certificate. The names `metal`, `general` and
+`it` are taken by the memes environments.
 
 ## 2. The application's compose file
 
@@ -84,7 +84,7 @@ docker exec memes-edge-caddy-1 wget -qO- http://blog-web:8000/
 Keep `blog.caddy` in the application's repository:
 
 ```caddyfile
-blog.example.com {
+blog.ramiz.fyi {
 	import quiet_log
 	encode zstd gzip
 	reverse_proxy blog-web:8000
@@ -99,7 +99,7 @@ Copy the file to the server and install it with the script in the server's copy 
 ```bash
 scp blog.caddy <admin>@<vps>:blog.caddy
 ssh -t <admin>@<vps> 'sudo bash ~/memes/deploy/prod/host/install-site.sh blog ~/blog.caddy'
-curl -I https://blog.example.com/
+curl -I https://blog.ramiz.fyi/
 ```
 
 The script validates the whole configuration with your file, installs it as `/srv/edge/sites.d/blog.caddy` and reloads Caddy. A
@@ -114,7 +114,7 @@ reaches, the memes backends included, past the restrictions of the memes sites.
 Separate hostnames are the simplest: one block each. To put a frontend and an API on one hostname, route by path:
 
 ```caddyfile
-wiki.example.com {
+wiki.ramiz.fyi {
 	encode zstd gzip
 	handle /api/* {
 		reverse_proxy wiki-api:8000     # receives /api/...
@@ -134,7 +134,7 @@ docker exec -it memes-edge-caddy-1 caddy hash-password     # type the password, 
 ```
 
 ```caddyfile
-admin.example.com {
+admin.ramiz.fyi {
 	basic_auth {
 		yourname <hash>
 	}
