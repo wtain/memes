@@ -86,9 +86,9 @@ can sign in (at most 100): add every invited person there, or publish the app (n
 
 ## 3. Workstation side, before touching the VPS
 
-1. Hostnames are set (`<env>.ramiz.fyi`, `deploy/prod/README.md`, "Public hostnames"): create the DNS records named there. Fill
-   `sync.dev.database` in `environments/settings.<env>.yaml` and commit that change; a change to the image's settings is a code deploy
-   (a new image), not a promote.
+1. Hostnames are set (`<env>.ramiz.fyi`, `deploy/prod/README.md`, "Public hostnames"): create the DNS records named there.
+   `sync.dev.database` is already set in `environments/settings.<env>.yaml`. A change to tracked settings is a code deploy (a new
+   image), not a promote.
 2. Generate the ssh keys of section 1. Add three `Host` blocks per environment to `~/.ssh/config` (aliases from `environments/Environments.md`:
    `memes-prod-<env>`, `memes-prod-<env>-sync`, `memes-prod-<env>-up`; separate `IdentityFile` each, `IdentitiesOnly yes`, `StrictHostKeyChecking yes`).
 3. Build the images at a clean commit and keep the full sha: `docker build -f Dockerfile.backend -t memes-backend:$SHA .` and

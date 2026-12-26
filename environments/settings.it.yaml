@@ -6,6 +6,8 @@ scheduler:
   enabled: true
 
 sync:
+  dev:
+    database: ocrdb              # current_database() of this environment's dev database on the workstation
   prod:
     database: memes_it
     writer_role: memes_it_sync_w
