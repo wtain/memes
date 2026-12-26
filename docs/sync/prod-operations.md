@@ -100,4 +100,3 @@ Everything here is built and covered by tests with fakes, containers or loopback
 - The backup timer, the restore drill, and `sync.fetch_backup` against a real gate over ssh (it is tested against the real gate file on a temporary tree).
 - `install-web.sh` on a real VPS (it is tested on a temporary tree), and a real Android build pointed at prod.
 - Image-path containment on dev (a dev symlink scan for the new containment rule has not been done).
-- `sync.dev.database` values: not filled; `sync.doctor` fails on them until they are.

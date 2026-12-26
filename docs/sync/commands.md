@@ -223,7 +223,6 @@ to stdout with no flag. Run `--write` after adding a table or changing a registr
 Tracked, non-secret, under `sync:` in `environments/settings.yaml` and `environments/settings.<env>.yaml` (key table in
 `interfaces.md` section b): `sync.state_dir`, `sync.ssh_bin`, `sync.sftp_bin`, `sync.dev.database`, `sync.prod.{database, writer_role, reader_role,
 ssh_alias, gate_alias, upload_alias, local_port, pg_host, pg_port, api_url}`, `sync.tunnel.*`, `sync.files.batch_mb`,
-`sync.promote.{required_tables, batch_size}`, `sync.pull.*` (including `ratings_mode`, `max_dev_discard_rows`, `max_dev_discard_ratio`), `sync.report.*`, `sync.verify.*`. One value is not yet
-filled: `sync.dev.database` (empty by design until the owner names each dev database); the tools fail loudly
-while it is unset. The only secrets are `SYNC_WRITER_PASSWORD` and `SYNC_READER_PASSWORD` in the git-ignored
+`sync.promote.{required_tables, batch_size}`, `sync.pull.*` (including `ratings_mode`, `max_dev_discard_rows`, `max_dev_discard_ratio`), `sync.report.*`, `sync.verify.*`. `sync.dev.database` is `ocrdb` in all three
+environments; the tools refuse a dev connection that reports another database. The only secrets are `SYNC_WRITER_PASSWORD` and `SYNC_READER_PASSWORD` in the git-ignored
 `environments/.env.<env>.sync`; the loader refuses a git-tracked file and warns when other accounts can read it.

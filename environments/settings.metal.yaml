@@ -23,6 +23,8 @@ parse:
   model: qwen2.5:7b-instruct   # placeholder until the P3 model comparison (docs/superpowers/specs/2026-10-02-meme-from-text/2026-10-05-p3-query-understanding-design.md)
 
 sync:
+  dev:
+    database: ocrdb              # current_database() of this environment's dev database on the workstation
   prod:
     database: memes_metal
     writer_role: memes_metal_sync_w
