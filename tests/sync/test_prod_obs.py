@@ -85,6 +85,11 @@ def test_apps_job_scrapes_through_the_relay_and_cannot_pose_as_the_memes(prom):
     apps = {j["job_name"]: j for j in prom["scrape_configs"]}["apps"]
     assert apps["file_sd_configs"] == [{"files": ["/etc/prometheus/apps.d/*.yml"]}]
     assert apps["sample_limit"] == 5000
+    # a redirect would be followed by Prometheus itself, on memes-edge, past every rule of the relay
+    assert apps["follow_redirects"] is False
+    # one application cannot exhaust the shared memory with a huge page or huge labels
+    assert (apps["body_size_limit"], apps["label_limit"]) == ("2MB", 30)
+    assert (apps["label_name_length_limit"], apps["label_value_length_limit"]) == (200, 500)
     relabel = apps["relabel_configs"]
     assert {"target_label": "__address__", "replacement": "caddy:9181"} == relabel[-1]
     assert {"target_label": "job", "replacement": "apps"} in relabel
@@ -116,6 +121,19 @@ def test_dashboards_name_the_job_of_the_host_and_caddy_series():
                 for metric, job in (("caddy_", "caddy"), ("node_", "node")):
                     for selector in re.findall(rf"\b{metric}\w+(\{{[^}}]*\}})?", target["expr"]):
                         assert f'job="{job}"' in selector, (path.name, target["expr"])
+
+
+def test_caddy_panels_leave_the_relay_out():
+    # an application that is down makes the relay answer 502 every scrape; that is not an error of the memes sites
+    found = 0
+    for path in (OBS.parents[1] / "observability" / "dashboards").glob("*.json"):
+        for panel in json.loads(path.read_text(encoding="utf-8"))["panels"]:
+            for target in panel.get("targets", []):
+                if "caddy_http_" in target["expr"]:
+                    found += 1
+                    assert 'server!="relay"' in target["expr"], (path.name, target["expr"])
+    assert found
+    assert re.search(r"^\tservers :9181 \{\s*name relay\s*\}", effective_prod_caddyfile(), re.M)
 
 
 def _docker_ok():
@@ -196,6 +214,8 @@ http://:8000 {
 	respond @metrics 200 {
 		body "demo_up{env=\\"it\\"} 1"
 	}
+	redir /redirect/metrics http://caddy:9181/demo-web:8000/metrics
+	respond /host/metrics "{hostport}" 200
 	respond "not metrics: {uri}" 200
 }
 """
@@ -261,6 +281,11 @@ def test_relay_refuses_everything_else(relay, path):
     assert run.returncode != 0 and "404" in run.stderr, (path, run.stdout, run.stderr)
 
 
+def test_relay_sends_the_application_its_own_name_as_host(relay):
+    run = _get(relay["client_edge"], "http://caddy:9181/demo-web:8000/host/metrics")
+    assert run.stdout.strip() == "demo-web:8000", (run.stdout, run.stderr)
+
+
 def test_relay_refuses_another_method(relay):
     run = _get(relay["client_edge"], "http://caddy:9181/demo-web:8000/metrics", "--post-data", "x=1")
     assert run.returncode != 0 and "404" in run.stderr, run.stderr
@@ -281,6 +306,8 @@ def test_prometheus_scrapes_a_listed_application_and_drops_its_env_label(stack, 
     tmp = relay["tmp"]
     (tmp / "apps.d").mkdir()
     (tmp / "apps.d" / "demo.yml").write_text('- targets: ["demo-web:8000"]\n  labels: {app: demo, env: it}\n', encoding="utf-8")
+    (tmp / "apps.d" / "redir.yml").write_text(
+        '- targets: ["demo-web:8000"]\n  labels: {app: redir, __metrics_path__: /redirect/metrics}\n', encoding="utf-8")
     quick = {**prom, "global": {"scrape_interval": "2s"}}
     (tmp / "prometheus.yml").write_text(yaml.safe_dump(quick), encoding="utf-8")
     name = "o330-prom-" + uuid.uuid4().hex[:8]
@@ -302,11 +329,36 @@ def test_prometheus_scrapes_a_listed_application_and_drops_its_env_label(stack, 
             time.sleep(2)
             result = query("demo_up")
             jobs = {(r["metric"]["job"], r["metric"].get("env")) for r in query("up")}
-            if result and wanted <= jobs:
+            if result and wanted <= jobs and query('up{app="redir"}'):
                 break
         assert result, _docker("logs", name).stderr[-2000:]
+        assert len(result) == 1, "the redirect of the second target must not be followed"
+        assert [r["value"][1] for r in query('up{app="redir"}')] == ["0"]
         assert result[0]["metric"] == {"__name__": "demo_up", "job": "apps", "instance": "demo-web:8000", "app": "demo"}
         assert wanted <= jobs
         assert not {("backend", "metal"), ("postgres", "general")} & jobs
+    finally:
+        _docker("rm", "-f", name)
+
+
+def test_the_documented_block_keeps_metrics_off_a_site_that_routes_with_handle(tmp_path):
+    """APPS.md tells an application with a public site how to hide its metrics; prove the text on the pinned Caddy."""
+    if not _docker_ok():
+        pytest.skip("needs docker")
+    text = (OBS.parent / "edge" / "APPS.md").read_text(encoding="utf-8")
+    block = next(b for b in re.findall(r"```caddyfile\n(.*?)```", text, re.S) if "@metrics" in b)
+    site = ("http://:8000 {\n" + block +
+            '\thandle_path /api/* {\n\t\trespond "API" 200\n\t}\n\thandle {\n\t\trespond "WEB" 200\n\t}\n}\n')
+    (tmp_path / "Caddyfile").write_text(site, encoding="utf-8")
+    name = "o330-site-" + uuid.uuid4().hex[:8]
+    try:
+        run = _docker("run", "-d", "--name", name, "-v", f"{tmp_path / 'Caddyfile'}:/etc/caddy/Caddyfile:ro", _caddy_image())
+        assert run.returncode == 0, run.stderr
+        time.sleep(3)
+        for path in ("/metrics", "/metrics/x", "/api/metrics"):
+            got = _get(name, f"http://127.0.0.1:8000{path}")
+            assert got.returncode != 0 and "404" in got.stderr, (path, got.stdout, got.stderr)
+        assert _get(name, "http://127.0.0.1:8000/page").stdout.strip() == "WEB"
+        assert _get(name, "http://127.0.0.1:8000/api/x").stdout.strip() == "API"
     finally:
         _docker("rm", "-f", name)

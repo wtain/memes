@@ -71,6 +71,8 @@ Other applications:
   - `GET`, and a path ending in `/metrics`;
   - the upstream name has no dot (a Docker service name, never an address or an internet host) and is not `localhost`,
     `caddy`, `api-*`, `metrics-*` or `memes-*` (the containers of this repository).
+- The applications are not trusted: the job follows no redirect and limits body size (2MB) and labels; the relay sends
+  the application its own name as `Host`, and its server is named `relay` so the Caddy panel leaves its 502s out.
 - The existing `:9180` site (Caddy's own metrics) gets the same source rule; today applications can read it.
 - `APPS.md` gets a section on exposing metrics, including: the endpoint must hold no private data.
 

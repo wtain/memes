@@ -128,14 +128,23 @@ named after your application (section 2). An application without a website does 
 
 - **No private data.** No user names, emails, addresses, ids, search text or file names in a metric name, label or value. Use
   labels with a small fixed set of values (route templates, not paths). The metrics are kept for 30 days.
-- **Keep it off your public site.** A `reverse_proxy` of the whole site also publishes `/metrics` to the internet. Add to your
-  site file:
+- **Answer 200 directly.** Redirects are not followed: `/metrics` must not send the scrape on to `/metrics/` (FastAPI's
+  `app.mount("/metrics", ...)` does; use a route instead). The request arrives with the host name `blog-web:8000`, so add that
+  name if your framework checks it (Django `ALLOWED_HOSTS`, `TrustedHostMiddleware`).
+- **Keep it off your public site.** A `reverse_proxy` of the whole site also publishes `/metrics` to the internet. The safest
+  way is a second port that no site file forwards to (for example 9100). Otherwise put this in your site file, before the other
+  `handle` blocks (a plain `respond` line does nothing in a site that uses `handle`):
 
   ```caddyfile
-  	respond /metrics* 404
+  	@metrics path /metrics* /api/metrics*
+  	handle @metrics {
+  		respond 404
+  	}
   ```
 
-  or serve the metrics on a second port that no site file forwards to (for example 9100).
+  In a site with `handle` blocks this works as written. A site with a bare `reverse_proxy` line must wrap it in `handle { }`.
+  List every public path that reaches the endpoint: a prefix such as `/api/`, or your own metrics path. Check from outside,
+  expecting 404: `curl -I https://blog.example.com/metrics`.
 
 ### 2. Register the target
 
@@ -168,7 +177,8 @@ One result per target, value `"1"`. In Grafana (Explore), your series have `job=
 
 ### Limits
 
-- At most 5000 samples per target and scrape; a bigger page fails as a whole (`up` is 0). Scrapes run every 15 s.
+- Per target and scrape: at most 5000 samples, 2 MB, 30 labels a series, 200 characters a label name and 500 a label value. A page
+  over a limit fails as a whole (`up` is 0). Scrapes run every 15 s. Label values that keep changing still fill the storage.
 - All applications share Prometheus's memory (200 MB) and its 2 GB of storage with the memes metrics.
 - The label `env` is reserved for the memes environments and is removed from your targets and samples.
 - The relay refuses a name with a dot, `localhost`, `caddy` and names starting with `api-`, `metrics-` or `memes-`.
@@ -176,7 +186,7 @@ One result per target, value `"1"`. In Grafana (Explore), your series have `job=
 
 ### Remove, or when `up` is 0
 
-Remove with `sudo rm /srv/obs/apps.d/blog.yml`. For a target that is down, look at the container, its network, the port, the path,
+Remove with `sudo rm /srv/obs/apps.d/blog.yml`; do this too when you remove the application. For a target that is down, look at the container, its network, the port, the path,
 and that it does not listen on `127.0.0.1` only. A file Prometheus cannot read is reported by
 `docker logs memes-obs-prometheus-1`; the other targets keep being scraped.
 
@@ -219,8 +229,8 @@ Do not commit the hash to a public repository.
 
 - **New version of the application:** `docker compose up -d` in its folder. The site file stays as it is.
 - **Changed site file:** run the same install command again.
-- **Remove:** first `sudo bash ~/memes/deploy/prod/host/install-site.sh blog --remove`, then `docker compose down`.
-- **List what is installed:** `ls /srv/edge/sites.d`.
+- **Remove:** first `sudo bash ~/memes/deploy/prod/host/install-site.sh blog --remove`, then `docker compose down`, and `sudo rm /srv/obs/apps.d/blog.yml` if you registered metrics.
+- **List what is installed:** `ls /srv/edge/sites.d` and `ls /srv/obs/apps.d`.
 
 ## When something is wrong
 

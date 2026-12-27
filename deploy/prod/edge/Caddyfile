@@ -37,6 +37,10 @@
 			idle 2m
 		}
 	}
+	# The relay below, named so that its 502s (an application that is down) can be left out of the memes panels.
+	servers :9181 {
+		name relay
+	}
 }
 
 # The snippets quiet_log and memes_site are in snippets.caddy (shared with the staging Caddyfile, deploy/staging/edge/Caddyfile).
@@ -78,7 +82,10 @@ http://:9181 {
 	}
 	handle @relay {
 		rewrite * {re.relay.3}
-		reverse_proxy {re.relay.1}:{re.relay.2}
+		reverse_proxy {re.relay.1}:{re.relay.2} {
+			# the application's own name, not caddy:9181, which a host check would refuse
+			header_up Host {upstream_hostport}
+		}
 	}
 	handle {
 		respond 404

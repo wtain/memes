@@ -256,7 +256,7 @@
             "type": "prometheus",
             "uid": "memes-prometheus"
           },
-          "expr": "sum(rate(caddy_http_request_duration_seconds_count{job=\"caddy\",code=~\"5..\"}[5m]))",
+          "expr": "sum(rate(caddy_http_request_duration_seconds_count{job=\"caddy\",server!=\"relay\",code=~\"5..\"}[5m]))",
           "legendFormat": "5xx/s"
         }
       ]
