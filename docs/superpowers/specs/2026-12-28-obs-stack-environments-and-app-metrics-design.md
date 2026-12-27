@@ -1,6 +1,7 @@
 # Monitoring stack: selectable environments and metrics of other applications
 
-Status: draft
+Status: planned
+Plan: [monitoring stack plan](../plans/2026-12-28-obs-stack.md)
 Originates from: [observability](2026-11-19-observability/2026-11-19-observability-design.md), [issue #330](https://github.com/wtain/memes/issues/330)
 
 ## Intent
@@ -69,7 +70,7 @@ Other applications:
   - the connection comes from `memes-edge` (`172.30.0.0/24`), so applications (`172.30.1.0/24`) are refused;
   - `GET`, and a path ending in `/metrics`;
   - the upstream name has no dot (a Docker service name, never an address or an internet host) and is not `localhost`,
-    `caddy`, `api-*` or `metrics-*`.
+    `caddy`, `api-*`, `metrics-*` or `memes-*` (the containers of this repository).
 - The existing `:9180` site (Caddy's own metrics) gets the same source rule; today applications can read it.
 - `APPS.md` gets a section on exposing metrics, including: the endpoint must hold no private data.
 
