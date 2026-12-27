@@ -15,6 +15,7 @@ describe("sign-in screen in Russian", () => {
   it.each([
     ["/signin", null],
     ["/signin?error=not_invited", "Этот аккаунт не приглашён."],
+    ["/signin?error=refused", "Вход отклонён."],
     ["/signin?error=x", "Не удалось войти. Попробуйте ещё раз."],
   ])("%s has no English text", (url, alert) => {
     const { container } = signIn(url)

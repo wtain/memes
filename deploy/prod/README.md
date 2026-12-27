@@ -129,8 +129,8 @@ The five values go into `env/<env>.prod.env` (keys in `env/<env>.prod.env.exampl
 `GOOGLE_OAUTH_ANDROID_CLIENT_IDS` are optional.
 On an existing host add them to the env file before the release. Check after the release: `https://<host>/api/auth/me` answers
 `{"user": null}`, and `https://<host>/api/auth/login/google` redirects to `accounts.google.com` with `redirect_uri` on `<host>`.
-A refusal of any kind lands on `/signin?error=not_invited`; the reason is only in `auth_signin_total{outcome}`
-(`docs/observability.md`), never in a log line.
+A refusal lands on `/signin?error=not_invited` (not invited, or disabled) or `/signin?error=refused` (anything else). The reason is in `auth_signin_total{outcome}` and the backend's `sign-in refused` log line
+(`docs/observability.md`, never with a claim, email or token).
 
 ## Release runbook
 

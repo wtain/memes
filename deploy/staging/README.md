@@ -121,7 +121,7 @@ The web sign-in page is at `https://<lan-ip>:18443/signin`.
 
 Staging runs the prod backend, so it needs the three sign-in secrets. `init` generates `AUTH_STATE_SECRET` and writes
 `not-configured` for `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`: the backend starts, but every sign-in lands on
-`/signin?error=not_invited` until you fill in real values. `init` also writes `STAGING_BACKEND_CORS`, the backend's `cors` block
+`/signin?error=refused` until you fill in real values. `init` also writes `STAGING_BACKEND_CORS`, the backend's `cors` block
 (env var `CORS` of `compose.staging.yaml`): `https://localhost:18443` first (the redirect URI is built from the first origin), plus
 `https://<LAN address>:18443` after `init --lan-ip`; it is also the allow-list of the cookie `Origin` check. It follows
 `STAGING_HTTPS_PORT` and the LAN address on every `init`.

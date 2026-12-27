@@ -65,7 +65,7 @@ The login, callback, token and nonce routes share one per-client limit, `abuse.a
 
 - `next` (optional): where to land after sign-in; only a same-origin path is kept (one leading `/`, no `//`, no backslash, no control character, at most 512 characters), anything else becomes `/`.
 - **Response**: `302` to Google's authorization endpoint (authorization code with PKCE `S256`, `state`, `nonce`, scope `openid email profile`, `prompt=select_account`, redirect URI `<first cors.origins entry>/api/auth/callback/google`), `Cache-Control: no-store`, and the flow cookie `__Host-memes_oauth` (HMAC-signed with `AUTH_STATE_SECRET`, 10 minutes, Secure, HttpOnly, SameSite=Lax, Path=/).
-- When sign-in is not configured (no client id, state secret or origin; the placeholder `not-configured` that `python -m tools.staging init` writes for the Google client id counts as unset; a placeholder secret is refused later, at the callback): `302` to `/signin?error=not_invited`.
+- When sign-in is not configured (no client id, state secret or origin; the placeholder `not-configured` that `python -m tools.staging init` writes for the Google client id counts as unset; a placeholder secret is refused later, at the callback): `302` to `/signin?error=refused`.
 
 ### Google callback (web)
 
@@ -73,7 +73,7 @@ The login, callback, token and nonce routes share one per-client limit, `abuse.a
 
 - Checks `state` against the flow cookie (signature, at most 10 minutes old), exchanges the code with the PKCE verifier, verifies the ID token (issuer, audience, expiry, `nonce`, verified email), then signs the person in: an existing user by Google identity, or the claim of an open invite for that email. A session the request already carried (cookie or bearer) is revoked, so a shared browser keeps no second live session.
 - **Success**: `302` to the flow's `next` path (checked again), `Cache-Control: no-store`, the session cookie `__Host-memes_session` set and the flow cookie cleared.
-- **Any refusal** (not invited, disabled, unverified email, bad or expired state, cancelled consent, a code Google refuses, Google unreachable, sign-in not configured): `302` to `/signin?error=not_invited`, the flow cookie cleared. The reason shows only in the metric outcome.
+- **Refusal**: `302` to `/signin?error=<code>`, the flow cookie cleared. `not_invited`: the verified Google account is not invited, or is disabled. `refused`: everything else (unverified email, bad or expired state, cancelled consent, a code Google refuses, Google unreachable, sign-in not configured, a database race). The exact reason shows only in the metric outcome and the server log.
 
 ### Android sign-in nonce
 
@@ -96,7 +96,9 @@ The login, callback, token and nonce routes share one per-client limit, `abuse.a
 ```
 
   Send it back as `Authorization: Bearer <sessionToken>`. A session the request already carried is revoked.
-- **Any refusal**: `401 {"detail": "This account is not invited."}`, whatever the reason.
+- **Refusal**: `401` with a coarse `code`; `detail` is its English text. Show "not invited" only for `code` `not_invited`; treat any other 401 as `refused`.
+  - `{"detail": "This account is not invited.", "code": "not_invited"}`: the verified Google account is not invited, or is disabled. Reachable only with a token that passed every check, so it tells nothing about an address the caller does not own.
+  - `{"detail": "Sign-in was refused.", "code": "refused"}`: everything else (a bad token, nonce or `azp`, an unverified email, sign-in not configured, Google's keys unreachable, a database race).
 - **Errors**: `429` (the `auth` limit), `503 {"detail": "Service unavailable"}` (database).
 
 ### Sign out

@@ -191,6 +191,7 @@ Done once for `it` on 2026-12-25. What differs from the steps above:
 | Sign | Likely cause | Recovery |
 |---|---|---|
 | `redirect_uri_mismatch` at Google | web client's redirect URI differs from `https://<first cors origin>/api/auth/callback/google` | fix the client in the console (no redeploy) |
+| "Sign-in was refused." (`/signin?error=refused`, or in the app) | wrong client id, secret or redirect URI; a mistyped `GOOGLE_OAUTH_ANDROID_CLIENT_IDS` (`reason=unknown azp`, and a warning at startup) | `docker compose ... logs backend`, lines `sign-in refused` and `GOOGLE_OAUTH_ANDROID_CLIENT_IDS` |
 | `/signin?error=not_invited` for the owner | typo in `AUTH_BOOTSTRAP_ADMIN_EMAIL`, an admin already exists, or Testing mode without the test user | check the env value, `docker compose ... up -d backend`; with a shell on the VPS you can re-create the invite from the database as the owner role (see `deploy/prod/README.md`) |
 | Backend does not start | a required secret is missing or `AUTH_STATE_SECRET` is under 32 characters | `docker compose ... logs backend` (no secrets are logged), fix the env file |
 | Phone: generic Google error | release/debug key SHA-1 not registered, or the Android client is in another project than the web client | section 2 |
