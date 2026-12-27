@@ -2,8 +2,10 @@
 import datetime as dt
 import io
 import json
+from pathlib import Path
 
 import pytest
+import yaml
 
 from sync import connect
 from sync.config import SyncSettings, exclusive_lock
@@ -243,6 +245,12 @@ def test_required_tables_config():
     assert pre.required_tables_config(["embeddings", "ocr_texts"])["ok"]
     r = pre.required_tables_config(["embeddings", "concepts", "nope"])
     assert not r["ok"] and r["detail"] == "unknown=concepts,nope"
+
+
+def test_tracked_floor_publishes_an_image_without_text():
+    """An image with no readable text never gets an ocr_texts row; requiring one kept every wordless meme off prod."""
+    text = (Path(__file__).resolve().parents[2] / "environments" / "settings.yaml").read_text(encoding="utf-8")
+    assert yaml.safe_load(text)["sync"]["promote"]["required_tables"] == ["embeddings"]
 
 
 def test_schema_parity_on_fake_connections():

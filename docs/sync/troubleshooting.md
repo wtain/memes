@@ -56,7 +56,7 @@ The report lists every guard with value, limit, tripped or not, and the lifting 
 | `row_regression:<table>`, `coverage_regression:<table>` | dev has fewer rows or lower coverage than prod for the same images (a half-rebuilt dev) | `--allow-shrink TABLE`, after finding out why |
 | `empty_manifest`, `manifest_below_half_of_prod`, `left_out_tripwire` | files: nothing to send, fewer than half of prod's regular files, or over 0.5 % of promotable images left out for name or file problems | fix dev data; no flag |
 | `gate_replace_cap`, `prod_anomaly_blocking` | files: too many replacements today for the gate's cap; a non-regular entry on prod | edit `/etc/memes/gate.conf` on the VPS for the day; clean the anomaly on the VPS |
-| `only_excludes_required_tables` | promote: `--only` leaves out a `sync.promote.required_tables` table (`embeddings`, `ocr_texts`) while the plan adds new images, so they would reach prod without it | name the required tables in `--only`, or drop `--only`; no lift flag |
+| `only_excludes_required_tables` | promote: `--only` leaves out a `sync.promote.required_tables` table (`embeddings`) while the plan adds new images, so they would reach prod without it | name the required tables in `--only`, or drop `--only`; no lift flag |
 | `dev_only_discarded:<table>` | pull: the mirror would delete dev-only rows of a class P table, more than `sync.pull.max_dev_discard_rows` (1000) or `sync.pull.max_dev_discard_ratio` (0.25) of the table's dev rows, or any on a first pull (no `pull_state.json`) | `--allow-dev-discard`, after reading the counts in the report (they are printed in the confirmation prompt too) |
 | `empty_source` | pull: prod has no class P rows while dev does | `--allow-empty-source` |
 | `shrink:<table>`, `growth:<table>`, `row_ceiling:<table>` | pull: a class P table shrank, grew past the factor, or passed the row ceiling since the last pull | `--allow-shrink TABLE`, `--allow-growth`; growth can be an abuse flood: look at prod first |
@@ -109,7 +109,7 @@ file, not the log. Do not open a tunnel by hand: the tool owns it (decision 18).
 - `unchanged` is a count only (ids appear in `report.json` for sections under 1000).
 - `skipped_with_reason` per reason code: `missing_file` (the dev file is not in `BASE_PATH`), `name_problem` (a name the gate or the VPS
   filesystem cannot take), `hash_mismatch` (the file's sha256 differs from `images.content_hash`; run the dev repair), `missing_required_table`
-  (a new image without `embeddings` or `ocr_texts`), `files_gate_miss` (the data step's image did not match the files report: files first),
+  (a new image without `embeddings`), `files_gate_miss` (the data step's image did not match the files report: files first),
   `deferred_changed_since_plan` (dev changed during the run: next run picks it up), `non_promotable_reference`, `waiting_for_files`
   (dry run only).
 - **`left_behind`** (header "left behind on prod (removals deferred)") is not an error and never changes an exit code. It is what prod has

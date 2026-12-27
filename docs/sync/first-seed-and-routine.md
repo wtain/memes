@@ -35,7 +35,7 @@ running the same command again**; there is no wipe mode and none is needed.
 3. **Dry run on dev:** `python -m sync.run --env <env> --first-seed`. Read `Storage/sync-state/<env>/runs/<run id>/report.md`:
    - handshake H1 to H10 all ok, H9 is the `seeding` check;
    - files section: everything `added`, plus `skipped_with_reason` entries (missing file, name problem, hash mismatch) to look at;
-   - data section: new images and rows per table, the completeness floor (new images without `embeddings` or `ocr_texts` are held back),
+   - data section: new images and rows per table, the completeness floor (new images without `embeddings` are held back),
      `waiting_for_files` (data that depends on files the same run adds);
    - guards: mass change does not apply to a first seed; zero images and dev-emptied still do;
    - the estimate (about 11 minutes for the whole files part of `general` at 50 Mbit/s, measured on loopback only, so treat it as a lower bound).
