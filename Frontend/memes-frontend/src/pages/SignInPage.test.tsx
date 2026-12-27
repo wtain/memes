@@ -27,7 +27,7 @@ describe("SignInPage", () => {
   it("shows the heading, the invitation hint and the button", () => {
     setup("/signin")
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument()
-    expect(screen.getByText("Access is by invitation.")).toBeInTheDocument()
+    expect(screen.getByText("Private meme search. Access is by invitation only.")).toBeInTheDocument()
     expect(screen.getByTestId("signin_google")).toHaveTextContent("Sign in with Google")
   })
 

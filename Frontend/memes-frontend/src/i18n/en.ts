@@ -36,7 +36,7 @@ export const en = {
 
   // sign-in and unreachable screens
   "signin.title": "Sign in",
-  "signin.invitation": "Access is by invitation.",
+  "signin.invitation": "Private meme search. Access is by invitation only.",
   "signin.notInvited": "This account is not invited.",
   "signin.failed": "Sign-in failed. Try again.",
   "signin.google": "Sign in with Google",
