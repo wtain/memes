@@ -11,7 +11,7 @@ from sync import connect, doctor, registry
 from sync.config import ConfigError, PreconditionError, SyncSettings
 from sync.connect import (DEV_RO, DEV_RW, PROD_READER, PROD_WRITER, PROD_WRITER_RO, DevUrls, SyncConnection)
 from sync.model import Klass
-from sync.report import Document
+from sync.report import Document, scrub_detail
 
 ENV = "general"
 SHA = "a" * 40
@@ -566,12 +566,41 @@ def test_h10_release(facts):
     assert fails("H10", dev=d, prod=p) == "alembic_version_differs"
     d, p = good_pair()
     p.state["settings"]["memes.revision"] = "b" * 40
-    assert fails("H10", dev=d, prod=p) == "revision_mismatch"
+    assert fails("H10", dev=d, prod=p) == "revision_unknown"
     d, p = good_pair()
     del p.state["settings"]["memes.revision"]
     assert fails("H10", dev=d, prod=p) == "revision_unset"
     d, p = good_pair()
     assert fails("H10", dev=d, prod=p, git_sha="") == "dev_git_sha_unknown"
+
+
+def test_h10_passes_and_names_both_commits_when_no_relevant_path_differs(facts, monkeypatch):
+    monkeypatch.setattr(connect.code_match, "compare", lambda rev, head: connect.code_match.Match(True, "ok,released=b,head=a"))
+    d, p = good_pair()
+    p.state["settings"]["memes.revision"] = "b" * 40
+    results = run("P", dev=d, prod=p)
+    assert results[-1] == {"step": "H10", "ok": True, "detail": "ok,released=b,head=a"}
+
+
+def test_h10_names_the_refused_paths_in_the_message_but_not_in_the_detail(facts, monkeypatch):
+    refused = connect.code_match.Match(False, "relevant_paths_differ,paths=2", ("Backend/app/main.py", "sync/x.py"))
+    monkeypatch.setattr(connect.code_match, "compare", lambda rev, head: refused)
+    d, p = good_pair()
+    with pytest.raises(connect.HandshakeError) as info:
+        run("P", dev=d, prod=p)
+    assert str(info.value).startswith("handshake H10 failed: relevant_paths_differ,paths=2\n")
+    assert "Backend/app/main.py" in str(info.value) and "sync/x.py" in str(info.value)
+    assert info.value.results[-1]["detail"] == "relevant_paths_differ,paths=2"
+
+
+def test_h10_detail_with_every_problem_still_survives_the_report(facts, monkeypatch):
+    refused = connect.code_match.Match(False, "relevant_paths_differ,released=0123456789ab,head=0123456789ab,paths=12")
+    monkeypatch.setattr(connect.code_match, "compare", lambda rev, head: refused)
+    d, p = good_pair()
+    p.state["alembic"] = ["rev2"]
+    detail = fails("H10", dev=d, prod=p)
+    assert detail.startswith("alembic_version_differs,relevant_paths_differ,")
+    assert scrub_detail(detail) == detail
 
 
 def test_fail_fast_off_runs_every_step_and_reports_all_failures(facts):
