@@ -9,9 +9,21 @@ backend (2 gunicorn workers, prometheus multiprocess files in volume metrics_mp)
    -> metrics sidecar  metrics-<env>:9102   (memes-edge network, no published port, no Caddy route)
 Caddy  caddy:9180 (/metrics, internal site)     node-exporter:9100     postgres-exporter-<env>:9187
    -> Prometheus (project memes-obs, VPS loopback 127.0.0.1:9090, 15 s scrape, 30 d / 2 GB retention)
+applications of other repositories (network edge-apps) <- relay caddy:9181 <- Prometheus (job apps)
    -> ssh tunnel from the workstation (python -m sync.obs_tunnel, local port 19090)
    -> Grafana on the workstation (127.0.0.1:3300)
 ```
+
+## What is scraped
+
+- **Environments:** `COMPOSE_PROFILES` in `deploy/prod/env/obs.prod.env` (`metal,general,it`, no spaces) selects the
+  `postgres-exporter-<env>` services and, through `obs/entrypoint.sh`, the targets of the `backend` and `postgres` jobs. List only
+  environments whose stack was brought up once. A listed environment that is down shows as `up == 0`; an unlisted one is absent.
+  After a change: `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d` from `obs/`; an exporter
+  of an environment taken out of the list keeps running until removed with `docker rm -f memes-obs-postgres-exporter-<env>-1`.
+- **Other applications:** one file per application in `/srv/obs/apps.d/`, scraped through the edge Caddy
+  (`deploy/prod/edge/APPS.md`, "Metrics in the monitoring stack"). Job `apps`; their series never carry `env`, and the memes
+  dashboards do not show them.
 
 ## Opening it
 
@@ -101,12 +113,12 @@ problem); `sum by (scope) (increase(rate_limited_total{scope=~"auth|contribution
 
 None of this could be exercised without a VPS (agents have no prod access). Check, once, after the first deployment:
 
-1. **Order of first start:** the host script FIRST (`setup-host.sh <env> --admin-user NAME ...` per environment, `--obs-key FILE` once): it creates the `memes-edge` network and the log directories. A stack started before it gets a `logs/postgres` that Docker created as root 0755; Postgres (`logging_collector = on`) then exits FATAL, `db` is unhealthy and the backend does not start. Then the `memes-<env>` stacks (they create the `pgsocket` volumes the exporters mount as external), then the edge project, then the `memes-obs` project last (its exporters fail to start if the volumes do not exist yet). An existing host follows the checklist "Upgrading an existing host to observability" in `deploy/prod/README.md`.
+1. **Order of first start:** the host script FIRST (`setup-host.sh <env> --admin-user NAME ...` per environment, `--obs-key FILE` once): it creates the `memes-edge` network and the log directories. A stack started before it gets a `logs/postgres` that Docker created as root 0755; Postgres (`logging_collector = on`) then exits FATAL, `db` is unhealthy and the backend does not start. Then the `memes-<env>` stacks (they create the `pgsocket` volumes the exporters mount as external), then the edge project, then the `memes-obs` project last (the exporter of a listed environment fails to start if its volume does not exist yet). An existing host follows the checklist "Upgrading an existing host to observability" in `deploy/prod/README.md`.
 2. **Role rollout:** `postgres/provision.sh grants <env>` run once per environment before the first release that contains the monitoring role `memes_<env>_mon` (otherwise `verify-grants` exits 3 with `missing role`); `provision.sh render` and a restart of `db` so the peer line and ident map take effect.
 3. **systemd:** `memes-prune-logs@<env>.timer` (hourly), `memes-facts@<env>.timer`, `memes-sweep@<env>.timer` and `memes-backup@<env>.timer` are enabled and active (`systemctl list-timers`).
 4. **Obs key:** the key was given with `setup-host.sh --obs-key`; `/etc/ssh/memes-keys/memesync-obs` exists and its line starts with `restrict,port-forwarding,permitopen="127.0.0.1:9090",command="/bin/false"`; the account is in `AllowUsers`; `python -m sync.obs_tunnel` connects and `curl 127.0.0.1:19090/-/ready` answers.
-5. **Prometheus:** Status > Targets shows every target up: `backend` (3), `caddy` (1), `postgres` (3), `node` (1). The Health panel "Scrape targets up" is all 1.
-6. **Caddy `:9180`:** `caddy_http_request_duration_seconds_count` has samples (the `metrics` option is really live on the pinned image), and the public hostnames answer 404 to `/metrics`.
+5. **Prometheus:** Status > Targets shows every target up: `backend` and `postgres` (one per listed environment), `caddy` (1), `node` (1), `apps` (one per registered target). The Health panel "Scrape targets up" is all 1.
+6. **Caddy `:9180`:** `caddy_http_request_duration_seconds_count` has samples (the `metrics` option is really live on the pinned image), and the public hostnames answer 404 to `/metrics`. From a container on `edge-apps`, `:9180` and `:9181` answer 404.
 7. **postgres-exporter really connects:** over the read-only `pgsocket` volume shared across compose projects, as `memes_<env>_mon`; the default collectors are live (`pg_stat_database_numbackends` and `pg_database_size_bytes` have samples). The tests do not exercise the cross-project volume sharing.
 8. **node-exporter:** filesystem metrics (`node_filesystem_avail_bytes`) appear for the host disks, not only for the container.
 9. **Log directories:** ownership and modes as in the `deploy/prod/README.md` volume table (backend owned by the backend uid 10001, group `memesync-<env>` read only, 2750, Postgres owned by the postgres uid 0700, Caddy root); files appear after the first request; the filesystem (XFS or ext4) has room for the bounds above; `du` of each directory stays within its bound.

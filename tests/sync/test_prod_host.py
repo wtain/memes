@@ -216,6 +216,7 @@ def test_setup_host_sets_the_documented_modes_and_network():
 def test_setup_host_creates_the_site_folder_and_the_network_of_other_apps():
     text = (DEPLOY / "host" / "setup-host.sh").read_text(encoding="utf-8")
     assert "install -d -m 0755 -o root -g root /srv/edge /srv/edge/sites.d" in text
+    assert "install -d -m 0755 -o root -g root /srv/obs /srv/obs/apps.d" in text
     assert "docker network inspect edge-apps" in text
     assert "docker network create --subnet 172.30.1.0/24 edge-apps" in text
 
