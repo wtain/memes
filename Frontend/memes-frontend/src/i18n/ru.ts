@@ -42,7 +42,7 @@ export const ru: RuCatalog = {
 
   // sign-in and unreachable screens
   "signin.title": "Вход",
-  "signin.invitation": "Доступ только по приглашению.",
+  "signin.invitation": "Личный поиск по мемам. Доступ только по приглашению.",
   "signin.notInvited": "Этот аккаунт не приглашён.",
   "signin.failed": "Не удалось войти. Попробуйте ещё раз.",
   "signin.google": "Войти через Google",
