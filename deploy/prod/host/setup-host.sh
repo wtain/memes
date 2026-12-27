@@ -88,11 +88,31 @@ if { [ -n "$VERB_KEY" ] && [ -z "$TUNNEL_KEY" ]; } || { [ -z "$VERB_KEY" ] && [ 
 fi
 
 # ---------------------------------------------------------------------------------------------------------------- groups and users
+# The db containers run postgres as uid PG_UID without a user namespace, and pgdata and the postgres logs are 0700 for that uid: a host
+# account with the same uid would own the database files of EVERY environment. No account made here gets it, and one that has it (an
+# earlier version of this script let useradd pick it) is moved. usermod refuses a uid with running processes, and postgres is one.
+for u in "$SYNC_USER" "$UP_USER" "$OBS_USER"; do
+  [ "$(id -u "$u" 2>/dev/null)" = "$PG_UID" ] || continue
+  ! pgrep -u "$PG_UID" >/dev/null || die "$u has uid $PG_UID, the uid of postgres in the db containers, and must be moved: stop the db containers of ALL environments on this host (and any session of $u), then run this again. Nothing was changed."
+done
+free_uid() {
+  local n
+  for ((n = PG_UID - 1; n > 100; n--)); do getent passwd "$n" >/dev/null || { echo "$n"; return; }; done
+  die "no free system uid below $PG_UID"
+}
+move_off_pg_uid() { # name
+  local new; new=$(free_uid)
+  # files first: an interrupted run leaves the account on PG_UID, so the next run finishes the job
+  find "$ENV_ROOT" "$VARLIB/$ENV_NAME" \( -path "$ENV_ROOT/pgdata" -o -path "$ENV_ROOT/logs/postgres" \) -prune -o -uid "$PG_UID" -exec chown -h "$new" {} +
+  usermod -u "$new" "$1"
+  say "moved $1 from uid $PG_UID (postgres in the db containers) to uid $new"
+}
 ensure_group() { getent group "$1" >/dev/null || groupadd --system "$1"; }
 ensure_user() { # name group home shell
   if ! getent passwd "$1" >/dev/null; then
-    useradd --system --gid "$2" --home-dir "$3" --no-create-home --shell "$4" --comment "memes sync $1" "$1"
+    useradd --system --uid "$(free_uid)" --gid "$2" --home-dir "$3" --no-create-home --shell "$4" --comment "memes sync $1" "$1"
   else
+    if [ "$(id -u "$1")" = "$PG_UID" ]; then move_off_pg_uid "$1"; fi
     usermod --gid "$2" --home "$3" --shell "$4" "$1"
   fi
   usermod -p '*' "$1"   # not locked (sshd refuses '!' accounts), no password login possible

@@ -46,6 +46,16 @@ The backend runs as `10001:<gid of memesync-<env>>` (`SVC_GID`), read-only root 
 
 The `metrics` service (same image, `python -m Backend.app.observability.exporter`, 64 MB, read-only volume `metrics_mp`) serves `/metrics` on port 9102 as alias `metrics-<env>` on the shared `memes-edge` network only (not on the project network, so it cannot reach Postgres), where the Prometheus of the `memes-obs` project scrapes it. It publishes no port and has no Caddy route.
 
+**No host account may have uid 999.** That is `postgres` inside the db containers (no user namespace), so it owns `pgdata` and the postgres logs of every environment. `setup-host.sh` never hands it out. A host set up by an earlier version can have `memesync-<env>` on it (`id -u memesync-<env>`). To repair it, from `deploy/prod`:
+
+```
+docker compose -p memes-<env> --env-file env/<env>.prod.env stop     # for EVERY environment that runs on this host
+sudo host/setup-host.sh <env> --skip-sshd                             # the environment whose account has uid 999; keys and sshd stay as they are
+docker compose -p memes-<env> --env-file env/<env>.prod.env start    # for every environment again
+```
+
+The script moves the account to a free uid and takes its files with it; `pgdata` and `logs/postgres` stay with 999.
+
 ## Public hostnames
 
 The domain is `ramiz.fyi` (DNS at Cloudflare). Each environment has its own host, `<env>.ramiz.fyi`, written in three places that must agree: `cors.origins` in `environments/settings.<env>.prod.yaml` (baked into the image), `sync.prod.api_url` in `environments/settings.<env>.yaml` (used by the dev tools) and `METAL_HOST`, `GENERAL_HOST`, `IT_HOST` in `env/edge.prod.env` on the server.
