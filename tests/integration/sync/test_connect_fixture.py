@@ -140,7 +140,7 @@ def test_h8_empty_prod_passes(pair, tmp_path):
 
 @pytest.mark.parametrize("kw,step,detail", [
     ({"state": "seeding"}, "H9", "state_seeding_want_serving"),
-    ({"revision": "d" * 40}, "H10", "revision_mismatch"),
+    ({"revision": "d" * 40}, "H10", "revision_unknown"),
     ({"revision": None}, "H10", "revision_unset"),
     ({"environment": "metal"}, "H4", "prod_environment_mismatch"),
     ({"environment": None}, "H4", "prod_environment_mismatch"),
