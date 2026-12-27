@@ -292,18 +292,21 @@ def test_prometheus_scrapes_a_listed_application_and_drops_its_env_label(stack, 
                       "--entrypoint", "/bin/sh", _image(stack, "prometheus"), "/etc/prometheus/entrypoint.sh",
                       *stack["services"]["prometheus"]["command"])
         assert run.returncode == 0, run.stderr
-        result = []
-        for _ in range(30):
+        def query(expr):
+            run = _docker("exec", name, "promtool", "query", "instant", "-o", "json", "http://127.0.0.1:9090", expr)
+            return json.loads(run.stdout or "[]") if run.returncode == 0 else []
+
+        wanted = {("backend", "it"), ("postgres", "it"), ("apps", None)}
+        result, jobs = [], set()
+        for _ in range(30):     # the jobs have their first scrape at different moments: wait for all of them
             time.sleep(2)
-            query = _docker("exec", name, "promtool", "query", "instant", "-o", "json", "http://127.0.0.1:9090", "demo_up")
-            result = json.loads(query.stdout or "[]") if query.returncode == 0 else []
-            if result:
+            result = query("demo_up")
+            jobs = {(r["metric"]["job"], r["metric"].get("env")) for r in query("up")}
+            if result and wanted <= jobs:
                 break
         assert result, _docker("logs", name).stderr[-2000:]
         assert result[0]["metric"] == {"__name__": "demo_up", "job": "apps", "instance": "demo-web:8000", "app": "demo"}
-        up = _docker("exec", name, "promtool", "query", "instant", "-o", "json", "http://127.0.0.1:9090", "up")
-        jobs = {(r["metric"]["job"], r["metric"].get("env")) for r in json.loads(up.stdout)}
-        assert {("backend", "it"), ("postgres", "it"), ("apps", None)} <= jobs
+        assert wanted <= jobs
         assert not {("backend", "metal"), ("postgres", "general")} & jobs
     finally:
         _docker("rm", "-f", name)
