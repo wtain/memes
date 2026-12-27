@@ -63,7 +63,7 @@ ssh config (agent), not in this file. Dev database access comes from `environmen
 | `sync.prod.local_port` | local end of the tunnel | 16432 metal, 16434 general, 16436 it |
 | `sync.prod.pg_host`, `sync.prod.pg_port` | Postgres as seen from the VPS (host loopback publish) | `127.0.0.1`, 6432 metal, 6434 general, 6436 it |
 | `sync.prod.api_url` | public base URL for the capabilities call and the HTTPS checks | hostname, owner item |
-| `sync.promote.required_tables` | completeness floor for new images | `[embeddings, ocr_texts]` |
+| `sync.promote.required_tables` | completeness floor for new images | `[embeddings]` |
 | `sync.promote.batch_size`, `sync.promote.digest_workers` | images per prod transaction; digest workers | 500, 2 |
 | `sync.files.batch_mb` | tar batch target (150 to 500) | 300 |
 | `sync.pull.ratings_mode` | `skip` or `mirror` | `skip` |
