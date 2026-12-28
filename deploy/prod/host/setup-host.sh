@@ -8,7 +8,7 @@
 # It creates (all idempotent): the Grafana tunnel account memesync-obs (--obs-key; one for all environments), the log directories under
 # /srv/memes/<env>/logs and /srv/memes/edge/logs/caddy; group memesync-<env>; users memesync-<env> (verb and tunnel keys) and memeup-<env> (upload only, chrooted);
 # /srv/memes/<env>/{images,bug-reports,contributions-inbox,work,retired,staging/incoming,pgdata,backups,web} with the owners and modes of interfaces.md d;
-# /opt/memes (gate, facts writer, backup, restore, install-web); /etc/memes/gate.conf (section of this environment, secrets: none) and /etc/memes/<env>/
+# /opt/memes (gate, facts writer, backup, restore, install-web, release) and /opt/memes/deploy; /etc/memes/gate.conf (section of this environment, secrets: none) and /etc/memes/<env>/
 # (0700, where the owner puts backup.env and restore.env by hand); /var/lib/memes/<env> (the facts files); the sshd drop-in and the key files;
 # the systemd units and timers; XFS project quotas when asked and possible; the docker networks memes-edge and edge-apps and /srv/edge/sites.d when absent.
 # Nothing here holds a password or a private key. Public keys come from files given on the command line.
@@ -174,6 +174,10 @@ install -m 0755 -o root -g root "$DEPLOY/postgres/prune_logs.py" "$OPT/prune_log
 install -m 0755 -o root -g root "$DEPLOY/backup.sh" "$OPT/backup.sh"
 install -m 0755 -o root -g root "$DEPLOY/restore.sh" "$OPT/restore.sh"
 install -m 0755 -o root -g root "$HERE/install-web.sh" "$OPT/install-web.sh"
+install -m 0755 -o root -g root "$HERE/release.sh" "$OPT/release.sh"
+# release.sh runs as root and reads compose.yaml and the env files from here only; the operator puts them there by hand
+install -d -m 0755 -o root -g root "$OPT/deploy"
+install -d -m 0700 -o root -g root "$OPT/deploy/env"
 install -m 0644 -o root -g root "$DEPLOY/backup.tables" "$OPT/backup.tables"
 
 install -d -m 0700 -o root -g root "$ETC/$ENV_NAME"   # backup.env / restore.env (passwords) are put here by hand
