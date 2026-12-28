@@ -93,6 +93,11 @@ Environments released before a failure stay on the new commit. Running the same 
 finds nothing to do and the other steps repeat. The compose hash is taken with LF line endings on both sides, so a file
 copied from a Windows checkout does not read as changed.
 
+Added while building stage 1: `run` and `up` use `--no-deps`, so a release never starts or recreates `db`; `HUP` is ignored during the
+switch and compose writes to `release.log`; the previous release is the one the marker names; `--no-rollback` stops the backend
+instead of starting an image that a non-additive migration has left behind. Stage 2's gate must pass `--compose-sha256`, and its
+`sudoers` rule must not grant `SETENV`.
+
 ### Deploy directory
 
 The release script runs as root, so it must not execute files a non-root account can edit. `compose.yaml` and the
