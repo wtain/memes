@@ -393,6 +393,15 @@
           },
           "expr": "up{job=~\"caddy|node\"}",
           "legendFormat": "{{job}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "memes-prometheus"
+          },
+          "expr": "pg_up{env=\"$env\"}",
+          "legendFormat": "database"
         }
       ]
     }

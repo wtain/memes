@@ -33,7 +33,7 @@ scrape_configs:
   # huge page or huge labels would take the memory the memes metrics share.
   - job_name: apps
     follow_redirects: false
-    sample_limit: 5000
+    sample_limit: 1000
     body_size_limit: 2MB
     label_limit: 30
     label_name_length_limit: 200
@@ -52,6 +52,15 @@ scrape_configs:
         replacement: apps
       - action: labeldrop
         regex: env
+      # A target file chooses the service, the port and the path, not how it is scraped.
+      - target_label: __scheme__
+        replacement: http
+      - target_label: __scrape_interval__
+        replacement: 15s
+      - target_label: __scrape_timeout__
+        replacement: 10s
+      - action: labeldrop
+        regex: __param_.*
       - target_label: __address__
         replacement: caddy:9181
     metric_relabel_configs:

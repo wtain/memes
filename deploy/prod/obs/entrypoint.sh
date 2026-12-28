@@ -1,7 +1,8 @@
 #!/bin/sh
 # Writes the Prometheus targets of the environments this host runs, then starts Prometheus with the arguments given.
 # OBS_ENVS is COMPOSE_PROFILES of env/obs.prod.env (compose.yaml passes it on), so that one setting selects both the
-# postgres-exporter services and the targets. An environment that is selected and down still shows as up == 0.
+# postgres-exporter services and the targets. A selected environment that is down shows as up == 0 (backend) and
+# pg_up == 0 (database: its exporter still answers).
 set -euf
 
 refuse() {

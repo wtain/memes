@@ -17,7 +17,7 @@ GRAFANA_PORT, TUNNEL_PORT = 3300, 19090
 # The exact exporter metrics the dashboards use, with the labels the panels may select or group by. A typo fails.
 EXPORTER_METRICS = {
     "caddy_http_request_duration_seconds_count": {"code", "server"},
-    "pg_stat_database_numbackends": set(),
+    "pg_up": set(), "pg_stat_database_numbackends": set(),
     "pg_database_size_bytes": {"datname"},
     "node_filesystem_avail_bytes": {"fstype", "mountpoint"},
     "node_filesystem_size_bytes": {"fstype", "mountpoint"},

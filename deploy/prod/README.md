@@ -275,19 +275,27 @@ For a host whose environments and edge already run with observability (the sidec
        IdentityFile ~/.ssh/memes-prod-obs
        IdentitiesOnly yes
    ```
-2. Copy the new `deploy/prod` tree to the VPS (keep the filled `env/*.prod.env` files) and `~/.ssh/memes-prod-obs.pub` to `~/obs.pub` there.
-3. VPS: `sudo host/setup-host.sh it --admin-user <admin> --obs-key ~/obs.pub`. It writes the key of `memesync-obs` and creates
-   `/srv/obs/apps.d`; keep a second ssh session open, as for every run that may touch sshd.
+2. VPS: keep the running tree for a rollback: `cp -a deploy/prod deploy/prod.bak`. Then copy the new `deploy/prod` tree from the
+   workstation (keep the filled `env/*.prod.env` files) and `~/.ssh/memes-prod-obs.pub` to `~/obs.pub` there. A copy from Windows
+   may lose the modes: `chmod -R a+rX deploy/prod/edge deploy/prod/obs` (Prometheus runs unprivileged and must read its files).
+3. VPS: `sudo bash host/setup-host.sh it --admin-user <admin> --obs-key ~/obs.pub`. It writes the key of `memesync-obs` and creates
+   `/srv/obs/apps.d`, and installs whatever else changed in the copied tree; keep a second ssh session open, as for every run
+   that may touch sshd.
 4. VPS, the new Caddyfile (the relay), from `edge/`: validate it, then recreate Caddy (a few seconds without any site):
    `docker compose -p memes-edge --env-file ../env/edge.prod.env run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`,
-   then `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d --force-recreate caddy`.
+   then `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d --force-recreate caddy`. `curl -I` every environment and
+   application. **Rollback** if a site is down: copy `deploy/prod.bak/edge/Caddyfile` and `edge/compose.yaml` back over the new ones
+   and run the same `up -d --force-recreate caddy`.
 5. VPS: `cp env/obs.prod.env.example env/obs.prod.env` and check `COMPOSE_PROFILES`; from `obs/`:
    `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d`.
 6. VPS: `docker compose -p memes-obs --env-file ../env/obs.prod.env ps` and, after a minute,
    `curl -s 'http://127.0.0.1:9090/api/v1/query?query=up'` (every value `"1"`). A `postgres` target that answers but shows no
    database figures usually means the monitoring role is missing: `postgres/provision.sh grants <env>` ("Rollout of the monitoring role").
 7. Workstation: `python -m sync.obs_tunnel`, then Grafana (`deploy/observability/README.md`).
-8. The list "Verify on a real VPS" in `docs/observability.md`.
+8. The list "Verify on a real VPS" in `docs/observability.md`, then remove `deploy/prod.bak`.
+
+To take `memes-obs` out again: `docker compose -p memes-obs --env-file ../env/obs.prod.env down` from `obs/` (without `-v`, which
+deletes the metrics). Nothing else depends on it.
 
 ## Files owned elsewhere
 

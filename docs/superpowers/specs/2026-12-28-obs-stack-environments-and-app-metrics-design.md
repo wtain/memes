@@ -51,7 +51,7 @@ Other applications:
 - Prometheus gets the same value and runs `obs/entrypoint.sh`, which writes the `backend` and `postgres` target files for the
   listed environments into its tmpfs and then starts Prometheus. An unknown name stops it with a message.
   `prometheus.yml` reads those files with `file_sd_configs`, keeping the `env` label. `caddy` and `node` stay static.
-- A selected environment that is down still shows as `up == 0`.
+- A selected environment that is down still shows as `up == 0` (backend) and `pg_up == 0` (database).
 
 ### Other applications
 

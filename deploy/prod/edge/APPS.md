@@ -177,11 +177,15 @@ One result per target, value `"1"`. In Grafana (Explore), your series have `job=
 
 ### Limits
 
-- Per target and scrape: at most 5000 samples, 2 MB, 30 labels a series, 200 characters a label name and 500 a label value. A page
-  over a limit fails as a whole (`up` is 0). Scrapes run every 15 s. Label values that keep changing still fill the storage.
-- All applications share Prometheus's memory (200 MB) and its 2 GB of storage with the memes metrics.
+- Per target and scrape: at most 1000 samples, 2 MB, 30 labels a series, 200 characters a label name and 500 a label value. A page
+  over a limit fails as a whole (`up` is 0). Scrapes run every 15 s; a target file cannot
+  change that, the scheme (http) or add query parameters.
+- All applications share Prometheus's memory (200 MB) and its 2 GB of storage with the memes metrics. **Label values that keep
+  changing (ids, timestamps) use it up, whatever the limits above: Prometheus is then killed and restarted again and again, and the
+  memes metrics stop too.** Remove the target file, then restart Prometheus; if it still dies, its data has to be deleted.
 - The label `env` is reserved for the memes environments and is removed from your targets and samples.
-- The relay refuses a name with a dot, `localhost`, `caddy` and names starting with `api-`, `metrics-` or `memes-`.
+- The relay refuses a name with a dot, `localhost`, `caddy`, `backend`, `metrics`, `prometheus`, names starting with `api-`,
+  `metrics-` or `memes-`, and container ids. Do not give your service one of these names.
 - Only Prometheus can use the relay. Applications can neither call it nor read Prometheus.
 
 ### Remove, or when `up` is 0

@@ -18,8 +18,9 @@ STAGING = ROOT / "deploy" / "staging"
 
 # sha256 of the effective prod Caddyfile: before the snippets moved to snippets.caddy (commit 798d5018) it was
 # 9d0b9a500db3e34225d512c98aab67bc92771ea624f2ecf610e0dcdb7d2ed954; auth A6 added the 45MiB handle of /api/contributions/uploads
-# (a deliberate change of the edge); the site files of other applications added the last import (re-pin only with such a change).
-EFFECTIVE_PROD_CADDYFILE_SHA256 = "8283e14978ec47b4d379613dcff4ad499399b8d38d9e6a18881e5e5ddc74f814"
+# (a deliberate change of the edge); the site files of other applications added the last import; the metrics relay (#330) added :9181, its server block and
+# the source rule of :9180 (re-pin only with such a change).
+EFFECTIVE_PROD_CADDYFILE_SHA256 = "64af58d29bab8a275ae5e0b2d625bea66a16d4d6c5725d5df17763d117a8b09a"
 
 
 # ------------------------------------------------------------------------------------------------ compose loading and merging
@@ -217,7 +218,9 @@ def test_staging_caddyfile_imports_shared_snippet():
 def test_staging_global_options_are_prods_minus_email():
     def global_block(text):
         return text[:text.index("\n}\n") + 3]
-    prod = global_block(effective_prod_caddyfile())
+    relay = re.compile(r"\tservers :9181 \{\n\t\tname relay\n.*?\n\t\}\n", re.S)   # prod only: staging has no relay
+    prod, found = relay.subn("", global_block(effective_prod_caddyfile()))
+    assert found == 1
     staging = global_block((STAGING / "edge" / "Caddyfile").read_text(encoding="utf-8"))
     prod_lines = [line for line in prod.splitlines() if line.strip() and not line.lstrip().startswith("#")]
     for line in prod_lines:

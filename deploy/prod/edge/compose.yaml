@@ -50,6 +50,8 @@ services:
     logging:
       driver: json-file
       options: {max-size: "10m", max-file: "3"}
+    # No DNS search domain: a name the relay is asked for is a Docker name or nothing, never a host of the server's domain.
+    dns_search: .
     networks: [edge, apps]
 
 volumes:

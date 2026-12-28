@@ -18,7 +18,7 @@ applications of other repositories (network edge-apps) <- relay caddy:9181 <- Pr
 
 - **Environments:** `COMPOSE_PROFILES` in `deploy/prod/env/obs.prod.env` (`metal,general,it`, no spaces) selects the
   `postgres-exporter-<env>` services and, through `obs/entrypoint.sh`, the targets of the `backend` and `postgres` jobs. List only
-  environments whose stack was brought up once. A listed environment that is down shows as `up == 0`; an unlisted one is absent.
+  environments whose stack was brought up once. A listed environment that is down shows as `up == 0` for its backend and `pg_up == 0` for its database (the exporter still answers); an unlisted one is absent.
   After a change: `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d` from `obs/`; an exporter
   of an environment taken out of the list keeps running until removed with `docker rm -f memes-obs-postgres-exporter-<env>-1`.
 - **Other applications:** one file per application in `/srv/obs/apps.d/`, scraped through the edge Caddy

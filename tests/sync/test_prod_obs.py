@@ -15,7 +15,8 @@ import yaml
 from tests.sync.caddy_helpers import effective_prod_caddyfile
 
 ENVS = ("metal", "general", "it")
-OBS = Path(__file__).resolve().parents[2] / "deploy" / "prod" / "obs"
+PROD = Path(__file__).resolve().parents[2] / "deploy" / "prod"
+OBS = PROD / "obs"
 
 
 @pytest.fixture(scope="module")
@@ -84,7 +85,7 @@ def test_prometheus_yml_jobs_and_target_sources(prom):
 def test_apps_job_scrapes_through_the_relay_and_cannot_pose_as_the_memes(prom):
     apps = {j["job_name"]: j for j in prom["scrape_configs"]}["apps"]
     assert apps["file_sd_configs"] == [{"files": ["/etc/prometheus/apps.d/*.yml"]}]
-    assert apps["sample_limit"] == 5000
+    assert apps["sample_limit"] == 1000
     # a redirect would be followed by Prometheus itself, on memes-edge, past every rule of the relay
     assert apps["follow_redirects"] is False
     # one application cannot exhaust the shared memory with a huge page or huge labels
@@ -95,6 +96,35 @@ def test_apps_job_scrapes_through_the_relay_and_cannot_pose_as_the_memes(prom):
     assert {"target_label": "job", "replacement": "apps"} in relabel
     assert {"action": "labeldrop", "regex": "env"} in relabel
     assert apps["metric_relabel_configs"] == [{"action": "labeldrop", "regex": "env"}]
+
+
+def test_target_files_cannot_change_how_an_application_is_scraped(prom):
+    job = next(j for j in prom["scrape_configs"] if j["job_name"] == "apps")
+    fixed = {r.get("target_label"): r.get("replacement") for r in job["relabel_configs"]}
+    assert (fixed["__scheme__"], fixed["__scrape_interval__"], fixed["__scrape_timeout__"]) == ("http", "15s", "10s")
+    assert {"action": "labeldrop", "regex": "__param_.*"} in job["relabel_configs"]
+    assert job["sample_limit"] == 1000
+
+
+def test_the_relay_has_the_header_and_time_limits_of_the_sites():
+    text = effective_prod_caddyfile()
+    generic = re.search(r"\n\tservers \{\n(.*?)\n\t\}\n", text, re.S).group(1)
+    relay = re.search(r"\n\tservers :9181 \{\n\t\tname relay\n(.*?)\n\t\}\n", text, re.S).group(1)
+    limits = [line for line in generic.splitlines() if not line.lstrip().startswith("#")]
+    assert relay.splitlines() == limits
+
+
+def test_every_service_name_on_the_edge_network_is_refused_by_the_relay():
+    refused = re.search(r"not path_regexp \^/\((.*)\):\n", effective_prod_caddyfile()).group(1)
+    for path in (PROD / "compose.yaml", PROD / "edge" / "compose.yaml", PROD / "obs" / "compose.yaml"):
+        services = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["services"]
+        for name, service in services.items():
+            if "edge" in service.get("networks", []):
+                assert re.fullmatch(refused, name), (path.name, name)
+
+
+def test_the_edge_caddy_has_no_dns_search_domain():
+    assert yaml.safe_load((PROD / "edge" / "compose.yaml").read_text(encoding="utf-8"))["services"]["caddy"]["dns_search"] == "."
 
 
 def test_every_postgres_exporter_has_the_profile_of_its_environment(stack):
@@ -133,7 +163,7 @@ def test_caddy_panels_leave_the_relay_out():
                     found += 1
                     assert 'server!="relay"' in target["expr"], (path.name, target["expr"])
     assert found
-    assert re.search(r"^\tservers :9181 \{\s*name relay\s*\}", effective_prod_caddyfile(), re.M)
+    assert re.search(r"^\tservers :9181 \{\s*name relay\s", effective_prod_caddyfile(), re.M)
 
 
 def _docker_ok():
@@ -275,6 +305,8 @@ def test_relay_forwards_a_metrics_scrape_from_the_edge_network(relay):
     "/demo-web:8000/secret%3F/metrics", "/demo-web:8000/secret%23/metrics", "/demo-web:8000/metricsx",
     "/localhost:2019/metrics", "/caddy:9180/metrics", "/api-it:8000/metrics", "/metrics-it:9102/metrics",
     "/memes-it-backend-1:8000/metrics", "/example.com:80/metrics", "/127.0.0.1:2019/metrics", "/demo-web/metrics", "/metrics",
+    "/backend:8000/metrics", "/metrics:9102/metrics", "/prometheus:9090/metrics", "/ip6-localhost:2019/metrics",
+    "/ip6-loopback:2019/metrics", "/0123456789ab:8000/metrics",
 ))
 def test_relay_refuses_everything_else(relay, path):
     run = _get(relay["client_edge"], f"http://caddy:9181{path}")
@@ -305,7 +337,7 @@ def test_caddy_metrics_still_answer_the_edge_network(relay):
 def test_prometheus_scrapes_a_listed_application_and_drops_its_env_label(stack, prom, relay):
     tmp = relay["tmp"]
     (tmp / "apps.d").mkdir()
-    (tmp / "apps.d" / "demo.yml").write_text('- targets: ["demo-web:8000"]\n  labels: {app: demo, env: it}\n', encoding="utf-8")
+    (tmp / "apps.d" / "demo.yml").write_text('- targets: ["demo-web:8000"]\n  labels: {app: demo, env: it, __scheme__: https, __scrape_interval__: 1s, __param_x: y}\n', encoding="utf-8")
     (tmp / "apps.d" / "redir.yml").write_text(
         '- targets: ["demo-web:8000"]\n  labels: {app: redir, __metrics_path__: /redirect/metrics}\n', encoding="utf-8")
     quick = {**prom, "global": {"scrape_interval": "2s"}}
