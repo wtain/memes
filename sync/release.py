@@ -366,7 +366,7 @@ def run_migrate(env: str) -> int:
     if after != head:
         print(f"migrate: revision after the upgrade is {after}, expected the code head {head}", file=sys.stderr)
         return EXIT_FAILED
-    print(f"migrate: database is at {after} (the code head); set memes.revision after the backend restart (runbook step 3)", flush=True)
+    print(f"migrate: database is at {after} (the code head); release.sh sets memes.revision after the backend restart", flush=True)
     return EXIT_OK
 
 

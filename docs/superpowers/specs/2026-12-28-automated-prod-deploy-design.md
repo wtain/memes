@@ -1,6 +1,6 @@
 # Automated production deploy from GitHub Actions
 
-Status: planned
+Status: implementation
 
 Approved by the owner on 2026-12-28.
 
