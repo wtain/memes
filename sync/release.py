@@ -4,6 +4,7 @@
     python -m sync.release grants          # apply deploy/prod/sql/roles.<env>.sql, as the owner role (idempotent)
     python -m sync.release verify-grants   # compare the effective privileges with the registry; exit 3 on any mismatch
     python -m sync.release all             # migrate, grants, verify-grants; stops at the first failure
+    python -m sync.release pending         # are there migrations this image would run? changes nothing
 
 The `migrate` service of deploy/prod/compose.yaml runs `all` in the memes-migrate image. The environment is `--env` or APP_ENV. The
 connection string is read only from DATABASE_URL (the owner role over the unix socket) and is never printed; nothing here prints a
@@ -11,7 +12,7 @@ password, a URL or a row of data. The grants the check expects come from `sync.r
 verification block of roles.<env>.sql, so there is one source (sync/registry.py).
 
 Exit codes: 0 ok, 1 a step failed (migration or grants error), 2 a precondition refused (wrong environment marker, wrong role, stale
-roles file, no DATABASE_URL), 3 verify-grants found a mismatch.
+roles file, no DATABASE_URL, a database ahead of the image), 3 verify-grants found a mismatch, 4 `pending` found migrations to run.
 
 The metrics exporter's role memes_<env>_mon (observability, O6c) is the one role outside the registry: provision.sh creates it, and
 verify-grants expects it to be a member of pg_monitor and nothing else, with CONNECT and no privilege on any table, column or sequence
@@ -31,7 +32,7 @@ from pathlib import Path
 from sync import registry, roles
 
 ROOT = Path(__file__).resolve().parents[1]
-EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_MISMATCH = 0, 1, 2, 3
+EXIT_OK, EXIT_FAILED, EXIT_REFUSED, EXIT_MISMATCH, EXIT_PENDING = 0, 1, 2, 3, 4
 MAX_LINES = 200  # a runaway diff (a table renamed, say) prints this many lines and a count
 TABLE_PRIVS = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
 SEQUENCE_PRIVS = ("USAGE", "SELECT", "UPDATE")
@@ -302,12 +303,42 @@ def _alembic_revision(conn) -> str | None:
     return _scalar(conn, "select version_num from public.alembic_version limit 1")
 
 
-def code_head() -> str:
+def _scripts():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
-    cfg = Config(str(ROOT / "Storage" / "alembic.ini"))
-    return ScriptDirectory.from_config(cfg).get_current_head()
+    return ScriptDirectory.from_config(Config(str(ROOT / "Storage" / "alembic.ini")))
+
+
+def code_head() -> str:
+    return _scripts().get_current_head()
+
+
+def code_knows(revision: str) -> bool:
+    from alembic.util import CommandError
+
+    try:
+        return _scripts().get_revision(revision) is not None
+    except CommandError:
+        return False
+
+
+def run_pending(env: str) -> int:
+    conn = _connect()
+    try:
+        _check_identity(conn, env, require_owner=True)
+        current = _alembic_revision(conn)
+    finally:
+        conn.close()
+    head = code_head()
+    if current == head:
+        print(f"pending: none (database and image are at {head})", flush=True)
+        return EXIT_OK
+    if current is not None and not code_knows(current):
+        print(f"pending: the database is at {current}, which this image does not know (an older image?)", file=sys.stderr)
+        return EXIT_REFUSED
+    print(f"pending: database at {current or '(no schema yet)'}, image at {head}", flush=True)
+    return EXIT_PENDING
 
 
 def run_migrate(env: str) -> int:
@@ -386,7 +417,7 @@ def run_all(env: str) -> int:
     return EXIT_OK
 
 
-COMMANDS = {"migrate": run_migrate, "grants": run_grants, "verify-grants": run_verify, "all": run_all}
+COMMANDS = {"migrate": run_migrate, "grants": run_grants, "verify-grants": run_verify, "all": run_all, "pending": run_pending}
 
 
 def main(argv: list[str] | None = None) -> int:
