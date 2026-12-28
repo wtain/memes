@@ -38,6 +38,7 @@ export const en = {
   "signin.title": "Sign in",
   "signin.invitation": "Private meme search. Access is by invitation only.",
   "signin.notInvited": "This account is not invited.",
+  "signin.refused": "Sign-in was refused.",
   "signin.failed": "Sign-in failed. Try again.",
   "signin.google": "Sign in with Google",
   "unreachable.message": "Can't reach the server.",

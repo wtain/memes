@@ -12,6 +12,8 @@ export default function SignInPage() {
   const { t } = useI18n()
   const next = safeNext(params.get("next"))
   const error = params.get("error")
+  const errorKey =
+    error === "not_invited" ? "signin.notInvited" : error === "refused" ? "signin.refused" : "signin.failed"
 
   if (status === "loading") return <Spinner />
   if (status === "signedIn") return <Navigate to={next} replace />
@@ -23,7 +25,7 @@ export default function SignInPage() {
       <p className="mb-4 text-sm text-gray-600">{t("signin.invitation")}</p>
       {error !== null && (
         <p role="alert" className="mb-4 text-sm text-red-700">
-          {t(error === "not_invited" ? "signin.notInvited" : "signin.failed")}
+          {t(errorKey)}
         </p>
       )}
       <Button variant="primary" data-testid="signin_google" onClick={() => signIn(next)}>

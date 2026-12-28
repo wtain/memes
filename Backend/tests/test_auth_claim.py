@@ -10,7 +10,8 @@ import pytest
 
 from Backend.app.auth import bootstrap
 from Backend.app.auth.bootstrap import ensure_bootstrap_invite, require_auth_secrets
-from Backend.app.auth.claim import NOT_INVITED_MESSAGE, SigninRefused, sign_in
+from Backend.app.auth.claim import (NOT_INVITED_MESSAGE, REFUSED_MESSAGE, SigninRefused, refusal_code, refusal_message,
+                                    sign_in)
 from Backend.app.auth.google import GoogleIdentity
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
@@ -87,9 +88,14 @@ def _ident(sub="sub-1", email="friend@gmail.com", verified=True, name="Friend Pe
     return GoogleIdentity(subject=sub, email=email, email_verified=verified, name=name)
 
 
-def test_generic_refusal_message():
-    assert NOT_INVITED_MESSAGE == "This account is not invited."
-    assert str(SigninRefused("not_invited")) == NOT_INVITED_MESSAGE
+@pytest.mark.parametrize("outcome, code", [
+    ("not_invited", "not_invited"), ("disabled", "not_invited"), ("invalid_token", "refused"),
+    ("unverified_email", "refused"), ("other", "refused"),
+])
+def test_refusal_code_and_message(outcome, code):
+    message = NOT_INVITED_MESSAGE if code == "not_invited" else REFUSED_MESSAGE
+    assert NOT_INVITED_MESSAGE == "This account is not invited." and REFUSED_MESSAGE == "Sign-in was refused."
+    assert refusal_code(outcome) == code and refusal_message(outcome) == message
 
 
 async def test_linked_identity_signs_in():

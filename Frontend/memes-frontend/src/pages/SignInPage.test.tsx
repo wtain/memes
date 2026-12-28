@@ -41,6 +41,11 @@ describe("SignInPage", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("This account is not invited.")
   })
 
+  it("explains refused without blaming the invite", () => {
+    setup("/signin?error=refused")
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign-in was refused.")
+  })
+
   it("shows the generic failure for any other error value", () => {
     setup("/signin?error=whatever")
     expect(screen.getByRole("alert")).toHaveTextContent("Sign-in failed. Try again.")

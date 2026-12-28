@@ -135,6 +135,8 @@ picks the name.
 4. Otherwise, if an open, unexpired invite matches the verified email: create the `users` row with the invite's role, link the
    identity, mark the invite claimed, and sign in.
 5. Otherwise refuse with one generic message ("this account is not invited"). Never say whether the email exists.
+   Amended by [#329](https://github.com/wtain/memes/issues/329): only an account refusal (not invited, disabled) says so;
+   every other refusal says "Sign-in was refused" (`backend_api.md`, "Authentication and roles").
 
 Bootstrap: on startup, when `users` has no `admin`, the backend creates an admin invite for `AUTH_BOOTSTRAP_ADMIN_EMAIL`
 (secret env, `.env.<env>` on the VPS), if one is set. Nothing else creates the first admin.

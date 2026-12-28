@@ -123,6 +123,10 @@ class SignInViewModelTest {
         vm.signIn(activity)
         assertEquals("This account is not invited.", vm.state.value.message)
 
+        coEvery { repository.exchange(any()) } returns SignInResult.Refused
+        vm.signIn(activity)
+        assertEquals("Sign-in was refused.", vm.state.value.message)
+
         coEvery { repository.exchange(any()) } returns SignInResult.RateLimited
         vm.signIn(activity)
         assertEquals("Too many attempts, try again in a minute.", vm.state.value.message)

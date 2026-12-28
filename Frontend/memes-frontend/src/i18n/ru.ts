@@ -44,6 +44,7 @@ export const ru: RuCatalog = {
   "signin.title": "Вход",
   "signin.invitation": "Личный поиск по мемам. Доступ только по приглашению.",
   "signin.notInvited": "Этот аккаунт не приглашён.",
+  "signin.refused": "Вход отклонён.",
   "signin.failed": "Не удалось войти. Попробуйте ещё раз.",
   "signin.google": "Войти через Google",
   "unreachable.message": "Не удаётся связаться с сервером.",
