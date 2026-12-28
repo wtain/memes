@@ -1,6 +1,10 @@
 # Automated production deploy from GitHub Actions
 
-Status: draft
+Status: planned
+
+Approved by the owner on 2026-12-28.
+
+Plan: `docs/superpowers/plans/2026-12-28-release-script.md` (delivery stage 1 only)
 
 Originates from: GitHub issue #136 (comment "Status, and what is left"), `deploy/prod/README.md` "Release runbook"
 (contract: `2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md`).
