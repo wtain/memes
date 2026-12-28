@@ -95,8 +95,12 @@ with_new --profile ops run --rm migrate pending || code=$?
 case "$code" in
   0) say "no pending migrations" ;;
   4) [ -n "$ALLOW_MIGRATIONS" ] || die 2 "this release has database migrations: read them, then add --allow-migrations"
-     say "pending migrations: backing up first"
-     "$BACKUP" "$ENV_NAME" || die 1 "the backup failed; nothing was migrated" ;;
+     if [ -z "$previous_revision" ]; then
+       say "pending migrations: no release was ever recorded here, so there is nothing to back up"
+     else
+       say "pending migrations: backing up first"
+       "$BACKUP" "$ENV_NAME" || die 1 "the backup failed; nothing was migrated"
+     fi ;;
   2) die 2 "the image refused the check (a database ahead of it, or an image older than this script)" ;;
   *) die 1 "the migration check failed (exit $code); the running backend is unchanged" ;;
 esac

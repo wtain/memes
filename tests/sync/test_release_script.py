@@ -223,3 +223,11 @@ def test_a_lock_left_by_a_dead_process_is_taken_over(box):
     (lock / "pid").write_bytes(b"999999999\n")
     assert box.run("release", "it", NEW).returncode == 0
     assert not lock.exists()
+
+
+def test_a_database_that_was_never_released_to_is_not_backed_up(box):
+    """A new environment has no tables yet: backup.sh would fail and block its first release."""
+    box.marker.write_bytes(b"")
+    out = box.run("release", "it", NEW, "--allow-migrations", FAKE_PENDING="4", FAKE_BACKUP="1")
+    assert out.returncode == 0, out.stderr
+    assert not any(c.startswith("backup") for c in box.calls())
