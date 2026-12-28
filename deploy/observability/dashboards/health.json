@@ -88,7 +88,7 @@
             "type": "prometheus",
             "uid": "memes-prometheus"
           },
-          "expr": "100 * (1 - node_filesystem_avail_bytes{fstype!~\"tmpfs|overlay|squashfs\"} / node_filesystem_size_bytes{fstype!~\"tmpfs|overlay|squashfs\"})",
+          "expr": "100 * (1 - node_filesystem_avail_bytes{job=\"node\",fstype!~\"tmpfs|overlay|squashfs\"} / node_filesystem_size_bytes{job=\"node\",fstype!~\"tmpfs|overlay|squashfs\"})",
           "legendFormat": "{{mountpoint}}"
         }
       ]
@@ -130,7 +130,7 @@
             "type": "prometheus",
             "uid": "memes-prometheus"
           },
-          "expr": "100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes",
+          "expr": "100 * node_memory_MemAvailable_bytes{job=\"node\"} / node_memory_MemTotal_bytes{job=\"node\"}",
           "legendFormat": "available"
         }
       ]
@@ -256,7 +256,7 @@
             "type": "prometheus",
             "uid": "memes-prometheus"
           },
-          "expr": "sum(rate(caddy_http_request_duration_seconds_count{code=~\"5..\"}[5m]))",
+          "expr": "sum(rate(caddy_http_request_duration_seconds_count{job=\"caddy\",server!=\"relay\",code=~\"5..\"}[5m]))",
           "legendFormat": "5xx/s"
         }
       ]
@@ -393,6 +393,15 @@
           },
           "expr": "up{job=~\"caddy|node\"}",
           "legendFormat": "{{job}}"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "memes-prometheus"
+          },
+          "expr": "pg_up{env=\"$env\"}",
+          "legendFormat": "database"
         }
       ]
     }

@@ -37,6 +37,18 @@
 			idle 2m
 		}
 	}
+	# The relay below, named so that its 502s (an application that is down) can be left out of the memes panels.
+	# A block of its own replaces the generic one above for this listener, so the limits are repeated.
+	servers :9181 {
+		name relay
+		max_header_size 16KB
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 60s
+			idle 2m
+		}
+	}
 }
 
 # The snippets quiet_log and memes_site are in snippets.caddy (shared with the staging Caddyfile, deploy/staging/edge/Caddyfile).
@@ -56,9 +68,37 @@ import snippets.caddy
 
 # Internal metrics listener: Caddy's own metrics for the Prometheus of the memes-obs project (job caddy, caddy:9180 over the memes-edge
 # network). Plain http, no TLS, never published (compose.yaml maps no 9180), and not reachable through any public hostname: the sites
-# above answer /metrics with 404. The admin API stays on its default loopback address inside the container.
+# above answer /metrics with 404. The admin API stays on its default loopback address inside the container. Only the memes-edge
+# network (and the container itself) is answered: the applications of network edge-apps are on this Caddy too.
 http://:9180 {
+	@outside not remote_ip 172.30.0.0/24 127.0.0.1/32
+	respond @outside 404
 	metrics
+}
+
+# Internal relay for the Prometheus of memes-obs, which is not on the network of the other applications (it has no
+# authentication and they must not reach it): GET /<service>:<port>/<...>/metrics is forwarded to that service. Never
+# published. Refused with 404: callers outside memes-edge (the applications themselves included), any other method or path,
+# and upstream names that are not another application's service: a dot (addresses, internet hosts), localhost and the
+# other loopback names (the admin API), caddy, the containers of this repository by every name Docker gives them on
+# memes-edge (compose also adds the bare service name: backend, metrics, prometheus) and a container id.
+http://:9181 {
+	@relay {
+		remote_ip 172.30.0.0/24 127.0.0.1/32
+		method GET
+		path_regexp relay ^/([a-z0-9][a-z0-9_-]*):([0-9]{1,5})(/(?:[^?#]*/)?metrics)$
+		not path_regexp ^/(localhost|ip6-localhost|ip6-loopback|caddy|backend|metrics|prometheus|api-[^:]*|metrics-[^:]*|memes-[^:]*|[0-9a-f]{12}):
+	}
+	handle @relay {
+		rewrite * {re.relay.3}
+		reverse_proxy {re.relay.1}:{re.relay.2} {
+			# the application's own name, not caddy:9181, which a host check would refuse
+			header_up Host {upstream_hostport}
+		}
+	}
+	handle {
+		respond 404
+	}
 }
 
 # Sites of other applications (APPS.md). Keep this import last: the files must not be able to open a global options block.

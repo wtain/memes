@@ -6,14 +6,10 @@ global:
 
 scrape_configs:
   # The backend metrics sidecars (alias metrics-<env> on the shared memes-edge network, published by memes-<env>'s compose).
+  # entrypoint.sh writes one target file per environment listed in env/obs.prod.env.
   - job_name: backend
-    static_configs:
-      - targets: ["metrics-metal:9102"]
-        labels: {env: metal}
-      - targets: ["metrics-general:9102"]
-        labels: {env: general}
-      - targets: ["metrics-it:9102"]
-        labels: {env: it}
+    file_sd_configs:
+      - files: ["/tmp/targets/backend-*.yml"]
 
   # Caddy's own metrics (the internal :9180 site of edge/Caddyfile; service name caddy on memes-edge).
   - job_name: caddy
@@ -21,16 +17,52 @@ scrape_configs:
       - targets: ["caddy:9180"]
 
   # postgres_exporter, one per environment (services postgres-exporter-<env> of compose.yaml in this directory, reached as
-  # postgres-exporter-<env>:9187 on the project network `obs`).
+  # postgres-exporter-<env>:9187 on the project network `obs`). Target files as for the backends.
   - job_name: postgres
-    static_configs:
-      - targets: ["postgres-exporter-metal:9187"]
-        labels: {env: metal}
-      - targets: ["postgres-exporter-general:9187"]
-        labels: {env: general}
-      - targets: ["postgres-exporter-it:9187"]
-        labels: {env: it}
+    file_sd_configs:
+      - files: ["/tmp/targets/postgres-*.yml"]
 
   - job_name: node
     static_configs:
       - targets: ["node-exporter:9100"]
+
+  # Applications of other repositories (edge/APPS.md), one target file each in /srv/obs/apps.d, re-read while running. Prometheus
+  # is not on their network: it asks the relay of the edge Caddy, http://caddy:9181/<service>:<port>/metrics. The `env` label
+  # belongs to the memes environments (the dashboards select on it), so it is dropped from targets and samples.
+  # The applications are not trusted: a redirect would be followed by Prometheus itself, on memes-edge, past the relay, and a
+  # huge page or huge labels would take the memory the memes metrics share.
+  - job_name: apps
+    follow_redirects: false
+    sample_limit: 1000
+    body_size_limit: 2MB
+    label_limit: 30
+    label_name_length_limit: 200
+    label_value_length_limit: 500
+    file_sd_configs:
+      - files: ["/etc/prometheus/apps.d/*.yml"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+      - source_labels: [__address__, __metrics_path__]
+        separator: ""
+        regex: (.+)
+        replacement: /$1
+        target_label: __metrics_path__
+      - target_label: job
+        replacement: apps
+      - action: labeldrop
+        regex: env
+      # A target file chooses the service, the port and the path, not how it is scraped.
+      - target_label: __scheme__
+        replacement: http
+      - target_label: __scrape_interval__
+        replacement: 15s
+      - target_label: __scrape_timeout__
+        replacement: 10s
+      - action: labeldrop
+        regex: __param_.*
+      - target_label: __address__
+        replacement: caddy:9181
+    metric_relabel_configs:
+      - action: labeldrop
+        regex: env

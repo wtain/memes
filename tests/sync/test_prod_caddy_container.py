@@ -115,13 +115,13 @@ def test_file_log_carries_the_same_filter_as_the_stdout_log_and_is_bounded():
 
 def test_metrics_listener_is_internal_and_public_sites_refuse_metrics():
     text = _caddyfile()
-    assert re.search(r"^http://:9180 \{\s*metrics\s*\}", text, re.M)
+    assert re.search(r"^http://:9180 \{\s*@outside not remote_ip 172\.30\.0\.0/24 127\.0\.0\.1/32\s*respond @outside 404\s*metrics\s*\}", text, re.M)
     global_block = text[:text.index("(quiet_log)")]
     assert re.search(r"^\tmetrics$", global_block, re.M)  # the global option (spec 5.4), not the per-server one
     assert not re.search(r"^\tservers \{[^}]*\bmetrics\b", global_block, re.M)
     assert "/metrics*" in re.search(r"@unmounted path ([^\n]*)", text).group(1)
     compose = (PROD / "edge" / "compose.yaml").read_text(encoding="utf-8")
-    assert "9180" not in compose and "2019" not in compose  # never published, admin API not exposed
+    assert "9180" not in compose and "9181" not in compose and "2019" not in compose  # never published, admin API not exposed
     assert "/var/log/caddy" in compose
 
 

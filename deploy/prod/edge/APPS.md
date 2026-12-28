@@ -109,6 +109,91 @@ folder by hand**: a bad one stops Caddy at its next restart, and every site with
 **Read a site file before installing it.** It becomes part of the proxy's configuration: it can forward to any container Caddy
 reaches, the memes backends included, past the restrictions of the memes sites.
 
+## Metrics in the monitoring stack (optional)
+
+The host runs a Prometheus (project `memes-obs`, see `../../../docs/observability.md`), and it can scrape your application too.
+Nothing in this repository changes: you add one small file on the server.
+
+```
+Prometheus ── memes-edge ──> Caddy :9181 ── edge-apps ──> blog-web:8000/metrics
+```
+
+Prometheus is not on your network, because it has no password. It asks Caddy, and Caddy asks your container.
+
+### 1. Serve the metrics
+
+Serve the Prometheus text format over plain HTTP at a path ending in `/metrics`, with any client library (`prometheus_client` for
+Python, `prom-client` for Node, `promhttp` for Go). The container must be on network `edge-apps`, listen on `0.0.0.0`, and be
+named after your application (section 2). An application without a website does the same: join `edge-apps`, skip the site file.
+
+- **No private data.** No user names, emails, addresses, ids, search text or file names in a metric name, label or value. Use
+  labels with a small fixed set of values (route templates, not paths). The metrics are kept for 30 days.
+- **Answer 200 directly.** Redirects are not followed: `/metrics` must not send the scrape on to `/metrics/` (FastAPI's
+  `app.mount("/metrics", ...)` does; use a route instead). The request arrives with the host name `blog-web:8000`, so add that
+  name if your framework checks it (Django `ALLOWED_HOSTS`, `TrustedHostMiddleware`).
+- **Keep it off your public site.** A `reverse_proxy` of the whole site also publishes `/metrics` to the internet. The safest
+  way is a second port that no site file forwards to (for example 9100). Otherwise put this in your site file, before the other
+  `handle` blocks (a plain `respond` line does nothing in a site that uses `handle`):
+
+  ```caddyfile
+  	@metrics path /metrics* /api/metrics*
+  	handle @metrics {
+  		respond 404
+  	}
+  ```
+
+  In a site with `handle` blocks this works as written. A site with a bare `reverse_proxy` line must wrap it in `handle { }`.
+  List every public path that reaches the endpoint: a prefix such as `/api/`, or your own metrics path. Check from outside,
+  expecting 404: `curl -I https://blog.example.com/metrics`.
+
+### 2. Register the target
+
+Keep `blog.metrics.yml` in your repository:
+
+```yaml
+- targets: ["blog-web:8000"]        # service name and port on edge-apps
+  labels: {app: blog}
+```
+
+Copy it to the server (the folder is created by `host/setup-host.sh`):
+
+```bash
+scp blog.metrics.yml <admin>@<vps>:blog.metrics.yml
+ssh -t <admin>@<vps> 'sudo install -m 0644 blog.metrics.yml /srv/obs/apps.d/blog.yml'
+```
+
+Prometheus reads the folder while it runs: no restart. The file name must end in `.yml`. Several containers are several entries
+under `targets`. For another path than `/metrics`, add the label `__metrics_path__: /internal/metrics` (it must still end in
+`/metrics`).
+
+### 3. Check it
+
+```bash
+ssh <admin>@<vps> "curl -s 'http://127.0.0.1:9090/api/v1/query?query=up%7Bjob%3D%22apps%22%7D'"
+```
+
+One result per target, value `"1"`. In Grafana (Explore), your series have `job="apps"`, `instance="blog-web:8000"` and your
+`app` label; select them with `{app="blog"}`. There is no ready-made dashboard for them.
+
+### Limits
+
+- Per target and scrape: at most 1000 samples, 2 MB, 30 labels a series, 200 characters a label name and 500 a label value. A page
+  over a limit fails as a whole (`up` is 0). Scrapes run every 15 s; a target file cannot
+  change that, the scheme (http) or add query parameters.
+- All applications share Prometheus's memory (200 MB) and its 2 GB of storage with the memes metrics. **Label values that keep
+  changing (ids, timestamps) use it up, whatever the limits above: Prometheus is then killed and restarted again and again, and the
+  memes metrics stop too.** Remove the target file, then restart Prometheus; if it still dies, its data has to be deleted.
+- The label `env` is reserved for the memes environments and is removed from your targets and samples.
+- The relay refuses a name with a dot, `localhost`, `caddy`, `backend`, `metrics`, `prometheus`, names starting with `api-`,
+  `metrics-` or `memes-`, and container ids. Do not give your service one of these names.
+- Only Prometheus can use the relay. Applications can neither call it nor read Prometheus.
+
+### Remove, or when `up` is 0
+
+Remove with `sudo rm /srv/obs/apps.d/blog.yml`; do this too when you remove the application. For a target that is down, look at the container, its network, the port, the path,
+and that it does not listen on `127.0.0.1` only. A file Prometheus cannot read is reported by
+`docker logs memes-obs-prometheus-1`; the other targets keep being scraped.
+
 ## More than one component
 
 Separate hostnames are the simplest: one block each. To put a frontend and an API on one hostname, route by path:
@@ -148,8 +233,8 @@ Do not commit the hash to a public repository.
 
 - **New version of the application:** `docker compose up -d` in its folder. The site file stays as it is.
 - **Changed site file:** run the same install command again.
-- **Remove:** first `sudo bash ~/memes/deploy/prod/host/install-site.sh blog --remove`, then `docker compose down`.
-- **List what is installed:** `ls /srv/edge/sites.d`.
+- **Remove:** first `sudo bash ~/memes/deploy/prod/host/install-site.sh blog --remove`, then `docker compose down`, and `sudo rm /srv/obs/apps.d/blog.yml` if you registered metrics.
+- **List what is installed:** `ls /srv/edge/sites.d` and `ls /srv/obs/apps.d`.
 
 ## When something is wrong
 
