@@ -82,7 +82,10 @@ cp env/<env>.prod.env.example env/<env>.prod.env        # fill in, chmod 600; th
 postgres/provision.sh render <env> "$PGCONF_DIR"        # writes pg_hba.conf, pg_ident.conf and postgresql.conf
 docker compose -p memes-<env> --env-file env/<env>.prod.env up -d db
 MEMES_PW_OWNER=... MEMES_PW_APP=... MEMES_PW_SYNC_W=... MEMES_PW_SYNC_R=... MEMES_PW_RO=... postgres/provision.sh apply <env>
-# the migrate service (`... --profile ops run --rm migrate`, part of the release) creates the schema, then:
+# install compose.yaml and the env file for the release script ("The deploy directory"):
+sudo install -m 0644 -o root -g root compose.yaml /opt/memes/deploy/compose.yaml
+sudo install -m 0600 -o root -g root env/<env>.prod.env /opt/memes/deploy/env/<env>.prod.env && rm env/<env>.prod.env
+# the first release (BACKEND_TAG in the env file is its sha) creates the schema, then:
 postgres/provision.sh grants <env>
 # by hand, after the first seed and the HNSW rebuild:
 #   ALTER DATABASE memes_<env> SET memes.state = 'serving';
@@ -138,7 +141,7 @@ The contract is the design's "Release runbook" (P5d); `sync.promote` refuses a p
 
 Below, `<env>` is `it`, `metal` or `general` and `SHA` is the **full** 40 character commit (H10 refuses a marker that is not the full sha, unless it equals `HEAD`).
 
-**0. Dev, before anything leaves the workstation.** The migration is additive between the migration and the restart (new columns nullable or with a server default, indexes `CONCURRENTLY`), so the old backend keeps working on the new schema. A migration that is not additive (drops or renames a column or table, adds a NOT NULL column without a default, rewrites a table under a lock) needs a maintenance window: stop the backend and run the release (the old image does not come back by itself). The tool does not analyse migrations; the author decides. `python -m sync.roles --env <env> --check` and `pytest tests/sync/` must pass: a new table needs its registry entry and a regenerated `deploy/prod/sql/roles.<env>.sql` in the same commit, or the grants step stops the release.
+**0. Dev, before anything leaves the workstation.** The migration is additive between the migration and the restart (new columns nullable or with a server default, indexes `CONCURRENTLY`), so the old backend keeps working on the new schema. A migration that is not additive (drops or renames a column or table, adds a NOT NULL column without a default, rewrites a table under a lock) needs a maintenance window: stop the backend and run the release with `--no-rollback`, so that a failure stops it instead of starting the old image on the new schema. The tool does not analyse migrations; the author decides. `python -m sync.roles --env <env> --check` and `pytest tests/sync/` must pass: a new table needs its registry entry and a regenerated `deploy/prod/sql/roles.<env>.sql` in the same commit, or the grants step stops the release.
 
 **1. Build and transfer (dev).** Tag with the commit, never `latest`:
 
@@ -153,7 +156,7 @@ docker save memes-backend:$SHA memes-migrate:$SHA | gzip | ssh <admin> 'gunzip |
 
 ```
 sudo /opt/memes/release.sh release <env> <SHA>                        # add --allow-migrations when it asks for it
-curl -fsS https://<host>/health
+curl -fsS https://<host>/api/diagnostics/health
 curl -fsS https://<host>/api/diagnostics/capabilities                 # "environment" must equal <env>
 ```
 
@@ -162,7 +165,9 @@ Do the next environment only after this one is healthy. `release.sh` (`host/rele
 1. Checks that both images of `<SHA>` are loaded, that compose accepts the configuration and that the database answers.
 2. Asks the new migrate image for pending migrations. If there are any, it refuses without `--allow-migrations`; with it, `backup.sh <env>` runs first (not for a database that was never released to).
 3. Runs the `migrate` service (`sync.release all`): `migrate` (`alembic upgrade head` as the owner; refuses unless `APP_ENV` equals `memes.environment` and the connection is the owner role of `memes_<env>`), `grants` (applies `roles.<env>.sql`: it revokes what the four service roles hold in schema `public`, grants exactly the registry's list and checks itself; one transaction) and `verify-grants` (compares the privileges of all four roles with the registry, and reports an unclassified or missing table). The job has no network, the socket volume is its only mount, and it never prints the url. The old backend keeps running.
-4. Writes `BACKEND_TAG`, restarts `backend` and `metrics`, waits for their health checks (the backend refuses to start on a `memes.environment` mismatch) and sets the `memes.revision` marker. If that fails it puts the previous tag and marker back.
+4. Writes `BACKEND_TAG`, restarts `backend` and `metrics`, waits for their health checks (the backend refuses to start on a `memes.environment` mismatch) and sets the `memes.revision` marker. If that fails it goes back to the release the marker named (not with `--no-rollback`).
+
+A release never starts or recreates `db`: after a change of its settings in `compose.yaml` or the env file, apply them yourself with `memes <env> up -d --wait db`. A dropped ssh session does not interrupt step 4; its output is also in `/var/lib/memes/<env>/release.log`.
 
 | Exit | Meaning |
 |---|---|
@@ -170,7 +175,7 @@ Do the next environment only after this one is healthy. `release.sh` (`host/rele
 | 1 | a step failed; the running backend is unchanged (the schema may already be migrated) |
 | 2 | refused, nothing was done: read the message |
 | 3 | the new release failed after the restart and the previous one is running again |
-| 5 | `ROLLBACK FAILED`: check the backend of that environment now |
+| 5 | `ROLLBACK FAILED`, or the backend was stopped by `--no-rollback`: check that environment now |
 
 `sudo /opt/memes/release.sh status <env>` prints the tag and the marker. The images need no `--compose-sha256`; that flag is for the automated deploy (`docs/superpowers/specs/2026-12-28-automated-prod-deploy-design.md`).
 
@@ -185,7 +190,7 @@ memes it ps
 
 **A changed `compose.yaml` is installed before its release**, from the copied tree: `sudo install -m 0644 -o root -g root compose.yaml /opt/memes/deploy/compose.yaml`.
 
-**Moving an existing host** (once), from `deploy/prod` on the VPS, after `setup-host.sh` installed the script. First read the values of `PGCONF_DIR`, `LOGS_DIR` and the other directories in each env file: they must be absolute paths outside the admin's home (compose would resolve a relative one against `/opt/memes/deploy`).
+**Moving an existing host** (once), from `deploy/prod` on the VPS, after `sudo bash host/setup-host.sh <env> --skip-sshd` installed the script (it also reinstalls the other programs of `/opt/memes` from the copied tree). First read the values of `PGCONF_DIR`, `LOGS_DIR` and the other directories in each env file: they must be absolute paths outside the admin's home (compose would resolve a relative one against `/opt/memes/deploy`).
 
 ```
 sudo install -m 0644 -o root -g root compose.yaml /opt/memes/deploy/compose.yaml
@@ -196,7 +201,7 @@ memes <env> ps
 rm env/<env>.prod.env                           # only when healthy, so that there is one copy
 ```
 
-To undo, before or after the last line: `sudo cp /opt/memes/deploy/env/<env>.prod.env env/`, `sudo chown "$USER" env/<env>.prod.env`, and run compose from `deploy/prod` as before.
+To undo, before or after the last line: `sudo cp /opt/memes/deploy/env/<env>.prod.env env/`, `sudo chown "$USER" env/<env>.prod.env`, `sudo rm /opt/memes/deploy/env/<env>.prod.env` (the script must not keep a second, stale copy), and run compose from `deploy/prod` as before.
 
 **3. Dev: sync.** `python -m sync.run --env <env>` (dry run), then with `--apply --plan-hash <hash>`, from a working tree whose relevant code is the released one. H10 compares the two `alembic_version` values, and the released commit with `HEAD` over the relevant paths only: everything `Dockerfile.backend` and `Dockerfile.migrate` COPY, plus `sync/`, `Storage/`, the Dockerfiles and their ignore files (markdown under `environments/` aside). Merges that touch nothing else (docs, tests, frontend, Android, batch jobs outside the images) need no release. A relevant path must also have no uncommitted or untracked file. The released commit must be present in the local repository (`git fetch`). A taxonomy or settings change is a code deploy (steps 1 and 2), not a promote.
 

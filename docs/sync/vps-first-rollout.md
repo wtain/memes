@@ -148,7 +148,7 @@ From `deploy/prod/` on the VPS.
    reads them: `sudo install -m 0644 -o root -g root compose.yaml /opt/memes/deploy/compose.yaml`,
    `sudo install -m 0600 -o root -g root env/it.prod.env /opt/memes/deploy/env/it.prod.env`, `rm env/it.prod.env`, and define the
    `memes` shell function (`deploy/prod/README.md`, "The deploy directory").
-3. **Postgres.** `postgres/provision.sh render it "$PGCONF_DIR"`; `memes it up -d db`; then
+3. **Postgres.** `postgres/provision.sh render it <the PGCONF_DIR of the env file>`; `memes it up -d db`; then
    `MEMES_PW_OWNER=... MEMES_PW_APP=... MEMES_PW_SYNC_W=... MEMES_PW_SYNC_R=... MEMES_PW_RO=... postgres/provision.sh apply it`
    (passwords on standard input as the script does, never an argument). Put `backup.env` and `restore.env` into `/etc/memes/it/`.
 4. **Images and migrate.** `docker save memes-backend:$SHA memes-migrate:$SHA | gzip | ssh <admin> 'gunzip | docker load'`; then on the VPS
@@ -180,7 +180,7 @@ Done once for `it` on 2026-12-25. What differs from the steps above:
 
 1. Open `https://<host>/api/auth/me`: `{"user": null}`. Open `https://<host>/`: the sign-in page. "Sign in with Google" lands at Google with
    `redirect_uri` on your host (a `redirect_uri_mismatch` error means the web client's URI differs from `cors.origins`).
-2. Sign in with the bootstrap address: you are admin. **Empty `AUTH_BOOTSTRAP_ADMIN_EMAIL`** in the env file and `up -d backend`.
+2. Sign in with the bootstrap address: you are admin. **Empty `AUTH_BOOTSTRAP_ADMIN_EMAIL`** (`sudoedit /opt/memes/deploy/env/it.prod.env`) and `memes it up -d backend`.
 3. People page: invite one friend by email and role; the friend signs in with that Google account (and, in Testing, is a test user).
 4. Phone: add the environment's URL as a custom environment, sign in. Release APK first; if Google shows a generic error, the
    release key's SHA-1 is not registered (section 2).

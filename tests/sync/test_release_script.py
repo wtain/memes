@@ -4,6 +4,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -28,15 +29,23 @@ pytestmark = pytest.mark.skipif(BASH is None, reason="bash not available")
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "${BACKEND_TAG:--} :: $*" >> "$FAKE_LOG"
 args="$*"
+cat >> "$FAKE_LOG.stdin"   # a compose client may read its stdin
 case "$args" in
-  "image inspect "*) exit "${FAKE_IMAGE:-0}" ;;
+  "image inspect "*) [ -n "${FAKE_MISSING_IMAGE:-}" ] && [[ "$args" == *":$FAKE_MISSING_IMAGE" ]] && exit 1
+    exit "${FAKE_IMAGE:-0}" ;;
   *" config -q") exit "${FAKE_CONFIG:-0}" ;;
-  *" run --rm migrate pending") exit "${FAKE_PENDING:-0}" ;;
-  *" run --rm migrate") exit "${FAKE_MIGRATE:-0}" ;;
+  *" migrate pending") exit "${FAKE_PENDING:-0}" ;;
+  *" -T migrate") exit "${FAKE_MIGRATE:-0}" ;;
   *" up -d "*)
     env_file=""; prev=""
     for a in "$@"; do [ "$prev" = "--env-file" ] && env_file=$a; prev=$a; done
     tag=$(sed -n 's/^BACKEND_TAG=//p' "$env_file")
+    echo "compose says: starting $tag"
+    if [ -n "${FAKE_PAUSE:-}" ] && [ ! -e "$FAKE_PAUSE.reached" ]; then
+      : > "$FAKE_PAUSE.reached"; while [ ! -e "$FAKE_PAUSE.go" ]; do sleep 0.1; done
+    fi
+    if [ -n "${FAKE_SIGNAL:-}" ] && [ "$tag" != "${FAKE_OLD:-}" ]; then kill -s "$FAKE_SIGNAL" "$PPID"; fi
+    if [ -n "${FAKE_DISK_FULL:-}" ]; then : > "$FAKE_DISK_FULL"; fi
     case " ${FAKE_UP_FAILS_TAG:-} " in *" $tag "*) exit 1 ;; esac ;;
   *"ALTER DATABASE"*RESET*) : > "$FAKE_MARKER" ;;
   *"ALTER DATABASE"*)
@@ -66,12 +75,16 @@ class Box:
         for name in ("docker", "backup"):
             (root / name).chmod(0o755)
 
-    def run(self, *args, **extra):
+    def environ(self, **extra):
         env = {k: v for k, v in os.environ.items() if k != "BACKEND_TAG"}
         env.update({"MEMES_DEPLOY_DIR": self.deploy.as_posix(), "MEMES_VARLIB": (self.root / "varlib").as_posix(),
                     "DOCKER": (self.root / "docker").as_posix(), "BACKUP": (self.root / "backup").as_posix(),
-                    "FAKE_LOG": self.log.as_posix(), "FAKE_MARKER": self.marker.as_posix(), **extra})
-        out = subprocess.run([BASH, str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=120)
+                    "FAKE_LOG": self.log.as_posix(), "FAKE_MARKER": self.marker.as_posix(), "FAKE_OLD": OLD, **extra})
+        return env
+
+    def run(self, *args, stdin="", **extra):
+        out = subprocess.run([BASH, str(SCRIPT), *args], input=stdin, capture_output=True, text=True,
+                             env=self.environ(**extra), timeout=120)
         assert SECRET not in out.stdout + out.stderr
         return out
 
@@ -100,14 +113,14 @@ def test_a_release_runs_the_steps_in_order_and_records_the_commit(box):
     out = box.run("release", "it", NEW)
     assert out.returncode == 0, out.stderr
     assert box.tag() == NEW and box.revision() == NEW
-    steps = [f"image inspect memes-backend:{NEW}", f"image inspect memes-migrate:{NEW}", "config -q", "run --rm migrate pending",
+    steps = [f"image inspect memes-backend:{NEW}", f"image inspect memes-migrate:{NEW}", "config -q", "migrate pending",
              "up -d", f"memes.revision = '{NEW}'"]
     positions = [box.position(s) for s in steps]
     assert positions == sorted(positions)
-    migrate = next(c for c in box.calls() if c.endswith("run --rm migrate"))
+    migrate = next(c for c in box.calls() if c.endswith("-T migrate"))
     assert migrate.startswith(f"{NEW} :: ")   # the new image migrates while the env file still names the old one
     assert "-p memes-it" in migrate and "--profile ops" in migrate
-    assert box.position("run --rm migrate pending") < box.calls().index(migrate) < box.position("up -d")
+    assert box.position("migrate pending") < box.calls().index(migrate) < box.position("up -d")
     assert not any(c.startswith("backup") for c in box.calls())
 
 
@@ -142,7 +155,7 @@ def test_bad_arguments_are_refused_before_docker_is_called(box, args):
 def test_a_refusal_changes_nothing(box, fake):
     assert box.run("release", "it", NEW, **fake).returncode == 2
     assert box.untouched()
-    assert not any(c.endswith("run --rm migrate") for c in box.calls())
+    assert not any(c.endswith("-T migrate") for c in box.calls())
 
 
 @pytest.mark.parametrize("fake", [{"FAKE_NO_DB": "1"}, {"FAKE_PENDING": "1"}, {"FAKE_MIGRATE": "3"}])
@@ -157,20 +170,20 @@ def test_migrations_need_the_flag(box):
     assert out.returncode == 2
     assert "--allow-migrations" in out.stderr
     assert box.untouched()
-    assert not any(c.endswith("run --rm migrate") or c.startswith("backup") for c in box.calls())
+    assert not any(c.endswith("-T migrate") or c.startswith("backup") for c in box.calls())
 
 
 def test_allowed_migrations_are_backed_up_first(box):
     out = box.run("release", "it", NEW, "--allow-migrations", FAKE_PENDING="4")
     assert out.returncode == 0, out.stderr
     backup = box.calls().index("backup it")
-    assert backup < next(i for i, c in enumerate(box.calls()) if c.endswith("run --rm migrate"))
+    assert backup < next(i for i, c in enumerate(box.calls()) if c.endswith("-T migrate"))
 
 
 def test_a_failed_backup_stops_before_the_migration(box):
     assert box.run("release", "it", NEW, "--allow-migrations", FAKE_PENDING="4", FAKE_BACKUP="1").returncode == 1
     assert box.untouched()
-    assert not any(c.endswith("run --rm migrate") for c in box.calls())
+    assert not any(c.endswith("-T migrate") for c in box.calls())
 
 
 def test_the_compose_file_hash_ignores_line_endings_and_refuses_a_difference(box):
@@ -204,30 +217,124 @@ def test_a_first_release_that_fails_has_nothing_to_go_back_to(box):
     assert "no previous release" in out.stderr
 
 
+@pytest.mark.skipif(subprocess.run([BASH or "false", "-c", "command -v flock"], capture_output=True).returncode != 0,
+                    reason="flock not available (the VPS has it)")
 def test_a_second_release_at_the_same_time_is_refused(box):
-    lock = box.root / "varlib" / "it" / ".release.lock"
-    lock.mkdir(parents=True)
-    holder = subprocess.Popen([BASH, "-c", "echo $$; sleep 60"], stdout=subprocess.PIPE, text=True)
+    lock = box.root / "varlib" / "it" / "release.lock"
+    lock.parent.mkdir(parents=True)
+    holder = subprocess.Popen([BASH, "-c", f"exec 9>'{lock.as_posix()}'; flock 9; echo held; sleep 60"],
+                              stdout=subprocess.PIPE, text=True)
     try:
-        (lock / "pid").write_bytes(holder.stdout.readline().encode())
+        assert holder.stdout.readline().strip() == "held"
         out = box.run("release", "it", NEW)
         assert out.returncode == 2 and "another release" in out.stderr
-        assert box.untouched() and lock.is_dir()
+        assert box.untouched()
     finally:
         holder.kill()
+        holder.wait()
 
 
-def test_a_lock_left_by_a_dead_process_is_taken_over(box):
-    lock = box.root / "varlib" / "it" / ".release.lock"
-    lock.mkdir(parents=True)
-    (lock / "pid").write_bytes(b"999999999\n")
+# ------------------------------------------------------------------------------------- the database is never recreated
+
+def test_a_release_never_starts_or_recreates_the_database(box):
     assert box.run("release", "it", NEW).returncode == 0
-    assert not lock.exists()
+    acting = [c for c in box.calls() if " run --rm " in c or " up -d " in c]
+    assert len(acting) == 3 and all("--no-deps" in c for c in acting), acting
 
 
-def test_a_database_that_was_never_released_to_is_not_backed_up(box):
-    """A new environment has no tables yet: backup.sh would fail and block its first release."""
+def test_the_callers_stdin_is_left_alone(box):
+    assert box.run("release", "it", NEW, stdin="metal\ngeneral\n").returncode == 0
+    assert Path(str(box.log) + ".stdin").read_text() == ""
+
+
+# ------------------------------------------------------------------------------------- the terminal or session goes away
+
+def _run_and_hang_up(box, **extra):
+    """Starts a release, closes its output while the new backend is starting, and returns the exit code."""
+    pause = (box.root / "pause").as_posix()
+    proc = subprocess.Popen([BASH, str(SCRIPT), "release", "it", NEW], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, env=box.environ(FAKE_PAUSE=pause, **extra))
+    deadline = time.monotonic() + 60
+    while not Path(pause + ".reached").exists():
+        assert proc.poll() is None and time.monotonic() < deadline, "the release never reached the restart"
+        time.sleep(0.05)
+    proc.stdout.close()
+    proc.stderr.close()
+    Path(pause + ".go").write_bytes(b"")
+    return proc.wait(timeout=60)
+
+
+def test_a_closed_output_does_not_stop_the_rollback(box):
+    assert _run_and_hang_up(box, FAKE_UP_FAILS_TAG=NEW) == 3
+    assert box.tag() == OLD and box.revision() == OLD
+
+
+def test_a_closed_output_does_not_turn_a_good_release_into_a_failure(box):
+    assert _run_and_hang_up(box) == 0
+    assert box.tag() == NEW and box.revision() == NEW
+
+
+def test_a_hangup_during_the_switch_does_not_interrupt_it(box):
+    assert box.run("release", "it", NEW, FAKE_SIGNAL="HUP").returncode == 0
+    assert box.tag() == NEW and box.revision() == NEW
+
+
+def test_a_termination_during_the_switch_goes_back(box):
+    assert box.run("release", "it", NEW, FAKE_SIGNAL="TERM").returncode == 3
+    assert box.tag() == OLD and box.revision() == OLD
+
+
+def test_the_compose_output_of_the_switch_is_kept_and_shown(box):
+    out = box.run("release", "it", NEW)
+    assert f"compose says: starting {NEW}" in out.stdout
+    assert f"compose says: starting {NEW}" in (box.root / "varlib" / "it" / "release.log").read_text()
+
+
+def test_a_rollback_that_cannot_rewrite_the_env_file_says_so(box):
+    shim = box.root / "shim"
+    shim.mkdir()
+    full = (box.root / "disk-full").as_posix()
+    (shim / "cp").write_bytes(f'#!/usr/bin/env bash\n[ -e "{full}" ] && exit 1\nexec /bin/cp "$@"\n'.encode())
+    (shim / "cp").chmod(0o755)
+    out = box.run("release", "it", NEW, FAKE_UP_FAILS_TAG=NEW, FAKE_DISK_FULL=full,
+                  PATH=str(shim) + os.pathsep + os.environ["PATH"])
+    assert out.returncode == 5, out.stderr
+    assert "ROLLBACK FAILED" in out.stderr
+
+
+# ------------------------------------------------------------------------------------- what to go back to
+
+def test_the_marker_names_the_way_back_when_the_env_file_is_ahead_of_it(box):
+    box.env_file.write_bytes(box.env_file.read_bytes().replace(OLD.encode(), NEW.encode()))
+    out = box.run("release", "it", NEW, FAKE_UP_FAILS_TAG=NEW)
+    assert out.returncode == 3, out.stderr
+    assert box.tag() == OLD and box.revision() == OLD
+
+
+def test_a_failed_first_release_does_not_go_back_to_itself(box):
     box.marker.write_bytes(b"")
-    out = box.run("release", "it", NEW, "--allow-migrations", FAKE_PENDING="4", FAKE_BACKUP="1")
-    assert out.returncode == 0, out.stderr
-    assert not any(c.startswith("backup") for c in box.calls())
+    box.env_file.write_bytes(box.env_file.read_bytes().replace(OLD.encode(), NEW.encode()))
+    out = box.run("release", "it", NEW, FAKE_UP_FAILS_TAG=NEW)
+    assert out.returncode == 5 and "no previous release" in out.stderr
+    assert sum(" up -d " in c for c in box.calls()) == 1
+
+
+def test_a_previous_image_that_is_gone_is_announced_and_not_started(box):
+    out = box.run("release", "it", NEW, FAKE_UP_FAILS_TAG=NEW, FAKE_MISSING_IMAGE=OLD)
+    assert out.returncode == 5 and "no previous release" in out.stderr
+    assert "WARNING" in out.stdout
+    assert sum(" up -d " in c for c in box.calls()) == 1
+
+
+def test_no_rollback_stops_the_backend_instead_of_starting_the_old_one(box):
+    out = box.run("release", "it", NEW, "--no-rollback", FAKE_UP_FAILS_TAG=NEW)
+    assert out.returncode == 5, out.stderr
+    assert sum(" up -d " in c for c in box.calls()) == 1
+    assert any(c.endswith("stop backend metrics") for c in box.calls())
+
+
+def test_an_env_file_without_a_tag_line_or_final_newline_is_not_glued(box):
+    box.env_file.write_bytes(b"MEMES_ENV=it\nLAST=value")
+    box.marker.write_bytes(b"")
+    assert box.run("release", "it", NEW).returncode == 0
+    assert box.env_file.read_text().splitlines() == ["MEMES_ENV=it", "LAST=value", f"BACKEND_TAG={NEW}"]
