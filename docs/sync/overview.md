@@ -76,7 +76,7 @@ These are numbered as in the decisions log of the epic README.
 1. **Identity handshake (H1 to H10)** before the first read of dev data or write of prod: right dev, right database name, right
    role (not superuser, not owner, no write on class P or X tables), the prod database marker `memes.environment`, the public
    capabilities answer, the gate's environment, not the same server as dev, id overlap, serving/seeding state, and the release check
-   (alembic version equal and `memes.revision` equal to the dev working tree's commit). Details: [troubleshooting.md](troubleshooting.md).
+   (alembic version equal, and no prod-relevant path differs between the `memes.revision` commit and the dev working tree). Details: [troubleshooting.md](troubleshooting.md).
 2. **Per-environment everything**: database, roles, passwords, SSH keys, ports and compose project are separate for `metal`,
    `general` and `it`; a credential of one never works for another, and the tool compares every side with `--env`.
 3. **Guards**, all evaluated before any write (exit 3 when tripped; the dry run exits 0 and shows them): zero promotable images,

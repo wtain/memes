@@ -6,8 +6,8 @@ canary: smallest), then `metal`, then `general`. Commands are explained in [comm
 
 ## Before either flow
 
-- The stack of this environment is up on the VPS and released at the commit you are running from (the working tree's `git rev-parse HEAD`
-  must equal the database marker `memes.revision`; step H10). The release steps are in [deploy/prod/README.md](../../deploy/prod/README.md).
+- The stack of this environment is up on the VPS and released from the code you are running (no relevant path differs between the database
+  marker `memes.revision` and your committed working tree; step H10). The release steps are in [deploy/prod/README.md](../../deploy/prod/README.md).
 - Workstation setup is done: `environments/.env.<env>.sync` (two passwords), the three `ssh` host aliases of the environment, and the
   tracked settings `sync.dev.database` and `sync.prod.api_url` filled ([prod-operations.md](prod-operations.md)).
 - The dev database runs the SAME Postgres image as prod (the digest pinned in `deploy/prod/compose.yaml`: Postgres 18.7, pgvector 0.8.7) and
@@ -64,7 +64,7 @@ running the same command again**; there is no wipe mode and none is needed.
 The cycle is: **pull, dry run, review, apply, verify.** `sync.run` does all of it; run the steps alone only for rehearsal or repair.
 
 1. **Release first if code or schema changed** (migration additive, grants verified, `memes.revision` set). A promote refuses a prod whose
-   `alembic_version` or `memes.revision` differs from the dev working tree (H10): check out the released commit before syncing.
+   `alembic_version` differs from dev's, or whose released commit differs from the dev working tree in a relevant path (H10).
 2. **Dry run:** `python -m sync.run --env <env>`. It plans the pull (what prod readers did since the last pull), the files, the data and a
    verify of the drift. Exit 0, a report folder, a plan hash and the apply command are printed.
 3. **Review `report.md`** (open `report.json` for complete id lists):

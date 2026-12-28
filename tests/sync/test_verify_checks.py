@@ -156,7 +156,7 @@ def test_d1_compares_schema_postgres_extensions_and_revision():
     assert data.check_d1(facts(), facts(revision="ABC "), " abc").status == OK
     c = data.check_d1(facts(), facts(alembic=("head2",), major=17, ext=(("vector", "0.9"),), revision=None), "abc")
     assert c.status == ERROR and c.detail == "alembic_differs,major_differs,ext_differs,revision_unset"
-    assert data.check_d1(facts(), facts(revision="def"), "abc").detail == "revision_mismatch"
+    assert data.check_d1(facts(), facts(revision="def"), "abc").detail == "revision_invalid"
     assert data.check_d1(facts(), facts(), None).detail == "dev_git_sha_unknown"
 
 

@@ -154,7 +154,7 @@ python -m tools.staging status    # addresses, then `docker compose ps` of both 
 Postgres (database `memes_it`, the roles of `deploy/prod/sql/roles.it.sql`) and starts db, backend, metrics, host and Caddy. A rebuild
 after a code change is `up` again. The database is now in state `seeding`, as a freshly provisioned VPS is.
 
-Set the revision marker to the commit the images were built from (handshake H10 compares it with `git rev-parse HEAD`; on the VPS
+Set the revision marker to the commit the images were built from (handshake H10 compares the relevant paths of that commit with `HEAD`; on the VPS
 this is release step 3 of `deploy/prod/README.md`):
 
 ```sh
