@@ -23,7 +23,7 @@ prints the URL and writes no file unless you pass `--csv PATH`.
 ## Guests
 
 Searches and impressions of visitors who were not signed in (prod only) are left out of all three views. Add
-`--include-guests` (CLI) or check "Include guests" (admin page) to count them. A guest's rows and a signed-in caller's
+`--include-guests` (CLI) or check "Include guests" (admin page) to count them; the title of the CLI report says "guests excluded" or "guests included". A guest's rows and a signed-in caller's
 rows are never treated as one paged search or one session. A database whose tables have no `guest` column yet counts
 everything.
 

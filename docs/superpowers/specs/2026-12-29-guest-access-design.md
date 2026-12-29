@@ -105,13 +105,17 @@ All per client address, per worker process (the effective limit is up to twice t
 | Setting | Prod | Applies to |
 |---|---|---|
 | `abuse.guest_reads_per_min` | 90 | every guest request on a `GUEST` route (a meme page costs about eight) |
-| `abuse.guest_search_per_min` | 20 | additionally, `GET /api/images` with a query or facets, per request (each result page counts) |
+| `abuse.guest_search_per_min` | 20 | additionally, `GET /api/images` with a query or facets, per request (each result page counts); `GET /api/recommendations` with a text; `GET /api/concepts/top-images` (it compares every image with the concept's examples, without an index) |
+| `abuse.guest_recording_per_min` | 200 | history and impression rows of guests together; over it the rows are skipped and the response is served |
 | `abuse.guest_max_page_size` | 20 | a larger `limit` from a guest is silently lowered to this, on every paged `GUEST` route |
 
 - Over a limit: 429 with `Retry-After: 60`, counted in the existing refusal metric with scopes `guest_read` and
-  `guest_search`.
-- The existing input caps (`max_q_chars`, `max_facets`, `max_facet_value_chars`) and the recording budget apply to
-  guests as to everyone.
+  `guest_search`. A skipped recording counts there as `guest_recording`.
+- The existing input caps (`max_q_chars`, `max_facets`, `max_facet_value_chars`) apply to guests as to everyone.
+- The recording budget of guests is their own: they never use up `abuse.recording_per_min` of a signed-in user at the
+  same address. `0` (the developer default) means no separate budget. Without it one address could add about 1,200 rows
+  a minute per worker. Many addresses still add up.
+- Because of the shared limit, opening a concept page counts as `search` in the guest metric.
 - The Home page checks its example searches with up to four queries in a new tab; they count against the search
   limit.
 - No depth cap: the cursor is made on the client side of the connection and can be forged.
@@ -160,7 +164,7 @@ All per client address, per worker process (the effective limit is up to twice t
 
 ## Rollout
 
-Per environment, `it` first, then `general` and `metal`; release tooling and runbooks as for any schema change.
+Per environment, `it` first, then `metal`, then `general`; release tooling and runbooks as for any schema change.
 
 1. Run the migration on dev and prod.
 2. Release the backend and web; update the edge's Caddy snippet (with or before the first environment).
@@ -168,7 +172,8 @@ Per environment, `it` first, then `general` and `metal`; release tooling and run
    the Android app still shows its sign-in screen.
 4. Watch the guest counter, refusals and bandwidth before releasing the next environment.
 
-Rollback: set `auth.anonymous_access: closed` and release.
+Rollback: set `auth.anonymous_access: closed` and release; the quick way without a build is in `deploy/prod/README.md`,
+"Releasing guest access".
 
 ## Testing
 
@@ -186,6 +191,8 @@ Rollback: set `auth.anonymous_access: closed` and release.
 - Third-party memes become public. A complaint is answered by manual work on the VPS until #343, and there is no
   contact on the site until #344.
 - A patient scraper on one address, or many addresses, can still copy a library.
+- A disabled or revoked Android session keeps browsing as a guest in an app that still looks signed in, until a `USER`
+  route answers 401: a `GUEST` route serves a stale token as a guest and gives the app no sign that the session ended.
 - Guest search text is stored and pulled to dev; it is untrusted input, like other pulled text.
 
 ## Left to the builder

@@ -222,17 +222,52 @@ watch `du -sh /srv/memes/<env>/contributions-inbox`.
 
 - **Migration `b3e8d1a6c927`** adds `guest` to `search_history` and `meme_impressions`. The dev databases (metal, general, it) need
   `alembic upgrade head` as soon as this code is in the checkout the dev backends run from, or history and impression rows are
-  silently lost and `GET /api/history` answers 500. Prod is migrated before the new backend starts (step 2); a sync pull refuses
-  until both sides have the column. Run it at a quiet moment: the `ALTER TABLE` takes a brief exclusive lock and sets no
-  `lock_timeout`.
+  lost (each failed write only logs a warning, the search itself still answers) and `GET /api/history` answers 500. Prod is migrated
+  before the new backend starts: the first release of each environment that carries this migration needs `--allow-migrations` (step 2;
+  `release.sh` refuses without it and takes a backup first with it). A sync pull refuses until both sides have the column.
+  Run it at a quiet moment: the `ALTER TABLE` takes a brief exclusive lock and sets no `lock_timeout`.
 - **Releasing an environment opens it** (its prod overlay sets `auth.anonymous_access: guest`): steps 1 to 3 and the web build
-  (`docs/sync/prod-operations.md`). Order: `it` first, watch the guest counter, refusals and bandwidth, then `general`, then `metal`.
+  (`docs/sync/prod-operations.md`). Order: `it`, then `metal`, then `general`. Before each one, write down the sha that
+  `sudo /opt/memes/release.sh status <env>` prints: it is the way to close the site quickly (below).
+- **Watch before the next environment**, for a few days:
+  - Grafana: "Guest requests by kind" (Usage), refusals by scope (Health; `guest_read`, `guest_search`, `guest_recording`), bandwidth.
+  - Growth of the impression rows (one address can add at most 200 rows a minute per worker, `abuse.guest_recording_per_min`; many
+    addresses add up, and nothing deletes the rows):
+
+    ```
+    memes <env> exec -u postgres db psql -X -d memes_<env> \
+      -c "select date(shown_at) as day, guest, count(*) from meme_impressions where shown_at > now() - interval '7 days' group by 1, 2 order by 1, 2" \
+      -c "select pg_size_pretty(pg_total_relation_size('meme_impressions'))"
+    ```
+  - CPU of the database: `sudo docker stats --no-stream`, the `db` container of `memes-<env>`.
+- **Before `general`, measure `GET /api/concepts/top-images` there.** It compares every active image with every example image of the
+  concept, without an index, and `general` has the most images. Before the release that opens it, sign in on the prod site, open several
+  concepts (also the ones with the most example images) and read the duration of the request in the browser's network panel, with
+  `sudo docker stats` open on the VPS. A guest may make 20 of these a minute per worker (`abuse.guest_search_per_min`,
+  shared with searches). If one takes seconds, do not open `general` before the query is cheaper.
 - **Edge:** the `noindex` headers are in `edge/snippets.caddy`. Copy it to the VPS and recreate Caddy (from `edge/`:
   `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d --force-recreate caddy`; validate first, as in step 4 of
   "Starting `memes-obs`") with or before the first environment.
 - **Check signed out:** search, a meme page, a `429` after the limit, `/about`, the `X-Robots-Tag` headers. **Signed in:** unchanged.
   The Android app still shows its sign-in screen.
-- **Rollback:** set `auth.anonymous_access: closed` in `environments/settings.<env>.prod.yaml` and release.
+- **Closing the site again, quickly** (no new build): run the backend image from before guest access. `release.sh` cannot do it:
+  that image does not know migration `b3e8d1a6c927`, so the script refuses (exit 2, the database is ahead of the image). By hand,
+  as in "Rollback" below, with `<OLD>` the full sha written down before the release:
+
+  ```
+  sudo docker image inspect memes-backend:<OLD> >/dev/null && echo present     # else docker load it first
+  sudoedit /opt/memes/deploy/env/<env>.prod.env                           # BACKEND_TAG=<OLD>
+  memes <env> up -d --wait backend metrics
+  memes <env> exec -u postgres db psql -X -d memes_<env> -c "ALTER DATABASE memes_<env> SET memes.revision = '<OLD>'"
+  curl -s -o /dev/null -w '%{http_code}\n' 'https://<host>/api/images?limit=1'     # 401: closed
+  ```
+
+  The old backend runs on the new schema because the migration is additive (`guest` has a server default). Do not downgrade the
+  database. The web build can stay: it shows the sign-in page when the backend does not report guest access. This also takes back
+  everything else released since `<OLD>` (if that includes another migration, check that it is additive too), and `sync.run`
+  refuses (H10) until the environment is on a current release again.
+- **Closing it for good:** set `auth.anonymous_access: closed` in `environments/settings.<env>.prod.yaml`, build and release
+  (steps 1 and 2; no migration is pending, so no flag).
 
 ### First seed of an empty environment
 

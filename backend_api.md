@@ -69,10 +69,11 @@ Per client address and per worker process, off on dev:
 | Setting (prod value) | Effect on a guest |
 |---|---|
 | `abuse.guest_reads_per_min` (90) | every request on a `guest` route draws on it |
-| `abuse.guest_search_per_min` (20) | additionally, `GET /api/images` with a non-blank `q` or facets and `GET /api/recommendations` with a non-blank `q`; each result page counts |
+| `abuse.guest_search_per_min` (20) | additionally, `GET /api/images` with a non-blank `q` or facets and `GET /api/recommendations` with a non-blank `q` (each result page counts), and every `GET /api/concepts/top-images` (an expensive query; it therefore also counts as `search` in `guest_requests_total`) |
+| `abuse.guest_recording_per_min` (200) | history rows and impression rows together, instead of `abuse.recording_per_min`; over it the rows are skipped and the response is served. `0` = guests share `abuse.recording_per_min` |
 | `abuse.guest_max_page_size` (20) | a larger `limit` is silently lowered to this on every `guest` route that takes `limit` |
 
-Over a limit: `429` with `Retry-After: 60`, counted as `rate_limited_total{scope="guest_read"|"guest_search"}`. The history rows and impression rows of a guest are stored with `guest = true`.
+Over the read or the search limit: `429` with `Retry-After: 60`, counted as `rate_limited_total{scope="guest_read"|"guest_search"}`; skipped recordings count under `guest_recording`. The history rows and impression rows of a guest are stored with `guest = true`. `GET /api/images/meme/{image_id}` leaves the owner's `descriptionNote` out (`null`) for a guest.
 
 ### Start Google sign-in (web)
 
@@ -612,12 +613,12 @@ Search for memes with optional query, facets, and pagination.
   - `facets` (optional): Facet filter string
   - `cursor` (optional): Pagination cursor for next page
   - `record` (optional, default `true`): `false` suppresses the search-history row, the search impressions and the `searchId`; intended for admin tools (the comics editor) whose searches must not count as user searches.
-- **Ordering**: with a non-empty `q`, results are ordered by relevance (per-token best hit, source weight x match-tier weight, summed across tokens) plus a small capped popularity bonus (`weight * min(log2(popularity), max_log2)`, from `search.ranking.popularity.weight` and `.max_log2`; weight 0 turns it off), then by recency. Without `q` they are ordered by recency (unchanged). `nextCursor` stays an opaque string; relevance pages embed the score in it. A cursor in the other format (e.g. a recency cursor sent with `q`) is ignored and the listing restarts at the first page. Weights live in `search.ranking.*` in `environments/settings.yaml`.
+- **Ordering**: with a non-empty `q`, results are ordered by relevance (per-token best hit, source weight x match-tier weight, summed across tokens) plus a small capped popularity bonus (`weight * min(log2(popularity), max_log2)`, from `search.ranking.popularity.weight` and `.max_log2`; weight 0 turns it off), then by recency. Without `q` they are ordered by recency (unchanged). `nextCursor` stays an opaque string; relevance pages embed the score in it. A cursor in the other format (e.g. a recency cursor sent with `q`) is ignored and the listing restarts at the first page; a malformed one answers `422`. Weights live in `search.ranking.*` in `environments/settings.yaml`.
 - **Pagination contract**: `nextCursor` addresses the last returned item, so the next page neither skips nor repeats a result. This holds for `GET /api/images` (search), `GET /api/images/untagged`, `GET /api/images/no-ocr` and `GET /api/images/flagged`.
 - **Response**: `MemeSearchResponse`
 - **`searchId`** (optional string): the id of the `search_history` row this search wrote, for the client to pass on with a save (`POST /api/images/meme/{image_id}/saves?searchId=`) or a miss (`POST /api/history/{search_id}/not-found`), epic meme-popularity S6. Absent for the unfiltered browse feed (no `q`, no facets), when the history write failed, and when `popularity.search_outcomes.enabled` is false.
 - **Impressions**: every image in the returned page is recorded as a search impression in `meme_impressions` (epic meme-popularity, S1), "show more" pages included, but only when the request has a non-blank `q` or at least one facet: a listing with neither is the browse feed (Explore, the empty Search page) and is not recorded. Rank is the 1-based position within the page. Best effort: a failed write is logged and never changes the response; `popularity.impressions.enabled: false` switches it off. Needs the S1 migration (`meme_impressions`). Read the counts with `GET /api/images/meme/{image_id}/impressions`.
-- **Abuse bounds** (`abuse.*`, off on dev, set in `settings.prod.yaml`): on prod `q` longer than 512 characters, more than 10 facet values, or a facet value longer than 64 characters answer `422` before anything is queried. On prod the search history row is not written for the browse feed (`history.record_browse: false`), at most 50 impression rows are written per call (`popularity.impressions.max_rows_per_call`, 100 = no cap on dev), and history plus impression rows together draw on one per-client budget of `abuse.recording_per_min` rows a minute; over the budget the recording is skipped and the response is served unchanged (no `searchId` when the history row was skipped).
+- **Abuse bounds** (`abuse.*`, off on dev, set in `settings.prod.yaml`): on prod `q` longer than 512 characters, more than 10 facet values, or a facet value longer than 64 characters answer `422` before anything is queried. On prod the search history row is not written for the browse feed (`history.record_browse: false`), at most 50 impression rows are written per call (`popularity.impressions.max_rows_per_call`, 100 = no cap on dev), and history plus impression rows together draw on one per-client budget of `abuse.recording_per_min` rows a minute (a guest on `abuse.guest_recording_per_min`, see [Guest access](#guest-access)); over the budget the recording is skipped and the response is served unchanged (no `searchId` when the history row was skipped).
 - **Cache**: no-cache
 - **Example**: `GET /api/images?q=funny&limit=50`
 
@@ -695,7 +696,7 @@ Retrieve detailed information about a specific meme.
 - **Path Parameters**:
   - `image_id`: Unique identifier of the image
 - **Response**: `Meme` — includes `descriptionNote` (string, optional — the image's
-  human-written note, absent if none set)
+  human-written note, absent if none set, and always absent for a [guest](#guest-access))
 - **Example**: `GET /api/images/meme/abc123`
 
 #### Set Description Note
@@ -1311,7 +1312,7 @@ GET /api/recommendations
 | `q`       | string | —                    | Optional search query. Tokenized and lemmatized per word (Russian words normalized to dictionary form via pymorphy3; other languages lowercased; pure-digit tokens like years are kept as-is). All resulting lemmas must match (AND), each against either the image's precomputed OCR-lemma index (`ocr_lemmas`, built offline by `batch/build_ocr_lemmas.py`) or some tag value (case-insensitive equality). Matching is per-image, not per-OCR-line, so a multi-word query matches even when its words came from different OCR-detected lines on the same meme. Empty string is treated as no query. |
 | `seed`    | int    | server-random        | Randomization seed. On the first call (no `cursor`) a seed controls the shuffle. If omitted, the server picks one. On subsequent pages the seed is read from the `cursor` and the URL param is ignored (a mismatch is logged as a warning). |
 | `limit`   | int    | 20                   | Items per page (1–100). |
-| `cursor`  | string | —                    | Opaque pagination token from the previous response. Encodes `{seed, last_hash}` where `last_hash = md5(last_item_id || seed)`. |
+| `cursor`  | string | —                    | Opaque pagination token from the previous response. Encodes `{seed, last_hash}` where `last_hash = md5(last_item_id || seed)`. A malformed one answers `422`. |
 
 **Response** `200 OK` — `MemeSearchResponse`:
 
@@ -1362,7 +1363,8 @@ Get the top-ranked images associated with a specific concept. Only `active` imag
 - **Method**: `GET`
 - **Query Parameters**:
   - `concept_id`: ID of the concept
-- **Response**: `MemeSearchResponse`
+- **Response**: `MemeSearchResponse` (empty for a concept without matching images); `404` for an unknown concept
+- **Limit**: a [guest](#guest-access) request draws on `abuse.guest_search_per_min`, like a search (`429` with `Retry-After: 60`)
 - **Example**: `GET /api/concepts/top-images?concept_id=5`
 
 #### Get Concepts for Image
@@ -1384,7 +1386,7 @@ Retrieve details of a specific concept.
 - **Method**: `GET`
 - **Path Parameters**:
   - `concept_id`: Unique identifier of the concept
-- **Response**: `Concept`
+- **Response**: `Concept`; `404` for an unknown concept
 - **Example**: `GET /api/concepts/5`
 
 ### Trends

@@ -169,8 +169,9 @@ Done once for `it` on 2026-12-25. What differs from the steps above:
 
 - Edge: `IT_HOST` is `it.<server-ip>.sslip.io` (Caddy gets a real certificate for it); an environment that is not up yet gets
   `http://<env>.invalid`, so no certificate is requested. The hostname stays in `env/edge.prod.env` on the server, never in the repository.
-- `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` are `not-configured`: the backend starts and refuses every sign-in, so
-  only anonymous routes answer.
+- `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` are `not-configured`: the backend starts and refuses every sign-in.
+  Only the anonymous routes answer and, with guest access on (`auth.anonymous_access: guest`, set in the prod overlays), the guest ones:
+  anyone who has the address can view and search, so the site is open from this moment.
 - `setup-host.sh` for an environment without its stack: no key options, with `--skip-systemd`.
 - The backend logs `Control server error: [Errno 30] Read-only file system: '/.gunicorn'` once at start; requests are not affected.
 - Memory with `it` and the edge running, before any data: about 1 GB used on the host (backend 190 MiB, Postgres 56 MiB,
@@ -178,7 +179,8 @@ Done once for `it` on 2026-12-25. What differs from the steps above:
 
 ## 6. First sign-in and the day after
 
-1. Open `https://<host>/api/auth/me`: `{"user": null}`. Open `https://<host>/`: the sign-in page. "Sign in with Google" lands at Google with
+1. Open `https://<host>/api/auth/me`: `{"user": null}`. Open `https://<host>/`: the front page, open to signed-out visitors, with a
+   "Sign in" link (with `auth.anonymous_access: closed` the sign-in page comes up instead). On the sign-in page "Sign in with Google" lands at Google with
    `redirect_uri` on your host (a `redirect_uri_mismatch` error means the web client's URI differs from `cors.origins`).
 2. Sign in with the bootstrap address: you are admin. **Empty `AUTH_BOOTSTRAP_ADMIN_EMAIL`** (`sudoedit /opt/memes/deploy/env/it.prod.env`) and `memes it up -d backend`.
 3. People page: invite one friend by email and role; the friend signs in with that Google account (and, in Testing, is a test user).
