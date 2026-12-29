@@ -1,0 +1,199 @@
+# Guest access on prod: view and search
+
+Status: draft
+
+Originates from: `2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md` (section 5), issue
+[#342](https://github.com/wtain/memes/issues/342).
+
+Related, separate work: [#343](https://github.com/wtain/memes/issues/343) (hide a published meme on prod),
+[#344](https://github.com/wtain/memes/issues/344) (takedown contact address),
+[#139](https://github.com/wtain/memes/issues/139) (limits across workers).
+
+## Intent
+
+A visitor who is not signed in can view and search all three prod sites, under tighter limits than signed-in users,
+and their searches are recorded and marked as guest. Two motives: basic functionality for guests is useful in itself,
+and public content may help with Google's "deceptive site" judgement of the domain (a bonus, not a success
+criterion).
+
+This reverses a product choice of the auth epic (invite-only). Accounts stay invite-only.
+
+## Goals
+
+- Guests browse and search `metal`, `general` and `it`.
+- Each route a guest may call is named one by one; a new route stays closed until someone marks it.
+- Guests are rate limited per address; signed-in users are not affected.
+- Guest searches and impressions are stored with a `guest` mark; discovery reports leave them out by default.
+- Search engines index the front page only.
+- A short About page (English and Russian) says that searches are recorded without a name or address.
+
+## Non-goals
+
+- Android guest mode: the app keeps requiring sign-in. No new APK is needed.
+- A way to hide a published meme (#343). The owner decided guest access does not wait for it.
+- A takedown address on the About page (#344). Until it is built, a visitor cannot reach the owner through the site.
+- Terms of use or a formal privacy policy.
+- Exact limits across the two gunicorn workers (#139), limits in Caddy, a paging depth cap.
+- Self sign-up.
+
+## Anti-goals
+
+- A guest can write anything except a page view and the search and impression rows their reading produces.
+- A signed-in user sees new limits or new friction.
+- Guest or crawler traffic silently changes what the discovery reports say.
+
+## Approaches
+
+1. **A guest marking in `ROUTE_POLICY` (chosen).** A new verdict in the one list that controls access. One place for
+   access and limits; default deny holds. Cost: the central gate changes and needs careful tests.
+2. **A separate guest route list plus a per-route limit dependency.** Smaller change to the gate, but two places to
+   keep in step, and a route can be opened without a limit.
+3. **Limits in Caddy.** Exact limits across workers, but the proxy cannot verify a session (a fake cookie skips the
+   guest limit) and it needs a custom Caddy build.
+
+Rejected earlier: turning on the existing `browse` mode, which opens every `USER` route, including bug-report
+uploads and saves.
+
+## Design
+
+### Access
+
+- `ROUTE_POLICY` gets a verdict `GUEST`: minimum role `user` when guest access is off, open to anonymous callers
+  under guest limits when it is on.
+- `auth.anonymous_access` takes `closed` (default) or `guest`. `browse` is removed (nothing sets it outside tests);
+  any other value is a startup error, as today.
+- The three `settings.<env>.prod.yaml` set `guest`, so each environment opens when it is released.
+- `GUEST` routes:
+
+  | Route | Note |
+  |---|---|
+  | `GET /api/images` | browse and search |
+  | `GET /api/images/trending` | |
+  | `GET /api/images/meme/{id}` | |
+  | `GET /api/images/meme/{id}/popularity` | |
+  | `GET /api/images/meme/{id}/saves` | count only; `POST` stays `USER` |
+  | `GET /api/images/{id}/similar` | |
+  | `GET /api/images/{id}/descriptions` | |
+  | `GET /api/concepts`, `/for-image`, `/top-images`, `/{id}` | |
+  | `GET /api/recommendations` | |
+  | `GET /api/images/meme/{id}/impressions` | counts only; every meme page calls it |
+  | `POST /api/telemetry/pageview` | existing telemetry limit applies too |
+
+  Everything else keeps its verdict. In particular saves, bug reports, "not found" reports, meme-from-text,
+  contributions and uploads need an account.
+- On a `GUEST` route the gate always resolves the caller (ruling R9 does not apply). Without a token this costs no
+  database query. A token that is expired, revoked or unknown is served as a guest, not refused: a 401 would leave
+  a stale cookie failing every request. A failed session lookup stays 503.
+- With guest access on, the share page treats an anonymous visitor as a browser user (redirect to the meme page),
+  not the image-only page.
+- The image bytes (`/api/images/{id}`) stay `ANON` and unlimited, as today: share pages and link previews need them.
+
+### Capabilities
+
+- `capabilities.auth` gets an optional boolean `guestAccess`.
+- `anonymousAccess` keeps its schema and reports `closed` on prod, also when guest access is on. Installed Android
+  builds treat any other value as "no sign-in needed", so this is what keeps them requiring sign-in. Dev keeps
+  `browse`.
+- `features` for an anonymous caller follow the effective verdicts (so `concepts` is true for a guest).
+
+### Limits
+
+All per client address, per worker process (the effective limit is up to twice the value), off on dev.
+
+| Setting | Prod | Applies to |
+|---|---|---|
+| `abuse.guest_reads_per_min` | 90 | every guest request on a `GUEST` route (a meme page costs about eight) |
+| `abuse.guest_search_per_min` | 20 | additionally, `GET /api/images` with a query or facets, per request (each result page counts) |
+| `abuse.guest_max_page_size` | 20 | a larger `limit` from a guest is silently lowered to this, on every paged `GUEST` route |
+
+- Over a limit: 429 with `Retry-After: 60`, counted in the existing refusal metric with scopes `guest_read` and
+  `guest_search`.
+- The existing input caps (`max_q_chars`, `max_facets`, `max_facet_value_chars`) and the recording budget apply to
+  guests as to everyone.
+- The Home page checks its example searches with up to four queries in a new tab; they count against the search
+  limit.
+- No depth cap: the cursor is made on the client side of the connection and can be forged.
+
+### Recording and reports
+
+- `search_history` and `meme_impressions` get `guest boolean not null default false` (one Alembic migration).
+  "Guest" means no valid session on a prod request; dev rows are never guest. Every recording path on a `GUEST`
+  route sets it (search, similar).
+- The browse feed still writes no history row on prod (`history.record_browse`).
+- `record=false` stays honoured for guests (the Home page uses it), so a caller who wants to leave no row can.
+  Rate limits apply either way.
+- Sync: both tables are class P (pulled). The column has to exist on prod and dev before the next pull.
+- Discovery reports (queries, misses, memes; API, CLI `tools/discovery_report.py` and the web page) exclude guest
+  searches and guest impressions by default, with an "include guests" option. With guests included, the queries
+  report's tail-page window and the misses sessions are also partitioned by `guest`, so guest and signed-in rows
+  are never combined.
+- The misses report will show almost nothing for guests: a web search counts as a miss only when "I didn't find
+  it" is pressed, and guests have no such button. What guests search for and do not find shows in the queries
+  report (searches with no or few results). No new miss rule.
+- Metrics: a counter of guest requests with a bounded label `kind` (`read`, `search`), and a panel for it. No text,
+  address or id in any label (`docs/observability.md`).
+
+### Web (prod build)
+
+- With `guestAccess`, an anonymous visitor gets the app instead of the redirect to `/signin`. Menu: Search, Explore,
+  Recommendations, Trending memes, Concepts, plus Home and the meme page.
+- A "Sign in" link where the account menu is; the sign-in page offers "continue without signing in" and its line
+  "access is by invitation only" changes to: browsing is open, accounts are by invitation.
+- Hidden from guests: the "I didn't find it" button, and everything already gated by capability (contribute,
+  upload, people).
+- A 429 shows a translated "too many requests, try again in a minute, or sign in" message instead of the generic
+  load error.
+- New page `/about`, reachable signed out or in (also when guest access is off): what the site is, that searches are
+  recorded without name or address, that accounts are by invitation. Linked from the sign-in page and, for signed-out
+  visitors, from every page. English and Russian. No contact address yet (#344).
+- All new text goes through `t` (`en.ts`, `ru.ts`).
+
+### Indexing
+
+- Caddy (`deploy/prod/edge/snippets.caddy`) sends `X-Robots-Tag: noindex` on every path except `/`, including
+  `/api/*`, and `X-Robots-Tag: noimageindex` on `/`. Crawling is not blocked in `robots.txt`: Google has to fetch
+  the scripts and the API to render the front page.
+- The web build gets a `robots.txt` that allows everything (today the path returns the app's HTML), and
+  `index.html` gets a meta description.
+
+## Rollout
+
+Per environment, `it` first, then `general` and `metal`; release tooling and runbooks as for any schema change.
+
+1. Run the migration on dev and prod.
+2. Release the backend and web; update the edge's Caddy snippet (with or before the first environment).
+3. Check signed out: search, meme page, a 429 after the limit, `/about`, response headers; signed in: unchanged;
+   the Android app still shows its sign-in screen.
+4. Watch the guest counter, refusals and bandwidth before releasing the next environment.
+
+Rollback: set `auth.anonymous_access: closed` and release.
+
+## Testing
+
+- Stage policy: every `GUEST` route against anonymous, user and above, guest mode on and off; the route list itself
+  is asserted, so opening a route is a visible test change; wrong methods reveal nothing more than today.
+- A stale or forged token on a `GUEST` route is served as guest and is limited as one.
+- Limits: guest refused at the limit, signed-in caller not; page size lowered for guests only.
+- Recording: the mark on history and impression rows; reports with and without guests (integration, `ocrdb_test`).
+- Capabilities: `anonymousAccess` stays `closed` on prod with guest access on.
+- Web: gate, sign-in link, hidden controls, 429 message, About page in both languages.
+- One end-to-end check on the local staging stack (`tools.staging`) in guest mode, if the owner's staging is free.
+
+## Accepted risks
+
+- Third-party memes become public. A complaint is answered by manual work on the VPS until #343, and there is no
+  contact on the site until #344.
+- A patient scraper on one address, or many addresses, can still copy a library.
+- Guest search text is stored and pulled to dev; it is untrusted input, like other pulled text.
+
+## Left to the builder
+
+- How the guest mark reaches the recorders (a context variable like `current_client`, or a parameter).
+- The limit numbers may be tuned after watching `it`.
+- Wording of the About page and the messages.
+
+## Documentation to update
+
+`backend_api.md`, `docs/security/admin-permissions-todo.md`, section 5 of the auth design (an addendum),
+`docs/observability.md`, `docs/schema.md`, `docs/sync-registry.md` (if its notes change), `deploy/prod/README.md`,
+`CLAUDE.md` (the route verdict invariant).
