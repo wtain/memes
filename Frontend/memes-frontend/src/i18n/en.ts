@@ -45,6 +45,13 @@ export const en = {
   "signin.google": "Sign in with Google",
   "unreachable.message": "Can't reach the server.",
 
+  // about page
+  "about.title": "About",
+  "about.what": "A private meme search.",
+  "about.browsing": "Browsing is open to everyone.",
+  "about.recording": "Searches are recorded without your name or address.",
+  "about.accounts": "Accounts are by invitation only.",
+
   // concepts
   "concepts.modalTitle": "Concept: {name}",
   "concepts.loadFailed": "Could not load concepts",

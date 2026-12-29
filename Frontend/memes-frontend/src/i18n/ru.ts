@@ -51,6 +51,13 @@ export const ru: RuCatalog = {
   "signin.google": "Войти через Google",
   "unreachable.message": "Не удаётся связаться с сервером.",
 
+  // about page
+  "about.title": "О сайте",
+  "about.what": "Личный поиск по мемам.",
+  "about.browsing": "Смотреть мемы может каждый.",
+  "about.recording": "Поисковые запросы сохраняются без вашего имени и адреса.",
+  "about.accounts": "Аккаунты только по приглашению.",
+
   // concepts
   "concepts.modalTitle": "Концепт: {name}",
   "concepts.loadFailed": "Не удалось загрузить концепты",

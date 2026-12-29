@@ -39,6 +39,9 @@ export default function SignInPage() {
           <Link to={next} className="text-blue-600">{t("signin.continueAsGuest")}</Link>
         </p>
       )}
+      <p className="mt-4 text-sm">
+        <Link to="/about" className="text-gray-500 hover:underline">{t("about.title")}</Link>
+      </p>
     </div>
   )
 }

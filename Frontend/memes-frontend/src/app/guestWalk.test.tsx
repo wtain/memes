@@ -110,6 +110,7 @@ describe("a guest on a prod build", { timeout: 30_000 }, () => {
       await go(path)
       expect(router.state.location.pathname + router.state.location.search).toBe(path)
       expect(screen.getByRole("link", { name: "Sign in" })).toBeInTheDocument()
+      expect(screen.getByRole("link", { name: "About" })).toHaveAttribute("href", "/about")
       expect(refused, path).toEqual([])
     }
 

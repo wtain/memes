@@ -2,6 +2,7 @@ import { createBrowserRouter } from "react-router-dom"
 import AppLayout from "./AppLayout"
 import { AuthGate } from "../auth/AuthGate"
 import SignInPage from "../pages/SignInPage"
+import AboutPage from "../pages/AboutPage"
 import HomePage from "../pages/HomePage"
 import ExplorePage from "../pages/ExplorePage"
 import SearchPage from "../pages/SearchPage"
@@ -44,6 +45,7 @@ const memesApi: MemesApi = new HttpMemesApi(baseUrl)
 
 export const router = createBrowserRouter([
   { path: "/signin", element: <SignInPage /> },
+  { path: "/about", element: <AboutPage /> },
   {
     element: <AuthGate><AppLayout /></AuthGate>,
     children: [

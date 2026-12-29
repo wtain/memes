@@ -38,7 +38,12 @@ describe("SignInPage", () => {
 
   it("offers no way in without an account when guest access is off", () => {
     setup("/signin?next=%2Fsearch")
-    expect(screen.queryByRole("link")).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Continue without signing in" })).not.toBeInTheDocument()
+  })
+
+  it.each([false, true])("links to the About page (guest access %s)", guestAccess => {
+    setup("/signin", "anonymous", vi.fn(), guestAccess)
+    expect(screen.getByRole("link", { name: "About" })).toHaveAttribute("href", "/about")
   })
 
   describe("with guest access", () => {

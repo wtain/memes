@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react"
-import { Outlet, NavLink, matchPath, useLocation, useNavigate } from "react-router-dom"
+import { Link, Outlet, NavLink, matchPath, useLocation, useNavigate } from "react-router-dom"
 import { AccountMenu } from "../auth/AccountMenu"
+import { useIsGuest } from "../auth/useIsGuest"
 import { FeatureRouteGuard } from "../features/FeaturesProvider"
 import { FeaturesContext, useFeatureCheck } from "../features/useFeature"
 import type { Feature, Stage } from "../features/visibility"
@@ -105,6 +106,7 @@ export default function AppLayout() {
   const { t } = useI18n()
   const text = (label: Label) => ("key" in label ? t(label.key) : label.english)
   const { stage } = useContext(FeaturesContext)
+  const isGuest = useIsGuest()
   const menu = visibleMenu(isVisible, stage)
   const navigate = useNavigate()
   // Bumped on a re-click of the already-active nav link; combined with pathname into the
@@ -231,6 +233,12 @@ export default function AppLayout() {
           <Outlet key={`${location.pathname}:${resetNonce}`} />
         </FeatureRouteGuard>
       </main>
+
+      {isGuest && (
+        <footer className="mx-auto max-w-6xl px-4 pb-6 text-center text-sm">
+          <Link to="/about" className="text-gray-500 hover:underline">{t("about.title")}</Link>
+        </footer>
+      )}
     </div>
   )
 }
