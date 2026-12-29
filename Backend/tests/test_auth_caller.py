@@ -21,7 +21,9 @@ from Backend.app.auth import caller as caller_module
 from Backend.app.auth import sessions as sessions_module
 from Backend.app.auth.roles import Caller
 from Backend.app.auth.sessions import SESSION_COOKIE, clear_session_cookie
-from Backend.app.stage_policy import ANON, ROUTE_POLICY, USER, clear_policy_cache, current_caller, make_router
+from Backend.app.middleware import ClientContextMiddleware
+from Backend.app.services import abuse
+from Backend.app.stage_policy import ANON, GUEST, ROUTE_POLICY, USER, clear_policy_cache, current_caller, make_router
 
 OWN_ORIGIN = "https://general.example.invalid"
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
@@ -390,3 +392,114 @@ def test_real_origins_setting_empty_refuses_every_cookie_write(client, store, mo
     response = client.post("/api/auth-test/user", headers={"Origin": OWN_ORIGIN})
     assert response.status_code == (200 if own_passes else 403)
     assert client.get("/api/auth-test/user").status_code == 200   # reads are never refused
+
+
+# guest access (#342): a GUEST route always resolves the caller; an anonymous one is served under the guest limit in guest mode
+
+GUEST_URL = "/api/guest-test/read"
+
+
+@pytest.fixture
+def guest_app(monkeypatch, store):
+    """Client factory: `guest_app(mode)` is a prod app with one GUEST route (GET and POST) and prod's 90 guest reads a minute."""
+    class Values:
+        def __init__(self, values):
+            self.values = values
+
+        def get(self, key, default=None):
+            return self.values.get(key, default)
+
+    def build(mode):
+        monkeypatch.setattr(config.stage, "STAGE", "prod")
+        monkeypatch.setattr(stage_policy, "settings", Values({"auth.anonymous_access": mode}))
+        monkeypatch.setattr(abuse, "settings", Values({"abuse.guest_reads_per_min": 90}))
+        for method in ("GET", "POST"):
+            monkeypatch.setitem(ROUTE_POLICY, (method, GUEST_URL), GUEST)
+        clear_policy_cache()
+        router = make_router(prefix="/guest-test")
+
+        def read(caller: Caller = Depends(current_caller)):   # a sync handler: runs in a worker thread with a copied context
+            return {"role": caller.role.name, "via": caller.via, "guest": abuse.current_guest.get()}
+
+        router.get("/read")(read)
+        router.post("/read")(read)
+        app = FastAPI()
+        app.add_middleware(ClientContextMiddleware)
+        app.include_router(router, prefix="/api")
+        return TestClient(app, base_url="https://testserver")
+
+    # a frozen clock, so that the bucket does not refill while a test counts to 90
+    monkeypatch.setattr(abuse.limiter("guest_read"), "_clock", lambda: 1000.0)
+    abuse.reset_limiters()
+    yield build
+    abuse.reset_limiters()
+    clear_policy_cache()
+
+
+def test_the_91st_guest_read_is_429_and_signed_in_callers_are_unaffected(guest_app, store):
+    client = guest_app("guest")
+    store.add("tok")
+    # signed-in reads first: they spend nothing of the address's guest budget
+    for _ in range(100):
+        assert client.get(GUEST_URL, headers={"Authorization": "Bearer tok"}).status_code == 200
+    assert len(abuse.limiter("guest_read")) == 0
+    guests = [client.get(GUEST_URL) for _ in range(91)]
+    assert [r.status_code for r in guests] == [200] * 90 + [429]
+    assert guests[0].json() == {"role": "ANONYMOUS", "via": "none", "guest": True}
+    assert guests[-1].headers["retry-after"] == "60"
+    # and the same address still reads when signed in, by bearer and by cookie, unmarked
+    assert client.get(GUEST_URL, headers={"Authorization": "Bearer tok"}).json() == {"role": "USER", "via": "bearer", "guest": False}
+    client.cookies.set(SESSION_COOKIE, "tok")
+    assert client.get(GUEST_URL).json() == {"role": "USER", "via": "cookie", "guest": False}
+
+
+@pytest.mark.parametrize("kwargs", [
+    None, {"expires_at": NOW - timedelta(seconds=1)}, {"revoked_at": NOW}, {"user": FakeUser(status="disabled")},
+], ids=["forged", "expired", "revoked", "disabled"])
+@pytest.mark.parametrize("via", ["cookie", "bearer"])
+def test_a_token_without_a_session_is_served_and_charged_as_a_guest(guest_app, store, via, kwargs):
+    client = guest_app("guest")
+    if kwargs is not None:
+        store.add("stale", **kwargs)
+    headers = {"Authorization": "Bearer stale"} if via == "bearer" else {"Cookie": f"{SESSION_COOKIE}=stale"}
+    responses = [client.get(GUEST_URL, headers=headers) for _ in range(91)]
+    assert [r.status_code for r in responses] == [200] * 90 + [429]
+    assert responses[0].json() == {"role": "ANONYMOUS", "via": "none", "guest": True}
+    assert len(store.lookups) == 91
+
+
+def test_a_guest_without_a_token_costs_no_lookup(guest_app, store):
+    assert guest_app("guest").get(GUEST_URL).status_code == 200
+    assert store.lookups == []
+
+
+def test_closed_mode_refuses_anonymous_callers_and_charges_nobody(guest_app, store):
+    client = guest_app("closed")
+    store.add("tok")
+    for headers in ({}, {"Authorization": "Bearer forged"}):
+        response = client.get(GUEST_URL, headers=headers)
+        assert response.status_code == 401 and response.json() == {"detail": "Not authenticated"}
+    assert client.get(GUEST_URL, headers={"Authorization": "Bearer tok"}).json()["guest"] is False
+    assert len(abuse.limiter("guest_read")) == 0
+
+
+@pytest.mark.parametrize("mode", ["closed", "guest"])
+def test_a_failed_lookup_on_a_guest_route_is_503_not_a_guest(guest_app, store, mode):
+    client = guest_app(mode)
+    store.fail_with = RuntimeError("db down")
+    assert client.get(GUEST_URL, headers={"Authorization": "Bearer tok"}).status_code == 503
+    assert len(abuse.limiter("guest_read")) == 0
+
+
+def test_a_cross_site_cookie_write_is_still_403_in_guest_mode(guest_app, store):
+    client = guest_app("guest")
+    assert client.post(GUEST_URL).status_code == 200
+    response = client.post(GUEST_URL, headers={"Cookie": f"{SESSION_COOKIE}=stale", "Origin": "https://evil.example"})
+    assert response.status_code == 403 and response.json() == {"detail": "Bad origin"}
+
+
+def test_guest_mode_wrong_method_is_the_closed_answer_and_uncharged(guest_app, store):
+    client = guest_app("guest")
+    response = client.delete(GUEST_URL)
+    assert response.status_code == 401 and response.headers.get("allow") is None
+    assert len(abuse.limiter("guest_read")) == 0

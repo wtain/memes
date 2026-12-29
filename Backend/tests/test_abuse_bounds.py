@@ -240,6 +240,41 @@ async def test_the_browse_feed_is_recorded_on_dev(use_settings, wired_service):
     history.assert_called_once()
 
 
+# --- guest read limit and the guest mark (#342; the gate that uses them is tested in test_auth_caller.py) -----------------------------
+
+def test_guest_read_limit_values_per_stage():
+    import yaml
+    from pathlib import Path
+
+    environments = Path(__file__).resolve().parents[2] / "environments"
+    values = {name: yaml.safe_load((environments / name).read_text(encoding="utf-8"))["abuse"]["guest_reads_per_min"]
+              for name in ("settings.yaml", "settings.prod.yaml")}
+    assert values == {"settings.yaml": 0, "settings.prod.yaml": 90}
+
+
+def test_the_guest_mark_is_reset_for_every_request():
+    """All requests run in one context here, as on a kept-alive connection: a mark set by one must not reach the next."""
+    import asyncio
+
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(abuse.current_guest.get())
+        abuse.current_guest.set(True)
+
+    async def run():
+        middleware = ClientContextMiddleware(app)
+        for _ in range(2):
+            await middleware({"type": "http", "client": ("203.0.113.5", 1)}, None, None)
+        seen.append(abuse.current_guest.get())
+        abuse.current_guest.set(True)                          # even a mark left in the surrounding context
+        await middleware({"type": "http", "client": None}, None, None)
+
+    assert abuse.current_guest.get() is False
+    asyncio.run(run())
+    assert seen == [False, False, False, False]
+
+
 # --- 429 paths ------------------------------------------------------------------------------------------------------------------------
 
 def test_saves_answer_429_over_the_limit_and_204_on_dev(use_settings, service):

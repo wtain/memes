@@ -132,6 +132,7 @@ abuse:
   meme_search_per_min: 0        # POST /api/meme-from-text/search (Ollama parse + embed per call); over the limit: 429 (0 = off)
   auth_per_min: 10              # GET /api/auth/login/google, GET /api/auth/callback/google, POST /api/auth/token/google together; over the limit: 429
   contributions_per_min: 30     # the four contribution POSTs (/notes, /flags, /{id}/withdraw, /uploads) together (per client address); over the limit: 429
+  guest_reads_per_min: 0        # every request of a signed-out visitor on a GUEST route (Backend/app/stage_policy.py); over the limit: 429 (0 = off)
   recording_per_min: 0          # history rows + impression rows together; over the budget the recording is skipped and the response still served
   max_q_chars: 0                # GET /api/images q longer than this: 422 (0 = no cap)
   max_facets: 0                 # more facet values than this: 422 (0 = no cap)
@@ -412,7 +413,8 @@ batch_progress:
 
 # Accounts and roles (auth A1; docs/superpowers/specs/2026-12-03-auth-and-roles/). Prod only: dev enforces nothing.
 # anonymous_access: closed = every route needs at least a signed-in user except the ANON ones of
-# Backend/app/stage_policy.py; browse = USER routes are lowered to ANON at startup (anonymous browsing).
+# Backend/app/stage_policy.py; guest = its GUEST routes (view and search) are also open to signed-out visitors, under the
+# abuse.guest_* limits. Any other value stops the start.
 auth:
   anonymous_access: closed
   session_days: 30                # session cookie lifetime

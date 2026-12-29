@@ -306,8 +306,9 @@ def _capabilities_auth(monkeypatch, stage, client_id=None, anonymous_access="clo
 def test_capabilities_auth_on_prod(monkeypatch):
     assert _capabilities_auth(monkeypatch, "prod", "web-client.apps.example") == {
         "googleWebClientId": "web-client.apps.example", "anonymousAccess": "closed"}
-    assert _capabilities_auth(monkeypatch, "prod", "web-client.apps.example", "browse") == {
-        "googleWebClientId": "web-client.apps.example", "anonymousAccess": "browse"}
+    assert _capabilities_auth(monkeypatch, "prod", "web-client.apps.example", "guest") == {
+        # always closed on prod: installed Android builds read any other value as "no sign-in needed" (#342)
+        "googleWebClientId": "web-client.apps.example", "anonymousAccess": "closed"}
 
 
 @pytest.mark.parametrize("value", ["not-configured", "", None])

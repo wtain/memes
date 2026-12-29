@@ -19,11 +19,11 @@ import config.stage
 from Backend.app import stage_policy
 from Backend.app.auth.roles import ANONYMOUS_CALLER, DEV_CALLER, Caller, Role
 from Backend.app.stage_policy import (
-    ADMIN, ANON, ANONYMOUS_ACCESS_MODES, CONTRIBUTOR, DEV_ONLY, MIN_ROLE, ROUTE_POLICY, USER, clear_policy_cache,
+    ADMIN, ANON, ANONYMOUS_ACCESS_MODES, CONTRIBUTOR, DEV_ONLY, GUEST, MIN_ROLE, ROUTE_POLICY, USER, clear_policy_cache,
     current_caller, effective_verdict, make_router,
 )
 
-from .test_prod_stage import _probe
+from .test_prod_stage import _probe, _run
 
 NOT_FOUND = {"detail": "Not Found"}
 NOT_AUTHENTICATED = {"detail": "Not authenticated"}
@@ -45,9 +45,9 @@ def closed(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def browse(tmp_path_factory):
-    return _probe("general", tmp_path_factory.mktemp("roles-browse"),
-                  {"PROBE_ROLES": "1", "AUTH__ANONYMOUS_ACCESS": "browse"})
+def guest(tmp_path_factory):
+    return _probe("general", tmp_path_factory.mktemp("roles-guest"),
+                  {"PROBE_ROLES": "1", "AUTH__ANONYMOUS_ACCESS": "guest"})
 
 
 def _assert_matrix(out, expected_verdict):
@@ -71,22 +71,50 @@ def _assert_matrix(out, expected_verdict):
 
 
 def test_role_matrix_in_closed_mode(closed):
-    _assert_matrix(closed, lambda verdict: verdict)
+    _assert_matrix(closed, lambda verdict: USER if verdict == GUEST else verdict)
     # the matrix is not vacuous: anonymous callers are refused somewhere and served somewhere
     statuses = {r["status"] for r in closed["roles"]["matrix"]["anonymous"].values()}
     assert 401 in statuses and statuses - {401, 404}
 
 
-def test_browse_mode_lowers_user_to_anon(browse):
-    _assert_matrix(browse, lambda verdict: ANON if verdict == USER else verdict)
-    # browse lowers USER only: an ADMIN route (people, auth A2) or a CONTRIBUTOR route (contributions, A4) still refuses an anonymous caller
-    assert all(r["status"] != 401 for key, r in browse["roles"]["matrix"]["anonymous"].items()
-               if ROUTE_POLICY[tuple(key.split(" ", 1))] not in (ADMIN, CONTRIBUTOR))
+def test_guest_mode_opens_the_guest_routes_and_nothing_else(guest, closed):
+    _assert_matrix(guest, lambda verdict: ANON if verdict == GUEST else verdict)
+    before, after = closed["roles"]["matrix"], guest["roles"]["matrix"]
+    opened = {key for key, result in before["anonymous"].items()
+              if result["status"] == 401 and after["anonymous"][key]["status"] != 401}
+    assert opened == {f"{m} {p}" for (m, p), verdict in ROUTE_POLICY.items() if verdict == GUEST}
+    # reading the save count is open, saving is not; nor is any other write or a contributor's route
+    for key in ("POST /api/images/meme/{image_id}/saves", "POST /api/bug-reports", "POST /api/history/{search_id}/not-found",
+                "POST /api/meme-from-text/search", "POST /api/contributions/uploads"):
+        assert after["anonymous"][key]["status"] == 401, key
+    # a signed-in caller sees no difference
+    for role in ("user", "contributor", "admin"):
+        assert {k: r["status"] for k, r in after[role].items()} == {k: r["status"] for k, r in before[role].items()}, role
+
+
+def test_guest_mode_wrong_methods_answer_as_in_closed_mode(guest, closed):
+    assert guest["extra_calls"]["anonymous_wrong_method_user_path"] == {
+        **closed["extra_calls"]["anonymous_wrong_method_user_path"]}
+    assert guest["extra_calls"]["anonymous_wrong_method_user_path"]["status"] == 401
+    for name in ("dev_only_calls", "dev_only_any_method_calls"):
+        assert guest[name] == closed[name], name
+
+
+def test_guest_mode_capabilities_answer(guest):
+    assert guest["capabilities"]["status"] == 200
+    assert guest["capabilities"]["body"]["auth"]["anonymousAccess"] == "closed"
+
+
+@pytest.mark.parametrize("mode", ["browse", "open"])
+def test_an_unknown_mode_stops_the_prod_start(tmp_path, mode):
+    result = _run("general", tmp_path, {"AUTH__ANONYMOUS_ACCESS": mode})
+    assert result.returncode != 0
+    assert "auth.anonymous_access must be one of closed, guest" in result.stderr
 
 
 def test_policy_has_no_reader_verdict():
     assert not hasattr(stage_policy, "READER") and not hasattr(stage_policy, "READER_PATHS")
-    assert set(ROUTE_POLICY.values()) <= {ANON, USER, CONTRIBUTOR, ADMIN, DEV_ONLY}
+    assert set(ROUTE_POLICY.values()) <= {ANON, GUEST, USER, CONTRIBUTOR, ADMIN, DEV_ONLY}
     assert MIN_ROLE == {ANON: Role.ANONYMOUS, USER: Role.USER, CONTRIBUTOR: Role.CONTRIBUTOR, ADMIN: Role.ADMIN}
 
 
@@ -95,12 +123,16 @@ def test_closed_mode_anon_list_is_exact():
 
 
 def test_effective_verdict_modes(monkeypatch):
-    assert effective_verdict(USER) == USER                      # settings.yaml default: closed
-    for verdict in (ANON, CONTRIBUTOR, ADMIN, DEV_ONLY):
-        assert effective_verdict(verdict, mode="browse") == verdict
-    assert effective_verdict(USER, mode="browse") == ANON
-    with pytest.raises(RuntimeError, match="anonymous_access"):
-        effective_verdict(USER, mode="open")
+    assert ANONYMOUS_ACCESS_MODES == ("closed", "guest")
+    assert effective_verdict(GUEST) == USER                     # settings.yaml default: closed
+    assert effective_verdict(GUEST, mode="closed") == USER
+    assert effective_verdict(GUEST, mode="guest") == ANON
+    for verdict in (ANON, USER, CONTRIBUTOR, ADMIN, DEV_ONLY):
+        for mode in ANONYMOUS_ACCESS_MODES:
+            assert effective_verdict(verdict, mode=mode) == verdict
+    for mode in ("browse", "open"):
+        with pytest.raises(RuntimeError, match="anonymous_access"):
+            effective_verdict(USER, mode=mode)
 
 
 def test_roles_and_callers():

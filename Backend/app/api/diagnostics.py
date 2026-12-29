@@ -9,7 +9,6 @@ from Backend.app.auth import web_flow
 from Backend.app.stage_policy import (
     DEV_ONLY,
     MIN_ROLE,
-    anonymous_access,
     current_caller,
     effective_verdict,
     make_router,
@@ -154,10 +153,11 @@ def _meme_from_text_available(caller: Caller) -> bool:
 
 def _auth_capabilities() -> CapabilitiesAuth:
     """How a client signs in. Dev enforces nothing: no Google client to offer, everything browsable. On prod the web client id
-    (the audience the Android app asks Google for; null when unset or the staging placeholder) and auth.anonymous_access."""
+    (the audience the Android app asks Google for; null when unset or the staging placeholder); anonymousAccess is `closed` also with
+    auth.anonymous_access: guest, because installed Android builds read any other value as "no sign-in needed"."""
     if not is_prod():
         return CapabilitiesAuth(googleWebClientId=None, anonymousAccess="browse")
-    return CapabilitiesAuth(googleWebClientId=web_flow.client_id() or None, anonymousAccess=anonymous_access())
+    return CapabilitiesAuth(googleWebClientId=web_flow.client_id() or None, anonymousAccess="closed")
 
 
 @router.get("/capabilities", response_model=CapabilitiesResponse)

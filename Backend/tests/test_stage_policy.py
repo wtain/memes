@@ -14,7 +14,7 @@ import Backend.app.main as main
 import config.stage
 from Backend.app import stage_policy
 from Backend.app.stage_policy import (
-    ADMIN, ANON, API_PREFIX, CONTRIBUTOR, DEV_ONLY, DEV_ONLY_ROUTER_MODULES, ROUTE_POLICY, USER, StageRoute, make_router,
+    ADMIN, ANON, API_PREFIX, CONTRIBUTOR, DEV_ONLY, DEV_ONLY_ROUTER_MODULES, GUEST, ROUTE_POLICY, USER, StageRoute, make_router,
 )
 
 ROUTER_MODULES = [
@@ -90,12 +90,28 @@ def test_every_route_has_a_verdict_and_every_verdict_a_route():
     assert all(len(owners) == 1 for owners in declared.values()), "a (method, path) is declared twice"
 
 
-def test_verdict_counts_are_11_anon_19_user_6_contributor_8_admin_and_88_dev_only_of_132():
-    # the 24 former READER routes: 5 ANON (closed mode), 19 USER; plus the 5 ANON sign-in routes of auth A1 and the
+# Opening a route to signed-out visitors (auth.anonymous_access: guest, #342) must show up as a change of this list.
+GUEST_ROUTES = {
+    ("GET", "/api/images"), ("GET", "/api/images/trending"), ("GET", "/api/images/meme/{image_id}"),
+    ("GET", "/api/images/meme/{image_id}/popularity"), ("GET", "/api/images/meme/{image_id}/saves"),
+    ("GET", "/api/images/meme/{image_id}/impressions"), ("GET", "/api/images/{image_id}/similar"),
+    ("GET", "/api/images/{image_id}/descriptions"), ("GET", "/api/concepts"), ("GET", "/api/concepts/for-image"),
+    ("GET", "/api/concepts/top-images"), ("GET", "/api/concepts/{concept_id}"), ("GET", "/api/recommendations"),
+    ("POST", "/api/telemetry/pageview"),
+}
+
+
+def test_guest_route_list_is_exact():
+    assert {key for key, verdict in ROUTE_POLICY.items() if verdict == GUEST} == GUEST_ROUTES
+    assert len(GUEST_ROUTES) == 14
+
+
+def test_verdict_counts_are_11_anon_14_guest_5_user_6_contributor_8_admin_and_88_dev_only_of_132():
+    # the 24 former READER routes: 5 ANON, 19 USER (14 of them GUEST since #342); plus the 5 ANON sign-in routes of auth A1 and the
     # Android sign-in nonce of auth A7a; plus the 8 ADMIN people routes of auth A2;
     # plus the 5 CONTRIBUTOR contribution routes of auth A4 and the upload route of auth A6; plus the 3 DEV_ONLY review routes of auth A5
-    counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (ANON, USER, CONTRIBUTOR, ADMIN, DEV_ONLY)}
-    assert counts == {ANON: 11, USER: 19, CONTRIBUTOR: 6, ADMIN: 8, DEV_ONLY: 88}
+    counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (ANON, GUEST, USER, CONTRIBUTOR, ADMIN, DEV_ONLY)}
+    assert counts == {ANON: 11, GUEST: 14, USER: 5, CONTRIBUTOR: 6, ADMIN: 8, DEV_ONLY: 88}
     assert len(ROUTE_POLICY) == 132
 
 
@@ -201,7 +217,7 @@ def test_make_router_refuses_a_route_class():
 
 
 def test_verdict_lookup_is_exact_and_case_sensitive():
-    assert stage_policy.verdict_for("get", "/api/images/trending") == USER
+    assert stage_policy.verdict_for("get", "/api/images/trending") == GUEST
     assert stage_policy.verdict_for("GET", "/API/images/trending") is None
     assert stage_policy.verdict_for("GET", "/api/images/trending/") is None
 
