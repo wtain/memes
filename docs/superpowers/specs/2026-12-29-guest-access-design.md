@@ -1,6 +1,8 @@
 # Guest access on prod: view and search
 
-Status: draft
+Status: implementation
+
+Plan: `docs/superpowers/plans/2026-12-29-guest-access.md`
 
 Originates from: `2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md` (section 5), issue
 [#342](https://github.com/wtain/memes/issues/342).
