@@ -1,10 +1,11 @@
 from typing import AsyncGenerator
 
-from fastapi import Depends, Response
+from fastapi import Depends, Request, Response
 from Backend.app.stage_policy import make_router
 
 from Storage.db import AsyncSessionLocal, get_async_db
 from Backend.app.repositories.concept_repository import ConceptRepository
+from Backend.app.services.abuse import current_guest, enforce
 from Backend.app.services.concept_service import ConceptService
 from Backend.app.types.generated.concept import Schema as ConceptDto
 from Backend.app.types.generated.memesearchresponse import Schema as MemeSearchResponse
@@ -29,10 +30,13 @@ async def get_concepts(response: Response, service: ConceptService = Depends(get
 
 @router.get("/top-images", response_model=MemeSearchResponse)
 async def get_top_images_for_concept(
+    request: Request,
     response: Response,
     concept_id: int,
     service: ConceptService = Depends(get_concept_service),
 ):
+    if current_guest.get():
+        enforce("guest_search", request)     # as expensive as a search: every image against the concept's examples, no index
     return await service.get_top_images(concept_id)
 
 

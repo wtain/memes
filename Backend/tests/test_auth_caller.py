@@ -586,6 +586,24 @@ def test_a_guest_search_and_similar_view_are_marked_and_signed_in_ones_are_not(r
         ("search", True), ("similar", True), ("search", False), ("similar", False), ("search", True), ("similar", True)]
 
 
+def test_a_guest_over_the_recording_budget_is_served_but_not_recorded(recording_app, store, monkeypatch):
+    client, history, impressions = recording_app
+    store.add("tok")
+    monkeypatch.setattr(abuse.settings, "values", {"abuse.guest_recording_per_min": 2, "abuse.recording_per_min": 100})
+
+    def search(headers=None):
+        response = client.get("/api/images", params={"q": "cat"}, headers=headers or {})
+        assert response.status_code == 200 and len(response.json()["items"]) == 1
+
+    for _ in range(3):
+        search()
+    assert (len(history), len(impressions)) == (1, 1)     # one history row and one impression row spent the two tokens
+    for _ in range(3):
+        search({"Authorization": "Bearer tok"})
+    assert [row.guest for row in history] == [True, False, False, False]
+    assert [row["guest"] for row in impressions] == [True, False, False, False]
+
+
 # the guest request metric (#342): only guest requests that passed both limits count
 
 def guest_counts() -> tuple[float, float]:

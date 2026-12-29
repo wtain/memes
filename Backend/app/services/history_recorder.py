@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 async def record_history(**fields) -> uuid.UUID | None:
     """Returns the id of the stored row, or None when the write failed or the client's recording budget is spent."""
     if not recording_allowed(1):
-        return None   # over the per-client budget (abuse.recording_per_min): skipped, the request is still served
+        return None   # over the per-client budget (abuse.recording_per_min, guests abuse.guest_recording_per_min): skipped, the request is still served
     try:
         async with AsyncSessionLocal() as session:
             async with session.begin():

@@ -33,8 +33,9 @@ abuse:
   telemetry_per_min: 120
   meme_search_per_min: 20       # each call costs an Ollama parse and embedding; a person types a message every few seconds at most
   guest_reads_per_min: 90       # signed-out visitors on GUEST routes; a meme page costs about eight
-  guest_search_per_min: 20      # their searches, each result page counts
+  guest_search_per_min: 20      # their searches (each result page counts) and the top images of a concept
   guest_max_page_size: 20
+  guest_recording_per_min: 200  # history and impression rows of one address: about nine full search pages (21 rows each)
   recording_per_min: 1200       # a search records one history row and up to 50 impression rows
   max_q_chars: 512
   max_facets: 10

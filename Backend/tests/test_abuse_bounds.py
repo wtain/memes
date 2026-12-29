@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from Backend.app.api import bug_reports as bug_reports_module
 from Backend.app.api.bug_reports import router as bug_reports_router
+from Backend.app.api.concepts import get_concept_service, router as concepts_router
 from Backend.app.api.history import router as history_router
 from Backend.app.api.images import get_image_service, router as images_router
 from Backend.app.api.recommendations import get_recommendations_service, router as recommendations_router
@@ -279,7 +280,7 @@ def test_the_guest_mark_is_reset_for_every_request():
 
 # --- guest search limit and page cap (#342) -----------------------------------------------------------------------------------------
 
-GUEST_PROD = {**PROD, "abuse.guest_search_per_min": 20, "abuse.guest_max_page_size": 20}
+GUEST_PROD = {**PROD, "abuse.guest_search_per_min": 20, "abuse.guest_max_page_size": 20, "abuse.guest_recording_per_min": 200}
 
 
 def guest_client(app):
@@ -294,15 +295,15 @@ def guest_client(app):
     return TestClient(marked)
 
 
-def test_guest_search_and_page_size_values_per_stage():
+def test_guest_limit_values_per_stage():
     import yaml
     from pathlib import Path
 
     environments = Path(__file__).resolve().parents[2] / "environments"
     values = {name: yaml.safe_load((environments / name).read_text(encoding="utf-8"))["abuse"]
               for name in ("settings.yaml", "settings.prod.yaml")}
-    assert {n: (v["guest_search_per_min"], v["guest_max_page_size"]) for n, v in values.items()} == {
-        "settings.yaml": (0, 0), "settings.prod.yaml": (20, 20)}
+    assert {n: (v["guest_search_per_min"], v["guest_max_page_size"], v["guest_recording_per_min"]) for n, v in values.items()} == {
+        "settings.yaml": (0, 0, 0), "settings.prod.yaml": (20, 20, 200)}
 
 
 @pytest.mark.parametrize("params", [{"q": "cat"}, {"facets": "topic:work"}], ids=["q", "facets"])
@@ -420,6 +421,63 @@ def test_a_guest_text_search_on_recommendations_spends_the_search_budget(use_set
     responses = [guest.get("/api/recommendations", params={"q": "cat"}) for _ in range(21)]
     assert [r.status_code for r in responses] == [200] * 20 + [429]
     assert responses[-1].headers["retry-after"] == "60"
+
+
+def test_guest_top_images_of_a_concept_spend_the_search_budget(use_settings):
+    use_settings(GUEST_PROD)
+    target = AsyncMock()
+    target.get_top_images.return_value = {"items": []}
+    app = FastAPI()
+    app.include_router(concepts_router, prefix="/api")
+    app.dependency_overrides[get_concept_service] = lambda: target
+    url = "/api/concepts/top-images"
+    assert {TestClient(app).get(url, params={"concept_id": 1}).status_code for _ in range(30)} == {200}     # signed in
+    assert len(abuse.limiter("guest_search")) == 0
+    target.get_top_images.reset_mock()
+    responses = [guest_client(app).get(url, params={"concept_id": 1}) for _ in range(21)]
+    assert [r.status_code for r in responses] == [200] * 20 + [429]
+    assert responses[-1].headers["retry-after"] == "60"
+    assert target.get_top_images.await_count == 20
+
+
+# --- guest recording budget (#342) --------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def as_guest():
+    token = abuse.current_guest.set(True)
+    yield
+    abuse.current_guest.reset(token)
+
+
+def test_guests_have_their_own_recording_budget_and_signed_in_callers_keep_theirs(use_settings, monkeypatch):
+    refused = []
+    monkeypatch.setattr(abuse, "count_refusal", refused.append)
+    use_settings({"abuse.recording_per_min": 60, "abuse.guest_recording_per_min": 5})
+    token = abuse.current_guest.set(True)
+    try:
+        assert [abuse.recording_allowed(cost) for cost in (1, 4, 1)] == [True, True, False]   # history and impressions together
+    finally:
+        abuse.current_guest.reset(token)
+    assert refused == ["guest_recording"]
+    assert abuse.recording_allowed(60) is True          # the same address, signed in: the guest rows spent nothing of this
+    assert abuse.recording_allowed(1) is False
+    assert refused == ["guest_recording", "recording"]
+
+
+def test_each_address_has_its_own_guest_recording_budget(use_settings, as_guest):
+    use_settings({"abuse.guest_recording_per_min": 1})
+    for address in ("198.51.100.1", "198.51.100.2"):
+        token = abuse.current_client.set(address)
+        try:
+            assert [abuse.recording_allowed(1) for _ in range(2)] == [True, False]
+        finally:
+            abuse.current_client.reset(token)
+
+
+def test_without_a_guest_budget_guests_draw_on_the_common_one(use_settings, as_guest):
+    use_settings({"abuse.recording_per_min": 1})
+    assert [abuse.recording_allowed(1) for _ in range(2)] == [True, False]
+    assert len(abuse.limiter("guest_recording")) == 0
 
 
 # --- 429 paths ------------------------------------------------------------------------------------------------------------------------

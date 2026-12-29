@@ -88,12 +88,12 @@ class TokenBucketLimiter:
 
 _LIMITERS = {name: TokenBucketLimiter() for name in ("saves", "not_found", "bug_reports", "recording", "telemetry", "meme_search",
                                                    "auth", "contributions", "guest_read",
-                                                   "guest_search")}
+                                                   "guest_search", "guest_recording")}
 _SETTING_KEYS = {"saves": "abuse.saves_per_min", "not_found": "abuse.not_found_per_min",
                  "bug_reports": "abuse.bug_reports_per_min", "recording": "abuse.recording_per_min", "telemetry": "abuse.telemetry_per_min",
                  "meme_search": "abuse.meme_search_per_min", "auth": "abuse.auth_per_min",
                  "contributions": "abuse.contributions_per_min", "guest_read": "abuse.guest_reads_per_min",
-                 "guest_search": "abuse.guest_search_per_min"}
+                 "guest_search": "abuse.guest_search_per_min", "guest_recording": "abuse.guest_recording_per_min"}
 
 
 def _number(key: str, default: float) -> float:
@@ -146,7 +146,7 @@ def _allow(name: str, key: str, cost: float = 1.0) -> bool:
 
 def count_refusal(scope: str) -> None:
     """Counts a refusal by an abuse limit for metrics (scope: saves, not_found, bug_reports, recording, telemetry, meme_search, auth,
-    contributions, guest_read, guest_search, body_limit).
+    contributions, guest_read, guest_search, guest_recording, body_limit).
     A no-op when metrics are off; never raises, never changes the response. Also writes one sampled log line (scope only, never the
     client), whether or not metrics are on."""
     log_sampled(logging.getLogger(__name__), "refused:" + str(scope), "request refused by limit scope=%s", str(scope)[:24])
@@ -186,8 +186,10 @@ def enforce(name: str, request: Request) -> None:
 
 def recording_allowed(cost: float = 1.0) -> bool:
     """One recording budget per client per minute for history rows and impression rows together. False means: skip the recording
-    (it is best effort) and still serve the response."""
-    return _allow("recording", current_client.get(), cost)
+    (it is best effort) and still serve the response. A guest draws on `abuse.guest_recording_per_min` alone, so guests never use
+    up the budget of a signed-in caller at the same address; while that is 0 guests share the common budget."""
+    own_budget = current_guest.get() and _number(_SETTING_KEYS["guest_recording"], 0) > 0
+    return _allow("guest_recording" if own_budget else "recording", current_client.get(), cost)
 
 
 # --- read-side caps of GET /api/images ----------------------------------------------------------------------------------------------

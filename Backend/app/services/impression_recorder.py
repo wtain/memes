@@ -17,7 +17,7 @@ async def record_impressions(session: AsyncSession, surface: str, image_ids: lis
     if not image_ids or not impressions_enabled():
         return
     image_ids = image_ids[:impression_rows_cap()]          # popularity.impressions.max_rows_per_call
-    if not recording_allowed(len(image_ids)):              # shared with history rows: abuse.recording_per_min
+    if not recording_allowed(len(image_ids)):              # shared with history rows: abuse.recording_per_min (guests: guest_recording_per_min)
         return
     try:
         ids = [image_id if isinstance(image_id, uuid.UUID) else uuid.UUID(str(image_id)) for image_id in image_ids]
