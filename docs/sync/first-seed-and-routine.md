@@ -28,7 +28,7 @@ State after provisioning: the database marker `memes.state` is `seeding` (set by
 and `--first-seed` refuses `serving`. The first seed uses the same image-batch path as a routine promote, so it is **resumable by
 running the same command again**; there is no wipe mode and none is needed.
 
-1. **Release the schema** on the empty prod database (release runbook steps 1 to 3 in `deploy/prod/README.md`): `sync.release` migrates,
+1. **Release the schema** on the empty prod database (release runbook steps 1 and 2 in `deploy/prod/README.md`): `sync.release` migrates,
    applies the grants and verifies them; then the backend starts and `memes.revision` is set.
 2. **Optional, faster load (owner step on the VPS):** drop the HNSW and GIN trigram indexes first, saving their definitions. The sync
    writer cannot do DDL. Without this the load still works, just slower.

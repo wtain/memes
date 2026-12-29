@@ -1,6 +1,10 @@
 # Automated production deploy from GitHub Actions
 
-Status: draft
+Status: implementation
+
+Approved by the owner on 2026-12-28.
+
+Plan: `docs/superpowers/plans/2026-12-28-release-script.md` (delivery stage 1 only)
 
 Originates from: GitHub issue #136 (comment "Status, and what is left"), `deploy/prod/README.md` "Release runbook"
 (contract: `2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md`).
@@ -88,6 +92,11 @@ A failure before step 6 leaves the running backend untouched. Output holds no en
 Environments released before a failure stay on the new commit. Running the same commit again is safe: the migrate job
 finds nothing to do and the other steps repeat. The compose hash is taken with LF line endings on both sides, so a file
 copied from a Windows checkout does not read as changed.
+
+Added while building stage 1: `run` and `up` use `--no-deps`, so a release never starts or recreates `db`; `HUP` is ignored during the
+switch and compose writes to `release.log`; the previous release is the one the marker names; `--no-rollback` stops the backend
+instead of starting an image that a non-additive migration has left behind. Stage 2's gate must pass `--compose-sha256`, and its
+`sudoers` rule must not grant `SETENV`.
 
 ### Deploy directory
 

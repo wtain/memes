@@ -637,3 +637,12 @@ def test_gate_dirfd_probe_follows_os_rename_not_os_replace():
     if hasattr(os, "supports_dir_fd") and os.rename in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_DIRECTORY"):
         from tests.sync.gate_helpers import gate
         assert gate.HAVE_DIRFD is True
+
+
+def test_setup_host_installs_the_release_script_and_a_root_only_deploy_directory():
+    text = (DEPLOY / "host" / "setup-host.sh").read_text(encoding="utf-8")
+    assert 'install -m 0755 -o root -g root "$HERE/release.sh" "$OPT/release.sh"' in text
+    assert 'install -d -m 0755 -o root -g root "$OPT/deploy"' in text
+    assert 'install -d -m 0700 -o root -g root "$OPT/deploy/env"' in text
+    # compose.yaml and the env files there are the operator's: a re-run of setup-host must never write them
+    assert not re.search(r'^\s*(install -m \d+|cp|mv)\b.*\$OPT/deploy', text, re.MULTILINE)

@@ -1,6 +1,6 @@
 # ADR 2026-12-25: The web UI is translated by our own small module, not by a library
 
-STATUS: PROPOSED
+STATUS: ACCEPTED
 
 Related: `docs/superpowers/specs/2026-12-25-web-ui-i18n-design.md` (the design this records the key trade-off of).
 

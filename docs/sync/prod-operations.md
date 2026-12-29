@@ -36,14 +36,14 @@ Do these in order; each step names where its detail lives. `<env>` is one enviro
    `postgres/provision.sh render <env> "$PGCONF_DIR"`; `docker compose -p memes-<env> --env-file env/<env>.prod.env up -d db`; then
    `provision.sh apply <env>` with the five role passwords in `MEMES_PW_*` (generated, 24+ characters from `[A-Za-z0-9+/=_.~-]`). This creates the database, the `vector` and `pg_trgm` extensions,
    the roles from `sql/roles.<env>.sql`, and the markers `memes.environment = <env>` and `memes.state = seeding`.
-4. **Compose stack.** The backend and migrate images are built on the workstation, tagged with the full commit sha and loaded over ssh (README release step 1); set `BACKEND_TAG` in the env file.
+4. **Compose stack.** The backend and migrate images are built on the workstation, tagged with the full commit sha and loaded over ssh (README release step 1); set `BACKEND_TAG` in the env file, then install `compose.yaml` and the env file into `/opt/memes/deploy` (README, "The deploy directory").
 5. **Edge.** Fill `env/edge.prod.env` (`ACME_EMAIL`, the three hostnames, the three `WEB_ROOT_*` directories) once, then
    `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d` from `deploy/prod/edge`. Hostnames must already resolve to the VPS so Caddy can obtain certificates.
    The hosts are `<env>.ramiz.fyi` (`deploy/prod/README.md`, "Public hostnames").
    The web build (`VITE_STAGE=prod`) goes into `/srv/memes/<env>/web`; `python -m tools.prod_web --env <env>` builds and packs it and prints the `scp` and `sudo /opt/memes/install-web.sh <env> <archive>` lines
    (atomic swap, previous build kept as `web.prev`; `docs/sync/vps-first-rollout.md` section 3 step 4; `install-web.sh <env> --rollback` goes back).
-6. **First migration.** README release steps 2 and 2b: `docker compose ... --profile ops run --rm migrate` (migrate, grants, verify-grants), then
-   `provision.sh grants <env>` is the same grants step; start the backend, set `memes.revision` to the full commit sha, smoke-test `/health` and
+6. **First release.** `sudo /opt/memes/release.sh release <env> <sha> --allow-migrations` (README "Release runbook": migrate, grants,
+   verify-grants, restart, the `memes.revision` marker), then smoke-test `/api/diagnostics/health` and
    `/api/diagnostics/capabilities` (`environment` must equal `<env>`, `stage` must be `prod`).
 7. **Gate install and keys.** The gate and `gate.conf` are installed by step 2; check `/etc/memes/gate.conf` caps, that `/srv/memes/<env>/work` and `images` are on the same filesystem, and
    that the verb key runs `memesync-gate.py <env> handshake` (from the workstation: `ssh memes-prod-<env>-sync handshake`). The tunnel key must forward only to the environment's Postgres port;
