@@ -73,7 +73,7 @@ export function AccountMenu() {
     )
   }
 
-  if (status === "anonymous" && authCaps?.anonymousAccess === "browse") {
+  if (status === "anonymous" && authCaps?.guestAccess === true) {
     const next = encodeURIComponent(location.pathname + location.search)
     return <Link to={`/signin?next=${next}`} className="text-blue-600">{t("account.signIn")}</Link>
   }

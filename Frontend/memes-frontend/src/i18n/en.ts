@@ -37,6 +37,8 @@ export const en = {
   // sign-in and unreachable screens
   "signin.title": "Sign in",
   "signin.invitation": "Private meme search. Access is by invitation only.",
+  "signin.guestInvitation": "Browsing is open to everyone. Accounts are by invitation only.",
+  "signin.continueAsGuest": "Continue without signing in",
   "signin.notInvited": "This account is not invited.",
   "signin.refused": "Sign-in was refused.",
   "signin.failed": "Sign-in failed. Try again.",
@@ -45,6 +47,7 @@ export const en = {
 
   // concepts
   "concepts.modalTitle": "Concept: {name}",
+  "concepts.loadFailed": "Could not load concepts",
 
   // meme page
   "meme.title": "Meme {id}",
@@ -55,6 +58,7 @@ export const en = {
   // shared states
   "common.loadingMore": "Loading...",
   "common.loadingEllipsis": "Loading…",
+  "common.tooManyRequests": "Too many requests. Try again in a minute, or sign in.",
 
   // meme card
   "card.imageAlt": "Meme",

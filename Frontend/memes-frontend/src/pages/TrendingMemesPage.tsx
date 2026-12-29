@@ -7,6 +7,7 @@ import { neighborsOf } from "../components/memeNeighbors"
 import type { MemesApi } from "../api/MemesApi"
 import type { TextKey } from "../i18n/translate"
 import { useI18n } from "../i18n/useI18n"
+import { loadErrorKey } from "../utils/loadErrorKey"
 import type { Meme, TrendingMemeItem } from "../types/generated/all"
 
 const PAGE_SIZE = 24
@@ -32,7 +33,7 @@ export default function TrendingMemesPage({ memesApi }: Props) {
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined)
   const [hasNext, setHasNext] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<{ cause: unknown } | null>(null)
   const [selected, setSelected] = useState<Meme | null>(null)
   const requestId = useRef(0)
 
@@ -43,7 +44,7 @@ export default function TrendingMemesPage({ memesApi }: Props) {
   const load = useCallback((target: TrendingWindow, cursor?: string) => {
     const id = ++requestId.current
     setLoading(true)
-    setError(false)
+    setError(null)
     if (cursor === undefined) {
       setList({ window: target, items: [] })
       setNextCursor(undefined)
@@ -62,8 +63,8 @@ export default function TrendingMemesPage({ memesApi }: Props) {
         setNextCursor(response.nextCursor)
         setHasNext(response.hasNext)
       })
-      .catch(() => {
-        if (id === requestId.current) setError(true)
+      .catch((cause: unknown) => {
+        if (id === requestId.current) setError({ cause })
       })
       .finally(() => {
         if (id === requestId.current) setLoading(false)
@@ -109,7 +110,7 @@ export default function TrendingMemesPage({ memesApi }: Props) {
 
       {error && !stale && (
         <div role="alert" className="mb-4 text-red-600">
-          {t("trending.loadFailed")}
+          {t(loadErrorKey(error.cause, "trending.loadFailed"))}
           <Button
             size="sm"
             className="ml-3"

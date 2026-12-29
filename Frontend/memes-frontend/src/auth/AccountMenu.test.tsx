@@ -15,12 +15,12 @@ function setup(opts: {
   role?: Role
   name?: string
   signOut?: () => Promise<void>
-  anonymousAccess?: "closed" | "browse"
+  guestAccess?: boolean
   path?: string
 }) {
   const features: FeaturesValue = {
     stage: opts.stage ?? "prod", capabilities: null, role: null,
-    auth: { googleWebClientId: null, anonymousAccess: opts.anonymousAccess ?? "closed" },
+    auth: { googleWebClientId: null, anonymousAccess: "closed", guestAccess: opts.guestAccess },
     status: "ready", reload: () => undefined,
   }
   const me = opts.me ?? "signedIn"
@@ -100,13 +100,13 @@ describe("AccountMenu", () => {
     expect(screen.queryByTestId("signout")).toBeNull()
   })
 
-  it("offers a Sign in link with the current path for an anonymous visitor on a browse server", () => {
-    setup({ me: "anonymous", anonymousAccess: "browse", path: "/search?q=cat" })
+  it("offers a Sign in link with the current path for a guest", () => {
+    setup({ me: "anonymous", guestAccess: true, path: "/search?q=cat" })
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/signin?next=%2Fsearch%3Fq%3Dcat")
   })
 
   it("renders nothing for an anonymous visitor on a closed server", () => {
-    const { container } = setup({ me: "anonymous", anonymousAccess: "closed" })
+    const { container } = setup({ me: "anonymous", guestAccess: false })
     expect(container).toBeEmptyDOMElement()
   })
 })

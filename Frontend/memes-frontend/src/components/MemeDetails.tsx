@@ -12,6 +12,7 @@ import type { Concept, ImageDescription, Meme } from "../types/generated/all"
 import { ConceptRow } from "./ConceptRow"
 import { useNavigate } from "react-router-dom"
 import { useFetchById } from "../utils/useFetchById"
+import { loadErrorKey } from "../utils/loadErrorKey"
 import { useI18n } from "../i18n/useI18n"
 import type { TextKey } from "../i18n/translate"
 import { useFeature } from "../features/useFeature"
@@ -80,6 +81,7 @@ function PanelTabs({ panels }: { panels: TabPanels }) {
 
 export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: Props) {
   const [similarMemes, setSimilarMemes] = useState<Meme[]>([])
+  const [similarError, setSimilarError] = useState<unknown>(null)
   const [similarSource, setSimilarSource] = useState<"image" | "description">("image")
   const [concepts, setConcepts] = useState<Concept[]>([])
   const [descriptions, setDescriptions] = useState<ImageDescription[]>([])
@@ -93,6 +95,7 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
   if (shownId !== meme.id) {
     setShownId(meme.id)
     setSimilarMemes([])
+    setSimilarError(null)
     setConcepts([])
     setDescriptions([])
     setIsFlagged(null)
@@ -107,8 +110,8 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
   useFetchById(
     `${meme.id}:${similarSource}`,
     () => memesApi.similarMemes(meme.id, similarSource),
-    resp => setSimilarMemes(resp.items ?? []),
-    () => setSimilarMemes([]),
+    resp => { setSimilarMemes(resp.items ?? []); setSimilarError(null) },
+    e => { setSimilarMemes([]); setSimilarError(e) },
   )
   useFetchById(meme.id, id => memesApi.getTopConceptsForImage(id), resp => setConcepts(resp ?? []))
   useFetchById(meme.id, id => memesApi.getDescriptions(id), setDescriptions)
@@ -231,9 +234,7 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
       </div>
       {similarMemes.length === 0 ? (
         <p className="text-gray-400 text-sm">
-          {similarSource === "description"
-            ? t("details.noSemantic")
-            : t("details.noSimilar")}
+          {t(loadErrorKey(similarError, similarSource === "description" ? "details.noSemantic" : "details.noSimilar"))}
         </p>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 gap-4">

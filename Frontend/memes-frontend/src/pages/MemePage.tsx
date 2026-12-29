@@ -7,6 +7,7 @@ import ProfileEditor from "../components/curator/ProfileEditor"
 import type { Meme } from "../types/generated/all"
 import { useFeature } from "../features/useFeature"
 import { useI18n } from "../i18n/useI18n"
+import { loadErrorKey } from "../utils/loadErrorKey"
 import { useFetchById } from "../utils/useFetchById"
 import { Button, EmptyState, Skeleton, buttonClasses } from "../ui"
 
@@ -16,7 +17,7 @@ type Props = {
 
 type Loaded =
   | { status: "loading" }
-  | { status: "error" }
+  | { status: "error"; error: unknown }
   | { status: "ready"; meme: Meme }
 
 // Keyed by `${id}:${attempt}` in MemePage, so a new id or a retry remounts it:
@@ -30,7 +31,7 @@ function MemeLoader({ id, memesApi, onRetry }: { id: string; memesApi: MemesApi;
     id,
     i => memesApi.getMeme(i),
     meme => setState({ status: "ready", meme }),
-    () => setState({ status: "error" }),
+    error => setState({ status: "error", error }),
   )
 
   if (state.status === "loading") {
@@ -45,11 +46,12 @@ function MemeLoader({ id, memesApi, onRetry }: { id: string; memesApi: MemesApi;
   }
 
   if (state.status === "error") {
+    const titleKey = loadErrorKey(state.error, "meme.loadFailed")
     return (
       <EmptyState
         tone="error"
-        title={t("meme.loadFailed")}
-        description={t("meme.loadFailedHint")}
+        title={t(titleKey)}
+        description={titleKey === "meme.loadFailed" ? t("meme.loadFailedHint") : undefined}
         action={
           <div className="flex items-center gap-2">
             <Button onClick={onRetry}>{t("common.tryAgain")}</Button>

@@ -137,7 +137,7 @@ describe("Russian header", () => {
 
   it("offers sign in to an anonymous visitor", () => {
     const { container } = renderRussian(app(), {
-      features: { auth: { googleWebClientId: null, anonymousAccess: "browse" } },
+      features: { auth: { googleWebClientId: null, anonymousAccess: "closed", guestAccess: true } },
       auth: { status: "anonymous", user: null },
     })
     expect(screen.getByRole("link", { name: "Войти" })).toBeInTheDocument()

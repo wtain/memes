@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from "react"
+import { useState } from "react"
 import type { Concept, Meme } from "../types/generated/all"
 import type { MemesApi } from "../api/MemesApi"
 import MemeCard from "./MemeCard"
 import { useNavigate } from "react-router-dom"
 import { useI18n } from "../i18n/useI18n"
+import { Button, EmptyState } from "../ui"
+import { useFetchById } from "../utils/useFetchById"
+import { loadErrorKey } from "../utils/loadErrorKey"
 
 type Props = {
   concept: Concept
@@ -18,20 +21,29 @@ export function ConceptDetails({ concept, memesApi }: Props) {
   const [loadedForId, setLoadedForId] = useState<number | null>(null)
   const loading = loadedForId !== concept.id
   const navigate = useNavigate()
-  const lastFetchedIdRef = useRef<number | undefined>(undefined)
-  const currentIdRef = useRef<number | undefined>(undefined)
+  const [failure, setFailure] = useState<{ id: number; cause: unknown } | null>(null)
+  const [attempt, setAttempt] = useState(0)
 
-  useEffect(() => {
-    if (lastFetchedIdRef.current === concept.id) return
-    lastFetchedIdRef.current = concept.id
-    currentIdRef.current = concept.id
-    memesApi.getTopImagesForConcept(concept.id).then(response => {
-      if (currentIdRef.current === concept.id) {
-        setMemes(response.items ?? [])
-        setLoadedForId(concept.id)
-      }
-    })
-  }, [concept.id, memesApi])
+  // The attempt is part of the key, so a retry asks for the same concept again.
+  useFetchById(
+    `${concept.id}:${attempt}`,
+    () => memesApi.getTopImagesForConcept(concept.id),
+    response => {
+      setMemes(response.items ?? [])
+      setLoadedForId(concept.id)
+    },
+    cause => setFailure({ id: concept.id, cause }),
+  )
+
+  if (failure !== null && failure.id === concept.id) {
+    return (
+      <EmptyState
+        tone="error"
+        title={t(loadErrorKey(failure.cause, "list.loadFailed"))}
+        action={<Button onClick={() => { setFailure(null); setAttempt(a => a + 1) }}>{t("common.tryAgain")}</Button>}
+      />
+    )
+  }
 
   return (
     <div>

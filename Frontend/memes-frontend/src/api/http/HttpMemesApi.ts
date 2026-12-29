@@ -27,7 +27,7 @@ import {
   type DiscoveryMemes, type DiscoveryMisses, type DiscoveryQueries,
   type MemesParams, type MissesParams, type QueriesParams,
 } from "../../discovery/types"
-import { MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, LookConceptRequestError, PeopleRequestError, ContributionRequestError } from "../errors"
+import { TooManyRequestsError, MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, LookConceptRequestError, PeopleRequestError, ContributionRequestError } from "../errors"
 
 const bulkQuery = (bulkId?: string) => (bulkId ? `?bulk_id=${encodeURIComponent(bulkId)}` : "")
 
@@ -109,7 +109,7 @@ export class HttpMemesApi implements MemesApi {
       { headers: { "Accept": "application/json" } },
     )
     if (!response.ok) {
-      throw new Error(`Trending memes failed: ${response.status}`)
+      throw readError(response, `Trending memes failed: ${response.status}`)
     }
     return response.json()
   }
@@ -266,7 +266,7 @@ export class HttpMemesApi implements MemesApi {
   async getMeme(id: string): Promise<Meme> {
     const res = await authFetch(`${this.baseUrl}/api/images/meme/${id}`)
 
-    if (!res.ok) throw new Error("Failed to fetch meme")
+    if (!res.ok) throw readError(res, "Failed to fetch meme")
 
     return res.json()
   }
@@ -274,7 +274,7 @@ export class HttpMemesApi implements MemesApi {
   async getConcept(id: number): Promise<Concept> {
     const res = await authFetch(`${this.baseUrl}/api/concepts/${id}`)
 
-    if (!res.ok) throw new Error("Failed to fetch concept")
+    if (!res.ok) throw readError(res, "Failed to fetch concept")
 
     return res.json()
   }
@@ -926,7 +926,7 @@ export class HttpMemesApi implements MemesApi {
   /** A plain read; `failure` names it in the error, followed by the status. */
   private async getJson<T>(path: string, failure: string): Promise<T> {
     const response = await authFetch(`${this.baseUrl}${path}`, { headers: { Accept: "application/json" } })
-    if (!response.ok) throw new Error(`${failure}: ${response.status}`)
+    if (!response.ok) throw readError(response, `${failure}: ${response.status}`)
     return response.json()
   }
 
@@ -948,6 +948,11 @@ export class HttpMemesApi implements MemesApi {
   private async comicsJson<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     return (await this.comicsFetch(path, method, body)).json()
   }
+}
+
+/** The error of a refused read: a 429 has its own class, so a screen can say so. */
+function readError(response: Response, message: string): Error {
+  return response.status === 429 ? new TooManyRequestsError(message) : new Error(message)
 }
 
 /** The `detail` object of an error body; empty when the body is not JSON or the detail is a string or missing. */

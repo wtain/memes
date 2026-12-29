@@ -1,3 +1,11 @@
+/** A read was refused by a rate limit (HTTP 429). */
+export class TooManyRequestsError extends Error {
+  constructor(message = "Too many requests: 429") {
+    super(message)
+    this.name = "TooManyRequestsError"
+  }
+}
+
 /** The server rejected the request (HTTP 422). `details` holds the server's messages only (never the input). */
 export class MessageSearchValidationError extends Error {
   readonly details: string[]

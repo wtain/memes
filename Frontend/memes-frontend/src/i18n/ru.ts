@@ -43,6 +43,8 @@ export const ru: RuCatalog = {
   // sign-in and unreachable screens
   "signin.title": "Вход",
   "signin.invitation": "Личный поиск по мемам. Доступ только по приглашению.",
+  "signin.guestInvitation": "Смотреть мемы может каждый. Аккаунты только по приглашению.",
+  "signin.continueAsGuest": "Продолжить без входа",
   "signin.notInvited": "Этот аккаунт не приглашён.",
   "signin.refused": "Вход отклонён.",
   "signin.failed": "Не удалось войти. Попробуйте ещё раз.",
@@ -51,6 +53,7 @@ export const ru: RuCatalog = {
 
   // concepts
   "concepts.modalTitle": "Концепт: {name}",
+  "concepts.loadFailed": "Не удалось загрузить концепты",
 
   // meme page
   "meme.title": "Мем {id}",
@@ -61,6 +64,7 @@ export const ru: RuCatalog = {
   // shared states
   "common.loadingMore": "Загрузка...",
   "common.loadingEllipsis": "Загрузка…",
+  "common.tooManyRequests": "Слишком много запросов. Попробуйте через минуту или войдите.",
 
   // meme card
   "card.imageAlt": "Мем",
