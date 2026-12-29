@@ -29,9 +29,10 @@ All HTTP methods and headers are allowed with credentials support enabled.
 
 The production backend is the same code started with `APP_STAGE=prod` (the `Dockerfile.backend` image bakes it in). With `APP_STAGE` unset or `dev` nothing in this document changes. On prod:
 
-- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path): the **minimum role** it needs (`anon`, `user`, `contributor`, `admin`) or `dev_only`. 44 of 120 routes are served (11 `anon`, 19 `user`, 6 `contributor`, 8 `admin`); every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_contributions`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises. See [Authentication and roles](#authentication-and-roles) for who the caller is and what a refusal looks like.
+- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path): the **minimum role** it needs (`anon`, `user`, `contributor`, `admin`), `guest` (see below) or `dev_only`. 44 of 132 routes are served (11 `anon`, 14 `guest`, 5 `user`, 6 `contributor`, 8 `admin`); every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_contributions`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises. See [Authentication and roles](#authentication-and-roles) for who the caller is and what a refusal looks like.
 - `anon` (served to everyone): `/api/auth/*` (the six sign-in routes), `GET /api/images/{id}` (file), `GET /api/share/{id}`, `/api/diagnostics/health` and `/capabilities`, and `/health`.
-- `user` (a signed-in user or higher; lowered to `anon` when `auth.anonymous_access` is `browse`): `GET /api/images`, `/similar`, `/descriptions`, `/api/images/meme/{id}` (+ `/popularity` GET, `/saves` GET and POST, `/impressions`), `/api/images/trending`, `/api/concepts*`, `/api/recommendations`, `POST /api/bug-reports`, `POST /api/telemetry/pageview`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`.
+- `guest` (a signed-in user or higher; with `auth.anonymous_access: guest` also a signed-out visitor, under [guest limits](#guest-access)): `GET /api/images`, `/api/images/{id}/similar`, `/api/images/{id}/descriptions`, `/api/images/meme/{id}` (+ `/popularity`, `/saves`, `/impressions`, `GET` only), `/api/images/trending`, `GET /api/concepts*`, `GET /api/recommendations`, `POST /api/telemetry/pageview`.
+- `user` (a signed-in user or higher): `POST /api/images/meme/{id}/saves`, `POST /api/bug-reports`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`.
 - `contributor` (a contributor or an admin): the six `/api/contributions/*` routes, uploads included (see [Contributions](#contributions)).
 - `admin` (an admin only): the eight `/api/people/*` routes (see [People](#people)).
 - Everything else (flags, description feedback, popularity PUT, duplicates, history list, ratings, comics, trends, uploads, statistics, admin) is `dev_only`, for every HTTP method: a wrong method on a path that is not served on prod (e.g. `POST /api/history`) answers the same `404 {"detail": "Not Found"}` as a missing path, not `405` with an `Allow` header. A wrong method on a served path answers like the gate for a caller below the path's lowest role, else `405`.
@@ -50,14 +51,28 @@ Accounts are invite-only and signed in with Google (auth A1; design `docs/superp
 On prod:
 
 - **Who the caller is.** The web client carries the session in the cookie `__Host-memes_session` (Secure, HttpOnly, SameSite=Lax, Path=/, 30 days, renewed after 24 hours); Android sends `Authorization: Bearer <sessionToken>`. A bearer token wins over the cookie. A revoked or expired session, or a disabled user, is anonymous on the very next request.
-- **`401 {"detail": "Not authenticated"}`**: an anonymous caller on a route that needs a role (`user` or higher). Clients send the person to sign in.
+- **`401 {"detail": "Not authenticated"}`**: an anonymous caller on a route that needs a role (`user` or higher, and `guest` routes while guest access is off). Clients send the person to sign in.
 - **`404 {"detail": "Not Found"}`**: a `dev_only` route, a path that does not exist, and a signed-in caller whose role is below the route's verdict (a route the caller may not use looks like one that does not exist).
 - **`403 {"detail": "Bad origin"}`**: a request authenticated by the session cookie (no bearer) with a method other than `GET`/`HEAD` whose `Origin` is not one of `cors.origins` (CSRF rule; checked on every route, `anon` ones included, before anything else).
 - **`503 {"detail": "Service unavailable"}`**: the request carried a token whose session could not be checked (database down); it is never downgraded to anonymous.
-- `auth.anonymous_access: browse` lowers every `user` verdict to `anon` (anonymous browsing); `closed` (default) keeps them.
+- `auth.anonymous_access` is `closed` (default: a `guest` route needs a signed-in user) or `guest` (see [Guest access](#guest-access)); any other value stops the start. The prod overlays of all three environments set `guest`.
 - Privacy: no route answers with an email. The sign-in routes never log an email, name, token, nonce, code or state; `auth_signin_total{outcome}` counts each attempt (see `docs/observability.md`).
 
 The login, callback, token and nonce routes share one per-client limit, `abuse.auth_per_min` (10 per minute): over it they answer `429` (counted as outcome `rate_limited`, except a nonce call over the limit, which is not a sign-in attempt). `me` and `logout` are not limited.
+
+### Guest access
+
+With `auth.anonymous_access: guest` a signed-out visitor is served on the `guest` routes. A token that is expired, revoked or unknown is served as a guest too (not `401`); a failed session lookup stays `503`. Signed-in callers get none of the limits below.
+
+Per client address and per worker process, off on dev:
+
+| Setting (prod value) | Effect on a guest |
+|---|---|
+| `abuse.guest_reads_per_min` (90) | every request on a `guest` route draws on it |
+| `abuse.guest_search_per_min` (20) | additionally, `GET /api/images` with a non-blank `q` or facets and `GET /api/recommendations` with a non-blank `q`; each result page counts |
+| `abuse.guest_max_page_size` (20) | a larger `limit` is silently lowered to this on every `guest` route that takes `limit` |
+
+Over a limit: `429` with `Retry-After: 60`, counted as `rate_limited_total{scope="guest_read"|"guest_search"}`. The history rows and impression rows of a guest are stored with `guest = true`.
 
 ### Start Google sign-in (web)
 
@@ -1061,8 +1076,8 @@ A chat app's preview crawler does not run JavaScript, so a pasted `/memes/{id}` 
 | `og:url` | the share URL itself |
 | `twitter:card` | `summary_large_image` |
 
-- **Redirect** to `/memes/{id}` (`<meta http-equiv="refresh">`, `location.replace`, and a visible "Open this meme" link): relative on prod and when `GENERAL.FRONTEND_ORIGIN` is unset; on dev with that setting, `<GENERAL.FRONTEND_ORIGIN>/memes/{id}`. This is the page for dev, for a signed-in caller on prod, and for everyone when `auth.anonymous_access` is `browse`.
-- **Image-only page** (prod, anonymous caller, `auth.anonymous_access: closed`): the same tags, then the picture (`<img src="/api/images/{id}">`, its alt text the description) and a link "Sign in to see more" to `/signin?next=/memes/{id}`; no script and no meta refresh. The meme page itself stays `user`.
+- **Redirect** to `/memes/{id}` (`<meta http-equiv="refresh">`, `location.replace`, and a visible "Open this meme" link): relative on prod and when `GENERAL.FRONTEND_ORIGIN` is unset; on dev with that setting, `<GENERAL.FRONTEND_ORIGIN>/memes/{id}`. This is the page for dev, for a signed-in caller on prod, and for everyone when `auth.anonymous_access` is `guest`.
+- **Image-only page** (prod, anonymous caller, `auth.anonymous_access: closed`): the same tags, then the picture (`<img src="/api/images/{id}">`, its alt text the description) and a link "Sign in to see more" to `/signin?next=/memes/{id}`; no script and no meta refresh. The meme page's routes are `guest`, so they need a signed-in user in this mode.
 - **Example**: `GET /api/share/0b9f6a52-3c1e-4c7e-9a43-1f2d3e4a5b6c`
 - **Error Responses**:
   - `404`: invalid id, unknown id, not active, flagged, or file missing
@@ -1528,9 +1543,9 @@ Tells a client which feature groups this backend serves and which environment an
 - **Response**: `CapabilitiesResponse` (`shared/schemas/capabilitiesresponse.schema.json`)
   - `stage`: `dev` or `prod` (`APP_STAGE`; unset means `dev`)
   - `environment`: `APP_ENV` of the backend (`metal`, `general` or `it`)
-  - `features`: booleans `memeFromText` (true only when a query parser is configured, `parse.model`), `concepts`, `trends`, `comics`, `ratings`, `statistics`, `uploads` (auth A6: the caller may upload memes for review, route `POST /api/contributions/uploads`; true on prod for a contributor or an admin only; the dev web page posts to the dev-only `POST /api/uploads` instead), `history`, `admin`, plus `contribute` (the caller may submit contributions, route `POST /api/contributions/notes`) and `managePeople` (the caller may manage users, route `GET /api/people/users`). On `dev` every flag is true. On `prod` a flag is true only when every route of the group has a verdict in `ROUTE_POLICY`, none is `DEV_ONLY`, and the caller's role reaches each verdict (with `auth.anonymous_access: browse` lowering `USER` to anonymous); so an anonymous visitor of a closed server sees every flag false, and `contribute` and `managePeople` stay false until the routes of those phases exist (`memeFromText` additionally needs a configured parser; the prod overlay switches it off)
+  - `features`: booleans `memeFromText` (true only when a query parser is configured, `parse.model`), `concepts`, `trends`, `comics`, `ratings`, `statistics`, `uploads` (auth A6: the caller may upload memes for review, route `POST /api/contributions/uploads`; true on prod for a contributor or an admin only; the dev web page posts to the dev-only `POST /api/uploads` instead), `history`, `admin`, plus `contribute` (the caller may submit contributions, route `POST /api/contributions/notes`) and `managePeople` (the caller may manage users, route `GET /api/people/users`). On `dev` every flag is true. On `prod` a flag is true only when every route of the group has a verdict in `ROUTE_POLICY`, none is `DEV_ONLY`, and the caller's role reaches each verdict (with `auth.anonymous_access: guest` lowering `GUEST` to anonymous, else to `USER`); so an anonymous visitor of a closed server sees every flag false (with guest access on, `concepts` is true), and `contribute` and `managePeople` stay false until the routes of those phases exist (`memeFromText` additionally needs a configured parser; the prod overlay switches it off)
   - `role` (auth A3): the caller's role, one of `anonymous`, `user`, `contributor`, `admin`; always `admin` on `dev`. The backend always sends `role`, `contribute` and `managePeople`; they are optional in the schema so a client still decodes an older backend's answer that omits them (a missing role means anonymous or unknown, a missing flag means false)
-  - `auth` (`CapabilitiesAuth`, `shared/schemas/capabilitiesauth.schema.json`, auth A7a; always sent, optional in the schema so clients still decode an older backend's answer): `googleWebClientId` is the Google web client id the Android app asks an ID token for (`GOOGLE_OAUTH_CLIENT_ID`; `null` when unset or the staging placeholder `not-configured`), `anonymousAccess` is `auth.anonymous_access` (`closed` or `browse`). On `dev` always `{"googleWebClientId": null, "anonymousAccess": "browse"}` (dev enforces nothing)
+  - `auth` (`CapabilitiesAuth`, `shared/schemas/capabilitiesauth.schema.json`, auth A7a; always sent, optional in the schema so clients still decode an older backend's answer): `googleWebClientId` is the Google web client id the Android app asks an ID token for (`GOOGLE_OAUTH_CLIENT_ID`; `null` when unset or the staging placeholder `not-configured`), `anonymousAccess` is `closed` on prod, also with guest access on (installed Android builds read any other value as "no sign-in needed"); `guestAccess` (optional boolean) is true on prod with `auth.anonymous_access: guest`. On `dev` always `{"googleWebClientId": null, "anonymousAccess": "browse", "guestAccess": false}` (dev enforces nothing)
 - **Example**: `GET /api/diagnostics/capabilities` on a prod backend
 
 ```json
@@ -1538,7 +1553,7 @@ Tells a client which feature groups this backend serves and which environment an
   "features": { "memeFromText": false, "concepts": true, "trends": false, "comics": false,
                 "ratings": false, "statistics": false, "uploads": false, "history": false, "admin": false,
                 "contribute": false, "managePeople": false },
-  "auth": { "googleWebClientId": "123-abc.apps.googleusercontent.com", "anonymousAccess": "closed" },
+  "auth": { "googleWebClientId": "123-abc.apps.googleusercontent.com", "anonymousAccess": "closed", "guestAccess": true },
   "role": "user" }
 ```
 

@@ -186,6 +186,22 @@ The contributions inbox is not in the prod backup (`backup.sh` covers class P ta
 the VPS while their `contributions` rows are restored from the backup (the owner then sees rows whose file never arrives). Pull often and
 watch `du -sh /srv/memes/<env>/contributions-inbox`.
 
+### Releasing guest access (#342)
+
+- **Migration `b3e8d1a6c927`** adds `guest` to `search_history` and `meme_impressions`. The dev databases (metal, general, it) need
+  `alembic upgrade head` as soon as this code is in the checkout the dev backends run from, or history and impression rows are
+  silently lost and `GET /api/history` answers 500. Prod is migrated before the new backend starts (step 2); a sync pull refuses
+  until both sides have the column. Run it at a quiet moment: the `ALTER TABLE` takes a brief exclusive lock and sets no
+  `lock_timeout`.
+- **Releasing an environment opens it** (its prod overlay sets `auth.anonymous_access: guest`): steps 1 to 3 and the web build
+  (`docs/sync/prod-operations.md`). Order: `it` first, watch the guest counter, refusals and bandwidth, then `general`, then `metal`.
+- **Edge:** the `noindex` headers are in `edge/snippets.caddy`. Copy it to the VPS and recreate Caddy (from `edge/`:
+  `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d --force-recreate caddy`; validate first, as in step 4 of
+  "Starting `memes-obs`") with or before the first environment.
+- **Check signed out:** search, a meme page, a `429` after the limit, `/about`, the `X-Robots-Tag` headers. **Signed in:** unchanged.
+  The Android app still shows its sign-in screen.
+- **Rollback:** set `auth.anonymous_access: closed` in `environments/settings.<env>.prod.yaml` and release.
+
 ### First seed of an empty environment
 
 State after provisioning is `memes.state = 'seeding'` (set by `provision.sh`; the only seeding marker). Order:

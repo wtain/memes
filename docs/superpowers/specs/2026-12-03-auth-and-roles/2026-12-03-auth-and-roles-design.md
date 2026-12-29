@@ -109,6 +109,12 @@ Anti-goals (a failure even if everything "works")
 - The current `READER` constant is replaced, not kept as an alias. Every existing `READER` line becomes `USER`, except the
   `ANON` ones listed above.
 
+### Addendum 2026-12-29: guest access replaces `browse`
+
+`auth.anonymous_access` is now `closed` or `guest`; `browse` is removed. `guest` opens the routes marked `GUEST` in
+`ROUTE_POLICY` (view and search) to signed-out visitors, under their own limits; every other route keeps its verdict.
+The statements about `browse` in this spec no longer apply. Design: `../2026-12-29-guest-access-design.md`.
+
 ## 6. Identity, registration and sessions
 
 ### 6.1 Data (all in each environment's prod database)
