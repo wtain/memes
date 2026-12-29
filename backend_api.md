@@ -1286,6 +1286,8 @@ Returns a stable-randomized feed of memes, optionally filtered by a text query. 
 GET /api/recommendations
 ```
 
+**Abuse bounds** (`abuse.*`, off on dev): a `q` longer than `abuse.max_q_chars` (512 on prod) answers `422`; a guest request with a non-blank `q` is a search and also draws on `abuse.guest_search_per_min` (shared with `GET /api/images`; `429` with `Retry-After: 60`).
+
 **Query Parameters**:
 
 | Parameter | Type   | Default              | Description |

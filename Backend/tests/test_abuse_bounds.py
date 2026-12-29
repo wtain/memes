@@ -391,6 +391,37 @@ def test_every_guest_route_with_a_limit_caps_it_for_guests_only(use_settings, ur
     assert getattr(target, method).await_args.kwargs["limit"] == 20
 
 
+def recommendations_client() -> tuple[TestClient, AsyncMock]:
+    target = AsyncMock()
+    target.get_recommendations.return_value = {"items": [], "hasNext": False, "facets": []}
+    app = FastAPI()
+    app.include_router(recommendations_router, prefix="/api")
+    app.dependency_overrides[get_recommendations_service] = lambda: target
+    return TestClient(app), target
+
+
+def test_recommendations_caps_the_search_text_like_the_images_search(use_settings):
+    use_settings(GUEST_PROD)
+    signed_in, target = recommendations_client()
+    for client in (signed_in, guest_client(signed_in.app)):
+        assert client.get("/api/recommendations", params={"q": "a" * 600}).status_code == 422
+    target.get_recommendations.assert_not_awaited()
+    assert len(abuse.limiter("guest_search")) == 0          # a refused input spends no search budget
+
+
+def test_a_guest_text_search_on_recommendations_spends_the_search_budget(use_settings):
+    use_settings(GUEST_PROD)
+    signed_in, _ = recommendations_client()
+    guest = guest_client(signed_in.app)
+    assert {signed_in.get("/api/recommendations", params={"q": "cat"}).status_code for _ in range(30)} == {200}
+    assert {guest.get("/api/recommendations").status_code for _ in range(30)} == {200}
+    assert guest.get("/api/recommendations", params={"q": "  "}).status_code == 200
+    assert len(abuse.limiter("guest_search")) == 0
+    responses = [guest.get("/api/recommendations", params={"q": "cat"}) for _ in range(21)]
+    assert [r.status_code for r in responses] == [200] * 20 + [429]
+    assert responses[-1].headers["retry-after"] == "60"
+
+
 # --- 429 paths ------------------------------------------------------------------------------------------------------------------------
 
 def test_saves_answer_429_over_the_limit_and_204_on_dev(use_settings, service):
