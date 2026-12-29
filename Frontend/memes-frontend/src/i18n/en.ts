@@ -47,7 +47,7 @@ export const en = {
 
   // about page
   "about.title": "About",
-  "about.what": "A private meme search.",
+  "about.what": "A meme search: find a meme by its text or by what it shows.",
   "about.browsing": "Browsing is open to everyone.",
   "about.recording": "Searches are recorded without your name or address.",
   "about.accounts": "Accounts are by invitation only.",

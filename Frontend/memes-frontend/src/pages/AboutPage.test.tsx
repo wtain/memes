@@ -49,7 +49,7 @@ describe("About page", { timeout: 30_000 }, () => {
     await openAbout(true)
     expect(await screen.findByText(BROWSING_EN)).toBeInTheDocument()
     expect(screen.getByRole("heading", { name: "About" })).toBeInTheDocument()
-    expect(screen.getByText("A private meme search.")).toBeInTheDocument()
+    expect(screen.getByText("A meme search: find a meme by its text or by what it shows.")).toBeInTheDocument()
     expect(screen.getByText("Searches are recorded without your name or address.")).toBeInTheDocument()
     expect(screen.getByText("Accounts are by invitation only.")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/")
