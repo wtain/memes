@@ -176,7 +176,7 @@ async def test_impression_rows_are_capped_per_call_and_share_the_budget_with_his
         def __init__(self, session):
             pass
 
-        async def record_many(self, surface, ids, history_id):
+        async def record_many(self, surface, ids, history_id, guest=False):
             written.append(len(ids))
 
     monkeypatch.setattr(impression_recorder, "MemeImpressionRepository", Repo)
@@ -200,7 +200,7 @@ async def test_dev_keeps_every_impression_row_and_has_no_budget(use_settings, mo
         def __init__(self, session):
             pass
 
-        async def record_many(self, surface, ids, history_id):
+        async def record_many(self, surface, ids, history_id, guest=False):
             written.append(len(ids))
 
     monkeypatch.setattr(impression_recorder, "MemeImpressionRepository", Repo)

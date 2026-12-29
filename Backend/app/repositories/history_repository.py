@@ -28,6 +28,7 @@ class HistoryRepository:
         fallback: Optional[str] = None,
         parse_ms: Optional[int] = None,
         retrieval_ms: Optional[int] = None,
+        guest: bool = False,
     ) -> uuid.UUID:
         record = SearchHistory(
             id=uuid.uuid4(),
@@ -42,6 +43,7 @@ class HistoryRepository:
             fallback=fallback,
             parse_ms=parse_ms,
             retrieval_ms=retrieval_ms,
+            guest=guest,
             tags=[SearchHistoryTag(category=category, value=value) for category, value in tags],
         )
         self.session.add(record)

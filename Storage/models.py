@@ -383,6 +383,8 @@ class MemeImpression(Base):
     rank = Column(SmallInteger, nullable=False)
     surface = Column(String(16), nullable=False)
     search_history_id = Column(UUID(as_uuid=True), nullable=True)
+    # served to a visitor who is not signed in (prod only; dev rows are never guest)
+    guest = Column(Boolean, nullable=False, server_default=sa.false(), default=False)
 
     __table_args__ = (
         Index("ix_meme_impressions_image_id_shown_at", "image_id", "shown_at"),
@@ -939,6 +941,8 @@ class SearchHistory(Base):
     fallback = Column(String(64), nullable=True)
     parse_ms = Column(Integer, nullable=True)
     retrieval_ms = Column(Integer, nullable=True)
+    # searched by a visitor who is not signed in (prod only; dev rows are never guest)
+    guest = Column(Boolean, nullable=False, server_default=sa.false(), default=False)
 
     tags = relationship("SearchHistoryTag", back_populates="search", cascade="all, delete-orphan")
 

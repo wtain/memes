@@ -54,13 +54,14 @@ class MemeImpressionRepository:
         self.session = session
 
     async def record_many(self, surface: str, image_ids: list[uuid.UUID],
-                          search_history_id: uuid.UUID | None = None) -> None:
+                          search_history_id: uuid.UUID | None = None, guest: bool = False) -> None:
         """Append one row per image, rank = 1-based list position, in one INSERT. Flushes, never commits."""
         if surface not in SURFACES:
             raise ValueError(f"unknown impression surface {surface!r}")
         if not image_ids:
             return
-        rows = [{"image_id": image_id, "surface": surface, "rank": rank, "search_history_id": search_history_id}
+        rows = [{"image_id": image_id, "surface": surface, "rank": rank, "search_history_id": search_history_id,
+                 "guest": guest}
                 for rank, image_id in enumerate(image_ids, 1)]
         await self.session.execute(insert(MemeImpression), rows)
         await self.session.flush()

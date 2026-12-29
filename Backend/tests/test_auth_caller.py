@@ -10,6 +10,8 @@ import hashlib
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import Depends, FastAPI, Response
@@ -17,12 +19,15 @@ from fastapi.testclient import TestClient
 
 import config.stage
 from Backend.app import stage_policy
+from Backend.app.api import images as images_api
 from Backend.app.auth import caller as caller_module
 from Backend.app.auth import sessions as sessions_module
 from Backend.app.auth.roles import Caller
 from Backend.app.auth.sessions import SESSION_COOKIE, clear_session_cookie
 from Backend.app.middleware import ClientContextMiddleware
-from Backend.app.services import abuse
+from Backend.app.services import abuse, history_recorder, impression_recorder
+from Backend.app.services import image_service as image_service_module
+from Backend.app.services.image_service import ImageService
 from Backend.app.stage_policy import ANON, GUEST, ROUTE_POLICY, USER, clear_policy_cache, current_caller, make_router
 
 OWN_ORIGIN = "https://general.example.invalid"
@@ -503,3 +508,78 @@ def test_guest_mode_wrong_method_is_the_closed_answer_and_uncharged(guest_app, s
     response = client.delete(GUEST_URL)
     assert response.status_code == 401 and response.headers.get("allow") is None
     assert len(abuse.limiter("guest_read")) == 0
+
+
+# the guest mark in the recorded rows (#342): the real GET /api/images and /similar handlers behind the real gate
+
+@pytest.fixture
+def recording_app(monkeypatch, store):
+    """A prod app with the two recording GUEST routes; returns (client, history rows, impression rows) as they would be inserted."""
+    history, impressions = [], []
+
+    class Values:
+        def __init__(self, values):
+            self.values = values
+
+        def get(self, key, default=None):
+            return self.values.get(key, default)
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        def begin(self):
+            return self
+
+        def begin_nested(self):
+            return self
+
+        def add(self, record):
+            history.append(record)
+
+        async def execute(self, statement, rows):
+            impressions.extend(rows)
+
+        async def flush(self):
+            pass
+
+    monkeypatch.setattr(config.stage, "STAGE", "prod")
+    monkeypatch.setattr(stage_policy, "settings", Values({"auth.anonymous_access": "guest"}))
+    monkeypatch.setattr(abuse, "settings", Values({}))
+    monkeypatch.setattr(history_recorder, "AsyncSessionLocal", Session)
+    monkeypatch.setattr(impression_recorder, "impressions_enabled", lambda: True)
+    monkeypatch.setattr(image_service_module, "outcomes_enabled", lambda: False)
+    monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+    image = SimpleNamespace(id=uuid.uuid4(), filename="a.jpg", flagged=False, created_at=datetime(2026, 1, 1), score=None)
+    repo = AsyncMock()
+    repo.session = Session()
+    repo.search.return_value = ([image], {})
+    repo.get_embedding.return_value = [0.0]
+    repo.get_similar.return_value = [(image.id, 0.1, image.filename, False)]
+    clear_policy_cache()
+    router = make_router(prefix="/images")
+    router.get("")(images_api.get_images)
+    router.get("/{image_id}/similar")(images_api.get_similar_images)
+    app = FastAPI()
+    app.add_middleware(ClientContextMiddleware)
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[images_api.get_image_service] = lambda: ImageService(repo, AsyncMock(), AsyncMock())
+    abuse.reset_limiters()
+    yield TestClient(app, base_url="https://testserver"), history, impressions
+    abuse.reset_limiters()
+    clear_policy_cache()
+
+
+def test_a_guest_search_and_similar_view_are_marked_and_signed_in_ones_are_not(recording_app, store):
+    client, history, impressions = recording_app
+    store.add("tok")
+    signed_in = {"Authorization": "Bearer tok"}
+    for headers in ({}, signed_in, {}):     # the same app: the mark of one request does not reach the next
+        assert client.get("/api/images", params={"q": "cat"}, headers=headers).status_code == 200
+        assert client.get(f"/api/images/{uuid.uuid4()}/similar", headers=headers).status_code == 200
+    assert [row.guest for row in history] == [True, False, True]
+    assert [(row["surface"], row["guest"]) for row in impressions] == [
+        ("search", True), ("similar", True), ("search", False), ("similar", False), ("search", True), ("similar", True)]

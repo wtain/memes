@@ -22,7 +22,8 @@ async def test_the_fields_reach_the_repository():
         repository_class.return_value.add = add
         await history_recorder.record_history(query="q", client="web", result_count=2, tags=[("topic", "work")],
                                               kind="meme_text")
-    add.assert_awaited_once_with(query="q", client="web", result_count=2, tags=[("topic", "work")], kind="meme_text")
+    add.assert_awaited_once_with(query="q", client="web", result_count=2, tags=[("topic", "work")], kind="meme_text",
+                                guest=False)
 
 
 async def test_a_failing_write_is_swallowed():
