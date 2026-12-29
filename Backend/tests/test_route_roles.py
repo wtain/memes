@@ -41,7 +41,9 @@ CLOSED_MODE_ANON = {
 
 @pytest.fixture(scope="module")
 def closed(tmp_path_factory):
-    return _probe("general", tmp_path_factory.mktemp("roles-closed"), {"PROBE_ROLES": "1"})
+    # the mode is set explicitly: the shipped prod overlays say guest
+    return _probe("general", tmp_path_factory.mktemp("roles-closed"),
+                  {"PROBE_ROLES": "1", "AUTH__ANONYMOUS_ACCESS": "closed"})
 
 
 @pytest.fixture(scope="module")
@@ -100,9 +102,12 @@ def test_guest_mode_wrong_methods_answer_as_in_closed_mode(guest, closed):
         assert guest[name] == closed[name], name
 
 
-def test_guest_mode_capabilities_answer(guest):
-    assert guest["capabilities"]["status"] == 200
-    assert guest["capabilities"]["body"]["auth"]["anonymousAccess"] == "closed"
+def test_guest_mode_capabilities_answer(guest, closed):
+    for out, served in ((guest, True), (closed, False)):
+        assert out["capabilities"]["status"] == 200
+        body = out["capabilities"]["body"]
+        assert body["auth"]["anonymousAccess"] == "closed" and body["auth"]["guestAccess"] is served
+        assert body["features"]["concepts"] is served
 
 
 @pytest.mark.parametrize("mode", ["browse", "open"])

@@ -20,7 +20,7 @@ from Storage.db import get_async_db, AsyncSessionLocal
 from Backend.app.repositories.duplicate_decisions_repository import DuplicateDecisionsRepository
 from Backend.app.repositories.image_repository import ImageRepository
 from repository.ocr_lemmas import OCRLemmasRepository
-from Backend.app.services.abuse import check_search_inputs, enforce
+from Backend.app.services.abuse import check_search_inputs, current_guest, enforce, guest_page_limit
 from Backend.app.services.cache import image_cache_headers, no_cache_headers
 from Backend.app.services.image_service import ImageService
 from Backend.app.services.image_store import get_image_path, image_exists
@@ -148,14 +148,17 @@ async def get_images(
     service: ImageService = Depends(get_image_service),
 ):
     check_search_inputs(q, facets)     # abuse.max_q_chars / max_facets / max_facet_value_chars (422), off on dev
+    is_search = bool((q or "").strip() or facets)     # the unfiltered browse feed is not a search
+    if is_search and current_guest.get():
+        enforce("guest_search", request)     # abuse.guest_search_per_min, on top of the gate's guest read
     response.headers.update(no_cache_headers())
     ua = request.headers.get("user-agent", "")
     started = time.perf_counter()
     try:
         return await service.search(
-            q=q, raw_facets=facets, cursor=cursor, limit=limit, user_agent=ua, record=record)
+            q=q, raw_facets=facets, cursor=cursor, limit=guest_page_limit(limit), user_agent=ua, record=record)
     finally:
-        if (q or "").strip() or facets:     # the unfiltered browse feed is not a search
+        if is_search:
             _record_search_total("smart", started)
 
 
@@ -171,7 +174,7 @@ async def get_similar_images(
     response.headers.update(no_cache_headers())
     started = time.perf_counter()
     try:
-        return await service.get_similar(image_id, limit=limit, source=source, record=record)
+        return await service.get_similar(image_id, limit=guest_page_limit(limit), source=source, record=record)
     finally:
         if source == "image":      # the CLIP image-embedding similarity; the description sources are not CLIP
             _record_search_total("clip", started)
@@ -358,7 +361,7 @@ async def get_trending_images(
     service: ImageService = Depends(get_image_service),
 ):
     response.headers.update(no_cache_headers())
-    return await service.get_trending(cursor=cursor, limit=limit, window=window)
+    return await service.get_trending(cursor=cursor, limit=guest_page_limit(limit), window=window)
 
 
 # Must be before /{image_id} endpoint

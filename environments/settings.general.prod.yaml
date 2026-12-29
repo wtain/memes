@@ -11,6 +11,10 @@ cors:
     - https://general.ramiz.fyi
   allow_credentials: false
 
+# Signed-out visitors may view and search (the GUEST routes, under the abuse.guest_* limits).
+auth:
+  anonymous_access: guest
+
 # Reader behaviour that has to stay on in production (the developer overlays may differ).
 popularity:
   impressions:

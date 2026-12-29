@@ -69,7 +69,8 @@ data class BatchProgress(
 @Serializable
 data class CapabilitiesAuth(
     @SerialName("googleWebClientId") val googleWebClientId: String?,
-    @SerialName("anonymousAccess") val anonymousAccess: String
+    @SerialName("anonymousAccess") val anonymousAccess: String,
+    @SerialName("guestAccess") val guestAccess: Boolean? = null
 )
 
 @Serializable

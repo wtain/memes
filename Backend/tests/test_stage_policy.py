@@ -230,7 +230,7 @@ def test_capabilities_on_dev_lists_every_group_as_served():
     assert body["stage"] == "dev" and body["environment"] == "general"
     assert set(body) == {"stage", "environment", "features", "auth", "role"}
     assert body["role"] == "admin"
-    assert body["auth"] == {"googleWebClientId": None, "anonymousAccess": "browse"}
+    assert body["auth"] == {"googleWebClientId": None, "anonymousAccess": "browse", "guestAccess": False}
     features = body["features"]
     assert set(features) == {"memeFromText", "concepts", "trends", "comics", "ratings", "statistics", "uploads",
                              "history", "admin", "contribute", "managePeople"}

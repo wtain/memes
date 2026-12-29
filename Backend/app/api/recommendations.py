@@ -8,6 +8,7 @@ from Backend.app.stage_policy import make_router
 from Storage.db import get_async_db, AsyncSessionLocal
 from Backend.app.repositories.image_repository import ImageRepository
 from Backend.app.repositories.recommendations_repository import RecommendationsRepository
+from Backend.app.services.abuse import guest_page_limit
 from Backend.app.services.cache import no_cache_headers
 from Backend.app.services.recommendations_service import RecommendationsService
 from Backend.app.types.generated.memesearchresponse import Schema as MemeSearchResponse
@@ -55,5 +56,5 @@ async def get_recommendations(
         q=q if q else None,
         seed=effective_seed,
         last_hash=last_hash,
-        limit=limit,
+        limit=guest_page_limit(limit),
     )

@@ -129,7 +129,7 @@ for name, (method, path) in {
     "wrong_method_reader": ("DELETE", "/api/images/trending"),
     "unmounted_prefix": ("GET", "/api/admin/batches/runs"), "unmounted_post": ("POST", "/api/uploads"),
     "unmounted_comics_by_image": ("GET", "/api/comics/by-image/x"),
-    "anonymous_on_user_route": ("GET", "/api/images/trending"),
+    "anonymous_on_user_route": ("GET", "/api/meme-from-text/taxonomy"),
 }.items():
     extra[name] = call(method, path)
 # a wrong method on a USER path: a signed-in user gets the router's 405 + Allow, an anonymous caller the gate's 401

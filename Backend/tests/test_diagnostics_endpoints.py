@@ -285,7 +285,7 @@ class TestStatistics:
 
 # --- capabilities: the auth block (auth A7a) ------------------------------------------------------------------------------------
 
-def _capabilities_auth(monkeypatch, stage, client_id=None, anonymous_access="closed"):
+def _capabilities_auth(monkeypatch, stage, client_id=None, anonymous_access="closed", whole=False):
     import asyncio
 
     import config.stage
@@ -300,29 +300,37 @@ def _capabilities_auth(monkeypatch, stage, client_id=None, anonymous_access="clo
     monkeypatch.setattr(stage_policy, "settings", SimpleNamespace(
         get=lambda key, default=None: anonymous_access if key == "auth.anonymous_access" else real_get(key, default)))
     body = asyncio.run(diagnostics_module.capabilities(Response(), ANONYMOUS_CALLER)).model_dump(mode="json")
-    return body["auth"]
+    return body if whole else body["auth"]
 
 
 def test_capabilities_auth_on_prod(monkeypatch):
     assert _capabilities_auth(monkeypatch, "prod", "web-client.apps.example") == {
-        "googleWebClientId": "web-client.apps.example", "anonymousAccess": "closed"}
+        "googleWebClientId": "web-client.apps.example", "anonymousAccess": "closed", "guestAccess": False}
     assert _capabilities_auth(monkeypatch, "prod", "web-client.apps.example", "guest") == {
         # always closed on prod: installed Android builds read any other value as "no sign-in needed" (#342)
-        "googleWebClientId": "web-client.apps.example", "anonymousAccess": "closed"}
+        "googleWebClientId": "web-client.apps.example", "anonymousAccess": "closed", "guestAccess": True}
+
+
+@pytest.mark.parametrize("mode,served", [("closed", False), ("guest", True)])
+def test_capabilities_features_of_a_guest_follow_the_mode(monkeypatch, mode, served):
+    body = _capabilities_auth(monkeypatch, "prod", None, mode, whole=True)
+    assert body["features"]["concepts"] is served
+    assert body["features"]["contribute"] is False and body["role"] == "anonymous"
 
 
 @pytest.mark.parametrize("value", ["not-configured", "", None])
 def test_capabilities_auth_placeholder_is_null(monkeypatch, value):
-    assert _capabilities_auth(monkeypatch, "prod", value) == {"googleWebClientId": None, "anonymousAccess": "closed"}
+    assert _capabilities_auth(monkeypatch, "prod", value) == {
+        "googleWebClientId": None, "anonymousAccess": "closed", "guestAccess": False}
 
 
 def test_capabilities_auth_on_dev(monkeypatch):
     """Dev enforces nothing: no Google sign-in to offer, and everything is browsable."""
     assert _capabilities_auth(monkeypatch, "dev", "web-client.apps.example") == {
-        "googleWebClientId": None, "anonymousAccess": "browse"}
+        "googleWebClientId": None, "anonymousAccess": "browse", "guestAccess": False}
 
 
 def test_capabilities_route_carries_the_auth_block(client):
     body = client.get("/api/diagnostics/capabilities").json()
     assert set(body) == {"stage", "environment", "features", "auth", "role"}
-    assert set(body["auth"]) == {"googleWebClientId", "anonymousAccess"}
+    assert set(body["auth"]) == {"googleWebClientId", "anonymousAccess", "guestAccess"}

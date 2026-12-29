@@ -149,7 +149,7 @@ def test_slashes_case_encoding_and_method_cases(probe):
 
 
 def test_anonymous_caller_on_a_user_route_is_not_authenticated(probe):
-    """Closed mode (the default): the resolver hook answers anonymous, a USER route answers 401 (auth A1)."""
+    """The resolver hook answers anonymous: a USER route answers 401 (auth A1), and so does a wrong method on a GUEST path."""
     _, out = probe
     for name in ("anonymous_on_user_route", "anonymous_wrong_method_user_path"):
         result = out["extra_calls"][name]
@@ -182,11 +182,11 @@ def test_capabilities_payload_on_prod(probe):
     assert out["capabilities"]["status"] == 200
     assert out["capabilities"]["body"] == {
         "stage": "prod", "environment": env_name,
-        # the probe is anonymous on a closed server: every group needs a signed-in role, so every flag is false
-        "features": {"memeFromText": False, "concepts": False, "trends": False, "comics": False, "ratings": False,
+        # the probe is anonymous and the shipped overlays open the GUEST routes (#342): of the groups only concepts is one
+        "features": {"memeFromText": False, "concepts": True, "trends": False, "comics": False, "ratings": False,
                      "statistics": False, "uploads": False, "history": False, "admin": False,
                      "contribute": False, "managePeople": False},
-        "auth": {"googleWebClientId": "probe-client-id", "anonymousAccess": "closed"},
+        "auth": {"googleWebClientId": "probe-client-id", "anonymousAccess": "closed", "guestAccess": True},
         "role": "anonymous",
     }
 

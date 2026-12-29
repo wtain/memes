@@ -87,11 +87,13 @@ class TokenBucketLimiter:
 
 
 _LIMITERS = {name: TokenBucketLimiter() for name in ("saves", "not_found", "bug_reports", "recording", "telemetry", "meme_search",
-                                                   "auth", "contributions", "guest_read")}
+                                                   "auth", "contributions", "guest_read",
+                                                   "guest_search")}
 _SETTING_KEYS = {"saves": "abuse.saves_per_min", "not_found": "abuse.not_found_per_min",
                  "bug_reports": "abuse.bug_reports_per_min", "recording": "abuse.recording_per_min", "telemetry": "abuse.telemetry_per_min",
                  "meme_search": "abuse.meme_search_per_min", "auth": "abuse.auth_per_min",
-                 "contributions": "abuse.contributions_per_min", "guest_read": "abuse.guest_reads_per_min"}
+                 "contributions": "abuse.contributions_per_min", "guest_read": "abuse.guest_reads_per_min",
+                 "guest_search": "abuse.guest_search_per_min"}
 
 
 def _number(key: str, default: float) -> float:
@@ -144,7 +146,7 @@ def _allow(name: str, key: str, cost: float = 1.0) -> bool:
 
 def count_refusal(scope: str) -> None:
     """Counts a refusal by an abuse limit for metrics (scope: saves, not_found, bug_reports, recording, telemetry, meme_search, auth,
-    contributions, guest_read, body_limit).
+    contributions, guest_read, guest_search, body_limit).
     A no-op when metrics are off; never raises, never changes the response. Also writes one sampled log line (scope only, never the
     client), whether or not metrics are on."""
     log_sampled(logging.getLogger(__name__), "refused:" + str(scope), "request refused by limit scope=%s", str(scope)[:24])
@@ -197,6 +199,14 @@ def check_search_inputs(q: str | None, raw_facets: str | None) -> None:
             raise HTTPException(status_code=422, detail=f"too many facet values (at most {max_facets})")
         if max_value and any(len(v) > max_value for v in values):
             raise HTTPException(status_code=422, detail=f"a facet value is too long (at most {max_value} characters)")
+
+
+def guest_page_limit(limit: int) -> int:
+    """The page size served: a guest's `limit` is silently lowered to `abuse.guest_max_page_size` (0 = off)."""
+    if not current_guest.get():
+        return limit
+    cap = _int_setting("abuse.guest_max_page_size", 0)
+    return min(limit, cap) if cap else limit
 
 
 def record_browse_enabled() -> bool:

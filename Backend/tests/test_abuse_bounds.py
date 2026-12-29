@@ -4,6 +4,7 @@ Settings are swapped by replacing `abuse.settings` with a dict-backed fake (`.ge
 developer default, so a test that sets nothing is a dev backend. No database.
 """
 import uuid
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -14,6 +15,7 @@ from Backend.app.api import bug_reports as bug_reports_module
 from Backend.app.api.bug_reports import router as bug_reports_router
 from Backend.app.api.history import router as history_router
 from Backend.app.api.images import get_image_service, router as images_router
+from Backend.app.api.recommendations import get_recommendations_service, router as recommendations_router
 from Backend.app.middleware import BodyLimitMiddleware, ClientContextMiddleware
 from Backend.app.services import abuse, history_recorder, image_store, impression_recorder
 from Backend.app.services.image_service import ImageService
@@ -273,6 +275,120 @@ def test_the_guest_mark_is_reset_for_every_request():
     assert abuse.current_guest.get() is False
     asyncio.run(run())
     assert seen == [False, False, False, False]
+
+
+# --- guest search limit and page cap (#342) -----------------------------------------------------------------------------------------
+
+GUEST_PROD = {**PROD, "abuse.guest_search_per_min": 20, "abuse.guest_max_page_size": 20}
+
+
+def guest_client(app):
+    """A client whose every request is a guest's, as the gate marks an anonymous prod caller on a GUEST route."""
+    async def marked(scope, receive, send):
+        token = abuse.current_guest.set(True)
+        try:
+            await app(scope, receive, send)
+        finally:
+            abuse.current_guest.reset(token)
+
+    return TestClient(marked)
+
+
+def test_guest_search_and_page_size_values_per_stage():
+    import yaml
+    from pathlib import Path
+
+    environments = Path(__file__).resolve().parents[2] / "environments"
+    values = {name: yaml.safe_load((environments / name).read_text(encoding="utf-8"))["abuse"]
+              for name in ("settings.yaml", "settings.prod.yaml")}
+    assert {n: (v["guest_search_per_min"], v["guest_max_page_size"]) for n, v in values.items()} == {
+        "settings.yaml": (0, 0), "settings.prod.yaml": (20, 20)}
+
+
+@pytest.mark.parametrize("params", [{"q": "cat"}, {"facets": "topic:work"}], ids=["q", "facets"])
+def test_the_21st_guest_search_is_429_while_the_browse_feed_still_answers(use_settings, service, params):
+    use_settings(GUEST_PROD)
+    client = guest_client(images_client(service).app)
+    responses = [client.get("/api/images", params=params) for _ in range(21)]
+    assert [r.status_code for r in responses] == [200] * 20 + [429]
+    assert responses[-1].headers["retry-after"] == "60"
+    assert service.search.await_count == 20
+    assert client.get("/api/images").status_code == 200
+    assert client.get("/api/images", params={"q": "  "}).status_code == 200     # a blank q is the browse feed
+
+
+def test_signed_in_searches_and_guest_browsing_spend_no_search_budget(use_settings, service):
+    use_settings(GUEST_PROD)
+    signed_in = images_client(service)
+    assert {signed_in.get("/api/images", params={"q": "cat"}).status_code for _ in range(30)} == {200}
+    guest = guest_client(signed_in.app)
+    assert {guest.get("/api/images").status_code for _ in range(30)} == {200}
+    assert len(abuse.limiter("guest_search")) == 0
+
+
+def test_a_refused_search_input_spends_no_search_budget(use_settings, service):
+    use_settings(GUEST_PROD)
+    client = guest_client(images_client(service).app)
+    assert client.get("/api/images", params={"q": "a" * 600}).status_code == 422
+    assert len(abuse.limiter("guest_search")) == 0
+
+
+def test_guest_page_limit(use_settings):
+    use_settings(GUEST_PROD)
+    assert abuse.guest_page_limit(100) == 100                  # not a guest
+    token = abuse.current_guest.set(True)
+    try:
+        assert [abuse.guest_page_limit(n) for n in (100, 20, 5)] == [20, 20, 5]
+        use_settings({})
+        assert abuse.guest_page_limit(100) == 100              # 0 = off
+    finally:
+        abuse.current_guest.reset(token)
+
+
+def test_a_guest_gets_a_capped_page_whose_cursor_pages_onward(use_settings, monkeypatch):
+    rows = [MagicMock(id=uuid.uuid4(), filename=f"{i}.jpg", flagged=False, created_at=datetime(2026, 1, 1), score=None)
+            for i in range(30)]
+    repo = AsyncMock()
+
+    async def search(**kwargs):
+        start = 0
+        if kwargs["cursor_id"] is not None:
+            start = [row.id for row in rows].index(kwargs["cursor_id"]) + 1
+        return rows[start:start + kwargs["limit"] + 1], {}
+
+    repo.search.side_effect = search
+    monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+    client = images_client(ImageService(repo, AsyncMock(), AsyncMock()))
+    use_settings(GUEST_PROD)
+    params = {"limit": 100, "record": False}
+    assert len(client.get("/api/images", params=params).json()["items"]) == 30     # signed in: not capped
+    guest = guest_client(client.app)
+    first = guest.get("/api/images", params=params).json()
+    assert len(first["items"]) == 20 and first["hasNext"] is True
+    second = guest.get("/api/images", params={**params, "cursor": first["nextCursor"]}).json()
+    assert [m["id"] for m in first["items"] + second["items"]] == [str(row.id) for row in rows]
+    assert second["hasNext"] is False
+
+
+@pytest.mark.parametrize("url,method", [
+    ("/api/images", "search"),
+    ("/api/images/trending", "get_trending"),
+    ("/api/images/some-id/similar", "get_similar"),
+    ("/api/recommendations", "get_recommendations"),
+])
+def test_every_guest_route_with_a_limit_caps_it_for_guests_only(use_settings, url, method):
+    target = AsyncMock()
+    getattr(target, method).return_value = {"items": [], "hasNext": False, "facets": []}
+    app = FastAPI()
+    app.include_router(images_router, prefix="/api")
+    app.include_router(recommendations_router, prefix="/api")
+    app.dependency_overrides[get_image_service] = lambda: target
+    app.dependency_overrides[get_recommendations_service] = lambda: target
+    use_settings(GUEST_PROD)
+    assert TestClient(app).get(url, params={"limit": 100}).status_code == 200
+    assert getattr(target, method).await_args.kwargs["limit"] == 100
+    assert guest_client(app).get(url, params={"limit": 100}).status_code == 200
+    assert getattr(target, method).await_args.kwargs["limit"] == 20
 
 
 # --- 429 paths ------------------------------------------------------------------------------------------------------------------------
