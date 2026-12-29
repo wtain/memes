@@ -1,8 +1,6 @@
 # Web UI in English and Russian
 
-Status: implementation
-
-Plan: `docs/superpowers/plans/2026-12-25-web-ui-i18n.md`
+Status: done
 
 Decision record: `docs/adr/adr-2026-12-25-web-ui-translation.md`
 
@@ -122,3 +120,37 @@ counts) are shown as plain digits. Trend dates shown as the server's `YYYY-MM-DD
 ## Left to the builder
 
 Key names and catalog file layout, the split into tasks and pull requests, and the Latin-word allow list.
+
+## Open items
+
+Merged in PR #323. What was still open then:
+
+### Before Trends is released to users
+
+- Trend entity type labels are shown as received (for example `PERSON`).
+- The calendar week starts on Sunday in Russian too.
+
+### Russian wording to check (`ru.ts`)
+
+- "Сойдёт" (`reply.rating.acceptable`) sounds colloquial.
+- "Как я понял ваше сообщение" says "I"; the app says "we" elsewhere. Suggested: "Как мы поняли ваше сообщение".
+- A cluster is "Кластер" on meme cards and "Группы" on Statistics.
+- Other suggestions: "Позиция" -> "Отношение"; "+{n} ещё" -> "ещё {n}"; "Номер" (concept id) -> "ID";
+  "Вернуть исходное прочтение" -> "Сбросить правки"; "Последний успешный запуск" -> "Последнее обновление".
+
+### Accepted gaps
+
+- A toast keeps the old language if the language is switched while it is visible.
+- Tag source names (Ollama, OCR, ...) are shown as received. Mapping them is a small follow-up.
+- `ChipGroup` and `ValuePicker` follow the chosen language inside the English curator profile editor: they are shared
+  components. Forcing English would need a prop.
+- `AXIS_LABELS` duplicates the `reply.axis.*` keys.
+- Tests: no page test switches language mid-page; the Reply switch test edits no filter or reading; no Russian
+  assertions for the Reply reading, unavailable, edited and rating-failure states.
+
+### Older problems found on the way, not fixed
+
+- `app/router.tsx` has no `errorElement`, so a crash or an unknown address shows React Router's English error screen.
+- `MemesList` shows "Nothing to show" during the first load in dev (StrictMode).
+- The Concepts pages have no load-error state.
+- `act()` warnings in test stderr.
