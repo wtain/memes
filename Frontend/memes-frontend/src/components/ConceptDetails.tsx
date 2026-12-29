@@ -31,6 +31,7 @@ export function ConceptDetails({ concept, memesApi }: Props) {
     response => {
       setMemes(response.items ?? [])
       setLoadedForId(concept.id)
+      setFailure(null)
     },
     cause => setFailure({ id: concept.id, cause }),
   )
