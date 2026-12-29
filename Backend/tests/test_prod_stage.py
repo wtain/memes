@@ -198,6 +198,11 @@ def test_abuse_bounds_are_active_in_the_full_prod_app(probe):
     assert out["abuse"]["declared_body"]["status"] == 413
 
 
+def test_the_91st_guest_read_of_the_full_prod_app_is_429(probe):
+    _, out = probe
+    assert out["guest_reads"] == {"statuses": [200] * 90 + [429], "retry_after": "60", "counted": 90}
+
+
 def test_overlay_switches_scheduler_and_parser_off(probe):
     _, out = probe
     assert out["settings"]["stage"] == "prod"

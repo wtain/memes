@@ -18,13 +18,14 @@ from fastapi import Depends, FastAPI, Response
 from fastapi.testclient import TestClient
 
 import config.stage
-from Backend.app import stage_policy
+from Backend.app import observability, stage_policy
 from Backend.app.api import images as images_api
 from Backend.app.auth import caller as caller_module
 from Backend.app.auth import sessions as sessions_module
 from Backend.app.auth.roles import Caller
 from Backend.app.auth.sessions import SESSION_COOKIE, clear_session_cookie
 from Backend.app.middleware import ClientContextMiddleware
+from Backend.app.observability import metrics
 from Backend.app.services import abuse, history_recorder, impression_recorder
 from Backend.app.services import image_service as image_service_module
 from Backend.app.services.image_service import ImageService
@@ -583,3 +584,48 @@ def test_a_guest_search_and_similar_view_are_marked_and_signed_in_ones_are_not(r
     assert [row.guest for row in history] == [True, False, True]
     assert [(row["surface"], row["guest"]) for row in impressions] == [
         ("search", True), ("similar", True), ("search", False), ("similar", False), ("search", True), ("similar", True)]
+
+
+# the guest request metric (#342): only guest requests that passed both limits count
+
+def guest_counts() -> tuple[float, float]:
+    """(read, search) of guest_requests_total."""
+    values = {s.labels["kind"]: s.value for f in metrics.GUEST_REQUESTS.collect() for s in f.samples
+              if s.name.endswith("_total")}
+    return values.get("read", 0.0), values.get("search", 0.0)
+
+
+def counted(action) -> tuple[float, float]:
+    before = guest_counts()
+    action()
+    after = guest_counts()
+    return after[0] - before[0], after[1] - before[1]
+
+
+@pytest.fixture
+def metrics_on(monkeypatch):
+    monkeypatch.setattr(observability, "enabled", lambda: True)
+
+
+def test_served_guest_reads_are_counted_refused_and_signed_in_ones_are_not(metrics_on, guest_app, store):
+    client = guest_app("guest")
+    store.add("tok")
+    assert counted(lambda: [client.get(GUEST_URL) for _ in range(91)]) == (90, 0)
+    assert counted(lambda: client.get(GUEST_URL, headers={"Authorization": "Bearer tok"})) == (0, 0)
+    assert counted(lambda: guest_app("closed").get(GUEST_URL)) == (0, 0)
+
+
+def test_a_served_guest_search_counts_as_read_and_search(metrics_on, recording_app, store, monkeypatch):
+    client = recording_app[0]
+    store.add("tok")
+    monkeypatch.setattr(abuse.settings, "values", {"abuse.guest_search_per_min": 1, "abuse.max_q_chars": 5})
+
+    def get(**kwargs):
+        return lambda: client.get("/api/images", **kwargs)
+
+    assert counted(get()) == (1, 0)                                          # the browse feed is no search
+    assert counted(get(params={"q": "cat"})) == (1, 1)
+    assert counted(get(params={"q": "cat"})) == (0, 0)                        # 429 by the search limit: neither
+    assert counted(get(params={"q": "too long"})) == (0, 0)                   # 422: not served
+    assert counted(get()) == (1, 0)                                          # no search mark left over
+    assert counted(get(params={"q": "cat"}, headers={"Authorization": "Bearer tok"})) == (0, 0)

@@ -1,7 +1,7 @@
 """Metric objects of the backend, created lazily on first use (the first `enabled()` caller, i.e. the middleware).
 
 Labels are bounded by construction: `route` is a route template or "unmatched", `method` one of KNOWN_METHODS or "OTHER",
-`status_class` one of 1xx..5xx or "other", search `kind`/`stage`, degraded `reason` and limiter `scope` are fixed sets. No query
+`status_class` one of 1xx..5xx or "other", search `kind`/`stage`, guest request `kind`, degraded `reason` and limiter `scope` are fixed sets. No query
 string, path parameter, header, body or client address is ever a label.
 In multiprocess mode (PROMETHEUS_MULTIPROC_DIR set before the first import of prometheus_client) the values live in files under that
 directory and the exporter (exporter.py) aggregates them.
@@ -15,7 +15,7 @@ UNMATCHED = "unmatched"
 DURATION_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
 _NAMES = ("HTTP_REQUESTS", "HTTP_DURATION", "HTTP_IN_FLIGHT", "BUILD_INFO", "IMAGE_SERVED", "IMAGE_BYTES", "IMAGE_READ_SECONDS",
           "SEARCH_SECONDS", "SEARCH_DEGRADED", "POOL_CHECKED_OUT", "POOL_OVERFLOW", "POOL_WAIT_SECONDS", "RATE_LIMITED", "PAGEVIEWS",
-          "AUTH_SIGNIN", "PEOPLE_COUNTER", "CONTRIBUTIONS_COUNTER")
+          "AUTH_SIGNIN", "PEOPLE_COUNTER", "CONTRIBUTIONS_COUNTER", "GUEST_REQUESTS")
 SEARCH_KINDS = frozenset({"smart", "clip", "meme_from_text"})
 SEARCH_STAGES = frozenset({"total", "parse", "embed", "retrieve"})
 DEGRADED_REASONS = frozenset({"unavailable", "timeout", "invalid_output", "breaker_open", "embed_unavailable", "empty_input"})
@@ -30,6 +30,7 @@ PEOPLE_ACTIONS = frozenset({"invite_created", "invite_revoked", "role_changed", 
 # Never a file name or a digest.
 CONTRIBUTION_KINDS = frozenset({"note", "flag", "upload"})
 CONTRIBUTION_OUTCOMES = frozenset({"created", "superseded", "withdrawn", "refused", "duplicate"})
+GUEST_REQUEST_KINDS = frozenset({"read", "search"})
 PAGEVIEW_CLIENTS = frozenset({"web", "android"})
 # Web route templates of Frontend/memes-frontend/src/app/router.tsx (every non-admin one) and the Android destination names of
 # AndroidClient/.../ui/NavGraph.kt (route without its arguments). Anything else is counted as "other".
@@ -116,6 +117,7 @@ def _create_all() -> None:
     g["PEOPLE_COUNTER"] = Counter("people_actions_total", "People actions of the admin page, by action", ["action"])
     g["CONTRIBUTIONS_COUNTER"] = Counter("contributions_total", "Contributions made on prod, by kind and outcome",
                                          ["kind", "outcome"])
+    g["GUEST_REQUESTS"] = Counter("guest_requests_total", "Requests of signed-out visitors served on prod, by kind", ["kind"])
     globals().update(g)   # all or nothing: a half-built set is never visible
 
 
@@ -160,6 +162,15 @@ def record_rate_limited(scope: str) -> None:
     try:
         if scope in RATE_LIMITED_SCOPES and _on():
             RATE_LIMITED.labels(scope).inc()  # noqa: F821 (created lazily by _create_all)
+    except Exception:
+        pass
+
+
+def record_guest_request(kind: str) -> None:
+    """Counts one served guest request; a kind outside GUEST_REQUEST_KINDS is ignored."""
+    try:
+        if kind in GUEST_REQUEST_KINDS and _on():
+            GUEST_REQUESTS.labels(kind).inc()  # noqa: F821 (created lazily by _create_all)
     except Exception:
         pass
 

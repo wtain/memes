@@ -169,13 +169,19 @@ def allow_client(name: str, host: str | None) -> bool:
 # so the endpoint does not charge a second token.
 BUG_REPORT_CHARGED = "memes.bug_report_rate_charged"
 
+# Set on the ASGI scope by `enforce` once a request has passed the guest search limit; the route gate reads it to count a
+# served guest search.
+GUEST_SEARCH = "memes.guest_search"
+
 
 def enforce(name: str, request: Request) -> None:
-    """Raise 429 when the client's bucket `name` (saves, not_found, bug_reports) is empty; a no-op when its rate is 0 (off)."""
+    """Raise 429 when the client's bucket `name` (a key of `_SETTING_KEYS`) is empty; a no-op when its rate is 0 (off)."""
     if name == "bug_reports" and request.scope.get(BUG_REPORT_CHARGED):
         return
     if not _allow(name, client_key(request)):
         raise HTTPException(status_code=429, detail="Too many requests, try again in a minute", headers={"Retry-After": "60"})
+    if name == "guest_search":
+        request.scope[GUEST_SEARCH] = True
 
 
 def recording_allowed(cost: float = 1.0) -> bool:

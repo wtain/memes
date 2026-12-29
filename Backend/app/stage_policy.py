@@ -16,7 +16,8 @@ route needs (ANON, USER, CONTRIBUTOR, ADMIN; roles in Backend/app/auth/roles.py)
 - GUEST (docs/superpowers/specs/2026-12-29-guest-access-design.md) is USER while `auth.anonymous_access` is `closed`. With
   `guest` it is open to anonymous callers too, and the gate still resolves the caller (R9 does not apply): a signed-in one
   passes as on a USER route, an anonymous one (no token, or one without a live session) is marked in `abuse.current_guest`
-  and charged one `guest_read` (429 over the limit). A failed lookup stays 503.
+  and charged one `guest_read` (429 over the limit). A failed lookup stays 503. A guest request the handler answers is
+  counted in `guest_requests_total` (a refusal by either guest limit, or a handler that raises, is not).
 The mode is read once, the first time a route's verdict is looked up (at import on prod), and memoised with the verdict.
 A wrong method on a served path answers like the gate for a caller below the path's lowest role, else 405 + Allow; guest
 mode changes nothing there (an anonymous caller gets 401 on a GUEST path).
@@ -395,6 +396,20 @@ async def _gate(request: Request, min_role: Role, template: str, guest_route: bo
     return await _not_found(request)
 
 
+def _count_guest_request(searched: bool) -> None:
+    """One served guest request for metrics: a read, and a search as well when it passed the guest search limit. A no-op
+    when metrics are off (the metrics module is not even imported then)."""
+    from Backend.app.observability import enabled
+
+    if not enabled():
+        return
+    from Backend.app.observability.metrics import record_guest_request
+
+    record_guest_request("read")
+    if searched:
+        record_guest_request("search")
+
+
 def _renew_session_cookie(request: Request, response: Response) -> None:
     """Response hook of the sliding session: the resolver asked to re-set the cookie (same token, fresh Max-Age).
 
@@ -458,6 +473,10 @@ class StageRoute(APIRoute):
             # Inside the route handler, so the router has already chosen this route (no middleware).
             refusal = await _gate(request, min_role, template, guest_route)
             response = refusal if refusal is not None else await stock(request)
+            # Counted only here, once the handler has answered: a request refused by the read or the search limit (or
+            # one whose handler raised) never gets this far.
+            if refusal is None and guest_route and abuse.current_guest.get():
+                _count_guest_request(searched=request.scope.get(abuse.GUEST_SEARCH, False))
             # Renewal, wherever the lookup ran (the gate or `current_caller` inside the handler). Not applied when the
             # handler raises an HTTPException after a renewal (the exception handler builds that response), nor on the
             # wrong-method branch of `handle`: the database expiry then slid without the cookie being re-set. Harmless:
