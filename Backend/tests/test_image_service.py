@@ -7,13 +7,15 @@ file, no test exercised ImageService.get_similar's actual branching logic
 404s) - test_images_endpoints.py mocks ImageService wholesale, and the
 integration tests call ImageRepository directly, never through the service.
 """
+import base64
 import uuid
 import pytest
-from datetime import datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from fastapi import HTTPException
 
+from Backend.app.services.abuse import current_guest
 from Backend.app.services.image_service import ImageService
 
 
@@ -498,6 +500,19 @@ class TestDescriptionNoteService:
         result = await service.get_meme("image-1")
 
         assert result.descriptionNote == "a cat wearing a hat"
+
+    async def test_get_meme_leaves_the_note_out_for_a_guest(self, service, mock_repo):
+        mock_repo.get_meme_data.return_value = ("file.jpg", ["text"], [("topic", "work")])
+        mock_repo.get_is_flagged.return_value = False
+        mock_repo.get_description_note.return_value = "a cat wearing a hat"
+        token = current_guest.set(True)
+        try:
+            result = await service.get_meme("image-1")
+        finally:
+            current_guest.reset(token)
+
+        assert result.descriptionNote is None
+        assert (result.originalFileName, result.text, result.tags[0].name) == ("file.jpg", ["text"], "work")
 
     async def test_get_meme_with_no_note_leaves_field_none(self, service, mock_repo):
         mock_repo.get_meme_data.return_value = ("file.jpg", [], [])
@@ -1076,6 +1091,15 @@ class TestTrendingCursor:
         recency = ImageService._encode_cursor(SimpleNamespace(id=uuid.uuid4(), created_at=created_at))
         for bad in ("not base64 at all!", valid[:-6], valid[:10], relevance, recency, "e30="):
             assert ImageService._decode_trending_cursor(bad) == (None, None, None), bad
+
+    def test_a_trending_cursor_the_database_would_refuse_restarts_at_page_one(self):
+        created_at = datetime(2026, 1, 1)
+        for bad in (
+            ImageService._encode_trending_cursor(2 ** 31, created_at, uuid.uuid4()),
+            ImageService._encode_trending_cursor(7, created_at.replace(tzinfo=timezone.utc), uuid.uuid4()),
+            base64.urlsafe_b64encode(b"[" * 100_000).decode(),
+        ):
+            assert ImageService._decode_trending_cursor(bad) == (None, None, None), bad[:60]
 
 
 class TestTrendingWindowCursor:

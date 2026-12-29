@@ -1,6 +1,7 @@
 import base64
 import json
 import logging
+import math
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
@@ -13,7 +14,8 @@ from fastapi import HTTPException
 from Backend.app.repositories.duplicate_decisions_repository import DuplicateDecisionsRepository
 from Backend.app.repositories.image_repository import ImageRepository
 from repository.ocr_lemmas import OCRLemmasRepository
-from Backend.app.services.abuse import record_browse_enabled
+from Backend.app.services.abuse import current_guest, record_browse_enabled
+from Backend.app.services.cursors import cursor_payload, invalid_cursor
 from Backend.app.services.history_recorder import record_history
 from Backend.app.services.impression_recorder import record_impressions
 from Backend.app.services.library_metrics import (
@@ -184,7 +186,8 @@ class ImageService:
     async def get_meme(self, image_id: str) -> Meme:
         filename, texts, tags = await self.repo.get_meme_data(image_id)
         is_flagged = await self.repo.get_is_flagged(image_id)
-        note_text = await self.repo.get_description_note(image_id)
+        # The note is the owner's curation text: not for a visitor who is not signed in.
+        note_text = None if current_guest.get() else await self.repo.get_description_note(image_id)
         return Meme(
             id=image_id,
             imageUrl=f"/api/images/{image_id}",
@@ -451,17 +454,18 @@ class ImageService:
     @staticmethod
     def _decode_trending_cursor(cursor: Optional[str], window: str = "all"):
         """(popularity or gain, created_at, id), or (None, None, None) for no cursor or any unusable one (invalid,
-        truncated, in another endpoint's format or from the other window), which restarts the list at page 1."""
+        truncated, with a value the database cannot compare, in another endpoint's format or from the other window), which restarts the list at page 1."""
         if not cursor:
             return None, None, None
         key = "gain" if window == "30d" else "popularity"
         try:
             obj = json.loads(base64.urlsafe_b64decode(cursor).decode())
             value = obj[key]
-            if isinstance(value, bool) or not isinstance(value, int):
+            created_at = datetime.fromisoformat(obj["created_at"])
+            if isinstance(value, bool) or not isinstance(value, int) or abs(value) >= 2 ** 31 or created_at.tzinfo is not None:
                 return None, None, None
-            return value, datetime.fromisoformat(obj["created_at"]), uuid.UUID(obj["id"])
-        except (ValueError, KeyError, TypeError, AttributeError):
+            return value, created_at, uuid.UUID(obj["id"])
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             return None, None, None
 
     async def get_no_ocr(
@@ -721,16 +725,21 @@ class ImageService:
 
     @staticmethod
     def _decode_search_cursor(cursor: Optional[str]):
-        """(score, created_at, id) for the main search endpoint: score is None for a recency-format cursor."""
+        """(score, created_at, id) for the main search endpoint: score is None for a recency-format cursor.
+        422 for a malformed cursor."""
         if not cursor:
             return None, None, None
-        obj = json.loads(base64.urlsafe_b64decode(cursor).decode())
-        score = obj.get("score")
-        return (
-            float(score) if score is not None else None,
-            datetime.fromisoformat(obj["created_at"]),
-            uuid.UUID(obj["id"]),
-        )
+        obj = cursor_payload(cursor)
+        try:
+            score = float(obj["score"]) if obj.get("score") is not None else None
+            created_at = datetime.fromisoformat(obj["created_at"])
+            image_id = uuid.UUID(obj["id"])
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            raise invalid_cursor() from None
+        # images.created_at has no time zone, and a NaN score compares with nothing
+        if created_at.tzinfo is not None or (score is not None and not math.isfinite(score)):
+            raise invalid_cursor()
+        return score, created_at, image_id
 
     @staticmethod
     def _encode_cursor(last_row) -> str:
