@@ -1244,7 +1244,7 @@ Live numbers on how much of the active library has a profile, and the images beh
 
 #### Discovery report (admin)
 
-The three views of `python -m tools.discovery_report` (see `docs/discovery-report.md`), served for the `/admin/discovery` page. Read only: each request runs in a `READ ONLY` transaction. Unauthenticated like the rest of the admin API (see `docs/security/admin-permissions-todo.md`). Search text is returned to the caller and never logged. Responses are sent with no-cache headers. Every route returns the top `limit` rows by `sort`; there is no paging.
+The three views of `python -m tools.discovery_report` (see `docs/discovery-report.md`), served for the `/admin/discovery` page. Read only: each request runs in a `READ ONLY` transaction. Unauthenticated like the rest of the admin API (see `docs/security/admin-permissions-todo.md`). Search text is returned to the caller and never logged. Responses are sent with no-cache headers. Every route returns the top `limit` rows by `sort`; there is no paging. Every route also takes `includeGuests` (optional boolean, default false): searches and impressions of visitors who were not signed in are left out unless it is true. A database without the `guest` column counts everything.
 
 **Memes that keep coming back**
 
@@ -1256,20 +1256,21 @@ The three views of `python -m tools.discovery_report` (see `docs/discovery-repor
   - `minRedrops` (optional, default 1), `maxImpressions` (optional, at least 0; needs the impressions table)
   - `sort` (optional): `per_100` (default), `redrops`, `redrops_window`, `popularity`, `saves`, `impressions`
   - `limit` (optional, 1 to 200, default 50)
+  - `includeGuests` (optional, default false): count guest impressions in `impressions`, `impressionsWindow`, `per100` and the `maxImpressions` filter
 - **Response** `200`: `DiscoveryMemes`: `windowDays`, `sources`, `impressionsAvailable` (false when the impressions table does not exist yet), `items`. Each item: `id`, `imageUrl` (`/api/images/{id}`), `filename`, `redrops`, `redropsWindow`, `sources` (array of `{ source, count }`), `popularity`, `saves`, `impressions` and `impressionsWindow` (`null` without the impressions table), `lastBack` (ISO time or `null`), `per100` and `per100Infinite`. `per100` is re-drops in the window per 100 impressions in the window; JSON cannot carry infinity, so a meme re-dropped in the window and never shown there has `per100: null` and `per100Infinite: true`; without impression data `per100` is `null` and `per100Infinite` false.
 
 **Searches that found little**
 
 - **URL**: `/api/admin/discovery/queries`
 - **Method**: `GET`
-- **Query Parameters**: `kind` (`search` default, `meme_text`, `all`), `maxResults` (default 3), `includeDegraded` (default false), `sinceDays`, `minTimes` (default 1), `sort` (`times` default, `last`, `min_results`), `limit` (1 to 200, default 50)
+- **Query Parameters**: `kind` (`search` default, `meme_text`, `all`), `maxResults` (default 3), `includeDegraded` (default false), `sinceDays`, `minTimes` (default 1), `sort` (`times` default, `last`, `min_results`), `limit` (1 to 200, default 50), `includeGuests` (default false; a guest's rows and a signed-in caller's rows are never one paged search)
 - **Response** `200`: `DiscoveryQueries`: `kind` and `items`: `query` (normalised, empty for a facet-only search), `tags` (array of `category:value`), `kind`, `times`, `firstAt`, `lastAt`, `minResults`, `avgResults`, `web`, `android`, `degraded`, `fallbacks` (array)
 
 **Searches that ended without a save**
 
 - **URL**: `/api/admin/discovery/misses`
 - **Method**: `GET`
-- **Query Parameters**: `gapMinutes` (default 5), `kind` (`search` default, `meme_text`, `all`), `sinceDays`, `minTimes` (default 1), `explicitOnly` (default false), `sort` (`times` default, `explicit`, `last`), `limit` (1 to 200, default 50)
+- **Query Parameters**: `gapMinutes` (default 5), `kind` (`search` default, `meme_text`, `all`), `sinceDays`, `minTimes` (default 1), `explicitOnly` (default false), `sort` (`times` default, `explicit`, `last`), `limit` (1 to 200, default 50), `includeGuests` (default false; guest and signed-in rows never share a session)
 - **Response** `200`: `DiscoveryMisses`: `status` (`ok`, `no_schema` when the search-outcomes migration has not run, `no_outcomes` when there is no linked save or press yet), `cutoff` (ISO time of the first outcome, or `null`; older searches are not counted), `gapMinutes`, `kind` and `items`: `query`, `tags`, `kind`, `times` (sessions), `explicit` (presses of "I didn't find it"), `searches` (average searches per session), `firstAt`, `lastAt`, `web`, `android`
 
 **Errors (all three)**: `422` for a value out of range or an unknown `sort`, `kind` or source (the body is `{"detail": "<our message>"}`, never search text); `500` with `{"detail": "discovery request failed"}` for an unexpected failure.

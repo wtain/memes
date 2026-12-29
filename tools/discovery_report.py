@@ -61,6 +61,8 @@ def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--env", required=True, choices=["metal", "general", "it"])
     common.add_argument("--limit", type=_positive, default=50)
+    common.add_argument("--include-guests", action="store_true",
+                        help="count searches and impressions of visitors who were not signed in")
     common.add_argument("--csv", metavar="PATH", help="also write the rows as CSV (UTF-8)")
     parser = argparse.ArgumentParser(description="Read-only discovery report: memes that keep coming back, "
                                                  "and searches that found little")
@@ -188,7 +190,8 @@ async def _run_session(session, args, url: str | None = None) -> int:
             sources = args.sources or DEFAULT_SOURCES
             rows, available = await memes_report(
                 session, window_days=args.window_days, sources=sources, min_redrops=args.min_redrops,
-                max_impressions=args.max_impressions, sort=args.sort, limit=args.limit)
+                max_impressions=args.max_impressions, sort=args.sort, limit=args.limit,
+                include_guests=args.include_guests)
             headers, cells = meme_table(rows, available)
             title = (f"Discovery report: memes ({args.env}, window {args.window_days} days, "
                      f"sources: {', '.join(sources)}, {len(rows)} rows)")
@@ -196,7 +199,8 @@ async def _run_session(session, args, url: str | None = None) -> int:
         elif args.command == "misses":
             report = await misses_report(
                 session, gap_minutes=args.gap_minutes, kind=args.kind, since_days=args.since_days,
-                min_times=args.min_times, explicit_only=args.explicit_only, sort=args.sort, limit=args.limit)
+                min_times=args.min_times, explicit_only=args.explicit_only, sort=args.sort, limit=args.limit,
+                include_guests=args.include_guests)
             rows = report.rows
             headers, cells = miss_table(rows)
             cutoff = "n/a" if report.cutoff is None else report.cutoff.strftime("%Y-%m-%d")
@@ -209,7 +213,8 @@ async def _run_session(session, args, url: str | None = None) -> int:
         else:
             rows = await queries_report(
                 session, kind=args.kind, max_results=args.max_results, include_degraded=args.include_degraded,
-                since_days=args.since_days, min_times=args.min_times, sort=args.sort, limit=args.limit)
+                since_days=args.since_days, min_times=args.min_times, sort=args.sort, limit=args.limit,
+                include_guests=args.include_guests)
             headers, cells = query_table(rows)
             since = "all time" if args.since_days is None else f"last {args.since_days} days"
             title = (f"Discovery report: queries ({args.env}, kind {args.kind}, up to {args.max_results} results, "

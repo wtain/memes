@@ -20,6 +20,13 @@ python -m tools.discovery_report misses  --env general
 (metal 5432, general 5434, it 5436). The command refuses a role that can write, opens a read-only connection, never
 prints the URL and writes no file unless you pass `--csv PATH`.
 
+## Guests
+
+Searches and impressions of visitors who were not signed in (prod only) are left out of all three views. Add
+`--include-guests` (CLI) or check "Include guests" (admin page) to count them. A guest's rows and a signed-in caller's
+rows are never treated as one paged search or one session. A database whose tables have no `guest` column yet counts
+everything.
+
 ## Memes view
 
 One row per meme (the image that survives in a duplicate tree) with at least one counted re-drop.
@@ -85,7 +92,7 @@ begins. Search text is printed to your terminal only; a `--csv` file contains it
 
 The same three views are browsable at `/admin/discovery` (the "Discovery" link in the header; epic meme-popularity,
 S7). The tab is in the URL (`?view=memes|queries|misses`) and each tab has its own filters, which are the CLI options
-above under the same names. The memes tab shows thumbnails that link to the meme page. A size choice (50, 100 or 200)
+above under the same names; "Include guests" is one checkbox shared by the three tabs. The memes tab shows thumbnails that link to the meme page. A size choice (50, 100 or 200)
 replaces `--limit`; there is no paging, so to go deeper change the sort or tighten a filter. Every row of the queries and
 misses tabs that has query text or filters has a "Search this" link to `/search` with that query and its filters filled
 in, so you see what the app returns now; rows of kind `meme_text` have no link, because the Reply page cannot be filled
