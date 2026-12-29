@@ -144,14 +144,16 @@ From `deploy/prod/` on the VPS.
    `memes-edge` docker network. Re-run it for `metal` and `general` the same way (without `--obs-key`).
 2. **Env file.** `cp env/it.prod.env.example env/it.prod.env && chmod 600 env/it.prod.env`, then fill every key (the comments in the
    example name the fixed values: `MEMES_ENV`, `PG_PORT`, `PROJECT_SUBNET`, `EDGE_ALIAS`, the directories; `SVC_GID` is `getent group memesync-it`).
-   Set the sign-in values of section 1; leave `BACKEND_TAG` for step 4.
-3. **Postgres.** `postgres/provision.sh render it "$PGCONF_DIR"`; `docker compose -p memes-it --env-file env/it.prod.env up -d db`; then
+   Set the sign-in values of section 1 and `BACKEND_TAG` to the full sha of step 4. Then install the two files where the release script
+   reads them: `sudo install -m 0644 -o root -g root compose.yaml /opt/memes/deploy/compose.yaml`,
+   `sudo install -m 0600 -o root -g root env/it.prod.env /opt/memes/deploy/env/it.prod.env`, `rm env/it.prod.env`, and define the
+   `memes` shell function (`deploy/prod/README.md`, "The deploy directory").
+3. **Postgres.** `postgres/provision.sh render it <the PGCONF_DIR of the env file>`; `memes it up -d db`; then
    `MEMES_PW_OWNER=... MEMES_PW_APP=... MEMES_PW_SYNC_W=... MEMES_PW_SYNC_R=... MEMES_PW_RO=... postgres/provision.sh apply it`
    (passwords on standard input as the script does, never an argument). Put `backup.env` and `restore.env` into `/etc/memes/it/`.
-4. **Images and migrate.** `docker save memes-backend:$SHA memes-migrate:$SHA | gzip | ssh <admin> 'gunzip | docker load'`; set `BACKEND_TAG=$SHA`;
-   `docker compose -p memes-it --env-file env/it.prod.env --profile ops run --rm migrate` (migrate, grants, verify-grants); then
-   `docker compose -p memes-it --env-file env/it.prod.env up -d backend metrics` and set the marker
-   `ALTER DATABASE memes_it SET memes.revision = '<SHA>'` (README, release step 3).
+4. **Images and migrate.** `docker save memes-backend:$SHA memes-migrate:$SHA | gzip | ssh <admin> 'gunzip | docker load'`; then on the VPS
+   `sudo /opt/memes/release.sh release it <SHA> --allow-migrations` (migrate, grants, verify-grants, restart, the `memes.revision` marker;
+   README, "Release runbook").
 5. **Edge, once for the host.** Fill `env/edge.prod.env` (`ACME_EMAIL`, the three hosts, the `WEB_ROOT_*`, `LOGS_DIR`) and
    `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d` from `edge/`. Check `curl -fsS https://<host>/api/diagnostics/health` and
    `https://<host>/api/diagnostics/capabilities` (`environment` = `it`, `stage` = `prod`).
@@ -178,7 +180,7 @@ Done once for `it` on 2026-12-25. What differs from the steps above:
 
 1. Open `https://<host>/api/auth/me`: `{"user": null}`. Open `https://<host>/`: the sign-in page. "Sign in with Google" lands at Google with
    `redirect_uri` on your host (a `redirect_uri_mismatch` error means the web client's URI differs from `cors.origins`).
-2. Sign in with the bootstrap address: you are admin. **Empty `AUTH_BOOTSTRAP_ADMIN_EMAIL`** in the env file and `up -d backend`.
+2. Sign in with the bootstrap address: you are admin. **Empty `AUTH_BOOTSTRAP_ADMIN_EMAIL`** (`sudoedit /opt/memes/deploy/env/it.prod.env`) and `memes it up -d backend`.
 3. People page: invite one friend by email and role; the friend signs in with that Google account (and, in Testing, is a test user).
 4. Phone: add the environment's URL as a custom environment, sign in. Release APK first; if Google shows a generic error, the
    release key's SHA-1 is not registered (section 2).

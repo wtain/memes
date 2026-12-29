@@ -199,13 +199,15 @@ Generates `deploy/prod/sql/roles.<env>.sql` (grants of the five prod roles) from
 when the committed file differs from a regeneration; `--stdout` prints instead of writing. Dev-side, no database needed. A new table or
 a class change requires regenerating and committing this file.
 
-## `python -m sync.release [--env E] {all,grants,migrate,verify-grants}`
+## `python -m sync.release [--env E] {all,grants,migrate,pending,verify-grants}`
 
 Release steps 2 and 2b on the VPS, run by the compose `migrate` job (`docker compose -p memes-<env> --env-file env/<env>.prod.env --profile ops run --rm migrate [step]`).
 `--env` defaults to `APP_ENV`. Steps: `migrate` (`alembic upgrade head` as the owner role), `grants` (apply `roles.<env>.sql`), `verify-grants`
 (compare the live privileges of the four service roles with the registry); `all` runs the three and stops at the first failure.
+`pending` changes nothing and says whether this image has migrations to run; `deploy/prod/host/release.sh`, the usual way to release, asks it first.
 Exit codes: 0 ok, 1 a step failed, 2 refused (`APP_ENV` differs from the database marker, not connected as the owner role, a roles file that
-differs from what the registry generates, no `DATABASE_URL`), 3 a grant differs from the registry. Never prints the URL. The full runbook is
+differs from what the registry generates, no `DATABASE_URL`, `pending` on a database ahead of the image), 3 a grant differs from the registry,
+4 `pending` found migrations to run. Never prints the URL. The full runbook is
 [deploy/prod/README.md](../../deploy/prod/README.md).
 
 ## `python -m sync.backup [--write | --check]`
