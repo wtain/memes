@@ -257,7 +257,7 @@ watch `du -sh /srv/memes/<env>/contributions-inbox`.
   ```
   sudo docker image inspect memes-backend:<OLD> >/dev/null && echo present     # else docker load it first
   sudoedit /opt/memes/deploy/env/<env>.prod.env                           # BACKEND_TAG=<OLD>
-  memes <env> up -d --wait backend metrics
+  memes <env> up -d --no-deps --wait backend metrics
   memes <env> exec -u postgres db psql -X -d memes_<env> -c "ALTER DATABASE memes_<env> SET memes.revision = '<OLD>'"
   curl -s -o /dev/null -w '%{http_code}\n' 'https://<host>/api/images?limit=1'     # 401: closed
   ```
@@ -266,6 +266,7 @@ watch `du -sh /srv/memes/<env>/contributions-inbox`.
   database. The web build can stay: it shows the sign-in page when the backend does not report guest access. This also takes back
   everything else released since `<OLD>` (if that includes another migration, check that it is additive too), and `sync.run`
   refuses (H10) until the environment is on a current release again.
+- An environment whose first release already has guest access has no `<OLD>`: close it for good instead.
 - **Closing it for good:** set `auth.anonymous_access: closed` in `environments/settings.<env>.prod.yaml`, build and release
   (steps 1 and 2; no migration is pending, so no flag).
 
