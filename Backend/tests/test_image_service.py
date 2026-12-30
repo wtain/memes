@@ -502,7 +502,7 @@ class TestDescriptionNoteService:
 
         assert result.descriptionNote == "a cat wearing a hat"
 
-    async def test_get_meme_leaves_the_note_out_for_a_guest(self, service, mock_repo):
+    async def test_get_meme_leaves_the_note_and_file_name_out_for_a_guest(self, service, mock_repo):
         mock_repo.get_meme_data.return_value = ("file.jpg", ["text"], [("topic", "work")])
         mock_repo.get_is_flagged.return_value = False
         mock_repo.get_description_note.return_value = "a cat wearing a hat"
@@ -513,7 +513,7 @@ class TestDescriptionNoteService:
             current_guest.reset(token)
 
         assert result.descriptionNote is None
-        assert (result.originalFileName, result.text, result.tags[0].name) == ("file.jpg", ["text"], "work")
+        assert (result.originalFileName, result.text, result.tags[0].name) == (None, ["text"], "work")
 
     async def test_get_meme_with_no_note_leaves_field_none(self, service, mock_repo):
         mock_repo.get_meme_data.return_value = ("file.jpg", [], [])
