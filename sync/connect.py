@@ -310,8 +310,10 @@ def fetch_capabilities(api_url: str, *, timeout: float = 10.0, opener: Callable[
             body = response.read(_MAX_BODY + 1)
     except urllib.error.HTTPError as exc:
         raise CapabilitiesError(f"http_{exc.code}") from None
-    except (urllib.error.URLError, OSError, TimeoutError):
-        raise CapabilitiesError("unreachable") from None
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        # only the class name of the cause: its text can name hosts
+        cause = exc.reason if isinstance(getattr(exc, "reason", None), BaseException) else exc
+        raise CapabilitiesError(f"unreachable:{type(cause).__name__}") from None
     if status != 200:
         raise CapabilitiesError(f"http_{status}")
     if len(body) > _MAX_BODY:
