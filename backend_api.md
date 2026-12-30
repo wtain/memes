@@ -75,6 +75,7 @@ Per client address and per worker process, off on dev:
 
 Over the read or the search limit: `429` with `Retry-After: 60`, counted as `rate_limited_total{scope="guest_read"|"guest_search"}`; skipped recordings count under `guest_recording`. The history rows and impression rows of a guest are stored with `guest = true`. A guest is also not shown:
 
+- file names (they can hold personal details): every `Meme` a `guest` route returns has `originalFileName: null`;
 - the owner's note: `GET /api/images/meme/{image_id}` answers `descriptionNote: null`. Only the text is hidden: search still matches note words, and note-derived tags and `similar?source=description_note` work;
 - times of activity: `lastSavedAt` (`.../saves`) and `lastShownAt` (`.../impressions`) are `null`, also when `count` is above 0;
 - on `GET /api/images/{image_id}/descriptions`: rejected descriptions are left out, `feedback` is `null` and `modelUsed` is `""`.
@@ -1055,7 +1056,7 @@ Retrieve the actual image file.
 - **Response**: Image file (FileResponse)
 - **Headers**:
   - `Content-Type`: Detected from file extension
-  - `Content-Disposition`: Inline with original filename (UTF-8 encoded)
+  - `Content-Disposition`: inline with the original filename (UTF-8 encoded) on dev; on prod, for every caller, `<image id><extension>` (the route is open and cannot tell who asks)
   - Cache headers for optimal browser caching
 - **Errors**: `404` for an unknown image, `422` for a malformed (non-UUID) `image_id`
 - **Example**: `GET /api/images/abc123`

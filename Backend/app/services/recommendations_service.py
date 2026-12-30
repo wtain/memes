@@ -6,6 +6,7 @@ from typing import Optional
 
 from Backend.app.repositories.image_repository import ImageRepository
 from Backend.app.repositories.recommendations_repository import RecommendationsRepository
+from Backend.app.services.abuse import visible_file_name
 from Backend.app.services.cursors import cursor_payload, invalid_cursor
 from Backend.app.types.generated.meme import Schema as Meme
 from Backend.app.types.generated.memesearchresponse import Schema as MemeSearchResponse
@@ -35,7 +36,7 @@ class RecommendationsService:
                 imageUrl=f"/api/images/{r.id}",
                 text=[],
                 tags=[],
-                originalFileName=r.filename,
+                originalFileName=visible_file_name(r.filename),
                 flagged=r.flagged if r.flagged is not None else False,
             )
             for r in rows

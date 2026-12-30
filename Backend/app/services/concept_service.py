@@ -2,6 +2,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import NoResultFound
 
 from Backend.app.repositories.concept_repository import ConceptRepository
+from Backend.app.services.abuse import visible_file_name
 from Backend.app.types.generated.concept import Schema as ConceptDto
 from Backend.app.types.generated.meme import Schema as Meme
 from Backend.app.types.generated.memesearchresponse import Schema as MemeSearchResponse
@@ -29,7 +30,7 @@ class ConceptService:
         await self.get_by_id(concept_id)     # 404 for an unknown concept; one without images is an empty list
         rows = await self.repo.top_images_for_concept(concept_id)
         items = [
-            Meme(id=str(iid), imageUrl=f"/api/images/{iid}", text=[], tags=[], originalFileName=fname)
+            Meme(id=str(iid), imageUrl=f"/api/images/{iid}", text=[], tags=[], originalFileName=visible_file_name(fname))
             for iid, fname, _, _, _ in rows
         ]
 

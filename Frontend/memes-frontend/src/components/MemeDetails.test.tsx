@@ -28,6 +28,16 @@ function openTab(name: string) {
 }
 
 describe('MemeDetails', () => {
+  it('shows no file name row when the backend sends none (guests)', () => {
+    renderMemeDetails({ ...DEFAULT_MOCK_MEME, originalFileName: null as unknown as undefined })
+    expect(screen.queryByText('File name:', { exact: false })).not.toBeInTheDocument()
+  })
+
+  it('shows the file name when there is one', () => {
+    renderMemeDetails({ ...DEFAULT_MOCK_MEME, originalFileName: 'holiday.jpg' })
+    expect(screen.getByText('holiday.jpg', { exact: false })).toBeInTheDocument()
+  })
+
   describe('getTopConceptsForImage', () => {
     it('calls the backend once per mount (production behaviour)', async () => {
       const { api } = renderMemeDetails()

@@ -15,7 +15,6 @@ Spec: `docs/superpowers/specs/2026-12-29-guest-access-design.md`. Each of the ei
 ## Not fixed, accepted
 
 - A revoked Android session browses as a guest until a `USER` route answers 401.
-- Image file names stay visible to guests (the image route sends them in `Content-Disposition` anyway).
 - Forged tokens cost a session lookup before the guest charge, as on `USER` routes before.
 - Limits are per worker process (#139).
 

@@ -1,5 +1,6 @@
 import logging
 import mimetypes
+import os
 import time
 import uuid
 from datetime import datetime
@@ -17,6 +18,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from Storage.db import get_async_db, AsyncSessionLocal
+from config.stage import is_prod
 from Backend.app.repositories.duplicate_decisions_repository import DuplicateDecisionsRepository
 from Backend.app.repositories.image_repository import ImageRepository
 from repository.ocr_lemmas import OCRLemmasRepository
@@ -482,6 +484,16 @@ def content_disposition(filename: str) -> str:
     return f"inline; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
 
 
+def download_name(image_id: str, filename: str) -> str:
+    """`<image id><extension>`, the id in its canonical form; "image" for one that is not a UUID. Nothing of the file name
+    but its extension."""
+    try:
+        stem = str(uuid.UUID(image_id))
+    except ValueError:
+        stem = "image"
+    return stem + os.path.splitext(filename)[1].lower()
+
+
 def _record_image_miss() -> None:
     if metrics_enabled():
         try:
@@ -513,7 +525,9 @@ async def get_image(image_id: str, response: Response,
     mime_type, _ = mimetypes.guess_type(filename)
 
     headers = image_cache_headers()
-    cd = content_disposition(filename)
+    # On prod the download is named by the id: this route is open and cannot tell who asks, and a file name can hold
+    # personal details. A signed-in client still gets originalFileName in the meme's JSON.
+    cd = content_disposition(download_name(image_id, filename) if is_prod() else filename)
     headers['Content-Disposition'] = cd
     headers['Access-Control-Allow-Origin'] = '*'
     if metrics_enabled():

@@ -33,6 +33,12 @@ current_client: ContextVar[str] = ContextVar("current_client", default=UNKNOWN_C
 current_guest: ContextVar[bool] = ContextVar("current_guest", default=False)
 
 
+def visible_file_name(name: str | None) -> str | None:
+    """The file name, or None for a signed-out visitor: a name can hold personal details. Every `originalFileName` of a
+    GUEST route goes through here (tests/integration/test_guest_file_names.py)."""
+    return None if current_guest.get() else name
+
+
 class TokenBucketLimiter:
     """Token buckets keyed by client. Capacity = `rate_per_min`, refilled continuously. Bounded: at most `max_keys` buckets; buckets that
     have refilled to full carry no information and are swept (at most every `sweep_seconds`); if the table is still full the

@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from Backend.app.repositories.duplicate_decisions_repository import DuplicateDecisionsRepository
 from Backend.app.repositories.image_repository import ImageRepository
 from repository.ocr_lemmas import OCRLemmasRepository
-from Backend.app.services.abuse import current_guest, record_browse_enabled
+from Backend.app.services.abuse import current_guest, record_browse_enabled, visible_file_name
 from Backend.app.services.cursors import cursor_payload, invalid_cursor
 from Backend.app.services.history_recorder import record_history
 from Backend.app.services.impression_recorder import record_impressions
@@ -174,7 +174,7 @@ class ImageService:
             imageUrl=f"/api/images/{row.id}",
             text=[],
             tags=[],
-            originalFileName=row.filename,
+            originalFileName=visible_file_name(row.filename),
             flagged=row.flagged if row.flagged is not None else False,
         )
 
@@ -199,7 +199,7 @@ class ImageService:
             imageUrl=f"/api/images/{image_id}",
             text=texts,
             tags=[MemeTag(name=value, category=key) for key, value in tags],
-            originalFileName=filename,
+            originalFileName=visible_file_name(filename),
             flagged=is_flagged,
             descriptionNote=note_text,
         )
@@ -375,7 +375,7 @@ class ImageService:
                 imageUrl=f"/api/images/{iid}",
                 text=[],
                 tags=[],
-                originalFileName=fname,
+                originalFileName=visible_file_name(fname),
                 flagged=flagged if flagged is not None else False,
                 cosineDistance=float(dist),
             )
@@ -436,7 +436,7 @@ class ImageService:
                 imageUrl=f"/api/images/{r.id}",
                 text=[],
                 tags=[],
-                originalFileName=r.filename,
+                originalFileName=visible_file_name(r.filename),
                 flagged=r.flagged if r.flagged is not None else False,
             )
             for r in page

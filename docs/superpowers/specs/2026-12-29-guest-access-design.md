@@ -98,6 +98,10 @@ uploads and saves.
 
 - The note of a meme (`descriptionNote`). "Hidden" means the text is not returned, nothing more (owner's decision): guest
   search still matches note words, and tags derived from notes and `similar?source=description_note` reveal something of them.
+- File names, which can hold personal details (owner's decision in the review of #347): `originalFileName` is null in every
+  meme a `GUEST` route returns, and on prod the image route names the download `<image id><extension>` for every caller,
+  because it is open and cannot tell who asks. A signed-in web or Android user still saves under the original name, which
+  those clients take from the meme's JSON.
 - Times of activity: `lastSavedAt` and `lastShownAt` are null.
 - Rejected descriptions, review feedback and the model name (`modelUsed` is an empty string: the field is required).
 

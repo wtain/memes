@@ -180,14 +180,14 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
               className="cursor-pointer hover:bg-gray-100 transition ml-2"
           >🗐</span>
           <br />
-        <div
+        {meme.originalFileName && <div
           onClick={() => {
             if ("clipboard" in navigator) navigator.clipboard.writeText(meme.originalFileName!)
           }}
           className="cursor-pointer hover:bg-gray-100 transition"
         >
           <strong>{t("details.fileName")}</strong>{meme.originalFileName} <br />
-        </div>
+        </div>}
       </div>
 
       <div>

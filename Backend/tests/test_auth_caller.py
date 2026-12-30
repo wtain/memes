@@ -695,7 +695,7 @@ def test_the_guest_search_limit_is_per_client_address(recording_app, store, monk
     assert second.get(**search).status_code == 200
 
 
-def test_an_anonymous_visitor_opens_a_meme_through_the_gate_and_is_not_shown_its_note(recording_app, store):
+def test_an_anonymous_visitor_opens_a_meme_through_the_gate_and_is_not_shown_its_note_or_file_name(recording_app, store):
     client, repo = recording_app[0], recording_app[3]
     repo.get_meme_data.return_value = ("a.jpg", ["text"], [])
     repo.get_is_flagged.return_value = False
@@ -706,5 +706,6 @@ def test_an_anonymous_visitor_opens_a_meme_through_the_gate_and_is_not_shown_its
     response = client.get(url)
 
     assert response.status_code == 200
-    assert response.json()["originalFileName"] == "a.jpg" and response.json()["descriptionNote"] is None
-    assert client.get(url, headers={"Authorization": "Bearer tok"}).json()["descriptionNote"] == "the owner's note"
+    assert response.json()["originalFileName"] is None and response.json()["descriptionNote"] is None
+    signed_in = client.get(url, headers={"Authorization": "Bearer tok"}).json()
+    assert signed_in["originalFileName"] == "a.jpg" and signed_in["descriptionNote"] == "the owner's note"

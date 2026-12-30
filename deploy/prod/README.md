@@ -250,8 +250,8 @@ Order: `it`, then `metal`, then `general`. Open an environment only after it run
   removal of one image has been written down and rehearsed. A manual removal is not just a delete: a flag set on dev does
   not reach prod, a row deleted only on prod is sent again by the next promote, and images are cached for a year
   (`immutable`), so copies already fetched stay.
-- The environment's library has been checked for content you would not publish, for personal details in file names (guests
-  see them) and for GPS positions in EXIF data (the files are served as they are).
+- The environment's library has been checked for content you would not publish, and for GPS positions and other personal details in EXIF data (the
+  files are served byte for byte; guests are not given file names).
 
 ```
 sudoedit /opt/memes/deploy/env/<env>.prod.env          # open: AUTH_ANONYMOUS_ACCESS=guest    close: =closed, or remove the line
