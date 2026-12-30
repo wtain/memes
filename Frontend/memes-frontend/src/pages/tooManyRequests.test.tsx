@@ -16,10 +16,11 @@ import RecommendationsPage from "./RecommendationsPage"
 import SearchPage from "./SearchPage"
 import TrendingMemesPage from "./TrendingMemesPage"
 
-const captured: { endReached?: () => void } = {}
+const captured: { endReached?: () => void; startReached?: () => void } = {}
 vi.mock("react-virtuoso", () => ({
-  Virtuoso: (props: { data: unknown[]; itemContent: (index: number, item: unknown) => React.ReactNode; endReached?: () => void }) => {
+  Virtuoso: (props: { data: unknown[]; itemContent: (index: number, item: unknown) => React.ReactNode; endReached?: () => void; startReached?: () => void }) => {
     captured.endReached = props.endReached
+    captured.startReached = props.startReached
     return <div>{props.data.map((row, i) => <div key={i}>{props.itemContent(i, row)}</div>)}</div>
   },
 }))
@@ -108,6 +109,37 @@ describe("a load refused with 429", () => {
       expect(api[method]).toHaveBeenCalledTimes(2)
       unmount()
     }
+  })
+
+  it("the Similar tab's error clears once the other source answers", async () => {
+    const similarMemes = vi.fn()
+      .mockRejectedValueOnce(new TooManyRequestsError())
+      .mockResolvedValue({ items: [], hasNext: false })
+    render(<MemoryRouter><MemeDetails meme={DEFAULT_MOCK_MEME} memesApi={makeMockApi({ similarMemes })} /></MemoryRouter>)
+    await userEvent.click(screen.getByRole("tab", { name: "Similar" }))
+    await screen.findByText(EN)
+    await userEvent.click(screen.getByRole("button", { name: "Semantic" }))
+    expect(await screen.findByText("No semantic similarity available for this image yet")).toBeInTheDocument()
+    expect(screen.queryByText(EN)).not.toBeInTheDocument()
+  })
+
+  it("says so when an earlier page is refused on the way back, and keeps the cards", async () => {
+    let page = 0
+    let refuse = false
+    const searchMemes = vi.fn(async () => {
+      if (refuse) throw new TooManyRequestsError()
+      page += 1
+      return { items: [{ ...DEFAULT_MOCK_MEME, id: `p${page}` }], hasNext: true, nextCursor: `c${page}` }
+    })
+    render(tree(ExplorePage, "/explore", "/explore", makeMockApi({ searchMemes })))
+    await screen.findByRole("img", { name: "Meme" })
+    // Five pages: the first one is evicted, so going back has to fetch it again.
+    for (let i = 0; i < 4; i++) await act(async () => { captured.endReached?.() })
+    refuse = true
+    await act(async () => { captured.startReached?.() })
+    expect(searchMemes).toHaveBeenCalledTimes(6)
+    expect(await screen.findByRole("alert")).toHaveTextContent(EN)
+    expect(screen.getAllByRole("img", { name: "Meme" })).toHaveLength(4)
   })
 
   it("the Similar tab does not claim there are no similar images", async () => {

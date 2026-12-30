@@ -82,6 +82,26 @@ describe("AuthProvider", () => {
     })
   })
 
+  it("reloads the capabilities when they arrived after the provider mounted", async () => {
+    const reload = vi.fn()
+    const value: FeaturesValue = {
+      stage: "prod", capabilities: null, role: null, auth: null, status: "loading", reload,
+    }
+    const tree = (features: FeaturesValue) => (
+      <FeaturesContext.Provider value={features}><AuthProvider><Probe /></AuthProvider></FeaturesContext.Provider>
+    )
+    fetchMock.mockResolvedValueOnce(json(200, { user: { displayName: "Ann", role: "contributor" } }))
+    const { rerender } = render(tree(value))
+    await waitFor(() => expect(screen.getByTestId("s").textContent).toContain("signedIn"))
+    rerender(tree({
+      ...value, role: "contributor", status: "ready",
+      auth: { googleWebClientId: null, anonymousAccess: "closed", guestAccess: true },
+    }))
+    fetchMock.mockResolvedValueOnce(json(200, { user: null }))
+    await act(async () => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)) })
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+  })
+
   it("me 500 is unavailable", async () => {
     fetchMock.mockResolvedValue(json(500, {}))
     renderAuth("prod")

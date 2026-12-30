@@ -82,7 +82,8 @@ beforeEach(() => {
     const { pathname } = new URL(input, window.location.origin)
     const method = init?.method ?? "GET"
     calls.push(`${method} ${pathname}`)
-    if (!OPEN.some(route => route.method === method && route.path.test(pathname))) {
+    // CLOSED first: the pattern of an open /api/images/{image_id} also matches the closed /api/images/untagged and others.
+    if (CLOSED.includes(`${method} ${pathname}`) || !OPEN.some(route => route.method === method && route.path.test(pathname))) {
       refused.push(`${method} ${pathname}`)
       return new Response("{}", { status: 401 })
     }
@@ -103,6 +104,11 @@ describe("a guest on a prod build", { timeout: 30_000 }, () => {
     expect(CLOSED).toContain("POST /api/bug-reports")
   })
 
+  it.each(["duplicates", "flagged", "no-ocr", "untagged"])("refuses the closed /api/images/%s", async name => {
+    expect((await fetch(`/api/images/${name}`)).status).toBe(401)
+    expect(refused).toEqual([`GET /api/images/${name}`])
+  })
+
   it("walks every open screen without calling a closed route", async () => {
     const { router, go, settle } = await openApp()
     const screens = ["/", "/explore", "/search?q=cats", "/recommendations", "/recommendations?q=cats", "/trending-memes", "/concepts", "/concepts/1", "/memes/m1"]
@@ -115,13 +121,14 @@ describe("a guest on a prod build", { timeout: 30_000 }, () => {
     }
 
     for (const tab of ["Similar", "Stats"]) fireEvent.click(screen.getByRole("tab", { name: tab }))
+    await settle()
     expect(screen.queryByRole("tab", { name: "Curate" })).not.toBeInTheDocument()
     fireEvent.click(screen.getAllByRole("button", { name: "Download" })[0])
     await settle()
 
     await go("/explore")
     fireEvent.click(screen.getAllByRole("img", { name: "Meme" })[1])
-    expect(await screen.findByRole("tab", { name: "Similar" })).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole("tab", { name: "Similar" }))
     await settle()
 
     await go("/concepts")

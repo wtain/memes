@@ -67,6 +67,13 @@ describe("AuthGate", () => {
     expect(screen.getByText("app")).toBeInTheDocument()
   })
 
+  it("does not open the app to a guest when /me is unavailable", () => {
+    setup({ auth: guest, me: "unavailable" })
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument()
+    expect(screen.queryByText("app")).not.toBeInTheDocument()
+    expect(screen.queryByText("signin-page")).not.toBeInTheDocument()
+  })
+
   it("still waits for the caller when guest access is on", () => {
     setup({ auth: guest, me: "loading" })
     expect(screen.getByRole("status")).toBeInTheDocument()
@@ -75,6 +82,7 @@ describe("AuthGate", () => {
 
   it.each([
     ["guestAccess false", { ...closed, guestAccess: false }],
+    ["guestAccess absent", closed],
     ["anonymousAccess browse alone", { ...closed, anonymousAccess: "browse" as const }],
   ])("sends an anonymous visitor to /signin with %s", (_, auth) => {
     setup({ auth, me: "anonymous" })

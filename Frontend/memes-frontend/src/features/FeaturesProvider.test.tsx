@@ -214,3 +214,14 @@ describe("fetchCapabilities", () => {
     await expect(fetchCapabilities("http://x")).resolves.toBeNull()
   })
 })
+
+describe("fetchCapabilities without an auth block", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("fails closed: no anonymous browsing and no guest access", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ features: {}, role: "anonymous" }))))
+    const snapshot = await fetchCapabilities("http://x")
+    expect(snapshot?.auth).toEqual({ googleWebClientId: null, anonymousAccess: "closed" })
+    expect(snapshot?.auth.guestAccess).toBeUndefined()
+  })
+})
