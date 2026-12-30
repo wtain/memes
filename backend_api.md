@@ -2358,4 +2358,4 @@ Endpoints that return multiple items use cursor-based pagination:
 
 The API implements two caching strategies:
 - **Short cache** (30 seconds): Used for search and list endpoints
-- **Image cache**: Used for static image file responses with browser-optimized headers
+- **Image cache**: `GET /api/images/{image_id}`. On `dev` `public, max-age=31536000, immutable`. On `prod` `public, max-age=86400` with an `ETag`; a matching `If-None-Match` answers `304` without a body, and a hidden or missing image answers `404` (never `304`), so a [hidden meme](#hidden-memes) stops being shown within a day. Copies cached before this change keep their one-year lifetime.
