@@ -8,7 +8,7 @@ New host? Start with `docs/sync/vps-first-rollout.md` (the whole path in order).
 |---|---|---|
 | `memes-edge` | `edge/compose.yaml`, `edge/Caddyfile` (which also loads `/srv/edge/sites.d/*.caddy`, the sites of other applications on network `edge-apps`, `172.30.1.0/24`), `edge/snippets.caddy` (the site snippets the Caddyfile imports; the staging Caddyfile imports them too), `env/edge.prod.env` | `caddy` (the only public ports, 80 and 443) |
 | `memes-metal`, `memes-general`, `memes-it` | `compose.yaml`, `env/<env>.prod.env` | `db` (pgvector Postgres 18), `backend`, `metrics` (sidecar, port 9102, alias `metrics-<env>` on `memes-edge`), `migrate` (profile `ops`, a job) |
-| `memes-obs` | `obs/compose.yaml`, `obs/prometheus.yml`, `obs/entrypoint.sh`, `env/obs.prod.env` | `prometheus` (published on the host loopback `127.0.0.1:9090` only), `node-exporter`, `postgres-exporter-metal`, `postgres-exporter-general`, `postgres-exporter-it` |
+| `memes-obs` | `obs/compose.yaml`, `obs/prometheus.yml`, `obs/prometheus-apps.yml`, `obs/entrypoint.sh`, `env/obs.prod.env` | `prometheus` (published on the host loopback `127.0.0.1:9090` only), `prometheus-apps` (other applications, not published), `node-exporter`, `postgres-exporter-metal`, `postgres-exporter-general`, `postgres-exporter-it` |
 
 ```
 internet -> caddy (memes-edge network 172.30.0.0/24) -> backend alias api-<env>:8000 -> db (project network 172.31.<n>.0/24)
@@ -272,11 +272,11 @@ If `grants` itself fails with `permission denied for table X`, a table of `publi
 
 Operator guide (metrics, dashboards, log bounds, privacy rules, verify list): `docs/observability.md`.
 
-- **Services:** the `metrics` sidecar per environment (above); the `memes-obs` project: Prometheus (200 MB limit, retention 30 d / 2 GB, scrape 15 s), node-exporter (48 MB), one postgres-exporter per environment (48 MB each, over the read-only `memes-<env>_pgsocket` volume as the role `memes_<env>_mon`); Caddy's internal `:9180` metrics site (edge network only, never published). None of them has a public route.
+- **Services:** the `metrics` sidecar per environment (above); the `memes-obs` project: Prometheus (400 MB limit, retention 30 d / 2 GB, scrape 15 s), `prometheus-apps` for other applications (200 MB, 30 d / 1 GB), node-exporter (48 MB), one postgres-exporter per environment (48 MB each, over the read-only `memes-<env>_pgsocket` volume as the role `memes_<env>_mon`); Caddy's internal `:9180` metrics site (edge network only, never published). None of them has a public route.
 - **Log volumes:** `/srv/memes/<env>/logs/backend` (115 MiB), `/srv/memes/<env>/logs/postgres` (200 MiB, pruned hourly by `memes-prune-logs@<env>.timer`), `/srv/memes/edge/logs/caddy` (60 MiB); see the volume table. The Docker `json-file` logs stay.
 - **Memory budget:** about 400 MB resident for the whole addition (Prometheus about 150, node-exporter and the three postgres-exporters about 80, three sidecars up to 64 MB each); the compose limits sit above that. Measure with `docker stats` on the real VPS.
 - **First-start order (new host):** (1) `host/setup-host.sh <env> --admin-user NAME ...` for each environment, FIRST, with `--obs-key FILE` once: it creates the `memes-edge` network (`--subnet 172.30.0.0/24`) and the log directories. If a stack starts before it, Docker creates the missing `logs/postgres` itself as root 0755, Postgres (`logging_collector = on`) exits FATAL, `db` is unhealthy and the backend does not start; (2) the `memes-<env>` stacks (they create the `pgsocket` volumes; see "First provisioning"); (3) the edge project (`docker compose -p memes-edge --env-file ../env/edge.prod.env up -d`, from `edge/`); (4) the `memes-obs` project last (`cp env/obs.prod.env.example env/obs.prod.env`, list the environments in it, then `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d` from `obs/`): the exporter of a listed environment mounts its `pgsocket` volume as external and fails to start without it.
-- **Prometheus is reachable inside `memes-edge`:** it listens on `0.0.0.0:9090` in its container and joins `memes-edge` (to scrape the sidecars and Caddy), so every backend, sidecar and Caddy container of all three environments can query it without authentication. Its admin and lifecycle APIs are off (no `--web.enable-admin-api`, no `--web.enable-lifecycle`), so such a container can read metrics but not delete series or reload the config. Only the VPS loopback `127.0.0.1:9090` is published.
+- **Prometheus is reachable inside `memes-edge`:** it listens on `0.0.0.0:9090` in its container and joins `memes-edge` (to scrape the sidecars and Caddy; `prometheus-apps` joins it for the relay, with the same consequence), so every backend, sidecar and Caddy container of all three environments can query it without authentication. Its admin and lifecycle APIs are off (no `--web.enable-admin-api`, no `--web.enable-lifecycle`), so such a container can read metrics but not delete series or reload the config. Only the VPS loopback `127.0.0.1:9090` is published.
 - **Restart, never HUP, the backend:** change the backend with `docker compose ... up -d backend` or `restart backend`. A `SIGHUP` to gunicorn replaces the workers while the old ones are still being reaped, so the new ones take the next free log slots (`w2`, `w3`) and the per-environment log bound no longer holds.
 - **Ad hoc Python in the backend container:** `docker compose ... exec backend sh -c 'unset PROMETHEUS_MULTIPROC_DIR; python ...'`. With the variable set, any process that imports the metrics module writes its own files into the shared `metrics_mp` volume, and the sidecar keeps summing them until the next backend restart.
 - **What the metrics do not see:** a CORS preflight (`OPTIONS` answered by the CORS middleware) is not counted in `http_requests_total`. An unhandled exception now answers `500` with the JSON body `{"detail":"Internal Server Error"}` (and the `X-Request-ID` header) instead of Starlette's plain-text body.
@@ -328,6 +328,19 @@ For a host whose environments and edge already run with observability (the sidec
 
 To take `memes-obs` out again: `docker compose -p memes-obs --env-file ../env/obs.prod.env down` from `obs/` (without `-v`, which
 deletes the metrics). Nothing else depends on it.
+
+### Upgrading `memes-obs` to a separate Prometheus for applications
+
+For a host that already runs `memes-obs` with one Prometheus (#340). No ssh or Grafana setting changes.
+
+1. VPS: `cp -a deploy/prod deploy/prod.bak`, then copy the new `deploy/prod` tree (keep the filled `env/*.prod.env` files;
+   `chmod -R a+rX deploy/prod/edge deploy/prod/obs` after a copy from Windows).
+2. VPS, from `edge/`: validate and recreate Caddy as in step 4 above (the relay refuses the new service's name).
+3. VPS, from `obs/`: `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d`, then `... ps`: `prometheus` and
+   `prometheus-apps` are healthy, and `up{job="prometheus-apps"}` is 1. Then remove `deploy/prod.bak`.
+
+A host that starts `memes-obs` for the first time gets both with the steps above. Series an application had already written
+into the old single Prometheus are no longer shown.
 
 ## Files owned elsewhere
 

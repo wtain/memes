@@ -76,18 +76,18 @@ http://:9180 {
 	metrics
 }
 
-# Internal relay for the Prometheus of memes-obs, which is not on the network of the other applications (it has no
+# Internal relay for the applications' Prometheus of memes-obs, which is not on the network of the applications (it has no
 # authentication and they must not reach it): GET /<service>:<port>/<...>/metrics is forwarded to that service. Never
 # published. Refused with 404: callers outside memes-edge (the applications themselves included), any other method or path,
 # and upstream names that are not another application's service: a dot (addresses, internet hosts), localhost and the
 # other loopback names (the admin API), caddy, the containers of this repository by every name Docker gives them on
-# memes-edge (compose also adds the bare service name: backend, metrics, prometheus) and a container id.
+# memes-edge (compose also adds the bare service name: backend, metrics, prometheus, prometheus-apps) and a container id.
 http://:9181 {
 	@relay {
 		remote_ip 172.30.0.0/24 127.0.0.1/32
 		method GET
 		path_regexp relay ^/([a-z0-9][a-z0-9_-]*):([0-9]{1,5})(/(?:[^?#]*/)?metrics)$
-		not path_regexp ^/(localhost|ip6-localhost|ip6-loopback|caddy|backend|metrics|prometheus|api-[^:]*|metrics-[^:]*|memes-[^:]*|[0-9a-f]{12}):
+		not path_regexp ^/(localhost|ip6-localhost|ip6-loopback|caddy|backend|metrics|prometheus|prometheus-apps|api-[^:]*|metrics-[^:]*|memes-[^:]*|[0-9a-f]{12}):
 	}
 	handle @relay {
 		rewrite * {re.relay.3}

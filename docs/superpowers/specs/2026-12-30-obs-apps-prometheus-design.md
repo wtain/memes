@@ -1,6 +1,7 @@
 # A separate Prometheus for the metrics of other applications
 
-Status: draft
+Status: implementation
+Plan: [implementation plan](../plans/2026-12-30-obs-apps-prometheus.md)
 Originates from: [monitoring stack](2026-12-28-obs-stack-environments-and-app-metrics-design.md), [issue #340](https://github.com/wtain/memes/issues/340)
 
 ## Intent

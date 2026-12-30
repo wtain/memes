@@ -1,6 +1,7 @@
 # Monitoring stack: selectable environments and metrics of other applications
 
 Status: implementation
+Follow-ups: [a separate Prometheus for applications](2026-12-30-obs-apps-prometheus-design.md)
 Plan: [monitoring stack plan](../plans/2026-12-28-obs-stack.md)
 Originates from: [observability](2026-11-19-observability/2026-11-19-observability-design.md), [issue #330](https://github.com/wtain/memes/issues/330)
 

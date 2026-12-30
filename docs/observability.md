@@ -9,7 +9,8 @@ backend (2 gunicorn workers, prometheus multiprocess files in volume metrics_mp)
    -> metrics sidecar  metrics-<env>:9102   (memes-edge network, no published port, no Caddy route)
 Caddy  caddy:9180 (/metrics, internal site)     node-exporter:9100     postgres-exporter-<env>:9187
    -> Prometheus (project memes-obs, VPS loopback 127.0.0.1:9090, 15 s scrape, 30 d / 2 GB retention)
-applications of other repositories (network edge-apps) <- relay caddy:9181 <- Prometheus (job apps)
+applications of other repositories (network edge-apps) <- relay caddy:9181 <- prometheus-apps (job apps, 30 d / 1 GB)
+   Prometheus reads prometheus-apps for queries with job="apps"
    -> ssh tunnel from the workstation (python -m sync.obs_tunnel, local port 19090)
    -> Grafana on the workstation (127.0.0.1:3300)
 ```
@@ -23,7 +24,10 @@ applications of other repositories (network edge-apps) <- relay caddy:9181 <- Pr
   of an environment taken out of the list keeps running until removed with `docker rm -f memes-obs-postgres-exporter-<env>-1`.
 - **Other applications:** one file per application in `/srv/obs/apps.d/`, scraped through the edge Caddy
   (`deploy/prod/edge/APPS.md`, "Metrics in the monitoring stack"). Job `apps`; their series never carry `env`, and the memes
-  dashboards do not show them.
+  dashboards do not show them. They are collected and stored by a second Prometheus, `prometheus-apps`, so that an application
+  whose labels keep changing cannot stop the memes metrics. The memes Prometheus reads them over `remote_read`, only for a
+  selector with `job="apps"`; a query over much application data is held in its memory and can restart it once. The Health
+  dashboard shows `up` of `prometheus-apps`.
 
 ## Opening it
 
@@ -117,11 +121,11 @@ None of this could be exercised without a VPS (agents have no prod access). Chec
 2. **Role rollout:** `postgres/provision.sh grants <env>` run once per environment before the first release that contains the monitoring role `memes_<env>_mon` (otherwise `verify-grants` exits 3 with `missing role`); `provision.sh render` and a restart of `db` so the peer line and ident map take effect.
 3. **systemd:** `memes-prune-logs@<env>.timer` (hourly), `memes-facts@<env>.timer`, `memes-sweep@<env>.timer` and `memes-backup@<env>.timer` are enabled and active (`systemctl list-timers`).
 4. **Obs key:** the key was given with `setup-host.sh --obs-key`; `/etc/ssh/memes-keys/memesync-obs` exists and its line starts with `restrict,port-forwarding,permitopen="127.0.0.1:9090",command="/bin/false"`; the account is in `AllowUsers`; `python -m sync.obs_tunnel` connects and `curl 127.0.0.1:19090/-/ready` answers.
-5. **Prometheus:** Status > Targets shows every target up: `backend` and `postgres` (one per listed environment), `caddy` (1), `node` (1), `apps` (one per registered target). The Health panel "Scrape targets up" is all 1.
+5. **Prometheus:** Status > Targets shows every target up: `backend` and `postgres` (one per listed environment), `caddy` (1), `node` (1), `prometheus-apps` (1). Registered applications are targets of `prometheus-apps`; check them with the query `up{job="apps"}`. The Health panel "Scrape targets up" is all 1.
 6. **Caddy `:9180`:** `caddy_http_request_duration_seconds_count` has samples (the `metrics` option is really live on the pinned image), and the public hostnames answer 404 to `/metrics`. From a container on `edge-apps`, `:9180` and `:9181` answer 404.
 7. **postgres-exporter really connects:** over the read-only `pgsocket` volume shared across compose projects, as `memes_<env>_mon`; the default collectors are live (`pg_stat_database_numbackends` and `pg_database_size_bytes` have samples). The tests do not exercise the cross-project volume sharing.
 8. **node-exporter:** filesystem metrics (`node_filesystem_avail_bytes`) appear for the host disks, not only for the container.
 9. **Log directories:** ownership and modes as in the `deploy/prod/README.md` volume table (backend owned by the backend uid 10001, group `memesync-<env>` read only, 2750, Postgres owned by the postgres uid 0700, Caddy root); files appear after the first request; the filesystem (XFS or ext4) has room for the bounds above; `du` of each directory stays within its bound.
-10. **Memory budget:** the whole addition should stay near 400 MB resident (Prometheus about 150, node-exporter and three postgres-exporters about 80, three sidecars up to 64 MB each; the compose limits are higher than the expected use: Prometheus 200 MB, node-exporter and each postgres-exporter 48 MB, each sidecar 64 MB). Check `docker stats`. If it is more, drop the per-environment sidecar in favour of one shared exporter first.
+10. **Memory budget:** the whole addition should stay near 400 MB resident without application metrics, 600 MB with them (Prometheus about 150, the applications' one up to 200, node-exporter and three postgres-exporters about 80, three sidecars up to 64 MB each; the compose limits are higher than the expected use: Prometheus 400 MB, the applications' one 200 MB, node-exporter and each postgres-exporter 48 MB, each sidecar 64 MB). Check `docker stats`. If it is more, drop the per-environment sidecar in favour of one shared exporter first.
 11. **Multiprocess:** after a backend restart `/metrics-mp` is emptied and the counters of both workers are summed (`http_requests_total` grows when you use the site).
 12. **Beacon:** open a page on the production web build; `pageviews_total{client="web"}` grows in Prometheus.

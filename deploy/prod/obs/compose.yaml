@@ -1,13 +1,15 @@
-# Observability project memes-obs: Prometheus and node-exporter and the three postgres-exporter-<env> services. Run from this directory as
+# Observability project memes-obs: the two Prometheus, node-exporter and the three postgres-exporter-<env> services. Run from this directory as
 #
 #   docker compose -p memes-obs --env-file ../env/obs.prod.env up -d
 #
 # COMPOSE_PROFILES in that file lists the environments this host runs (metal,general,it): it selects their postgres-exporter
-# services and, through entrypoint.sh, their Prometheus targets. Other applications are scraped through the relay of the edge
-# Caddy (caddy:9181); their target files live in /srv/obs/apps.d (../edge/APPS.md).
+# services and, through entrypoint.sh, their Prometheus targets. Other applications have a Prometheus of their own
+# (prometheus-apps), which scrapes them through the relay of the edge Caddy (caddy:9181); their target files live in
+# /srv/obs/apps.d (../edge/APPS.md). It can fill only its own memory and storage. The memes one reads from it for queries
+# that select job="apps".
 #
 # Joins the shared edge network (created once, see edge/compose.yaml) to scrape metrics-<env>:9102 (backend sidecars) and caddy:9180.
-# The ONLY published port is Prometheus on the host loopback 127.0.0.1:9090 (reached over the memesync-obs ssh tunnel, never the internet).
+# The ONLY published port is the memes Prometheus on the host loopback 127.0.0.1:9090 (reached over the memesync-obs ssh tunnel, never the internet).
 # Images pinned by digest (prom/prometheus v3.5.0, prom/node-exporter v1.9.1, postgres-exporter v0.17.1); update like the Postgres image, see ../README.md.
 
 x-hardening: &hardening
@@ -37,12 +39,10 @@ services:
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./entrypoint.sh:/etc/prometheus/entrypoint.sh:ro
-      # One target file per application of another repository (../edge/APPS.md).
-      - ${APPS_TARGETS_DIR:-/srv/obs/apps.d}:/etc/prometheus/apps.d:ro
       - prometheus_data:/prometheus
     tmpfs:
       - /tmp:size=16m,noexec,nosuid
-    mem_limit: 200m
+    mem_limit: 400m
     cpus: 0.5
     pids_limit: 100
     healthcheck:
@@ -50,6 +50,32 @@ services:
       interval: 60s
       timeout: 10s
       retries: 3
+    networks: [edge, obs]
+
+  # Metrics of other applications only. Not published; read by the Prometheus above over remote_read.
+  prometheus-apps:
+    <<: *hardening
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=1GB
+      - --web.listen-address=0.0.0.0:9090
+    volumes:
+      - ./prometheus-apps.yml:/etc/prometheus/prometheus.yml:ro
+      # One target file per application of another repository (../edge/APPS.md).
+      - ${APPS_TARGETS_DIR:-/srv/obs/apps.d}:/etc/prometheus/apps.d:ro
+      - prometheus_apps_data:/prometheus
+    mem_limit: 200m
+    cpus: 0.25
+    pids_limit: 100
+    healthcheck:
+      test: ["CMD", "promtool", "check", "healthy", "--url=http://127.0.0.1:9090"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+    # edge: the relay of Caddy answers only that network
     networks: [edge, obs]
 
   node-exporter:
@@ -137,6 +163,7 @@ services:
 
 volumes:
   prometheus_data: {}
+  prometheus_apps_data: {}
   pgsocket_metal:
     name: memes-metal_pgsocket
     external: true

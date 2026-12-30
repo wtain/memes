@@ -115,10 +115,12 @@ The host runs a Prometheus (project `memes-obs`, see `../../../docs/observabilit
 Nothing in this repository changes: you add one small file on the server.
 
 ```
-Prometheus ── memes-edge ──> Caddy :9181 ── edge-apps ──> blog-web:8000/metrics
+prometheus-apps ── memes-edge ──> Caddy :9181 ── edge-apps ──> blog-web:8000/metrics
 ```
 
-Prometheus is not on your network, because it has no password. It asks Caddy, and Caddy asks your container.
+Applications have a Prometheus of their own (`prometheus-apps`), apart from the one of the memes metrics. It is not on your
+network, because it has no password: it asks Caddy, and Caddy asks your container. You query your series through the memes
+Prometheus, which reads them from it.
 
 ### 1. Serve the metrics
 
@@ -162,7 +164,7 @@ scp blog.metrics.yml <admin>@<vps>:blog.metrics.yml
 ssh -t <admin>@<vps> 'sudo install -m 0644 blog.metrics.yml /srv/obs/apps.d/blog.yml'
 ```
 
-Prometheus reads the folder while it runs: no restart. The file name must end in `.yml`. Several containers are several entries
+`prometheus-apps` reads the folder while it runs: no restart. The file name must end in `.yml`. Several containers are several entries
 under `targets`. For another path than `/metrics`, add the label `__metrics_path__: /internal/metrics` (it must still end in
 `/metrics`).
 
@@ -173,26 +175,29 @@ ssh <admin>@<vps> "curl -s 'http://127.0.0.1:9090/api/v1/query?query=up%7Bjob%3D
 ```
 
 One result per target, value `"1"`. In Grafana (Explore), your series have `job="apps"`, `instance="blog-web:8000"` and your
-`app` label; select them with `{app="blog"}`. There is no ready-made dashboard for them.
+`app` label. **Every selector must contain `job="apps"`**, exactly like that: `{job="apps", app="blog"}` or
+`rate(http_requests_total{job="apps"}[5m])`. Without it the result is empty, and Grafana does not suggest your metric names or
+labels. There is no ready-made dashboard for them.
 
 ### Limits
 
 - Per target and scrape: at most 1000 samples, 2 MB, 30 labels a series, 200 characters a label name and 500 a label value. A page
   over a limit fails as a whole (`up` is 0). Scrapes run every 15 s; a target file cannot
   change that, the scheme (http) or add query parameters.
-- All applications share Prometheus's memory (200 MB) and its 2 GB of storage with the memes metrics. **Label values that keep
-  changing (ids, timestamps) use it up, whatever the limits above: Prometheus is then killed and restarted again and again, and the
-  memes metrics stop too.** Remove the target file, then restart Prometheus; if it still dies, its data has to be deleted.
+- All applications share the memory (200 MB) and the 1 GB of storage of `prometheus-apps`. **Label values that keep changing
+  (ids, timestamps) use it up, whatever the limits above: it is then killed and restarted again and again, and the metrics of
+  every application stop** (the memes metrics go on). A query over such data can restart the memes Prometheus once. Remove the
+  target file, then restart `prometheus-apps`; if it still dies, delete its volume (`memes-obs_prometheus_apps_data`).
 - The label `env` is reserved for the memes environments and is removed from your targets and samples.
-- The relay refuses a name with a dot, `localhost`, `caddy`, `backend`, `metrics`, `prometheus`, names starting with `api-`,
+- The relay refuses a name with a dot, `localhost`, `caddy`, `backend`, `metrics`, `prometheus`, `prometheus-apps`, names starting with `api-`,
   `metrics-` or `memes-`, and container ids. Do not give your service one of these names.
-- Only Prometheus can use the relay. Applications can neither call it nor read Prometheus.
+- Only the monitoring stack can use the relay. Applications can neither call it nor read either Prometheus.
 
 ### Remove, or when `up` is 0
 
 Remove with `sudo rm /srv/obs/apps.d/blog.yml`; do this too when you remove the application. For a target that is down, look at the container, its network, the port, the path,
 and that it does not listen on `127.0.0.1` only. A file Prometheus cannot read is reported by
-`docker logs memes-obs-prometheus-1`; the other targets keep being scraped.
+`docker logs memes-obs-prometheus-apps-1`; the other targets keep being scraped.
 
 ## More than one component
 

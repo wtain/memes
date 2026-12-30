@@ -20,7 +20,7 @@ STAGING = ROOT / "deploy" / "staging"
 # 9d0b9a500db3e34225d512c98aab67bc92771ea624f2ecf610e0dcdb7d2ed954; auth A6 added the 45MiB handle of /api/contributions/uploads
 # (a deliberate change of the edge); the site files of other applications added the last import; the metrics relay (#330) added :9181, its server block and
 # the source rule of :9180 (re-pin only with such a change).
-EFFECTIVE_PROD_CADDYFILE_SHA256 = "64af58d29bab8a275ae5e0b2d625bea66a16d4d6c5725d5df17763d117a8b09a"
+EFFECTIVE_PROD_CADDYFILE_SHA256 = "e4b98b42280dc10abdc406ba5c33a208cda602897b455706de5e6886e9823c20"
 
 
 # ------------------------------------------------------------------------------------------------ compose loading and merging
