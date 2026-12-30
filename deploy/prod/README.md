@@ -249,6 +249,17 @@ watch `du -sh /srv/memes/<env>/contributions-inbox`.
   and recreate Caddy, as for the guest-access release above.
 - **Images are now cached for a day with revalidation,** not for a year. Copies that a browser or app fetched before this
   release still carry the old `immutable` header and stay where they are.
+- **The web build is released too** (`docs/sync/prod-operations.md`): without it there is no Hide button and no Hidden screen.
+- **Backup list, after all three environments are released, and not before.** `backup.sh` reads `/opt/memes/backup.tables`,
+  which only `setup-host.sh` installs; `release.sh` does not. Until it is installed, the backups succeed without
+  `hidden_images`, and a restore from them would show every hidden meme again. The file is shared by the three environments,
+  and installed earlier it fails the backup (the pre-migration one too) of an environment that has no such table yet. From
+  the copied tree, then take a backup of each environment and check that its manifest (`*.meta.json`) counts `hidden_images`:
+
+```
+sudo install -m 0644 -o root -g root backup.tables /opt/memes/backup.tables
+sudo /opt/memes/backup.sh <env>
+```
 
 ### Hide a meme (takedown)
 
@@ -268,8 +279,13 @@ to dev, where the memes stay visible and the list is read only. A promote does n
 that only prod writes.
 
 **Rolling back to a release from before the takedown switch shows every hidden meme again:** that code does not read the
-table. If anything is hidden, roll forward instead, or take the site down (`AUTH_ANONYMOUS_ACCESS=closed` removes guests
-only, not signed-in users).
+table. If anything is hidden, roll forward instead, or stop the backend (`memes <env> stop backend`).
+`AUTH_ANONYMOUS_ACCESS=closed` is not enough: the picture (`/api/images/<id>`) and the share page stay open to anyone with
+the link.
+
+**A restore can unhide.** `restore.sh` replaces `hidden_images` with what the dump holds, so a dump taken before a hide
+brings that meme back. After any restore, compare **Admin → Hidden** with the list on dev (from the last pull) and hide
+again what is missing, before the next pull replaces dev's list.
 
 #### Guest access: open and close
 

@@ -9,10 +9,17 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import pytest_asyncio
+from fastapi import FastAPI
+from sqlalchemy import select
 
 import config.stage
+from Backend.app import stage_policy
+from Backend.app.api import concepts, images, recommendations, share
+from Backend.app.services.abuse import current_guest
+from Backend.tests.test_hidden_route_classification import CAN_SHOW_A_MEME
 from Backend.app.repositories.concept_repository import ConceptRepository
 from Backend.app.repositories.image_repository import ImageRepository
 from Backend.app.repositories.recommendations_repository import RecommendationsRepository
@@ -20,6 +27,7 @@ from Backend.app.services.meme_from_text_service import MemeFromTextService
 from repository.meme_profiles import MemeProfileRepository, ProfileData, ProfileMeta
 from repository.meme_retrieval import MemeRetrievalRepository
 from retrieval.model import Filters
+from Storage.db import get_async_db
 from Storage.models import (
     EMBEDDING_DIM, PROFILE_EMBEDDING_DIM, TEXT_EMBEDDING_DIM, Concept, ConceptImage, ConceptImageSet, DescriptionNote,
     DescriptionNoteEmbedding, Embedding, HiddenImage, Image, ImageDescription, ImageDescriptionEmbedding, ImageTag,
@@ -206,3 +214,96 @@ async def test_unhidden_comes_back(world):
     rows, _ = await _browse(world)
     assert world.gone.id in [r.id for r in rows]
     assert await ImageRepository(world.session).get_filename(str(world.gone.id)) == world.gone.filename
+
+
+# --- through the real routers ----------------------------------------------------------------------------------------
+# The tests above call the repositories. These call the routes, so a handler that moved to an unfiltered query fails.
+
+_ONE_MEME = [  # "as for an unknown id"
+    ("GET", "/api/images/{id}"),
+    ("GET", "/api/images/{id}/descriptions"),
+    ("GET", "/api/images/{id}/similar?record=false&source=image"),
+    ("GET", "/api/images/{id}/similar?record=false&source=description"),
+    ("GET", "/api/images/{id}/similar?record=false&source=description_note"),
+    ("GET", "/api/images/{id}/similar?record=false&source=description_all"),
+    ("GET", "/api/images/meme/{id}"),
+    ("GET", "/api/images/meme/{id}/popularity"),
+    ("GET", "/api/images/meme/{id}/impressions"),
+    ("GET", "/api/images/meme/{id}/saves"),
+    ("POST", "/api/images/meme/{id}/saves"),
+    ("GET", "/api/share/{id}"),
+    ("GET", "/api/concepts/for-image?image_id={id}"),
+]
+_LISTS = [  # "leave it out"
+    "/api/images?record=false",
+    "/api/images/trending",
+    "/api/recommendations",
+    "/api/concepts/top-images?concept_id={concept}",
+]
+_ELSEWHERE = {  # test_contribution_endpoints.py, test_hidden_images_endpoints.py, test_reply_search_candidates below
+    "/api/meme-from-text/search", "/api/contributions/notes", "/api/contributions/flags",
+    "/api/contributions/context/{image_id}", "/api/contributions/mine",
+    "/api/contributions/{contribution_id}/withdraw", "/api/hidden-images", "/api/hidden-images/{image_id}/image",
+}
+
+
+def test_every_route_that_can_show_a_meme_is_called_here_or_named():
+    called = {url.split("?")[0].replace("{id}", "{image_id}") for url in [u for _, u in _ONE_MEME] + _LISTS}
+    assert {path for _, path in CAN_SHOW_A_MEME} == called | _ELSEWHERE
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def client(db_session, monkeypatch, tmp_path):
+    picture = tmp_path / "picture.jpg"
+    picture.write_bytes(b"jpeg")
+    # The login gate is off here (test_stage_policy.py covers it); the hidden filter still sees prod.
+    monkeypatch.setattr(stage_policy, "is_prod", lambda: False)
+    for module in (images, share):
+        monkeypatch.setattr(module, "image_exists", lambda filename: True)
+    monkeypatch.setattr(images, "get_image_path", lambda filename: str(picture))
+    app = FastAPI()
+    for module in (images, share, concepts, recommendations):
+        app.include_router(module.router, prefix="/api")
+
+    async def db():
+        yield db_session
+    app.dependency_overrides[get_async_db] = db
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+
+
+async def _answer(client, method, template, image_id, guest):
+    token = current_guest.set(guest)
+    try:
+        response = await client.request(method, template.format(id=image_id))
+    finally:
+        current_guest.reset(token)
+    return response.status_code, response.content.replace(str(image_id).encode(), b"<id>")
+
+
+@pytest.mark.parametrize("guest", [False, True], ids=["signed-in", "guest"])
+@pytest.mark.parametrize("method,template", _ONE_MEME)
+async def test_route_answers_about_a_hidden_meme_as_about_an_unknown_one(
+        world, client, monkeypatch, method, template, guest):
+    unknown = await _answer(client, method, template, uuid.uuid4(), guest)
+    assert await _answer(client, method, template, world.gone.id, guest) == unknown
+
+    monkeypatch.setattr(config.stage, "STAGE", "dev")
+    assert await _answer(client, method, template, world.gone.id, guest) != unknown  # else this proves nothing
+
+    monkeypatch.setattr(config.stage, "STAGE", "prod")
+    row = (await world.session.execute(select(HiddenImage).where(HiddenImage.image_id == world.gone.id))).scalar_one()
+    row.unhidden_at = datetime.now(timezone.utc)
+    await world.session.flush()
+    assert await _answer(client, method, template, world.gone.id, guest) != unknown
+
+
+@pytest.mark.parametrize("template", _LISTS)
+async def test_list_route_leaves_a_hidden_meme_out(world, client, monkeypatch, template):
+    url = template.replace("{concept}", str(world.concept.id))
+    response = await client.get(url)
+    assert response.status_code == 200
+    assert str(world.shown.id) in response.text and str(world.gone.id) not in response.text
+
+    monkeypatch.setattr(config.stage, "STAGE", "dev")
+    assert str(world.gone.id) in (await client.get(url)).text
