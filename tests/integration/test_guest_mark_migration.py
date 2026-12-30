@@ -8,7 +8,7 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 
 ROOT = Path(__file__).resolve().parents[2]
 REVISION = "b3e8d1a6c927"
@@ -55,5 +55,21 @@ async def test_guest_mark_migration_round_trip(db_engine):
             assert await connection.run_sync(_guest_columns) == {}
             await connection.run_sync(lambda sync: _run(sync, module.upgrade))
             assert await connection.run_sync(_guest_columns) == expected
+        finally:
+            await transaction.rollback()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("direction", ["upgrade", "downgrade"])
+async def test_guest_mark_migration_gives_up_on_a_held_lock(db_engine, direction):
+    module = _load()
+    async with db_engine.connect() as connection:
+        transaction = await connection.begin()
+        try:
+            if direction == "upgrade":      # start from a database without the column
+                await connection.run_sync(lambda sync: _run(sync, module.downgrade))
+                await connection.execute(text("SET LOCAL lock_timeout = 0"))
+            await connection.run_sync(lambda sync: _run(sync, getattr(module, direction)))
+            assert (await connection.execute(text("SHOW lock_timeout"))).scalar_one() == "5s"
         finally:
             await transaction.rollback()

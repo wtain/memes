@@ -17,11 +17,19 @@ depends_on = None
 _TABLES = ("search_history", "meme_impressions")
 
 
+def _lock_timeout() -> None:
+    # The ALTER is quick, but it waits for every running reader of the table (a pull snapshot, a backup) and every later
+    # insert and read queues behind it. Fail cleanly instead; run the migration again when the reader is done.
+    op.execute("SET LOCAL lock_timeout = '5s'")
+
+
 def upgrade() -> None:
+    _lock_timeout()
     for table in _TABLES:
         op.add_column(table, sa.Column("guest", sa.Boolean(), nullable=False, server_default=sa.false()))
 
 
 def downgrade() -> None:
+    _lock_timeout()
     for table in _TABLES:
         op.drop_column(table, "guest")
