@@ -69,7 +69,7 @@ Per client address and per worker process, off on dev:
 | Setting (prod value) | Effect on a guest |
 |---|---|
 | `abuse.guest_reads_per_min` (90) | every request on a `guest` route draws on it |
-| `abuse.guest_search_per_min` (20) | additionally, `GET /api/images` with a non-blank `q` or facets `GET /api/images/{image_id}/similar` with a `source` other than `image`, and `GET /api/recommendations` with a non-blank `q` (each result page counts), and every `GET /api/concepts/top-images` (an expensive query; it therefore also counts as `search` in `guest_requests_total`) |
+| `abuse.guest_search_per_min` (20) | additionally, `GET /api/images` with a non-blank `q` or facets, `GET /api/images/{image_id}/similar` with a `source` other than `image`, and `GET /api/recommendations` with a non-blank `q` (each result page counts), and every `GET /api/concepts/top-images` (an expensive query; it therefore also counts as `search` in `guest_requests_total`) |
 | `abuse.guest_recording_per_min` (200) | history rows and impression rows together, instead of `abuse.recording_per_min`; over it the rows are skipped and the response is served. `0` = guests share `abuse.recording_per_min` |
 | `abuse.guest_max_page_size` (20) | a larger `limit` is silently lowered to this on every `guest` route that takes `limit` |
 
