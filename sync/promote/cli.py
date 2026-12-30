@@ -477,8 +477,12 @@ def _print_seed_steps(args: argparse.Namespace, settings: SyncSettings, pre: lis
         out.write("owner step: rebuild the HNSW and GIN indexes of " + ", ".join(tables) + "\n")
     else:
         out.write("owner step: the HNSW and GIN indexes are all present\n")
-    out.write(f"owner step, last: on the host, deploy/prod/postgres/provision.sh serving {settings.env} "
-              "(the promote never changes memes.state; later promotes need serving)\n")
+    if getattr(args, "profile", None) == "staging":
+        where = (f"locally, MEMES_DB_CONTAINER=memes-staging-{settings.env}-db-1 MSYS_NO_PATHCONV=1 "
+                 f"deploy/prod/postgres/provision.sh serving {settings.env} (Git Bash, deploy/staging/README.md)")
+    else:
+        where = f"on the host, from deploy/prod, postgres/provision.sh serving {settings.env}"
+    out.write(f"owner step, last: {where} (the promote never changes memes.state; later promotes need serving)\n")
 
 
 def _print_notes(p: plan_mod.Plan, args: argparse.Namespace, out) -> None:

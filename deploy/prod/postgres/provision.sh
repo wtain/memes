@@ -13,6 +13,7 @@
 #                                           verifies both.
 #   6. provision.sh serving <env>          after the first seed and the index rebuild: checks the marker, that there are active images and
 #                                           that every HNSW and GIN index is there and valid, then sets memes.state = 'serving'.
+#                                           It cannot tell whether the seed finished (read the seed report first).
 #                                           Running it again on a serving database changes nothing. `apply` and `grants` never do this.
 #
 # Passwords are never written to a file and never appear in an argument list: `apply` takes them from the environment

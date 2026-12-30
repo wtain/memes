@@ -177,7 +177,7 @@ def test_a_seed_interrupted_in_batch_two_resumes_with_the_same_command_and_only_
     monkeypatch.setattr(apply_mod, "_before_commit", boom)
     code, out, err, folder = command("--first-seed", "--apply", "--yes", "--batch-size", "3", run_id=rid(8))
     assert code == 1 and SENTINEL not in out + err
-    assert "owner step, last: on the host, deploy/prod/postgres/provision.sh serving general" in out  # the steps are printed also after a partial run: the state still stays 'seeding'
+    assert "owner step, last: on the host, from deploy/prod, postgres/provision.sh serving general" in out  # the steps are printed also after a partial run: the state still stays 'seeding'
     assert world.prod_side.scalar("select count(*) from images") == 3
     monkeypatch.setattr(apply_mod, "_before_commit", lambda n, ids: None)
     code, out, err, folder2 = command("--first-seed", "--apply", "--yes", "--batch-size", "3", run_id=rid(9))
