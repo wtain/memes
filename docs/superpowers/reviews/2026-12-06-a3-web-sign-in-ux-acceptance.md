@@ -8,13 +8,13 @@ Prerequisites: staging rebuilt from this branch (`python -m tools.staging up`), 
 
 | # | Check | Result |
 |---|-------|--------|
-| 1 | Signed out: redirected to `/signin`, no app content flashes | open |
+| 1 | Signed out, guest access closed (the default): redirected to `/signin`, no app content flashes | open |
 | 2 | Deep link `/memes/<id>` signs in and returns to it | open |
 | 3 | An uninvited Google account shows "This account is not invited." and stays signed out | open |
 | 4 | The invited account lands in the app; the menu shows its name and role | open |
 | 5 | Sign out ends on `/signin`; the Back button shows no private page | open |
 | 6 | With the backend service stopped (the edge keeps serving the web build) the page says "Can't reach the server"; "Try again" works after starting it again | open |
-| 7 | `auth.anonymous_access: browse` (staging override) shows the app with a "Sign in" link | open |
+| 7 | Guest access (`deploy/staging/README.md`, "Guest access"; it replaced the removed `browse` mode, #342): signed out, the app shows with a "Sign in" link | open |
 | 8 | A shared meme link still opens the image-only page | open |
 
 ## Automated results (controller)
@@ -26,5 +26,5 @@ Prerequisites: staging rebuilt from this branch (`python -m tools.staging up`), 
 ## Deferred minors (for the final review)
 
 - Task 3: the 401 watcher reuses an in-flight `me` request (narrow race); `authFetch` reads the build stage while `AuthProvider` reads the context stage.
-- Task 4: weak `waitFor` in the failed-state route test; a brief button flash on `/signin` while `me` loads; on a `browse` server a 401 does not redirect (intended).
+- Task 4: weak `waitFor` in the failed-state route test; a brief button flash on `/signin` while `me` loads; with guest access on a 401 does not redirect (intended; `browse` was removed by #342).
 - Task 5: Escape does not return focus to the menu button; one test title overclaims; the staging README hardcodes the default port.

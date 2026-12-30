@@ -36,7 +36,8 @@ verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`): the minimum role it n
   them the owner's review of pulled contributions, `/api/admin/contributions/*` (auth A5). An anonymous caller below a
   verdict gets `401`, a signed-in caller below it `404`, and every `DEV_ONLY` route is `404` for everyone
   (its router is often not even imported). Cookie writes need an own `Origin` (`403`). `auth.anonymous_access:
-  guest` (set in the three prod overlays) opens the `GUEST` routes to signed-out visitors; the default is `closed`. Caddy refuses the dev-only
+  guest` opens the `GUEST` routes to signed-out visitors; the default, also in the prod overlays, is `closed`, and an
+  environment is opened in its env file (`AUTH_ANONYMOUS_ACCESS`, `deploy/prod/README.md`, "Guest access: open and close"). Caddy refuses the dev-only
   prefixes and every `PUT`/`PATCH`/`DELETE` again at the edge. See `backend_api.md`, "Authentication and roles".
 - **Dev** (the workstation, `APP_STAGE` unset) still enforces nothing: every request is made by a built-in
   admin, so anyone who can reach a dev backend port can call every route, including the admin ones below.

@@ -4,6 +4,7 @@ Status: implementation
 Plan: `tracker.md` (one plan per phase: `docs/superpowers/plans/2026-12-03-a0-staging-stack.md`, `docs/superpowers/plans/2026-12-03-a1-identity-core.md`, later phases to write)
 Originates from: `board/todo/135-no-auth-authz-on-api.md` (P0), `docs/security/admin-permissions-todo.md`,
 open question 7 ("public exposure") of `docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-s5-prod-topology-and-roles.md`
+Follow-ups: `docs/superpowers/specs/2026-12-29-guest-access-design.md`
 
 ## 1. Intent
 

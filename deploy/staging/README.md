@@ -223,6 +223,16 @@ and loopback-only ports. The FIX commands it prints carry `--profile staging` (a
 - Quick checks: `curl -k https://localhost:18443/api/diagnostics/capabilities` answers `"stage": "prod"` and `"environment": "it"`; a
   dev-only route such as `/api/admin/batches/runs` answers 404.
 
+### Guest access
+
+Staging is closed to signed-out visitors by default, like a VPS that was not opened (#342). To try guest access, set
+`AUTH_ANONYMOUS_ACCESS=guest` in `deploy/staging/env/staging.env` and run `python -m tools.staging up`. A `staging.env` written
+before this key existed is refused until `init` has added it (run `init` again, with the same `--lan-ip`, then edit). Empty or
+`closed` closes it again, also after `up`.
+
+With `--lan-ip`, "open" means that anyone on that LAN who trusts the certificate, or clicks through the warning, can view and
+search the staging library without signing in. Close it when the trial is over.
+
 ### 6. Stop, start, remove
 
 ```sh

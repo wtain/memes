@@ -64,7 +64,10 @@ uploads and saves.
   under guest limits when it is on.
 - `auth.anonymous_access` takes `closed` (default) or `guest`. `browse` is removed (nothing sets it outside tests);
   any other value is a startup error, as today.
-- The three `settings.<env>.prod.yaml` set `guest`, so each environment opens when it is released.
+- Releasing and opening are separate (owner's decision in the review of #347). The three `settings.<env>.prod.yaml` say
+  `closed`; an environment is opened or closed only in its env file (`AUTH_ANONYMOUS_ACCESS`, passed by
+  `deploy/prod/compose.yaml` to the backend as `AUTH__ANONYMOUS_ACCESS`, default `closed`) and a restart of the backend.
+  An image from before this feature does not start with `guest`, so close before rolling back to one.
 - `GUEST` routes:
 
   | Route | Note |
@@ -88,7 +91,17 @@ uploads and saves.
   a stale cookie failing every request. A failed session lookup stays 503.
 - With guest access on, the share page treats an anonymous visitor as a browser user (redirect to the meme page),
   not the image-only page.
-- The image bytes (`/api/images/{id}`) stay `ANON` and unlimited, as today: share pages and link previews need them.
+- The image bytes (`/api/images/{id}`) stay `ANON` and unlimited, as today: share pages and link previews need them. The
+  route gives its database connection back before the file is sent.
+
+### What a guest is not shown
+
+- The note of a meme (`descriptionNote`). "Hidden" means the text is not returned, nothing more (owner's decision): guest
+  search still matches note words, and tags derived from notes and `similar?source=description_note` reveal something of them.
+- Times of activity: `lastSavedAt` and `lastShownAt` are null.
+- Rejected descriptions, review feedback and the model name (`modelUsed` is an empty string: the field is required).
+
+A malformed image id or facet on these routes is a 422 and an unknown meme a 404, not a server error or an empty page.
 
 ### Capabilities
 
@@ -105,7 +118,7 @@ All per client address, per worker process (the effective limit is up to twice t
 | Setting | Prod | Applies to |
 |---|---|---|
 | `abuse.guest_reads_per_min` | 90 | every guest request on a `GUEST` route (a meme page costs about eight) |
-| `abuse.guest_search_per_min` | 20 | additionally, `GET /api/images` with a query or facets, per request (each result page counts); `GET /api/recommendations` with a text; `GET /api/concepts/top-images` (it compares every image with the concept's examples, without an index) |
+| `abuse.guest_search_per_min` | 20 | additionally, `GET /api/images` with a query or facets, per request (each result page counts); `GET /api/images/{id}/similar` with a `source` other than `image`; `GET /api/recommendations` with a text; `GET /api/concepts/top-images` (it compares every image with the concept's examples, without an index) |
 | `abuse.guest_recording_per_min` | 200 | history and impression rows of guests together; over it the rows are skipped and the response is served |
 | `abuse.guest_max_page_size` | 20 | a larger `limit` from a guest is silently lowered to this, on every paged `GUEST` route |
 
@@ -129,6 +142,8 @@ All per client address, per worker process (the effective limit is up to twice t
 - `record=false` stays honoured for guests (the Home page uses it), so a caller who wants to leave no row can.
   Rate limits apply either way.
 - Sync: both tables are class P (pulled). The column has to exist on prod and dev before the next pull.
+- `GET /api/history` (dev) returns `guest` and leaves guest rows out unless `includeGuests=true`; the meme page's
+  impression summary leaves guest rows out too.
 - Discovery reports (queries, misses, memes; API, CLI `tools/discovery_report.py` and the web page) exclude guest
   searches and guest impressions by default, with an "include guests" option. With guests included, the queries
   report's tail-page window and the misses sessions are also partitioned by `guest`, so guest and signed-in rows
@@ -167,13 +182,13 @@ All per client address, per worker process (the effective limit is up to twice t
 Per environment, `it` first, then `metal`, then `general`; release tooling and runbooks as for any schema change.
 
 1. Run the migration on dev and prod.
-2. Release the backend and web; update the edge's Caddy snippet (with or before the first environment).
-3. Check signed out: search, meme page, a 429 after the limit, `/about`, response headers; signed in: unchanged;
+2. Release the backend, web and `compose.yaml`; update the edge's Caddy snippet. The environment stays closed.
+3. Open it in the env file and restart the backend (`deploy/prod/README.md`, "Guest access: open and close").
+4. Check signed out: search, meme page, a 429 after the limit, `/about`, response headers; signed in: unchanged;
    the Android app still shows its sign-in screen.
-4. Watch the guest counter, refusals and bandwidth before releasing the next environment.
+5. Watch the guest counter, refusals, row growth and bandwidth before opening the next environment.
 
-Rollback: set `auth.anonymous_access: closed` and release; the quick way without a build is in `deploy/prod/README.md`,
-"Releasing guest access".
+Rollback: set `AUTH_ANONYMOUS_ACCESS=closed` in the env file and restart the backend. No build and no release.
 
 ## Testing
 
@@ -206,3 +221,14 @@ Rollback: set `auth.anonymous_access: closed` and release; the quick way without
 `backend_api.md`, `docs/security/admin-permissions-todo.md`, section 5 of the auth design (an addendum),
 `docs/observability.md`, `docs/schema.md`, `docs/sync-registry.md` (if its notes change), `deploy/prod/README.md`,
 `CLAUDE.md` (the route verdict invariant).
+
+## Still open
+
+- Cost of `top-images`, description similarity, the browse feed's facet counts and the unfiltered recommendations feed on
+  `general` is unmeasured; the runbook requires it before `general` opens.
+- No global cap on guest recording across many addresses, and no retention limit on search text (the runbook has the
+  numbers).
+- No end-to-end run on local staging yet, and the web was not tried in a browser.
+- The open and close steps have not been run on a host.
+- Small items: no retry control on the Similar tab after a 429; meme page side blocks stay quiet on a 429; the account menu
+  keeps the old name after a session expires while only reading; visits to `/about` are not counted.
