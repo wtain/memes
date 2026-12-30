@@ -121,7 +121,7 @@ def test_a_first_seed_dry_run_names_the_tables_whose_indexes_the_owner_rebuilds(
     assert pre["rebuild_indexes:embeddings"] == {"id": "rebuild_indexes:embeddings", "ok": True, "detail": "missing=1"}
     assert pre["rebuild_indexes:ocr_lemmas"]["detail"] == "missing=1" and "rebuild_indexes" not in pre
     assert "owner step: rebuild the HNSW and GIN indexes of " in out and "embeddings" in out and "ocr_lemmas" in out
-    assert "ALTER DATABASE ocrdb_test SET memes.state = 'serving'" in out and (folder / "dry").exists()
+    assert "provision.sh serving general" in out and (folder / "dry").exists()
     assert "--first-seed --apply --plan-hash " in doc["apply_command"]
     assert world.prod_side.scalar("select count(*) from images") == 0
 
@@ -147,7 +147,7 @@ def test_a_first_seed_loads_everything_by_batches_and_never_touches_state_or_ddl
     assert code == 0, (out, err)
     assert tokens(digests(world.prod)) == tokens(digests(world.dev, "promotable"))
     assert [len(b["ids"]) for b in json.loads((folder / "committed.json").read_text())["batches"]] == [3, 3, 1]
-    assert "owner step: rebuild the HNSW and GIN indexes of embeddings" in out and "SET memes.state = 'serving'" in out
+    assert "owner step: rebuild the HNSW and GIN indexes of embeddings" in out and "provision.sh serving general" in out
     assert not [s[:80] for s in log if re.search(r"memes\.state|set_config|\b(ALTER|CREATE|DROP|REINDEX)\b", s, re.I)]
     sec = json.loads((folder / "report.json").read_text())["sections"][0]
     assert sec["flags"].get("first_seed") is True
@@ -177,7 +177,7 @@ def test_a_seed_interrupted_in_batch_two_resumes_with_the_same_command_and_only_
     monkeypatch.setattr(apply_mod, "_before_commit", boom)
     code, out, err, folder = command("--first-seed", "--apply", "--yes", "--batch-size", "3", run_id=rid(8))
     assert code == 1 and SENTINEL not in out + err
-    assert "owner step, last: ALTER DATABASE" in out  # the steps are printed also after a partial run: the state still stays 'seeding'
+    assert "owner step, last: on the host, deploy/prod/postgres/provision.sh serving general" in out  # the steps are printed also after a partial run: the state still stays 'seeding'
     assert world.prod_side.scalar("select count(*) from images") == 3
     monkeypatch.setattr(apply_mod, "_before_commit", lambda n, ids: None)
     code, out, err, folder2 = command("--first-seed", "--apply", "--yes", "--batch-size", "3", run_id=rid(9))
