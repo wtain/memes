@@ -1,6 +1,6 @@
 # Hide a published meme on prod (takedown switch)
 
-Status: planned
+Status: implementation
 Plan: `docs/superpowers/plans/2026-12-30-hide-meme.md`
 Issue: [#343](https://github.com/wtain/memes/issues/343)
 Related: #342 / PR #347 (guest access), #344 (takedown address)
