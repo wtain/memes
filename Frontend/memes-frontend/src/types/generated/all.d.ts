@@ -1072,6 +1072,10 @@ export interface SearchHistoryItem {
   query?: string;
   client: string;
   resultCount: number;
+  /**
+   * The search came from a signed-out visitor
+   */
+  guest?: boolean;
   tags: SearchHistoryTag[];
   [k: string]: unknown;
 }

@@ -56,12 +56,15 @@ class HistoryRepository:
         cursor_id: Optional[uuid.UUID],
         client: Optional[str],
         kind: str = "search",
+        include_guests: bool = False,
     ) -> list[SearchHistory]:
         stmt = (
             select(SearchHistory)
             .options(selectinload(SearchHistory.tags))
             .order_by(SearchHistory.searched_at.desc(), SearchHistory.id.desc())
         )
+        if not include_guests:
+            stmt = stmt.where(SearchHistory.guest.is_(False))
         if client:
             stmt = stmt.where(SearchHistory.client == client)
         if kind != "all":

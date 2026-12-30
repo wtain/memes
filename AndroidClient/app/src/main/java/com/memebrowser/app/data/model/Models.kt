@@ -1058,6 +1058,7 @@ data class SearchHistoryItem(
     @SerialName("query") val query: String? = null,
     @SerialName("client") val client: String,
     @SerialName("resultCount") val resultCount: Int,
+    @SerialName("guest") val guest: Boolean? = null,
     @SerialName("tags") val tags: List<SearchHistoryTag>
 )
 

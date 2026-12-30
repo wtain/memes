@@ -24,6 +24,7 @@ _SUMMARY_SQL = text(f"""
            count(*) FILTER (WHERE s.shown_at >= now() - make_interval(days => :days)),
            max(s.shown_at)
     FROM meme_impressions s JOIN tree t ON s.image_id = t.id
+    WHERE NOT s.guest
 """)
 
 
@@ -67,7 +68,8 @@ class MemeImpressionRepository:
         await self.session.flush()
 
     async def summary(self, image_id: uuid.UUID, days: int) -> tuple[int, int, datetime | None]:
-        """Impressions of the image and of every image in its tree through open absorb edges: all-time count,
+        """Impressions of signed-in searches (guest rows are left out, as in the discovery memes report) of the image and
+        of every image in its tree through open absorb edges: all-time count,
         count within the last `days` days, and the newest time; (0, 0, None) when there are none."""
         row = (await self.session.execute(_SUMMARY_SQL, {"root": image_id, "days": days})).one()
         return int(row[0]), int(row[1]), row[2]
