@@ -58,6 +58,18 @@ export const en = {
   "concepts.loadFailed": "Could not load concepts",
 
   // meme page
+  "hide.button": "Hide meme",
+  "hide.title": "Hide this meme",
+  "hide.explain": "Nobody will see it until you unhide it. Nothing is deleted.",
+  "hide.note": "Reason (optional)",
+  "hide.confirm": "Hide",
+  "hide.cancel": "Cancel",
+  "hide.failed": "Could not hide this meme. It is still visible.",
+  "hide.done": "This meme is hidden",
+  "hide.doneHint": "Browsers and apps that already loaded the picture may show it for up to a day.",
+  "hide.undo": "Undo",
+  "hide.undoFailed": "Could not unhide this meme. It is still hidden.",
+  "hide.list": "Hidden memes",
   "meme.title": "Meme {id}",
   "meme.loadFailed": "Could not load this meme",
   "meme.loadFailedHint": "It may have been removed, or the connection failed.",

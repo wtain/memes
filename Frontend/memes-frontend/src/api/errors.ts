@@ -95,6 +95,16 @@ export class PeopleRequestError extends Error {
   }
 }
 
+/** A takedown call failed. The message is fixed text: it never contains the note. */
+export class HiddenRequestError extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super(`Hidden memes request failed (HTTP ${status})`)
+    this.name = "HiddenRequestError"
+    this.status = status
+  }
+}
+
 /** A contributions call failed. `code` is the server's reason code (a string `detail`); the message is fixed text and never carries a note or comment. */
 export class ContributionRequestError extends Error {
   readonly status: number

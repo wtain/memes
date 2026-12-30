@@ -13,7 +13,7 @@ import type {
   CuratedProfile, CuratedProfileSaveRequest, ProfileCoverage, ProfileCoverageImages,
   RecutAdjustRequest, RecutDecision, RecutProposalDetail, RecutProposalPage, RecutStats, MemePopularity, MemePopularityUpdate, MemeSaves, MemeImpressions, TrendingMemesResponse,
   ComicsPage, ComicsDetail, ComicsAddability, ComicsByImage, ComicsBuildResult, ComicsCandidatePage,
-  PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
+  HiddenImagePage, PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
   Contribution, ContributionContext, ContributionFlagRequest, ContributionNoteRequest, ContributionPage,
   ContributionContributor, ContributionDecideRequest, ContributionReviewItem, ContributionReviewPage,
 } from "../../types/generated/all"
@@ -27,7 +27,7 @@ import {
   type DiscoveryMemes, type DiscoveryMisses, type DiscoveryQueries,
   type MemesParams, type MissesParams, type QueriesParams,
 } from "../../discovery/types"
-import { MemeNotFoundError, TooManyRequestsError, MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, LookConceptRequestError, PeopleRequestError, ContributionRequestError } from "../errors"
+import { MemeNotFoundError, TooManyRequestsError, MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, LookConceptRequestError, PeopleRequestError, ContributionRequestError, HiddenRequestError } from "../errors"
 
 const bulkQuery = (bulkId?: string) => (bulkId ? `?bulk_id=${encodeURIComponent(bulkId)}` : "")
 
@@ -823,6 +823,26 @@ export class HttpMemesApi implements MemesApi {
 
   private async lookJson<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     return (await this.lookFetch(path, method, body)).json()
+  }
+
+  async hideMeme(id: string, note: string | null): Promise<void> {
+    await this.hiddenFetch(`/api/images/meme/${encodeURIComponent(id)}/hide`, "POST", { note })
+  }
+
+  async unhideMeme(id: string): Promise<void> {
+    await this.hiddenFetch(`/api/images/meme/${encodeURIComponent(id)}/unhide`, "POST")
+  }
+
+  async listHiddenMemes(cursor?: string): Promise<HiddenImagePage> {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""
+    return (await this.hiddenFetch(`/api/hidden-images${query}`)).json()
+  }
+
+  /** Same-origin call of a takedown route; a refusal never carries the server text. */
+  private async hiddenFetch(path: string, method = "GET", body?: unknown): Promise<Response> {
+    const response = await this.send(path, method, body)
+    if (!response.ok) throw new HiddenRequestError(response.status)
+    return response
   }
 
   async listPeopleUsers(): Promise<PeopleUsersResponse> {
