@@ -63,7 +63,7 @@ Related pages: [image-status.md](./image-status.md) (values of `images.status`),
 | `duplicate_decisions` | Human "not duplicates" decisions | Never wiped by a job |
 | `popularity_absorptions` | A dropped duplicate's weight passing to the kept image, and reversals | The source of `images.popularity` |
 | `meme_saves` | One row per save | |
-| `meme_impressions` | One row per image returned in a results page | |
+| `meme_impressions` | One row per image returned in a results page | `guest` as in `search_history` |
 | `search_not_found` | "I didn't find it" presses | One per search |
 
 ## Recut, comics and review metrics
@@ -106,7 +106,7 @@ Related pages: [image-status.md](./image-status.md) (values of `images.status`),
 
 | Table | What it holds | Lifecycle and notes |
 |---|---|---|
-| `search_history` | Searches and reply-search messages (`kind`) | Holds the user's text |
+| `search_history` | Searches and reply-search messages (`kind`) | Holds the user's text; `guest` marks a signed-out visitor's row (prod only) |
 | `search_history_tags` | Tag filters of a search | |
 | `batch_runs` | One row per tracked job run | At most one `started` run per kind, and one stage job per ingestion bulk |
 | `statistics_snapshots` | Precomputed numbers of the statistics page | |

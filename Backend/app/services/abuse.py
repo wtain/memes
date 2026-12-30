@@ -28,6 +28,16 @@ UNKNOWN_CLIENT = "unknown"
 # the right bucket without every signature carrying the request.
 current_client: ContextVar[str] = ContextVar("current_client", default=UNKNOWN_CLIENT)
 
+# True while the request being served comes from a guest: an anonymous prod caller on a GUEST route (set by the route gate,
+# Backend/app/stage_policy.py; reset by ClientContextMiddleware for every request). Always False on dev.
+current_guest: ContextVar[bool] = ContextVar("current_guest", default=False)
+
+
+def visible_file_name(name: str | None) -> str | None:
+    """The file name, or None for a signed-out visitor: a name can hold personal details. Every `originalFileName` of a
+    GUEST route goes through here (tests/integration/test_guest_file_names.py)."""
+    return None if current_guest.get() else name
+
 
 class TokenBucketLimiter:
     """Token buckets keyed by client. Capacity = `rate_per_min`, refilled continuously. Bounded: at most `max_keys` buckets; buckets that
@@ -83,11 +93,13 @@ class TokenBucketLimiter:
 
 
 _LIMITERS = {name: TokenBucketLimiter() for name in ("saves", "not_found", "bug_reports", "recording", "telemetry", "meme_search",
-                                                   "auth", "contributions")}
+                                                   "auth", "contributions", "guest_read",
+                                                   "guest_search", "guest_recording")}
 _SETTING_KEYS = {"saves": "abuse.saves_per_min", "not_found": "abuse.not_found_per_min",
                  "bug_reports": "abuse.bug_reports_per_min", "recording": "abuse.recording_per_min", "telemetry": "abuse.telemetry_per_min",
                  "meme_search": "abuse.meme_search_per_min", "auth": "abuse.auth_per_min",
-                 "contributions": "abuse.contributions_per_min"}
+                 "contributions": "abuse.contributions_per_min", "guest_read": "abuse.guest_reads_per_min",
+                 "guest_search": "abuse.guest_search_per_min", "guest_recording": "abuse.guest_recording_per_min"}
 
 
 def _number(key: str, default: float) -> float:
@@ -140,7 +152,7 @@ def _allow(name: str, key: str, cost: float = 1.0) -> bool:
 
 def count_refusal(scope: str) -> None:
     """Counts a refusal by an abuse limit for metrics (scope: saves, not_found, bug_reports, recording, telemetry, meme_search, auth,
-    contributions, body_limit).
+    contributions, guest_read, guest_search, guest_recording, body_limit).
     A no-op when metrics are off; never raises, never changes the response. Also writes one sampled log line (scope only, never the
     client), whether or not metrics are on."""
     log_sampled(logging.getLogger(__name__), "refused:" + str(scope), "request refused by limit scope=%s", str(scope)[:24])
@@ -163,19 +175,27 @@ def allow_client(name: str, host: str | None) -> bool:
 # so the endpoint does not charge a second token.
 BUG_REPORT_CHARGED = "memes.bug_report_rate_charged"
 
+# Set on the ASGI scope by `enforce` once a request has passed the guest search limit; the route gate reads it to count a
+# served guest search.
+GUEST_SEARCH = "memes.guest_search"
+
 
 def enforce(name: str, request: Request) -> None:
-    """Raise 429 when the client's bucket `name` (saves, not_found, bug_reports) is empty; a no-op when its rate is 0 (off)."""
+    """Raise 429 when the client's bucket `name` (a key of `_SETTING_KEYS`) is empty; a no-op when its rate is 0 (off)."""
     if name == "bug_reports" and request.scope.get(BUG_REPORT_CHARGED):
         return
     if not _allow(name, client_key(request)):
         raise HTTPException(status_code=429, detail="Too many requests, try again in a minute", headers={"Retry-After": "60"})
+    if name == "guest_search":
+        request.scope[GUEST_SEARCH] = True
 
 
 def recording_allowed(cost: float = 1.0) -> bool:
     """One recording budget per client per minute for history rows and impression rows together. False means: skip the recording
-    (it is best effort) and still serve the response."""
-    return _allow("recording", current_client.get(), cost)
+    (it is best effort) and still serve the response. A guest draws on `abuse.guest_recording_per_min` alone, so guests never use
+    up the budget of a signed-in caller at the same address; while that is 0 guests share the common budget."""
+    own_budget = current_guest.get() and _number(_SETTING_KEYS["guest_recording"], 0) > 0
+    return _allow("guest_recording" if own_budget else "recording", current_client.get(), cost)
 
 
 # --- read-side caps of GET /api/images ----------------------------------------------------------------------------------------------
@@ -193,6 +213,14 @@ def check_search_inputs(q: str | None, raw_facets: str | None) -> None:
             raise HTTPException(status_code=422, detail=f"too many facet values (at most {max_facets})")
         if max_value and any(len(v) > max_value for v in values):
             raise HTTPException(status_code=422, detail=f"a facet value is too long (at most {max_value} characters)")
+
+
+def guest_page_limit(limit: int) -> int:
+    """The page size served: a guest's `limit` is silently lowered to `abuse.guest_max_page_size` (0 = off)."""
+    if not current_guest.get():
+        return limit
+    cap = _int_setting("abuse.guest_max_page_size", 0)
+    return min(limit, cap) if cap else limit
 
 
 def record_browse_enabled() -> bool:

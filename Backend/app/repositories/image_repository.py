@@ -7,7 +7,7 @@ from typing import NamedTuple, Optional
 import uuid
 
 import sqlalchemy
-from sqlalchemy import select, tuple_, distinct, and_, union_all, func, delete, text, any_, bindparam
+from sqlalchemy import select, tuple_, distinct, and_, union_all, func, delete, text, any_, bindparam, null
 from sqlalchemy.dialects.postgresql import insert, ARRAY, UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -412,22 +412,20 @@ class ImageRepository:
         )
         return result.first() is not None
 
-    async def get_descriptions(self, image_id: str):
-        result = await self.session.execute(
-            select(
-                ImageDescription.prompt_key,
-                ImageDescription.text,
-                ImageDescription.model_used,
-                ImageDescription.created_at,
-                ImageDescriptionFeedback.approved,
-            )
-            .outerjoin(
+    async def get_descriptions(self, image_id: str, public_only: bool = False):
+        """(prompt_key, text, model_used, created_at, approved) rows. `public_only` leaves rejected descriptions out and
+        reads no feedback (`approved` is None)."""
+        columns = (ImageDescription.prompt_key, ImageDescription.text, ImageDescription.model_used,
+                   ImageDescription.created_at)
+        if public_only:
+            query = select(*columns, null()).where(description_not_rejected(ImageDescription.id))
+        else:
+            query = select(*columns, ImageDescriptionFeedback.approved).outerjoin(
                 ImageDescriptionFeedback,
                 ImageDescriptionFeedback.image_description_id == ImageDescription.id,
             )
-            .where(ImageDescription.image_id == image_id)
-            .order_by(ImageDescription.prompt_key)
-        )
+        query = query.where(ImageDescription.image_id == image_id).order_by(ImageDescription.prompt_key)
+        result = await self.session.execute(query)
         return result.all()
 
     async def get_description_id(self, image_id: str, prompt_key: str) -> Optional[uuid.UUID]:

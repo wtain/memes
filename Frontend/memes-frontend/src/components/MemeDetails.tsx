@@ -12,6 +12,7 @@ import type { Concept, ImageDescription, Meme } from "../types/generated/all"
 import { ConceptRow } from "./ConceptRow"
 import { useNavigate } from "react-router-dom"
 import { useFetchById } from "../utils/useFetchById"
+import { loadErrorKey } from "../utils/loadErrorKey"
 import { useI18n } from "../i18n/useI18n"
 import type { TextKey } from "../i18n/translate"
 import { useFeature } from "../features/useFeature"
@@ -39,9 +40,9 @@ function humanizePromptKey(promptKey: string): string {
 type TabPanels = { info: ReactNode; similar: ReactNode; stats: ReactNode; curate: ReactNode | null }
 
 // Keyed by meme id in MemeDetails, so the selected tab resets to Info when the meme changes.
-// The panels are rendered by the caller (their data hooks stay there) and are always mounted:
+// The panels are rendered by the caller (their data hooks stay there); a rendered one stays mounted,
 // an inactive one is only hidden.
-function PanelTabs({ panels }: { panels: TabPanels }) {
+function PanelTabs({ panels, onOpen }: { panels: TabPanels; onOpen: (id: string) => void }) {
   const [active, setActive] = useState("info")
   const { t } = useI18n()
   const idPrefix = useId()
@@ -58,7 +59,7 @@ function PanelTabs({ panels }: { panels: TabPanels }) {
       <Tabs
         tabs={tabs.map(({ id, label }) => ({ id, label }))}
         value={active}
-        onChange={setActive}
+        onChange={id => { setActive(id); onOpen(id) }}
         idPrefix={idPrefix}
         aria-label={t("details.tabsLabel")}
       />
@@ -79,10 +80,17 @@ function PanelTabs({ panels }: { panels: TabPanels }) {
 }
 
 export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: Props) {
-  const [similarMemes, setSimilarMemes] = useState<Meme[]>([])
+  // null until the first answer for this meme
+  const [similarMemes, setSimilarMemes] = useState<Meme[] | null>(null)
+  const [similarError, setSimilarError] = useState<unknown>(null)
   const [similarSource, setSimilarSource] = useState<"image" | "description">("image")
   const [concepts, setConcepts] = useState<Concept[]>([])
-  const [descriptions, setDescriptions] = useState<ImageDescription[]>([])
+  const [conceptsError, setConceptsError] = useState<unknown>(null)
+  const [descriptions, setDescriptions] = useState<ImageDescription[] | null>(null)
+  const [descriptionsError, setDescriptionsError] = useState<unknown>(null)
+  // The tabs opened for this meme. Similar and Stats are rendered and load only then: stepping through memes
+  // on Info must not spend a visitor's read limit (nor count as showing the similar images).
+  const [openedTabs, setOpenedTabs] = useState<ReadonlySet<string>>(new Set())
   const [isFlagged, setIsFlagged] = useState<boolean | null>(null)
   const [popularityVersion, setPopularityVersion] = useState(0)
   const [noteText, setNoteText] = useState<string | null>(null)
@@ -92,9 +100,13 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
   const [shownId, setShownId] = useState(meme.id)
   if (shownId !== meme.id) {
     setShownId(meme.id)
-    setSimilarMemes([])
+    setSimilarMemes(null)
+    setSimilarError(null)
     setConcepts([])
-    setDescriptions([])
+    setConceptsError(null)
+    setDescriptions(null)
+    setDescriptionsError(null)
+    setOpenedTabs(new Set())
     setIsFlagged(null)
     setNoteText(null)
   }
@@ -104,14 +116,22 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
   const comicsOn = useFeature("comics")
   const { t, formatNumber } = useI18n()
 
+  const similarOpened = openedTabs.has("similar")
+  const statsOpened = openedTabs.has("stats")
+
   useFetchById(
-    `${meme.id}:${similarSource}`,
+    similarOpened ? `${meme.id}:${similarSource}` : undefined,
     () => memesApi.similarMemes(meme.id, similarSource),
-    resp => setSimilarMemes(resp.items ?? []),
-    () => setSimilarMemes([]),
+    resp => { setSimilarMemes(resp.items ?? []); setSimilarError(null) },
+    e => { setSimilarMemes([]); setSimilarError(e) },
   )
-  useFetchById(meme.id, id => memesApi.getTopConceptsForImage(id), resp => setConcepts(resp ?? []))
-  useFetchById(meme.id, id => memesApi.getDescriptions(id), setDescriptions)
+  useFetchById(
+    statsOpened ? meme.id : undefined,
+    id => memesApi.getTopConceptsForImage(id),
+    resp => { setConcepts(resp ?? []); setConceptsError(null) },
+    setConceptsError,
+  )
+  useFetchById(meme.id, id => memesApi.getDescriptions(id), setDescriptions, setDescriptionsError)
   // The flag state and the note belong to the curator controls; a prod build neither shows nor reads them.
   useFetchById(curator ? meme.id : undefined, id => memesApi.getImageIsFlagged(id), setIsFlagged)
   useFetchById(curator ? meme.id : undefined, id => memesApi.getMeme(id), m => setNoteText(m.descriptionNote ?? ""))
@@ -128,7 +148,7 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
 
   function setDescriptionFeedback(promptKey: string, action: "approve" | "reject") {
     memesApi.setDescriptionFeedback(meme.id, promptKey, action).then(resp => {
-      setDescriptions(prev => prev.map(d =>
+      setDescriptions(prev => prev && prev.map(d =>
         d.promptKey === promptKey ? { ...d, feedback: resp.feedback } : d
       ))
     })
@@ -160,14 +180,14 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
               className="cursor-pointer hover:bg-gray-100 transition ml-2"
           >🗐</span>
           <br />
-        <div
+        {meme.originalFileName && <div
           onClick={() => {
             if ("clipboard" in navigator) navigator.clipboard.writeText(meme.originalFileName!)
           }}
           className="cursor-pointer hover:bg-gray-100 transition"
         >
           <strong>{t("details.fileName")}</strong>{meme.originalFileName} <br />
-        </div>
+        </div>}
       </div>
 
       <div>
@@ -179,7 +199,11 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
 
       <div>
         <strong>{t("details.descriptions")}</strong>
-        {descriptions.length === 0 ? (
+        {descriptionsError !== null ? (
+          <p role="alert" className="text-gray-500">{t(loadErrorKey(descriptionsError, "details.descriptionsFailed"))}</p>
+        ) : descriptions === null ? (
+          <p className="text-gray-400">{t("common.loadingMore")}</p>
+        ) : descriptions.length === 0 ? (
           <p className="text-gray-400">{t("details.noDescription")}</p>
         ) : (
           <ul className="ml-2 space-y-2">
@@ -229,11 +253,11 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
           {t("details.semantic")}
         </button>
       </div>
-      {similarMemes.length === 0 ? (
+      {similarMemes === null && similarError === null ? (
+        <p className="text-gray-400 text-sm">{t("common.loadingMore")}</p>
+      ) : similarMemes === null || similarMemes.length === 0 ? (
         <p className="text-gray-400 text-sm">
-          {similarSource === "description"
-            ? t("details.noSemantic")
-            : t("details.noSimilar")}
+          {t(loadErrorKey(similarError, similarSource === "description" ? "details.noSemantic" : "details.noSimilar"))}
         </p>
       ) : (
         <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
@@ -256,6 +280,10 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
       <SaveCountBlock key={meme.id} imageId={meme.id} memesApi={memesApi} />
       <ImpressionBlock key={`impressions:${meme.id}`} imageId={meme.id} memesApi={memesApi} />
       {comicsOn && <MemeComicsBlock key={`comics:${meme.id}`} imageId={meme.id} memesApi={memesApi} />}
+
+      {conceptsError !== null && (
+        <p role="alert" className="text-gray-500">{t(loadErrorKey(conceptsError, "concepts.loadFailed"))}</p>
+      )}
 
       {concepts.length > 0 && (
         <div>
@@ -351,7 +379,13 @@ export function MemeDetails({ meme, memesApi, layout = "page", imageOverlay }: P
         </div>
         <PanelTabs
           key={meme.id}
-          panels={{ info: infoPanel, similar: similarPanel, stats: statsPanel, curate: curatePanel }}
+          panels={{
+            info: infoPanel,
+            similar: similarOpened ? similarPanel : null,
+            stats: statsOpened ? statsPanel : null,
+            curate: curatePanel,
+          }}
+          onOpen={id => setOpenedTabs(prev => new Set(prev).add(id))}
         />
       </div>
     </div>

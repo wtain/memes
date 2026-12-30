@@ -27,7 +27,7 @@ for every step of this page.
 | Decision | Notes |
 |---|---|
 | VPS size and provider | Floor 4 GB RAM, 8 GB recommended (three Postgres 18 instances with pgvector, three backends, Caddy, Prometheus). Plenty of disk: the image corpus is read-only on prod and has to fit under `/srv/memes/<env>/images`, plus Postgres data and 14 days of class P backups. A systemd Linux (Debian or Ubuntu LTS fits the images, which are Debian based) with Docker, Docker Compose v2, Python 3.9+ and `sudo`. XFS with project quotas is optional (`setup-host.sh --quota`). |
-| Hostnames | **Three** public names, one per environment (for example `it.<domain>`, `general.<domain>`, `metal.<domain>`), A/AAAA records pointing at the VPS **before** Caddy starts, because Caddy gets its certificates from Let's Encrypt on the first start. A wildcard record is fine. |
+| Hostnames | **Three** public names, one per environment (for example `it.<domain>`, `general.<domain>`, `metal.<domain>`), A records pointing at the VPS (IPv4 only: create **no AAAA** records) **before** Caddy starts, because Caddy gets its certificates from Let's Encrypt on the first start. A wildcard record is fine. |
 | Who is the admin | The Google address that becomes the first admin of each environment (`AUTH_BOOTSTRAP_ADMIN_EMAIL`). |
 | An email for ACME | `ACME_EMAIL` of the edge (certificate expiry notices). |
 
@@ -169,8 +169,9 @@ Done once for `it` on 2026-12-25. What differs from the steps above:
 
 - Edge: `IT_HOST` is `it.<server-ip>.sslip.io` (Caddy gets a real certificate for it); an environment that is not up yet gets
   `http://<env>.invalid`, so no certificate is requested. The hostname stays in `env/edge.prod.env` on the server, never in the repository.
-- `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` are `not-configured`: the backend starts and refuses every sign-in, so
-  only anonymous routes answer.
+- `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` are `not-configured`: the backend starts and refuses every sign-in.
+  Only the anonymous routes answer. With guest access opened (`AUTH_ANONYMOUS_ACCESS=guest` in the env file, `deploy/prod/README.md`,
+  "Guest access: open and close") the guest ones answer too, and anyone who has the address can view and search.
 - `setup-host.sh` for an environment without its stack: no key options, with `--skip-systemd`.
 - The backend logs `Control server error: [Errno 30] Read-only file system: '/.gunicorn'` once at start; requests are not affected.
 - Memory with `it` and the edge running, before any data: about 1 GB used on the host (backend 190 MiB, Postgres 56 MiB,
@@ -178,7 +179,8 @@ Done once for `it` on 2026-12-25. What differs from the steps above:
 
 ## 6. First sign-in and the day after
 
-1. Open `https://<host>/api/auth/me`: `{"user": null}`. Open `https://<host>/`: the sign-in page. "Sign in with Google" lands at Google with
+1. Open `https://<host>/api/auth/me`: `{"user": null}`. Open `https://<host>/`: the front page, open to signed-out visitors, with a
+   "Sign in" link if guest access was opened (otherwise, the default, the sign-in page comes up). On the sign-in page "Sign in with Google" lands at Google with
    `redirect_uri` on your host (a `redirect_uri_mismatch` error means the web client's URI differs from `cors.origins`).
 2. Sign in with the bootstrap address: you are admin. **Empty `AUTH_BOOTSTRAP_ADMIN_EMAIL`** (`sudoedit /opt/memes/deploy/env/it.prod.env`) and `memes it up -d backend`.
 3. People page: invite one friend by email and role; the friend signs in with that Google account (and, in Testing, is a test user).

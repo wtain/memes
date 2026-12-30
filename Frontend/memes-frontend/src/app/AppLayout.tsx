@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react"
 import { Outlet, NavLink, matchPath, useLocation, useNavigate } from "react-router-dom"
 import { AccountMenu } from "../auth/AccountMenu"
+import { useIsGuest } from "../auth/useIsGuest"
 import { FeatureRouteGuard } from "../features/FeaturesProvider"
 import { FeaturesContext, useFeatureCheck } from "../features/useFeature"
 import type { Feature, Stage } from "../features/visibility"
@@ -105,6 +106,7 @@ export default function AppLayout() {
   const { t } = useI18n()
   const text = (label: Label) => ("key" in label ? t(label.key) : label.english)
   const { stage } = useContext(FeaturesContext)
+  const isGuest = useIsGuest()
   const menu = visibleMenu(isVisible, stage)
   const navigate = useNavigate()
   // Bumped on a re-click of the already-active nav link; combined with pathname into the
@@ -213,8 +215,12 @@ export default function AppLayout() {
               </div>
             )
           })}
-          <div className="ml-auto flex items-center gap-4">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
             <LanguageSwitch />
+            {/* In the header, not a footer: an endless list never lets a footer be reached. */}
+            {isGuest && (
+              <NavLink to="/about" className="whitespace-nowrap text-gray-600">{t("about.title")}</NavLink>
+            )}
             <AccountMenu />
           </div>
         </nav>

@@ -61,6 +61,8 @@ def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--env", required=True, choices=["metal", "general", "it"])
     common.add_argument("--limit", type=_positive, default=50)
+    common.add_argument("--include-guests", action="store_true",
+                        help="count searches and impressions of visitors who were not signed in")
     common.add_argument("--csv", metavar="PATH", help="also write the rows as CSV (UTF-8)")
     parser = argparse.ArgumentParser(description="Read-only discovery report: memes that keep coming back, "
                                                  "and searches that found little")
@@ -183,25 +185,28 @@ async def _run_session(session, args, url: str | None = None) -> int:
     if status == rp.FAIL:
         print(detail, file=sys.stderr)
         return 2
+    guests = "guests included" if args.include_guests else "guests excluded"
     try:
         if args.command == "memes":
             sources = args.sources or DEFAULT_SOURCES
             rows, available = await memes_report(
                 session, window_days=args.window_days, sources=sources, min_redrops=args.min_redrops,
-                max_impressions=args.max_impressions, sort=args.sort, limit=args.limit)
+                max_impressions=args.max_impressions, sort=args.sort, limit=args.limit,
+                include_guests=args.include_guests)
             headers, cells = meme_table(rows, available)
             title = (f"Discovery report: memes ({args.env}, window {args.window_days} days, "
-                     f"sources: {', '.join(sources)}, {len(rows)} rows)")
+                     f"sources: {', '.join(sources)}, {guests}, {len(rows)} rows)")
             note = None if available else "impressions are n/a: the meme_impressions table does not exist here yet"
         elif args.command == "misses":
             report = await misses_report(
                 session, gap_minutes=args.gap_minutes, kind=args.kind, since_days=args.since_days,
-                min_times=args.min_times, explicit_only=args.explicit_only, sort=args.sort, limit=args.limit)
+                min_times=args.min_times, explicit_only=args.explicit_only, sort=args.sort, limit=args.limit,
+                include_guests=args.include_guests)
             rows = report.rows
             headers, cells = miss_table(rows)
             cutoff = "n/a" if report.cutoff is None else report.cutoff.strftime("%Y-%m-%d")
             title = (f"Discovery report: misses ({args.env}, kind {args.kind}, gap {args.gap_minutes} min, "
-                     f"outcome data since {cutoff}, {len(rows)} rows)")
+                     f"outcome data since {cutoff}, {guests}, {len(rows)} rows)")
             note = {"no_schema": "the S6 migration has not run here yet: no outcome data to report",
                     "no_outcomes": "no linked save or 'didn't find it' press has been recorded yet",
                     "ok": "sessions are a time-gap approximation; sessions before the outcome data began are invisible",
@@ -209,11 +214,12 @@ async def _run_session(session, args, url: str | None = None) -> int:
         else:
             rows = await queries_report(
                 session, kind=args.kind, max_results=args.max_results, include_degraded=args.include_degraded,
-                since_days=args.since_days, min_times=args.min_times, sort=args.sort, limit=args.limit)
+                since_days=args.since_days, min_times=args.min_times, sort=args.sort, limit=args.limit,
+                include_guests=args.include_guests)
             headers, cells = query_table(rows)
             since = "all time" if args.since_days is None else f"last {args.since_days} days"
             title = (f"Discovery report: queries ({args.env}, kind {args.kind}, up to {args.max_results} results, "
-                     f"{since}, {len(rows)} rows)")
+                     f"{since}, {guests}, {len(rows)} rows)")
             note = "a low-result row right after a higher one from the same client is skipped (tail-page rule, approximate)"
     except ValueError as exc:  # our own validation messages: they never contain query text
         print(f"error: {exc}", file=sys.stderr)

@@ -262,6 +262,29 @@ describe("DiscoveryPage", () => {
     })
   })
 
+  it.each([
+    ["memes", "getDiscoveryMemes", "quokka.jpg"],
+    ["queries", "getDiscoveryQueries", "funny cat"],
+    ["misses", "getDiscoveryMisses", "lost quokka"],
+  ] as const)("leaves guests out of %s until Include guests is checked", async (view, method, shown) => {
+    const user = userEvent.setup()
+    const api = setup({}, `/admin/discovery?view=${view}`)
+    await screen.findByText(shown)
+    expect(vi.mocked(api[method]).mock.calls[0][0].includeGuests).toBeUndefined()
+    await user.click(screen.getByLabelText("Include guests"))
+    await waitFor(() => expect(vi.mocked(api[method]).mock.calls.at(-1)![0].includeGuests).toBe(true))
+  })
+
+  it("keeps Include guests checked across tabs", async () => {
+    const user = userEvent.setup()
+    const api = setup()
+    await screen.findByText("quokka.jpg")
+    await user.click(screen.getByLabelText("Include guests"))
+    await user.click(screen.getByRole("tab", { name: "Queries" }))
+    await screen.findByText("funny cat")
+    expect(vi.mocked(api.getDiscoveryQueries).mock.calls.at(-1)![0].includeGuests).toBe(true)
+  })
+
   it("gives every control an accessible name and a touch-sized height", async () => {
     setup()
     await screen.findByText("quokka.jpg")

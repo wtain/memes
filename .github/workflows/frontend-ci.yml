@@ -6,11 +6,15 @@ on:
     paths:
       - 'Frontend/memes-frontend/**'
       - '.github/workflows/frontend-ci.yml'
+      # src/app/guestWalk.test.tsx reads the route policy
+      - 'Backend/app/stage_policy.py'
   pull_request:
     branches: [main, develop]
     paths:
       - 'Frontend/memes-frontend/**'
       - '.github/workflows/frontend-ci.yml'
+      # src/app/guestWalk.test.tsx reads the route policy
+      - 'Backend/app/stage_policy.py'
 
 jobs:
   lint-and-test:

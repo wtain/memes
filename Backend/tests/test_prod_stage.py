@@ -31,6 +31,7 @@ def _run(env_name: str, base_path: Path, extra_env: dict | None = None) -> subpr
     env = {k: v for k, v in os.environ.items() if k not in {"APP_STAGE", "APP_ENV", "DATABASE_URL", "BASE_PATH"}}
     env.update({
         "APP_STAGE": "prod", "APP_ENV": env_name,
+        "AUTH__ANONYMOUS_ACCESS": "guest",       # an environment opened in its env file (#342)
         "DATABASE_URL": "postgresql+asyncpg://test:test@localhost:5432/test_db",
         "BASE_PATH": str(base_path),
         "CORS__ORIGINS": json.dumps([HOSTILE_ORIGIN]),
@@ -149,7 +150,7 @@ def test_slashes_case_encoding_and_method_cases(probe):
 
 
 def test_anonymous_caller_on_a_user_route_is_not_authenticated(probe):
-    """Closed mode (the default): the resolver hook answers anonymous, a USER route answers 401 (auth A1)."""
+    """The resolver hook answers anonymous: a USER route answers 401 (auth A1), and so does a wrong method on a GUEST path."""
     _, out = probe
     for name in ("anonymous_on_user_route", "anonymous_wrong_method_user_path"):
         result = out["extra_calls"][name]
@@ -182,11 +183,11 @@ def test_capabilities_payload_on_prod(probe):
     assert out["capabilities"]["status"] == 200
     assert out["capabilities"]["body"] == {
         "stage": "prod", "environment": env_name,
-        # the probe is anonymous on a closed server: every group needs a signed-in role, so every flag is false
-        "features": {"memeFromText": False, "concepts": False, "trends": False, "comics": False, "ratings": False,
+        # the probe is anonymous and the probe opens the GUEST routes (#342): of the groups only concepts is one
+        "features": {"memeFromText": False, "concepts": True, "trends": False, "comics": False, "ratings": False,
                      "statistics": False, "uploads": False, "history": False, "admin": False,
                      "contribute": False, "managePeople": False},
-        "auth": {"googleWebClientId": "probe-client-id", "anonymousAccess": "closed"},
+        "auth": {"googleWebClientId": "probe-client-id", "anonymousAccess": "closed", "guestAccess": True},
         "role": "anonymous",
     }
 
@@ -196,6 +197,11 @@ def test_abuse_bounds_are_active_in_the_full_prod_app(probe):
     for name in ("oversize_q", "many_facets", "long_facet"):
         assert out["abuse"][name]["status"] == 422, name
     assert out["abuse"]["declared_body"]["status"] == 413
+
+
+def test_the_91st_guest_read_of_the_full_prod_app_is_429(probe):
+    _, out = probe
+    assert out["guest_reads"] == {"statuses": [200] * 90 + [429], "retry_after": "60", "counted": 90}
 
 
 def test_overlay_switches_scheduler_and_parser_off(probe):

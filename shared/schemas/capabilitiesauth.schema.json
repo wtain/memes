@@ -3,7 +3,7 @@
   "$id": "capabilitiesauth.schema.json",
   "title": "CapabilitiesAuth",
   "type": "object",
-  "description": "How a client signs in to this backend. On dev both values are fixed (null, browse): dev enforces nothing.",
+  "description": "How a client signs in to this backend. On dev the values are fixed (null, browse, false): dev enforces nothing.",
   "additionalProperties": false,
   "properties": {
     "googleWebClientId": {
@@ -13,7 +13,11 @@
     "anonymousAccess": {
       "type": "string",
       "enum": ["closed", "browse"],
-      "description": "auth.anonymous_access: closed = a signed-out visitor gets only the sign-in screen; browse = a signed-out visitor can browse"
+      "description": "closed = a signed-out visitor gets only the sign-in screen (always so on prod, see guestAccess); browse = a signed-out visitor can browse (dev)"
+    },
+    "guestAccess": {
+      "type": "boolean",
+      "description": "True on prod with auth.anonymous_access: guest: a signed-out visitor may view and search. False on dev"
     }
   },
   "required": ["googleWebClientId", "anonymousAccess"]

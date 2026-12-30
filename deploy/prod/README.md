@@ -218,6 +218,97 @@ The contributions inbox is not in the prod backup (`backup.sh` covers class P ta
 the VPS while their `contributions` rows are restored from the backup (the owner then sees rows whose file never arrives). Pull often and
 watch `du -sh /srv/memes/<env>/contributions-inbox`.
 
+### Releasing guest access (#342)
+
+- **Migration `b3e8d1a6c927`** adds `guest` to `search_history` and `meme_impressions`. The dev databases (metal, general, it)
+  can be migrated from the branch **before** it is merged: the columns are additive with a server default, so the code of `main`
+  keeps working on them. The catch: until the merge, `alembic` run from a checkout without this revision does not know the
+  database's version and stops with "Can't locate revision". Migrate them at the latest as soon as this code is in the checkout
+  the dev backends run from, or history and impression rows are lost (each failed write only logs a warning, the search itself
+  still answers) and `GET /api/history` answers 500. Prod is migrated before the new backend starts: the first release of each
+  environment that carries this migration needs `--allow-migrations` (step 2; `release.sh` refuses without it and takes a backup
+  first with it). Every sync command (promote and verify too, not only pull) refuses an environment whose dev and prod
+  databases are at different revisions, so from the dev migration until that environment's release nothing can be promoted
+  to it; release all three soon after (releasing does not open them). The `ALTER TABLE` takes a brief exclusive lock; the
+  migration gives up after 5 seconds if it cannot get it (`lock_timeout`), changes nothing, and can be run again.
+- **Releasing does not open an environment.** Guest access is one variable of the environment's env file,
+  `AUTH_ANONYMOUS_ACCESS`, which `compose.yaml` passes to the backend; without it the value is `closed`. So release first
+  (steps 1 to 3 and the web build, `docs/sync/prod-operations.md`), and open later. The new `compose.yaml` must be installed
+  ("The deploy directory" above): with the old one the variable is ignored.
+- **Edge:** the `noindex` headers are in `edge/snippets.caddy`. Copy it to the VPS and recreate Caddy (from `edge/`:
+  `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d --force-recreate caddy`; validate first, as in step 4 of
+  "Starting `memes-obs`") before the first environment is opened.
+
+#### Guest access: open and close
+
+Order: `it`, then `metal`, then `general`. Open an environment only after it runs a release that has guest access.
+
+**Conditions for opening a site** (each one, every time):
+
+- [#343](https://github.com/wtain/memes/issues/343) (hide a published meme on prod) and
+  [#344](https://github.com/wtain/memes/issues/344) (takedown contact on the About page) are done and released, **or** a
+  removal of one image has been written down and rehearsed. A manual removal is not just a delete: a flag set on dev does
+  not reach prod, a row deleted only on prod is sent again by the next promote, and images are cached for a year
+  (`immutable`), so copies already fetched stay.
+- The environment's library has been checked for content you would not publish, and for GPS positions and other personal details in EXIF data (the
+  files are served byte for byte; guests are not given file names).
+
+```
+sudoedit /opt/memes/deploy/env/<env>.prod.env          # open: AUTH_ANONYMOUS_ACCESS=guest    close: =closed, or remove the line
+memes <env> up -d --no-deps --wait backend             # only the backend reads it; a few seconds of downtime
+curl -s -o /dev/null -w '%{http_code}\n' 'https://<host>/api/images?limit=1'     # open: 200    closed: 401
+```
+
+No build, no release and no database change either way. The web asks the backend at run time, and the share page follows. A
+value other than `guest` or `closed` stops the backend from starting (`--wait` reports it): correct the line and run `up` again.
+
+**Before rolling back to an image from before guest access, close first** (and run `up`). Such an image receives the variable
+from the new `compose.yaml` but knows only `closed` and `browse`: with `guest` it refuses to start
+(`auth.anonymous_access must be one of closed, browse`).
+
+- **Check signed out** after opening: search, a meme page, a `429` after the limit, `/about`, the `X-Robots-Tag` headers.
+  **Signed in:** unchanged. The Android app still shows its sign-in screen.
+- **Watch before the next environment**, for a few days:
+  - Grafana: "Guest requests by kind" (Usage), refusals by scope (Health; `guest_read`, `guest_search`, `guest_recording`),
+    bandwidth.
+  - Growth of the rows guests write (see below):
+
+    ```
+    memes <env> exec -u postgres db psql -X -d memes_<env> \
+      -c "select date(shown_at) as day, guest, count(*) from meme_impressions where shown_at > now() - interval '7 days' group by 1, 2 order by 1, 2" \
+      -c "select date(searched_at) as day, guest, count(*) from search_history where searched_at > now() - interval '7 days' group by 1, 2 order by 1, 2" \
+      -c "select relname, pg_size_pretty(pg_total_relation_size(relid)) from pg_stat_user_tables where relname in ('meme_impressions', 'search_history', 'search_history_tags')"
+    ```
+  - CPU of the database: `sudo docker stats --no-stream`, the `db` container of `memes-<env>`.
+- **Before opening `general`, measure its slow reads there.** It has the most images. Signed in on the prod site, with
+  `sudo docker stats` open on the VPS, read the duration of each request in the browser's network panel:
+  - `GET /api/concepts/top-images`: compares every active image with every example image of the concept, without an index;
+    open several concepts, also the ones with the most example images. A guest may make 20 a minute per worker
+    (`abuse.guest_search_per_min`, shared with searches).
+  - `GET /api/images/{id}/similar?source=description`: the description tab of a meme page (also under `guest_search`).
+  - The browse feed (`GET /api/images` without a query, the Explore page): it counts the facets over the whole library. Only
+    the general read limit applies (90 a minute per worker).
+  - The unfiltered recommendations feed (`GET /api/recommendations` without a text): it sorts every image by an md5 of its id.
+    Only the general read limit applies.
+
+  If one takes seconds, do not open `general` before that query is cheaper.
+
+#### Rows that guests add
+
+There is no cap across addresses and nothing deletes the rows. One address can add, at most, about 576,000 impression rows a
+day (`abuse.guest_recording_per_min`, 200 rows a minute in each of the two workers, history rows included) and about 57,600
+history rows a day (the search limit), each with up to 10 `search_history_tags` rows. Many addresses add up. The text of a
+guest's search (up to 512 characters) is kept with **no retention limit**, as signed-in searches are, and is pulled to dev.
+
+- `sync.pull` refuses a table over **5,000,000 rows** (`row_ceiling:<table>`), which one busy address could reach in about nine
+  days; it also refuses sudden growth (`growth:<table>`). `--allow-growth` on `sync.run` lifts both for that run (over the
+  ceiling the report has only the counts of that table). To raise the ceiling for good: `sync.pull.max_rows_per_pull` in
+  `environments/settings.yaml`. Each pull reads and hashes the whole table, so pulls get slower as it grows.
+- `sync.verify` check A1 has its own ceiling on `meme_impressions` and `search_history`: an error over 5,000,000 rows or 2 GiB
+  (`sync.verify.growth.hard_rows`, `hard_bytes`).
+- Deleting rows on prod by hand is not free either: `meme_impressions` is append-only to the pull, so any shrink is refused
+  until `--allow-shrink meme_impressions` (and the pull then removes the rows from dev too).
+
 ### First seed of an empty environment
 
 State after provisioning is `memes.state = 'seeding'` (set by `provision.sh`; the only seeding marker). Order:
@@ -232,6 +323,7 @@ State after provisioning is `memes.state = 'seeding'` (set by `provision.sh`; th
 
 - A release that fails after the restart rolls itself back. To go back later: `sudo /opt/memes/release.sh release <env> <previous SHA>`. It refuses when the database has been migrated past that image, or when the image is older than the script; then set `BACKEND_TAG` in `/opt/memes/deploy/env/<env>.prod.env` by hand, `memes <env> up -d backend metrics`, and set `memes.revision` back to that sha. The previous image works on the new schema only because the migration was additive (that is the whole reason for the rule).
 - Across the observability change: compose starts gunicorn without `-c`, and gunicorn loads `./gunicorn.conf.py` from `/app` on its own, so an image from before observability (which has no such file) starts with the same command, only without the log slots and metrics hooks. That image has no `Backend.app.observability.exporter`, so when rolling back to a pre-observability sha also stop the sidecar: `docker compose -p memes-<env> --env-file env/<env>.prod.env stop metrics` (otherwise it restarts in a loop).
+- Before going back to an image from before guest access, set `AUTH_ANONYMOUS_ACCESS=closed` or remove it ("Guest access: open and close"): such an image does not start with `guest`.
 - The schema is not reversed. Do not run `alembic downgrade` on prod: a downgrade can drop columns that hold data, and many migrations of this chain have no safe downgrade. A bad migration is fixed forward with a new additive migration and a new release. A non-additive migration has no rollback except the backup (`backup.sh`, class P tables only; class D is rebuilt by a full promote).
 - Grants are always reversible by running `grants` again (the file is the single description of them). A failed `grants` step rolls back by itself (one transaction).
 - Not reversible: data the backend wrote into a class P column that a discarded schema change removed; restore from the newest backup (promote first, then restore, as `restore.sh` documents).

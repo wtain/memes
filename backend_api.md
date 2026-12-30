@@ -29,12 +29,13 @@ All HTTP methods and headers are allowed with credentials support enabled.
 
 The production backend is the same code started with `APP_STAGE=prod` (the `Dockerfile.backend` image bakes it in). With `APP_STAGE` unset or `dev` nothing in this document changes. On prod:
 
-- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path): the **minimum role** it needs (`anon`, `user`, `contributor`, `admin`) or `dev_only`. 44 of 120 routes are served (11 `anon`, 19 `user`, 6 `contributor`, 8 `admin`); every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_contributions`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises. See [Authentication and roles](#authentication-and-roles) for who the caller is and what a refusal looks like.
+- Every route has a verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`, one line per method and path): the **minimum role** it needs (`anon`, `user`, `contributor`, `admin`), `guest` (see below) or `dev_only`. 44 of 132 routes are served (11 `anon`, 14 `guest`, 5 `user`, 6 `contributor`, 8 `admin`); every `dev_only` route answers `404 {"detail": "Not Found"}`, the same as a path that does not exist. The routers `admin`, `admin_contributions`, `admin_discovery`, `admin_profiles`, `ingestion`, `recut`, `comics`, `meme_profiles`, `trends`, `uploads` and `meme_text_ratings` are not even imported. A new route needs a policy line: a guard test fails without one, and on prod the import raises. See [Authentication and roles](#authentication-and-roles) for who the caller is and what a refusal looks like.
 - `anon` (served to everyone): `/api/auth/*` (the six sign-in routes), `GET /api/images/{id}` (file), `GET /api/share/{id}`, `/api/diagnostics/health` and `/capabilities`, and `/health`.
-- `user` (a signed-in user or higher; lowered to `anon` when `auth.anonymous_access` is `browse`): `GET /api/images`, `/similar`, `/descriptions`, `/api/images/meme/{id}` (+ `/popularity` GET, `/saves` GET and POST, `/impressions`), `/api/images/trending`, `/api/concepts*`, `/api/recommendations`, `POST /api/bug-reports`, `POST /api/telemetry/pageview`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`.
+- `guest` (a signed-in user or higher; with `auth.anonymous_access: guest` also a signed-out visitor, under [guest limits](#guest-access)): `GET /api/images`, `/api/images/{id}/similar`, `/api/images/{id}/descriptions`, `/api/images/meme/{id}` (+ `/popularity`, `/saves`, `/impressions`, `GET` only), `/api/images/trending`, `GET /api/concepts*`, `GET /api/recommendations`, `POST /api/telemetry/pageview`.
+- `user` (a signed-in user or higher): `POST /api/images/meme/{id}/saves`, `POST /api/bug-reports`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`.
 - `contributor` (a contributor or an admin): the six `/api/contributions/*` routes, uploads included (see [Contributions](#contributions)).
 - `admin` (an admin only): the eight `/api/people/*` routes (see [People](#people)).
-- Everything else (flags, description feedback, popularity PUT, duplicates, history list, ratings, comics, trends, uploads, statistics, admin) is `dev_only`, for every HTTP method: a wrong method on a path that is not served on prod (e.g. `POST /api/history`) answers the same `404 {"detail": "Not Found"}` as a missing path, not `405` with an `Allow` header. A wrong method on a served path answers like the gate for a caller below the path's lowest role, else `405`.
+- Everything else (flags, description feedback, popularity PUT, duplicates, history list, ratings, comics, trends, uploads, statistics, admin) is `dev_only`, for every HTTP method: a wrong method on a path that is not served on prod (e.g. `POST /api/history`) answers the same `404 {"detail": "Not Found"}` as a missing path, not `405` with an `Allow` header. A wrong method on a served path answers like the gate for a caller below the path's lowest role, else `405`; for this rule a `guest` route counts as `user` in every mode, so an anonymous caller gets `401` there also with guest access on.
 - `/docs`, `/redoc` and `/openapi.json` are off, and a trailing slash is not redirected (`/api/images/trending/` is 404).
 - `GET /health` answers a fixed `{"detail": "Database unavailable"}` (503) on a database failure; on dev it still includes the exception text.
 - CORS allows only `cors.origins` (tracked setting; the env var `CORS__ORIGINS` appends to the tracked list, the env var `CORS` with `dynaconf_merge=false` replaces the whole block, as the staging stack does), methods `GET` and `POST`, no credentials; localhost is not allowed. The first origin is also the environment's own origin for the Google redirect URI, and the list is the CSRF allow-list of cookie writes.
@@ -50,14 +51,34 @@ Accounts are invite-only and signed in with Google (auth A1; design `docs/superp
 On prod:
 
 - **Who the caller is.** The web client carries the session in the cookie `__Host-memes_session` (Secure, HttpOnly, SameSite=Lax, Path=/, 30 days, renewed after 24 hours); Android sends `Authorization: Bearer <sessionToken>`. A bearer token wins over the cookie. A revoked or expired session, or a disabled user, is anonymous on the very next request.
-- **`401 {"detail": "Not authenticated"}`**: an anonymous caller on a route that needs a role (`user` or higher). Clients send the person to sign in.
+- **`401 {"detail": "Not authenticated"}`**: an anonymous caller on a route that needs a role (`user` or higher, and `guest` routes while guest access is off). Clients send the person to sign in.
 - **`404 {"detail": "Not Found"}`**: a `dev_only` route, a path that does not exist, and a signed-in caller whose role is below the route's verdict (a route the caller may not use looks like one that does not exist).
 - **`403 {"detail": "Bad origin"}`**: a request authenticated by the session cookie (no bearer) with a method other than `GET`/`HEAD` whose `Origin` is not one of `cors.origins` (CSRF rule; checked on every route, `anon` ones included, before anything else).
 - **`503 {"detail": "Service unavailable"}`**: the request carried a token whose session could not be checked (database down); it is never downgraded to anonymous.
-- `auth.anonymous_access: browse` lowers every `user` verdict to `anon` (anonymous browsing); `closed` (default) keeps them.
+- `auth.anonymous_access` is `closed` (default: a `guest` route needs a signed-in user) or `guest` (see [Guest access](#guest-access)); any other value stops the start. The prod overlays of all three environments say `closed`; an environment is opened or closed in its env file (`AUTH_ANONYMOUS_ACCESS`, which `deploy/prod/compose.yaml` passes as `AUTH__ANONYMOUS_ACCESS`; see `deploy/prod/README.md`, "Guest access: open and close").
 - Privacy: no route answers with an email. The sign-in routes never log an email, name, token, nonce, code or state; `auth_signin_total{outcome}` counts each attempt (see `docs/observability.md`).
 
 The login, callback, token and nonce routes share one per-client limit, `abuse.auth_per_min` (10 per minute): over it they answer `429` (counted as outcome `rate_limited`, except a nonce call over the limit, which is not a sign-in attempt). `me` and `logout` are not limited.
+
+### Guest access
+
+With `auth.anonymous_access: guest` a signed-out visitor is served on the `guest` routes. A token that is expired, revoked or unknown is served as a guest too (not `401`); a failed session lookup stays `503`. Signed-in callers get none of the limits below.
+
+Per client address and per worker process, off on dev:
+
+| Setting (prod value) | Effect on a guest |
+|---|---|
+| `abuse.guest_reads_per_min` (90) | every request on a `guest` route draws on it |
+| `abuse.guest_search_per_min` (20) | additionally, `GET /api/images` with a non-blank `q` or facets, `GET /api/images/{image_id}/similar` with a `source` other than `image`, and `GET /api/recommendations` with a non-blank `q` (each result page counts), and every `GET /api/concepts/top-images` (an expensive query; it therefore also counts as `search` in `guest_requests_total`) |
+| `abuse.guest_recording_per_min` (200) | history rows and impression rows together, instead of `abuse.recording_per_min`; over it the rows are skipped and the response is served. `0` = guests share `abuse.recording_per_min` |
+| `abuse.guest_max_page_size` (20) | a larger `limit` is silently lowered to this on every `guest` route that takes `limit` |
+
+Over the read or the search limit: `429` with `Retry-After: 60`, counted as `rate_limited_total{scope="guest_read"|"guest_search"}`; skipped recordings count under `guest_recording`. The history rows and impression rows of a guest are stored with `guest = true`. A guest is also not shown:
+
+- file names (they can hold personal details): every `Meme` a `guest` route returns has `originalFileName: null`;
+- the owner's note: `GET /api/images/meme/{image_id}` answers `descriptionNote: null`. Only the text is hidden: search still matches note words, and note-derived tags and `similar?source=description_note` work;
+- times of activity: `lastSavedAt` (`.../saves`) and `lastShownAt` (`.../impressions`) are `null`, also when `count` is above 0;
+- on `GET /api/images/{image_id}/descriptions`: rejected descriptions are left out, `feedback` is `null` and `modelUsed` is `""`.
 
 ### Start Google sign-in (web)
 
@@ -336,10 +357,12 @@ A single recorded search event.
   "degraded": "boolean | null",
   "fallback": "string | null",
   "parseMs": "number | null",
-  "retrievalMs": "number | null"
+  "retrievalMs": "number | null",
+  "guest": "boolean"
 }
 ```
 
+- `guest`: the search came from a signed-out visitor
 - `query`: the text query, or `null` for tag-only searches
 - `client`: `"web"` or `"android"`, inferred from `User-Agent`
 - `resultCount`: number of items on the first page (≤ `limit`); `0` indicates no results
@@ -594,15 +617,15 @@ Search for memes with optional query, facets, and pagination.
 - **Query Parameters**:
   - `q` (optional): Search query string — same tokenize/lemmatize/AND matching as `/api/recommendations`'s `q` (see below); both endpoints share one matching implementation.
   - `limit` (optional): Number of results (1-100, default: 20)
-  - `facets` (optional): Facet filter string
+  - `facets` (optional): Facet filter string, comma-separated `category:value` pairs; a part without `:` (or with a NUL character) is a `422`
   - `cursor` (optional): Pagination cursor for next page
   - `record` (optional, default `true`): `false` suppresses the search-history row, the search impressions and the `searchId`; intended for admin tools (the comics editor) whose searches must not count as user searches.
-- **Ordering**: with a non-empty `q`, results are ordered by relevance (per-token best hit, source weight x match-tier weight, summed across tokens) plus a small capped popularity bonus (`weight * min(log2(popularity), max_log2)`, from `search.ranking.popularity.weight` and `.max_log2`; weight 0 turns it off), then by recency. Without `q` they are ordered by recency (unchanged). `nextCursor` stays an opaque string; relevance pages embed the score in it. A cursor in the other format (e.g. a recency cursor sent with `q`) is ignored and the listing restarts at the first page. Weights live in `search.ranking.*` in `environments/settings.yaml`.
+- **Ordering**: with a non-empty `q`, results are ordered by relevance (per-token best hit, source weight x match-tier weight, summed across tokens) plus a small capped popularity bonus (`weight * min(log2(popularity), max_log2)`, from `search.ranking.popularity.weight` and `.max_log2`; weight 0 turns it off), then by recency. Without `q` they are ordered by recency (unchanged). `nextCursor` stays an opaque string; relevance pages embed the score in it. A cursor in the other format (e.g. a recency cursor sent with `q`) is ignored and the listing restarts at the first page; a malformed one answers `422`. Weights live in `search.ranking.*` in `environments/settings.yaml`.
 - **Pagination contract**: `nextCursor` addresses the last returned item, so the next page neither skips nor repeats a result. This holds for `GET /api/images` (search), `GET /api/images/untagged`, `GET /api/images/no-ocr` and `GET /api/images/flagged`.
 - **Response**: `MemeSearchResponse`
 - **`searchId`** (optional string): the id of the `search_history` row this search wrote, for the client to pass on with a save (`POST /api/images/meme/{image_id}/saves?searchId=`) or a miss (`POST /api/history/{search_id}/not-found`), epic meme-popularity S6. Absent for the unfiltered browse feed (no `q`, no facets), when the history write failed, and when `popularity.search_outcomes.enabled` is false.
 - **Impressions**: every image in the returned page is recorded as a search impression in `meme_impressions` (epic meme-popularity, S1), "show more" pages included, but only when the request has a non-blank `q` or at least one facet: a listing with neither is the browse feed (Explore, the empty Search page) and is not recorded. Rank is the 1-based position within the page. Best effort: a failed write is logged and never changes the response; `popularity.impressions.enabled: false` switches it off. Needs the S1 migration (`meme_impressions`). Read the counts with `GET /api/images/meme/{image_id}/impressions`.
-- **Abuse bounds** (`abuse.*`, off on dev, set in `settings.prod.yaml`): on prod `q` longer than 512 characters, more than 10 facet values, or a facet value longer than 64 characters answer `422` before anything is queried. On prod the search history row is not written for the browse feed (`history.record_browse: false`), at most 50 impression rows are written per call (`popularity.impressions.max_rows_per_call`, 100 = no cap on dev), and history plus impression rows together draw on one per-client budget of `abuse.recording_per_min` rows a minute; over the budget the recording is skipped and the response is served unchanged (no `searchId` when the history row was skipped).
+- **Abuse bounds** (`abuse.*`, off on dev, set in `settings.prod.yaml`): on prod `q` longer than 512 characters, more than 10 facet values, or a facet value longer than 64 characters answer `422` before anything is queried. On prod the search history row is not written for the browse feed (`history.record_browse: false`), at most 50 impression rows are written per call (`popularity.impressions.max_rows_per_call`, 100 = no cap on dev), and history plus impression rows together draw on one per-client budget of `abuse.recording_per_min` rows a minute (a guest on `abuse.guest_recording_per_min`, see [Guest access](#guest-access)); over the budget the recording is skipped and the response is served unchanged (no `searchId` when the history row was skipped).
 - **Cache**: no-cache
 - **Example**: `GET /api/images?q=funny&limit=50`
 
@@ -624,6 +647,7 @@ Find images similar to a given image.
 - **Example**: `GET /api/images/abc123/similar?limit=60&record=false`
 - **Example**: `GET /api/images/abc123/similar?source=description&limit=10`
 - **Example**: `GET /api/images/abc123/similar?source=description_note&limit=10`
+- **Errors**: `422` for a malformed (non-UUID) `image_id`
 - **Example**: `GET /api/images/abc123/similar?source=description_all&limit=10`
 
 #### Get Image Descriptions
@@ -635,7 +659,7 @@ configured prompt; see `image_descriptions.prompts_file`).
 - **Method**: `GET`
 - **Path Parameters**:
   - `image_id`: Unique identifier of the image
-- **Response**: `ImageDescription[]` — `{ promptKey, text, modelUsed, createdAt, feedback }` per entry (`feedback` is `"approved"`, `"rejected"`, or absent/null). An image with no descriptions yet returns `200 []`, never `404`.
+- **Response**: `ImageDescription[]` — `{ promptKey, text, modelUsed, createdAt, feedback }` per entry (`feedback` is `"approved"`, `"rejected"`, or absent/null). An image with no descriptions yet returns `200 []`, never `404`; a malformed (non-UUID) `image_id` is a `422`. For a [guest](#guest-access) rejected descriptions are left out, `feedback` is `null` and `modelUsed` is `""`.
 - **Example**: `GET /api/images/abc123/descriptions`
 
 #### Approve Image Description
@@ -680,7 +704,8 @@ Retrieve detailed information about a specific meme.
 - **Path Parameters**:
   - `image_id`: Unique identifier of the image
 - **Response**: `Meme` — includes `descriptionNote` (string, optional — the image's
-  human-written note, absent if none set)
+  human-written note, absent if none set, and always absent for a [guest](#guest-access))
+- **Errors**: `404 {"detail": "Image not found"}` for an unknown `image_id`, `422` for a malformed (non-UUID) one
 - **Example**: `GET /api/images/meme/abc123`
 
 #### Set Description Note
@@ -819,7 +844,7 @@ How often a meme was saved. Read-only: writes nothing.
   - `count` (integer >= 0): saves of the image itself plus saves of every copy folded into it, transitively,
     through open popularity absorption edges (undoing a fold hands the saves back). Saves of a deleted image still
     count. This is a separate number from popularity and is never added to it.
-  - `lastSavedAt` (date-time or `null`): newest save among those counted; `null` when `count` is 0
+  - `lastSavedAt` (date-time or `null`): newest save among those counted; `null` when `count` is 0, and always for a [guest](#guest-access)
 - **Errors**: `404` for an unknown or non-UUID `image_id`
 - **Cache**: no-cache
 - **Example**: `GET /api/images/meme/550e8400-e29b-41d4-a716-446655440000/saves`
@@ -842,7 +867,7 @@ while searches keep working.
     count. A separate number from popularity and saves, never added to either.
   - `countWindow` (integer >= 0): the same count restricted to the last `windowDays` days
   - `windowDays` (integer >= 1): the window, from `popularity.impressions.window_days` (default 30)
-  - `lastShownAt` (date-time or `null`): newest impression among those counted; `null` when `count` is 0
+  - `lastShownAt` (date-time or `null`): newest impression among those counted; `null` when `count` is 0, and always for a [guest](#guest-access). Impressions of guests are not counted in `count`, `countWindow` or `lastShownAt`
 - **Errors**: `404` for an unknown or non-UUID `image_id`
 - **Cache**: no-cache
 - **Example**: `GET /api/images/meme/550e8400-e29b-41d4-a716-446655440000/impressions`
@@ -1031,8 +1056,9 @@ Retrieve the actual image file.
 - **Response**: Image file (FileResponse)
 - **Headers**:
   - `Content-Type`: Detected from file extension
-  - `Content-Disposition`: Inline with original filename (UTF-8 encoded)
+  - `Content-Disposition`: inline with the original filename (UTF-8 encoded) on dev; on prod, for every caller, `<image id><extension>` (the route is open and cannot tell who asks)
   - Cache headers for optimal browser caching
+- **Errors**: `404` for an unknown image, `422` for a malformed (non-UUID) `image_id`
 - **Example**: `GET /api/images/abc123`
 - **Error Responses**:
   - `404`: Image not found
@@ -1061,8 +1087,8 @@ A chat app's preview crawler does not run JavaScript, so a pasted `/memes/{id}` 
 | `og:url` | the share URL itself |
 | `twitter:card` | `summary_large_image` |
 
-- **Redirect** to `/memes/{id}` (`<meta http-equiv="refresh">`, `location.replace`, and a visible "Open this meme" link): relative on prod and when `GENERAL.FRONTEND_ORIGIN` is unset; on dev with that setting, `<GENERAL.FRONTEND_ORIGIN>/memes/{id}`. This is the page for dev, for a signed-in caller on prod, and for everyone when `auth.anonymous_access` is `browse`.
-- **Image-only page** (prod, anonymous caller, `auth.anonymous_access: closed`): the same tags, then the picture (`<img src="/api/images/{id}">`, its alt text the description) and a link "Sign in to see more" to `/signin?next=/memes/{id}`; no script and no meta refresh. The meme page itself stays `user`.
+- **Redirect** to `/memes/{id}` (`<meta http-equiv="refresh">`, `location.replace`, and a visible "Open this meme" link): relative on prod and when `GENERAL.FRONTEND_ORIGIN` is unset; on dev with that setting, `<GENERAL.FRONTEND_ORIGIN>/memes/{id}`. This is the page for dev, for a signed-in caller on prod, and for everyone when `auth.anonymous_access` is `guest`.
+- **Image-only page** (prod, anonymous caller, `auth.anonymous_access: closed`): the same tags, then the picture (`<img src="/api/images/{id}">`, its alt text the description) and a link "Sign in to see more" to `/signin?next=/memes/{id}`; no script and no meta refresh. The meme page's routes are `guest`, so they need a signed-in user in this mode.
 - **Example**: `GET /api/share/0b9f6a52-3c1e-4c7e-9a43-1f2d3e4a5b6c`
 - **Error Responses**:
   - `404`: invalid id, unknown id, not active, flagged, or file missing
@@ -1244,7 +1270,7 @@ Live numbers on how much of the active library has a profile, and the images beh
 
 #### Discovery report (admin)
 
-The three views of `python -m tools.discovery_report` (see `docs/discovery-report.md`), served for the `/admin/discovery` page. Read only: each request runs in a `READ ONLY` transaction. Unauthenticated like the rest of the admin API (see `docs/security/admin-permissions-todo.md`). Search text is returned to the caller and never logged. Responses are sent with no-cache headers. Every route returns the top `limit` rows by `sort`; there is no paging.
+The three views of `python -m tools.discovery_report` (see `docs/discovery-report.md`), served for the `/admin/discovery` page. Read only: each request runs in a `READ ONLY` transaction. Unauthenticated like the rest of the admin API (see `docs/security/admin-permissions-todo.md`). Search text is returned to the caller and never logged. Responses are sent with no-cache headers. Every route returns the top `limit` rows by `sort`; there is no paging. Every route also takes `includeGuests` (optional boolean, default false): searches and impressions of visitors who were not signed in are left out unless it is true. A database without the `guest` column counts everything.
 
 **Memes that keep coming back**
 
@@ -1256,20 +1282,21 @@ The three views of `python -m tools.discovery_report` (see `docs/discovery-repor
   - `minRedrops` (optional, default 1), `maxImpressions` (optional, at least 0; needs the impressions table)
   - `sort` (optional): `per_100` (default), `redrops`, `redrops_window`, `popularity`, `saves`, `impressions`
   - `limit` (optional, 1 to 200, default 50)
+  - `includeGuests` (optional, default false): count guest impressions in `impressions`, `impressionsWindow`, `per100` and the `maxImpressions` filter
 - **Response** `200`: `DiscoveryMemes`: `windowDays`, `sources`, `impressionsAvailable` (false when the impressions table does not exist yet), `items`. Each item: `id`, `imageUrl` (`/api/images/{id}`), `filename`, `redrops`, `redropsWindow`, `sources` (array of `{ source, count }`), `popularity`, `saves`, `impressions` and `impressionsWindow` (`null` without the impressions table), `lastBack` (ISO time or `null`), `per100` and `per100Infinite`. `per100` is re-drops in the window per 100 impressions in the window; JSON cannot carry infinity, so a meme re-dropped in the window and never shown there has `per100: null` and `per100Infinite: true`; without impression data `per100` is `null` and `per100Infinite` false.
 
 **Searches that found little**
 
 - **URL**: `/api/admin/discovery/queries`
 - **Method**: `GET`
-- **Query Parameters**: `kind` (`search` default, `meme_text`, `all`), `maxResults` (default 3), `includeDegraded` (default false), `sinceDays`, `minTimes` (default 1), `sort` (`times` default, `last`, `min_results`), `limit` (1 to 200, default 50)
+- **Query Parameters**: `kind` (`search` default, `meme_text`, `all`), `maxResults` (default 3), `includeDegraded` (default false), `sinceDays`, `minTimes` (default 1), `sort` (`times` default, `last`, `min_results`), `limit` (1 to 200, default 50), `includeGuests` (default false; a guest's rows and a signed-in caller's rows are never one paged search)
 - **Response** `200`: `DiscoveryQueries`: `kind` and `items`: `query` (normalised, empty for a facet-only search), `tags` (array of `category:value`), `kind`, `times`, `firstAt`, `lastAt`, `minResults`, `avgResults`, `web`, `android`, `degraded`, `fallbacks` (array)
 
 **Searches that ended without a save**
 
 - **URL**: `/api/admin/discovery/misses`
 - **Method**: `GET`
-- **Query Parameters**: `gapMinutes` (default 5), `kind` (`search` default, `meme_text`, `all`), `sinceDays`, `minTimes` (default 1), `explicitOnly` (default false), `sort` (`times` default, `explicit`, `last`), `limit` (1 to 200, default 50)
+- **Query Parameters**: `gapMinutes` (default 5), `kind` (`search` default, `meme_text`, `all`), `sinceDays`, `minTimes` (default 1), `explicitOnly` (default false), `sort` (`times` default, `explicit`, `last`), `limit` (1 to 200, default 50), `includeGuests` (default false; guest and signed-in rows never share a session)
 - **Response** `200`: `DiscoveryMisses`: `status` (`ok`, `no_schema` when the search-outcomes migration has not run, `no_outcomes` when there is no linked save or press yet), `cutoff` (ISO time of the first outcome, or `null`; older searches are not counted), `gapMinutes`, `kind` and `items`: `query`, `tags`, `kind`, `times` (sessions), `explicit` (presses of "I didn't find it"), `searches` (average searches per session), `firstAt`, `lastAt`, `web`, `android`
 
 **Errors (all three)**: `422` for a value out of range or an unknown `sort`, `kind` or source (the body is `{"detail": "<our message>"}`, never search text); `500` with `{"detail": "discovery request failed"}` for an unexpected failure.
@@ -1286,6 +1313,8 @@ Returns a stable-randomized feed of memes, optionally filtered by a text query. 
 GET /api/recommendations
 ```
 
+**Abuse bounds** (`abuse.*`, off on dev): a `q` longer than `abuse.max_q_chars` (512 on prod) answers `422`; a guest request with a non-blank `q` is a search and also draws on `abuse.guest_search_per_min` (shared with `GET /api/images`; `429` with `Retry-After: 60`).
+
 **Query Parameters**:
 
 | Parameter | Type   | Default              | Description |
@@ -1293,7 +1322,7 @@ GET /api/recommendations
 | `q`       | string | —                    | Optional search query. Tokenized and lemmatized per word (Russian words normalized to dictionary form via pymorphy3; other languages lowercased; pure-digit tokens like years are kept as-is). All resulting lemmas must match (AND), each against either the image's precomputed OCR-lemma index (`ocr_lemmas`, built offline by `batch/build_ocr_lemmas.py`) or some tag value (case-insensitive equality). Matching is per-image, not per-OCR-line, so a multi-word query matches even when its words came from different OCR-detected lines on the same meme. Empty string is treated as no query. |
 | `seed`    | int    | server-random        | Randomization seed. On the first call (no `cursor`) a seed controls the shuffle. If omitted, the server picks one. On subsequent pages the seed is read from the `cursor` and the URL param is ignored (a mismatch is logged as a warning). |
 | `limit`   | int    | 20                   | Items per page (1–100). |
-| `cursor`  | string | —                    | Opaque pagination token from the previous response. Encodes `{seed, last_hash}` where `last_hash = md5(last_item_id || seed)`. |
+| `cursor`  | string | —                    | Opaque pagination token from the previous response. Encodes `{seed, last_hash}` where `last_hash = md5(last_item_id || seed)`. A malformed one answers `422`. |
 
 **Response** `200 OK` — `MemeSearchResponse`:
 
@@ -1344,7 +1373,8 @@ Get the top-ranked images associated with a specific concept. Only `active` imag
 - **Method**: `GET`
 - **Query Parameters**:
   - `concept_id`: ID of the concept
-- **Response**: `MemeSearchResponse`
+- **Response**: `MemeSearchResponse` (empty for a concept without matching images); `404` for an unknown concept
+- **Limit**: a [guest](#guest-access) request draws on `abuse.guest_search_per_min`, like a search (`429` with `Retry-After: 60`)
 - **Example**: `GET /api/concepts/top-images?concept_id=5`
 
 #### Get Concepts for Image
@@ -1356,6 +1386,7 @@ Retrieve all concepts associated with a specific image.
 - **Query Parameters**:
   - `image_id`: ID of the image
 - **Response**: `Array<Concept>`
+- **Errors**: `422` for a malformed (non-UUID) `image_id`
 - **Example**: `GET /api/concepts/for-image?image_id=abc123`
 
 #### Get Concept by ID
@@ -1366,7 +1397,7 @@ Retrieve details of a specific concept.
 - **Method**: `GET`
 - **Path Parameters**:
   - `concept_id`: Unique identifier of the concept
-- **Response**: `Concept`
+- **Response**: `Concept`; `404` for an unknown concept
 - **Example**: `GET /api/concepts/5`
 
 ### Trends
@@ -1473,6 +1504,7 @@ Returns a cursor-paginated list of recorded search events, newest first.
 | `cursor`  | string | —       | Pagination cursor from previous response |
 | `client`  | string | —       | Filter by client: `web` or `android` |
 | `kind`    | string | `search` | `search` (image searches only), `meme_text` or `all`; any other value is a `422` |
+| `includeGuests` | boolean | `false` | also list the searches of signed-out visitors (they exist in data pulled from prod) |
 
 `meme_text` rows hold the pasted message text (in `query`), its parse and the outcome of the search. The message text is therefore stored in the query log; it is removed per message by `DELETE /api/meme-from-text/ratings/text`. This endpoint is unauthenticated, like every endpoint of the backend (see `docs/security/admin-permissions-todo.md`).
 
@@ -1525,9 +1557,9 @@ Tells a client which feature groups this backend serves and which environment an
 - **Response**: `CapabilitiesResponse` (`shared/schemas/capabilitiesresponse.schema.json`)
   - `stage`: `dev` or `prod` (`APP_STAGE`; unset means `dev`)
   - `environment`: `APP_ENV` of the backend (`metal`, `general` or `it`)
-  - `features`: booleans `memeFromText` (true only when a query parser is configured, `parse.model`), `concepts`, `trends`, `comics`, `ratings`, `statistics`, `uploads` (auth A6: the caller may upload memes for review, route `POST /api/contributions/uploads`; true on prod for a contributor or an admin only; the dev web page posts to the dev-only `POST /api/uploads` instead), `history`, `admin`, plus `contribute` (the caller may submit contributions, route `POST /api/contributions/notes`) and `managePeople` (the caller may manage users, route `GET /api/people/users`). On `dev` every flag is true. On `prod` a flag is true only when every route of the group has a verdict in `ROUTE_POLICY`, none is `DEV_ONLY`, and the caller's role reaches each verdict (with `auth.anonymous_access: browse` lowering `USER` to anonymous); so an anonymous visitor of a closed server sees every flag false, and `contribute` and `managePeople` stay false until the routes of those phases exist (`memeFromText` additionally needs a configured parser; the prod overlay switches it off)
+  - `features`: booleans `memeFromText` (true only when a query parser is configured, `parse.model`), `concepts`, `trends`, `comics`, `ratings`, `statistics`, `uploads` (auth A6: the caller may upload memes for review, route `POST /api/contributions/uploads`; true on prod for a contributor or an admin only; the dev web page posts to the dev-only `POST /api/uploads` instead), `history`, `admin`, plus `contribute` (the caller may submit contributions, route `POST /api/contributions/notes`) and `managePeople` (the caller may manage users, route `GET /api/people/users`). On `dev` every flag is true. On `prod` a flag is true only when every route of the group has a verdict in `ROUTE_POLICY`, none is `DEV_ONLY`, and the caller's role reaches each verdict (with `auth.anonymous_access: guest` lowering `GUEST` to anonymous, else to `USER`); so an anonymous visitor of a closed server sees every flag false (with guest access on, `concepts` is true), and `contribute` and `managePeople` stay false until the routes of those phases exist (`memeFromText` additionally needs a configured parser; the prod overlay switches it off)
   - `role` (auth A3): the caller's role, one of `anonymous`, `user`, `contributor`, `admin`; always `admin` on `dev`. The backend always sends `role`, `contribute` and `managePeople`; they are optional in the schema so a client still decodes an older backend's answer that omits them (a missing role means anonymous or unknown, a missing flag means false)
-  - `auth` (`CapabilitiesAuth`, `shared/schemas/capabilitiesauth.schema.json`, auth A7a; always sent, optional in the schema so clients still decode an older backend's answer): `googleWebClientId` is the Google web client id the Android app asks an ID token for (`GOOGLE_OAUTH_CLIENT_ID`; `null` when unset or the staging placeholder `not-configured`), `anonymousAccess` is `auth.anonymous_access` (`closed` or `browse`). On `dev` always `{"googleWebClientId": null, "anonymousAccess": "browse"}` (dev enforces nothing)
+  - `auth` (`CapabilitiesAuth`, `shared/schemas/capabilitiesauth.schema.json`, auth A7a; always sent, optional in the schema so clients still decode an older backend's answer): `googleWebClientId` is the Google web client id the Android app asks an ID token for (`GOOGLE_OAUTH_CLIENT_ID`; `null` when unset or the staging placeholder `not-configured`), `anonymousAccess` is `closed` on prod, also with guest access on (installed Android builds read any other value as "no sign-in needed"); `guestAccess` (optional boolean) is true on prod with `auth.anonymous_access: guest`. On `dev` always `{"googleWebClientId": null, "anonymousAccess": "browse", "guestAccess": false}` (dev enforces nothing)
 - **Example**: `GET /api/diagnostics/capabilities` on a prod backend
 
 ```json
@@ -1535,7 +1567,7 @@ Tells a client which feature groups this backend serves and which environment an
   "features": { "memeFromText": false, "concepts": true, "trends": false, "comics": false,
                 "ratings": false, "statistics": false, "uploads": false, "history": false, "admin": false,
                 "contribute": false, "managePeople": false },
-  "auth": { "googleWebClientId": "123-abc.apps.googleusercontent.com", "anonymousAccess": "closed" },
+  "auth": { "googleWebClientId": "123-abc.apps.googleusercontent.com", "anonymousAccess": "closed", "guestAccess": true },
   "role": "user" }
 ```
 

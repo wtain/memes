@@ -31,6 +31,7 @@ describe('MemePage on a prod build', () => {
     const api = renderMeme('prod')
     await screen.findByText(`Meme ${DEFAULT_MOCK_MEME.id}`)
     await screen.findByText('a cat')
+    fireEvent.click(screen.getByRole('tab', { name: 'Stats' }))
     await screen.findByTestId('popularity-value')
 
     expect(screen.queryByRole('heading', { name: 'Profile' })).not.toBeInTheDocument()
@@ -115,9 +116,9 @@ describe('MemePage on a dev build', () => {
     expect(screen.getByLabelText('Flagged')).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: /^Approve/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Reject/ })).toBeInTheDocument()
-    expect(await screen.findByLabelText('Set popularity')).toBeInTheDocument()
-    // the comics block sits in the Stats tab; role queries skip a hidden panel
+    // popularity and the comics block sit in the Stats tab, which loads once opened
     fireEvent.click(screen.getByRole('tab', { name: 'Stats' }))
+    expect(await screen.findByLabelText('Set popularity')).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Add to comics…' })).toBeInTheDocument()
     expect(api.comicsByImage).toHaveBeenCalledWith(DEFAULT_MOCK_MEME.id)
   })
@@ -131,9 +132,9 @@ describe('MemePage on a dev build', () => {
     })
     await screen.findByText(`Meme ${DEFAULT_MOCK_MEME.id}`)
     await screen.findByLabelText('Situation')
+    fireEvent.click(screen.getByRole('tab', { name: 'Stats' }))  // the comics block loads once the tab is opened
     await waitFor(() => expect(api.comicsByImage).toHaveBeenCalled())
     await act(async () => {})
-    fireEvent.click(screen.getByRole('tab', { name: 'Stats' }))  // role queries skip a hidden panel
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add to comics…' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Create comics' })).not.toBeInTheDocument()

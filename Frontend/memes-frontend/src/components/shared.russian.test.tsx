@@ -75,6 +75,8 @@ describe("shared components in Russian", () => {
     renderRussian(page(
       <MemeDetailsModal meme={meme} memesApi={memesApi} onClose={() => undefined} neighbors={{ onNext: () => undefined }} />,
     ))
+    fireEvent.click(screen.getByRole("tab", { name: "Похожие" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Статистика" }))
     expect(await screen.findByText("Ручная корректировка: +3")).toBeInTheDocument()
     expect(await screen.findByText("последнее сохранение 20.12.2026")).toBeInTheDocument()
     expect(await screen.findByText("последний показ 21.12.2026")).toBeInTheDocument()
@@ -84,6 +86,7 @@ describe("shared components in Russian", () => {
     expect(await screen.findByText("коты")).toBeInTheDocument()
     expect(await screen.findByText("Кот сидит")).toBeInTheDocument()
     expect(screen.getByText("Общее описание:")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("tab", { name: "Инфо" }))
     fireEvent.click(screen.getAllByRole("button", { name: "+1 ещё" })[0])
     expect(screen.getByRole("button", { name: "свернуть" })).toBeInTheDocument()
     expectNoLatin(document.body)
@@ -102,10 +105,12 @@ describe("shared components in Russian", () => {
     renderRussian(page(
       <MemeDetailsModal meme={{ ...meme, text: [], tags: [] }} memesApi={api()} onClose={() => undefined} />,
     ))
-    expect(screen.getByText("Описания пока нет")).toBeInTheDocument()
-    expect(screen.getByText("Похожих картинок не найдено")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("tab", { name: "Статистика" }))
+    fireEvent.click(screen.getByRole("tab", { name: "Похожие" }))
+    expect(await screen.findByText("Описания пока нет")).toBeInTheDocument()
+    expect(await screen.findByText("Похожих картинок не найдено")).toBeInTheDocument()
     fireEvent.click(screen.getByText("По смыслу"))
-    expect(screen.getByText("Для этой картинки пока нет сходства по смыслу")).toBeInTheDocument()
+    expect(await screen.findByText("Для этой картинки пока нет сходства по смыслу")).toBeInTheDocument()
     expect(await screen.findByText("Сохранения")).toBeInTheDocument()
     expectNoLatin(document.body)
   })

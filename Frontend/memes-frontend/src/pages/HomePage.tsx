@@ -6,6 +6,7 @@ import { ReplyShortcut } from "../home/ReplyShortcut"
 import { SearchHero } from "../home/SearchHero"
 import { useHomeFeeds } from "../home/useHomeFeeds"
 import { useI18n } from "../i18n/useI18n"
+import { loadErrorKey } from "../utils/loadErrorKey"
 import { EmptyState, buttonClasses } from "../ui"
 
 type Props = { memesApi: MemesApi }
@@ -45,7 +46,7 @@ export default function HomePage({ memesApi }: Props) {
             memesApi={memesApi}
             onOpenMeme={id => navigate(`/memes/${id}`)}
             onRetry={() => retry("recent")}
-            errorMessage={t("home.recentFailed")}
+            errorMessage={t(loadErrorKey(recent.error, "home.recentFailed"))}
           />
           <Rail
             title={t("home.trending")}
@@ -55,7 +56,7 @@ export default function HomePage({ memesApi }: Props) {
             memesApi={memesApi}
             onOpenMeme={id => navigate(`/memes/${id}`)}
             onRetry={() => retry("trending")}
-            errorMessage={t("trending.loadFailed")}
+            errorMessage={t(loadErrorKey(trending.error, "trending.loadFailed"))}
           />
         </>
       )}

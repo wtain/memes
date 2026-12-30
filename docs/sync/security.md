@@ -100,7 +100,8 @@ application that executes content.
 
 The same backend code runs on prod with `APP_STAGE=prod` (`config/stage.py`; any value other than `dev` or `prod` makes startup fail). On prod every route not marked `reader` in
 `Backend/app/stage_policy.py` (`ROUTE_POLICY`) answers `404 {"detail": "Not Found"}`, identical to a path that does not exist; admin, ingestion, comics, statistics, history list, uploads,
-curator and ratings routes are off. A route without a verdict makes the prod import fail (default deny). The prod settings overlay
+curator and ratings routes are off. A route without a verdict makes the prod import fail (default deny). An environment opened to guests (`AUTH_ANONYMOUS_ACCESS=guest`, default closed)
+also lets signed-out visitors view and search, under per-address limits; their searches are recorded and marked as guest, and the text is untrusted input like any pulled text. The prod settings overlay
 (`environments/settings.prod.yaml`, plus `settings.<env>.prod.yaml`) switches off the scheduler and the query parser, restricts CORS to the production origins,
 and sets abuse bounds (per-minute limits on saves, not-found reports, bug reports and search recording; caps on `q`, facets and bug-report bodies). `GET /api/diagnostics/capabilities`
 tells web and Android what is on; the web build flag `VITE_STAGE=prod` and the Android build use it to hide dev-only screens (a feature shows only if the build flag AND the capability agree).

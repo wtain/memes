@@ -184,8 +184,9 @@ def check_a4(facts: dict) -> Check:
     if facts.get("q_status") is None and "declared_status" not in facts:
         return skipped("A4", "error", "api_unreachable")
     problems = []
-    # 401: the search route needs a signed-in caller on prod (auth epic), so the unauthenticated probe is stopped before the cap is reached;
-    # that is the intended answer, and the cap itself is a backend unit test. (Found in the WSL2 rehearsal: this check predates the sign-in.)
+    # 422: the cap answered. The probe carries no session, so it gets that far only with guest access on (auth.anonymous_access: guest,
+    # opened per environment in its env file); with `closed` the search route answers 401 first, which is right too (the cap is a backend
+    # unit test).
     if facts.get("q_status") not in (422, 401):
         problems.append(f"oversize_q_{facts.get('q_status') if facts.get('q_status') is not None else 'none'}")
     if "declared_status" in facts:
