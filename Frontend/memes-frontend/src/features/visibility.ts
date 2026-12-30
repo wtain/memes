@@ -17,9 +17,10 @@ export type Feature =
   | "concepts"
   | "contribute" // MemePage note and flag-suggestion controls, "My suggestions"
   | "people"     // /admin/people
+  | "hiddenMemes" // /admin/hidden
 
 /** What a prod build still shows; every other feature is hidden there. */
-const SHOWN_ON_PROD: ReadonlySet<Feature> = new Set<Feature>(["concepts", "contribute", "people", "upload"])
+const SHOWN_ON_PROD: ReadonlySet<Feature> = new Set<Feature>(["concepts", "contribute", "people", "upload", "hiddenMemes"])
 
 /** The backend capability flag that must also be on for a feature, or null when the feature has none. */
 const CAPABILITY: Record<Feature, keyof CapabilitiesFeatures | null> = {
@@ -35,10 +36,11 @@ const CAPABILITY: Record<Feature, keyof CapabilitiesFeatures | null> = {
   concepts: "concepts",
   contribute: "contribute",
   people: "managePeople",
+  hiddenMemes: "hiddenMemes",
 }
 
 /** Role-gated features: on prod a missing capabilities answer hides them (fail closed). */
-const FAIL_CLOSED: ReadonlySet<Feature> = new Set<Feature>(["contribute", "people", "upload"])
+const FAIL_CLOSED: ReadonlySet<Feature> = new Set<Feature>(["contribute", "people", "upload", "hiddenMemes"])
 
 export const ALL_FEATURES = Object.keys(CAPABILITY) as Feature[]
 
@@ -71,6 +73,7 @@ export function isFeatureVisible(
 /** Path prefixes owned by a feature, for redirects. */
 const ROUTE_FEATURES: ReadonlyArray<readonly [string, Feature]> = [
   ["/admin/people", "people"],
+  ["/admin/hidden", "hiddenMemes"],
   ["/admin", "admin"],
   ["/my-suggestions", "contribute"],
   ["/untagged", "cleanup"],

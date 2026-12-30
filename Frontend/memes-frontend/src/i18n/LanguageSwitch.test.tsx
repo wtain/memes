@@ -118,7 +118,7 @@ describe("Russian header", () => {
     expect(entries("Cleanup")).toEqual(["Untagged", "No OCR", "Flagged", "Duplicates", "Ingestion"])
     open("Admin")
     expect(entries("Admin")).toEqual(
-      ["Batches", "Profiles", "Recut", "Comics", "Concept looks", "Discovery", "People", "Contributions"])
+      ["Batches", "Profiles", "Recut", "Comics", "Concept looks", "Discovery", "People", "Hidden", "Contributions"])
   })
 
   it("keeps My suggestions English", () => {
