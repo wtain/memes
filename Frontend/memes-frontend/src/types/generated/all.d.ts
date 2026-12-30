@@ -1865,6 +1865,10 @@ export interface CapabilitiesFeatures {
    * The caller may manage users (GET and POST /api/people/*, admins only)
    */
   managePeople?: boolean;
+  /**
+   * The caller may list hidden memes (GET /api/hidden-images, admins only)
+   */
+  hiddenMemes?: boolean;
   [k: string]: unknown;
 }
 /**
@@ -2057,6 +2061,44 @@ export interface ChangeRoleRequest {
  */
 export interface PeopleRevokedResponse {
   revoked: number;
+}
+/**
+ * One hidden meme as the admin list shows it
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "HiddenImage".
+ */
+export interface HiddenImage {
+  imageId: string;
+  /**
+   * The admin-only picture; null when this database has no such image
+   */
+  imageUrl: string | null;
+  note: string | null;
+  hiddenAt: string;
+  /**
+   * Display name; null when the account is not in this database
+   */
+  hiddenBy: string | null;
+}
+/**
+ * GET /api/hidden-images: the hidden memes, newest first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "HiddenImagePage".
+ */
+export interface HiddenImagePage {
+  items: HiddenImage[];
+  nextCursor: string | null;
+}
+/**
+ * POST /api/images/meme/{id}/hide: why, for the admin list (optional)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "HideImageRequest".
+ */
+export interface HideImageRequest {
+  note?: string | null;
 }
 /**
  * One suggestion of the signed-in contributor (a note replacement, a flag suggestion or an uploaded file); never another person's. `decision` is null until the owner has decided this exact payload (A5)

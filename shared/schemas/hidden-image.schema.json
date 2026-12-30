@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "hidden-image.schema.json",
+  "title": "HiddenImage",
+  "description": "One hidden meme as the admin list shows it",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["imageId", "imageUrl", "note", "hiddenAt", "hiddenBy"],
+  "properties": {
+    "imageId": { "type": "string", "format": "uuid" },
+    "imageUrl": { "type": ["string", "null"], "description": "The admin-only picture; null when this database has no such image" },
+    "note": { "type": ["string", "null"] },
+    "hiddenAt": { "type": "string", "format": "date-time" },
+    "hiddenBy": { "type": ["string", "null"], "description": "Display name; null when the account is not in this database" }
+  }
+}

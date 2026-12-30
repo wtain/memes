@@ -85,7 +85,8 @@ data class CapabilitiesFeatures(
     @SerialName("history") val history: Boolean,
     @SerialName("admin") val admin: Boolean,
     @SerialName("contribute") val contribute: Boolean? = null,
-    @SerialName("managePeople") val managePeople: Boolean? = null
+    @SerialName("managePeople") val managePeople: Boolean? = null,
+    @SerialName("hiddenMemes") val hiddenMemes: Boolean? = null
 )
 
 @Serializable
@@ -342,6 +343,20 @@ data class FailedFile(
 @Serializable
 data class HealthResponse(
     @SerialName("status") val status: String
+)
+
+@Serializable
+data class HiddenImage(
+    @SerialName("imageId") val imageId: String,
+    @SerialName("imageUrl") val imageUrl: String?,
+    @SerialName("note") val note: String?,
+    @SerialName("hiddenAt") val hiddenAt: String,
+    @SerialName("hiddenBy") val hiddenBy: String?
+)
+
+@Serializable
+data class HideImageRequest(
+    @SerialName("note") val note: String? = null
 )
 
 @Serializable
@@ -879,6 +894,12 @@ data class DuplicateUndoDismissRequest(
 data class Facet(
     @SerialName("name") val name: String,
     @SerialName("buckets") val buckets: List<FacetBucket>
+)
+
+@Serializable
+data class HiddenImagePage(
+    @SerialName("items") val items: List<HiddenImage>,
+    @SerialName("nextCursor") val nextCursor: String?
 )
 
 @Serializable

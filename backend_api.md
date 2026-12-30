@@ -34,7 +34,7 @@ The production backend is the same code started with `APP_STAGE=prod` (the `Dock
 - `guest` (a signed-in user or higher; with `auth.anonymous_access: guest` also a signed-out visitor, under [guest limits](#guest-access)): `GET /api/images`, `/api/images/{id}/similar`, `/api/images/{id}/descriptions`, `/api/images/meme/{id}` (+ `/popularity`, `/saves`, `/impressions`, `GET` only), `/api/images/trending`, `GET /api/concepts*`, `GET /api/recommendations`, `POST /api/telemetry/pageview`.
 - `user` (a signed-in user or higher): `POST /api/images/meme/{id}/saves`, `POST /api/bug-reports`, `POST /api/history/{search_id}/not-found`, `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy`.
 - `contributor` (a contributor or an admin): the six `/api/contributions/*` routes, uploads included (see [Contributions](#contributions)).
-- `admin` (an admin only): the eight `/api/people/*` routes (see [People](#people)).
+- `admin` (an admin only): the eight `/api/people/*` routes (see [People](#people)) and the four takedown routes (see [Hidden memes](#hidden-memes)).
 - Everything else (flags, description feedback, popularity PUT, duplicates, history list, ratings, comics, trends, uploads, statistics, admin) is `dev_only`, for every HTTP method: a wrong method on a path that is not served on prod (e.g. `POST /api/history`) answers the same `404 {"detail": "Not Found"}` as a missing path, not `405` with an `Allow` header. A wrong method on a served path answers like the gate for a caller below the path's lowest role, else `405`; for this rule a `guest` route counts as `user` in every mode, so an anonymous caller gets `401` there also with guest access on.
 - `/docs`, `/redoc` and `/openapi.json` are off, and a trailing slash is not redirected (`/api/images/trending/` is 404).
 - `GET /health` answers a fixed `{"detail": "Database unavailable"}` (503) on a database failure; on dev it still includes the exception text.
@@ -133,6 +133,19 @@ Over the read or the search limit: `429` with `Retry-After: 60`, counted as `rat
 `GET /api/auth/me` (`anon`)
 
 - **Response** `200` (`AuthMe`, `shared/schemas/auth-me.schema.json`), `Cache-Control: no-store`: `{"user": {"displayName": "...", "role": "user" | "contributor" | "admin"}}` for a signed-in caller, `{"user": null}` for an anonymous one. Never the email.
+
+## Hidden memes
+
+The takedown switch (#343). A hidden meme stays in the database and on disk; on `prod` nobody is served it: every route below answers about it as about an unknown id (bytes, meme, popularity, saves, impressions, descriptions, similar, share page, concepts for an image, contribution context and submissions: `404`, or `[]` for descriptions) and every list, search, facet count, trending, recommendation and reply result leaves it out. `dev` filters nothing. Clients that cached the file may show it until the cache entry expires. Duplicates of a meme are hidden one by one. `GET /api/contributions/mine` and a withdraw answer keep the caller's row with `imageUrl: null`.
+
+| Route | Verdict | Body | Response |
+|---|---|---|---|
+| `POST /api/images/meme/{id}/hide` | `admin` | `{note?}` (at most 500 characters, shown to admins only) | `204`, also when already hidden (the first note is kept); `404` for an image this database does not have |
+| `POST /api/images/meme/{id}/unhide` | `admin` | | `204`, also when it was not hidden |
+| `GET /api/hidden-images?cursor=&limit=` | `admin` | | `200` `{items: [{imageId, imageUrl, note, hiddenAt, hiddenBy}], nextCursor}`, newest first; `limit` 1 to 100 (default 50); `imageUrl` is `null` when this database has no such image, `hiddenBy` (a display name) when it has no such account; `Cache-Control: private, no-store` |
+| `GET /api/hidden-images/{id}/image` | `admin` | | The file of a hidden meme, `Cache-Control: private, no-store`; `404` when it is not hidden or the file is missing |
+
+On `dev` both `POST`s answer `409 {"detail": "memes_are_hidden_on_prod"}`; the list shows the rows pulled from prod. A `422` of the hide route does not echo the note. Capability: `features.hiddenMemes`.
 
 ## People
 
@@ -1557,7 +1570,7 @@ Tells a client which feature groups this backend serves and which environment an
 - **Response**: `CapabilitiesResponse` (`shared/schemas/capabilitiesresponse.schema.json`)
   - `stage`: `dev` or `prod` (`APP_STAGE`; unset means `dev`)
   - `environment`: `APP_ENV` of the backend (`metal`, `general` or `it`)
-  - `features`: booleans `memeFromText` (true only when a query parser is configured, `parse.model`), `concepts`, `trends`, `comics`, `ratings`, `statistics`, `uploads` (auth A6: the caller may upload memes for review, route `POST /api/contributions/uploads`; true on prod for a contributor or an admin only; the dev web page posts to the dev-only `POST /api/uploads` instead), `history`, `admin`, plus `contribute` (the caller may submit contributions, route `POST /api/contributions/notes`) and `managePeople` (the caller may manage users, route `GET /api/people/users`). On `dev` every flag is true. On `prod` a flag is true only when every route of the group has a verdict in `ROUTE_POLICY`, none is `DEV_ONLY`, and the caller's role reaches each verdict (with `auth.anonymous_access: guest` lowering `GUEST` to anonymous, else to `USER`); so an anonymous visitor of a closed server sees every flag false (with guest access on, `concepts` is true), and `contribute` and `managePeople` stay false until the routes of those phases exist (`memeFromText` additionally needs a configured parser; the prod overlay switches it off)
+  - `features`: booleans `memeFromText` (true only when a query parser is configured, `parse.model`), `concepts`, `trends`, `comics`, `ratings`, `statistics`, `uploads` (auth A6: the caller may upload memes for review, route `POST /api/contributions/uploads`; true on prod for a contributor or an admin only; the dev web page posts to the dev-only `POST /api/uploads` instead), `history`, `admin`, plus `contribute` (the caller may submit contributions, route `POST /api/contributions/notes`) `managePeople` (the caller may manage users, route `GET /api/people/users`) and `hiddenMemes` (the caller may hide memes and list the hidden ones, route `GET /api/hidden-images`). On `dev` every flag is true. On `prod` a flag is true only when every route of the group has a verdict in `ROUTE_POLICY`, none is `DEV_ONLY`, and the caller's role reaches each verdict (with `auth.anonymous_access: guest` lowering `GUEST` to anonymous, else to `USER`); so an anonymous visitor of a closed server sees every flag false (with guest access on, `concepts` is true), and `contribute` and `managePeople` stay false until the routes of those phases exist (`memeFromText` additionally needs a configured parser; the prod overlay switches it off)
   - `role` (auth A3): the caller's role, one of `anonymous`, `user`, `contributor`, `admin`; always `admin` on `dev`. The backend always sends `role`, `contribute` and `managePeople`; they are optional in the schema so a client still decodes an older backend's answer that omits them (a missing role means anonymous or unknown, a missing flag means false)
   - `auth` (`CapabilitiesAuth`, `shared/schemas/capabilitiesauth.schema.json`, auth A7a; always sent, optional in the schema so clients still decode an older backend's answer): `googleWebClientId` is the Google web client id the Android app asks an ID token for (`GOOGLE_OAUTH_CLIENT_ID`; `null` when unset or the staging placeholder `not-configured`), `anonymousAccess` is `closed` on prod, also with guest access on (installed Android builds read any other value as "no sign-in needed"); `guestAccess` (optional boolean) is true on prod with `auth.anonymous_access: guest`. On `dev` always `{"googleWebClientId": null, "anonymousAccess": "browse", "guestAccess": false}` (dev enforces nothing)
 - **Example**: `GET /api/diagnostics/capabilities` on a prod backend
@@ -1566,7 +1579,7 @@ Tells a client which feature groups this backend serves and which environment an
 { "stage": "prod", "environment": "general",
   "features": { "memeFromText": false, "concepts": true, "trends": false, "comics": false,
                 "ratings": false, "statistics": false, "uploads": false, "history": false, "admin": false,
-                "contribute": false, "managePeople": false },
+                "contribute": false, "managePeople": false, "hiddenMemes": false },
   "auth": { "googleWebClientId": "123-abc.apps.googleusercontent.com", "anonymousAccess": "closed", "guestAccess": true },
   "role": "user" }
 ```

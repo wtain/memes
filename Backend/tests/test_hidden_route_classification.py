@@ -26,6 +26,8 @@ CAN_SHOW_A_MEME = {
     ("GET", "/api/contributions/context/{image_id}"),        # serving: get_status
     ("GET", "/api/contributions/mine"),                      # keeps the caller's row, imageUrl null
     ("POST", "/api/contributions/{contribution_id}/withdraw"),  # answers the caller's row, imageUrl null
+    ("GET", "/api/hidden-images"),                           # the admin list of hidden memes: the one place that names them
+    ("GET", "/api/hidden-images/{image_id}/image"),          # the deliberate exception: admins see what they hid
 }
 
 CANNOT = {
@@ -42,6 +44,7 @@ CANNOT = {
     ("POST", "/api/history/{search_id}/not-found"),
     ("GET", "/api/meme-from-text/taxonomy"),
     ("GET", "/health"),
+    ("POST", "/api/images/meme/{image_id}/hide"), ("POST", "/api/images/meme/{image_id}/unhide"),  # 204, no body
 }
 
 
