@@ -49,6 +49,7 @@ REVISION_LABELS = {
     "f5c8a2d9e316": "A5 contribution_decisions (same upgrade)",
     "a7c3e1f9b2d4": "concept looks tables (same upgrade)",
     "b3e8d1a6c927": "guest mark on search history and impressions (same upgrade)",
+    "c9d4f2a7b1e5": "hidden memes table (same upgrade)",
 }
 
 
@@ -165,6 +166,7 @@ EXPECTED: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("comics_candidate_images", ("candidate_id", "image_id", "position"), "a9d3e6b1c847"),
     ("search_history", ("guest",), "b3e8d1a6c927"),
     ("meme_impressions", ("guest",), "b3e8d1a6c927"),
+    ("hidden_images", ("image_id", "hidden_at", "unhidden_at"), "c9d4f2a7b1e5"),
 )
 
 

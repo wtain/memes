@@ -1371,6 +1371,26 @@ class Contribution(Base):
     )
 
 
+class HiddenImage(Base):
+    """A takedown (#343): while a row with `unhidden_at` null exists, prod serves the image nowhere. Class P: written by the prod
+    backend, pulled to dev. A table of its own because a promotion rewrites the images row. No foreign keys (the mirror replace must
+    never cascade, and dev may not have the image). Rows are never deleted: unhide closes the open one."""
+    __tablename__ = "hidden_images"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    image_id = Column(UUID(as_uuid=True), nullable=False)
+    hidden_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    hidden_by = Column(UUID(as_uuid=True), nullable=False)
+    note = Column(String(500), nullable=True)
+    unhidden_at = Column(DateTime(timezone=True), nullable=True)
+    unhidden_by = Column(UUID(as_uuid=True), nullable=True)
+
+    __table_args__ = (
+        Index("uq_hidden_images_open", "image_id", unique=True, postgresql_where=text("unhidden_at IS NULL")),
+        Index("ix_hidden_images_hidden_at", "hidden_at", "id"),
+    )
+
+
 # -----------------------
 # CONCEPT LOOKS (docs/superpowers/specs/2026-12-23-concept-looks-design.md)
 # -----------------------

@@ -126,3 +126,4 @@ Accounts exist on prod. See [security/admin-permissions-todo.md](./security/admi
 | `auth_audit` | People administration actions | No email, no free text |
 | `contributions` | Suggestions made by readers on prod | Untrusted input; the payload never changes |
 | `contribution_decisions` | The owner's accept or reject, made on dev | Ignored by prod if the row's hash differs |
+| `hidden_images` | Takedowns made on prod: who hid which image, when and why | An open row (no `unhidden_at`) keeps the image off prod; rows are never deleted |
