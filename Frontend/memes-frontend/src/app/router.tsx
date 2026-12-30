@@ -36,6 +36,7 @@ import ComicsEditorPage from "../pages/ComicsEditorPage";
 import ComicsCandidatesPage from "../pages/ComicsCandidatesPage";
 import LookConceptsPage from "../pages/LookConceptsPage";
 import LookReviewPage from "../pages/LookReviewPage";
+import NotFoundPage from "../pages/NotFoundPage";
 
 
 // const baseUrl = "http://127.0.0.1:8081";
@@ -86,6 +87,7 @@ export const router = createBrowserRouter([
         path: "/concepts/:id",
         element: <ConceptPage memesApi={memesApi} />
       },
+      { path: "*", element: <NotFoundPage /> },
     ],
   },
 ])

@@ -45,6 +45,11 @@ export const en = {
   "signin.google": "Sign in with Google",
   "unreachable.message": "Can't reach the server.",
 
+  // unknown address
+  "page.notFound": "Page not found",
+  "page.notFoundHint": "There is no page at this address.",
+  "page.goHome": "Go to Home",
+
   // about page
   "about.title": "About",
   "about.what": "A meme search: find a meme by its text or by what it shows.",
