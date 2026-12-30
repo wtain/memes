@@ -423,3 +423,10 @@ def test_host_gets_the_staging_gate_free_space_floor():
     assert "${STAGING_GATE_FREE_FLOOR_PCT:-2}" in entry
     assert re.search(r"^free_floor_pct\s*=\s*10\b", (PROD / "gate.conf.example").read_text(encoding="utf-8"), re.M), \
         "prod keeps 10"
+
+
+def test_guest_access_can_be_tried_on_staging_through_its_env_file():
+    """The same line as on the VPS: closed unless staging.env says guest (deploy/staging/README.md, "Guest access")."""
+    assert merged_stack()["services"]["backend"]["environment"]["AUTH__ANONYMOUS_ACCESS"] == "${AUTH_ANONYMOUS_ACCESS:-closed}"
+    lines = (STAGING / "env" / "staging.env.example").read_text(encoding="utf-8").splitlines()
+    assert "AUTH_ANONYMOUS_ACCESS=" in lines

@@ -11,9 +11,10 @@ cors:
     - https://it.ramiz.fyi
   allow_credentials: false
 
-# Signed-out visitors may view and search (the GUEST routes, under the abuse.guest_* limits).
+# Closed here on purpose: guest access (#342) is opened per environment in its env file on the VPS (AUTH_ANONYMOUS_ACCESS=guest,
+# deploy/prod/compose.yaml), never by releasing an image (deploy/prod/README.md, "Guest access").
 auth:
-  anonymous_access: guest
+  anonymous_access: closed
 
 # Reader behaviour that has to stay on in production (the developer overlays may differ).
 popularity:

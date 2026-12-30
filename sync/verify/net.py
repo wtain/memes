@@ -185,7 +185,8 @@ def check_a4(facts: dict) -> Check:
         return skipped("A4", "error", "api_unreachable")
     problems = []
     # 422: the cap answered. The probe carries no session, so it gets that far only with guest access on (auth.anonymous_access: guest,
-    # set in the prod overlays); with `closed` the search route answers 401 first, which is right too (the cap is a backend unit test).
+    # opened per environment in its env file); with `closed` the search route answers 401 first, which is right too (the cap is a backend
+    # unit test).
     if facts.get("q_status") not in (422, 401):
         problems.append(f"oversize_q_{facts.get('q_status') if facts.get('q_status') is not None else 'none'}")
     if "declared_status" in facts:

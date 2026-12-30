@@ -50,8 +50,10 @@ def load_yaml(env):
     return yaml.safe_load(overlay_path(env).read_text(encoding="utf-8"))
 
 
-def run_probe(env):
-    child_env = {k: v for k, v in os.environ.items() if k not in ("APP_STAGE", "APP_ENV", "DATABASE_URL", "CORS__ORIGINS")}
+def run_probe(env, **extra):
+    child_env = {k: v for k, v in os.environ.items()
+                 if k not in ("APP_STAGE", "APP_ENV", "DATABASE_URL", "CORS__ORIGINS", "AUTH__ANONYMOUS_ACCESS")}
+    child_env.update(extra)
     child_env.update(APP_STAGE="prod", APP_ENV=env, DATABASE_URL="postgresql+asyncpg://placeholder:placeholder@localhost/none", PYTHONPATH=str(ROOT))
     done = subprocess.run([sys.executable, "-c", _PROBE], cwd=ROOT, env=child_env, capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr[-2000:]
@@ -96,9 +98,16 @@ def test_the_abuse_bounds_hooks_are_set_for_prod_in_every_environment(env):
     assert (got["database.pool_size"], got["database.max_overflow"]) == (5, 5)
 
 
-def test_guests_may_view_and_search_under_their_limits_in_every_environment(env):
+def test_tracked_settings_keep_every_environment_closed_and_the_env_variable_opens_it(env):
+    """Releasing never opens: only AUTH__ANONYMOUS_ACCESS (deploy/prod/compose.yaml, from the env file) does."""
+    assert run_probe(env)["auth.anonymous_access"] == "closed"
+    opened = run_probe(env, AUTH__ANONYMOUS_ACCESS="guest")
+    assert opened["auth.anonymous_access"] == "guest"
+    assert opened["cors.origins"] == [f"https://{env}.ramiz.fyi"]      # nothing else moved
+
+
+def test_the_guest_limits_are_set_in_every_environment(env):
     got = run_probe(env)
-    assert got["auth.anonymous_access"] == "guest"
     assert (got["abuse.guest_reads_per_min"], got["abuse.guest_search_per_min"], got["abuse.guest_max_page_size"]) == (90, 20, 20)
     assert got["abuse.guest_recording_per_min"] == 200
 
