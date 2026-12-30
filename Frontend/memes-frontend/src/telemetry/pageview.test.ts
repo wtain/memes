@@ -20,7 +20,7 @@ describe("templateFor", () => {
     const src = readFileSync("src/app/router.tsx", "utf8")
     const paths = [...src.matchAll(/path:\s*"([^"]+)"/g)].map((m) => m[1])
     // /signin and /about sit outside AppLayout, which is the only place a pageview is sent from.
-    const nonAdmin = paths.filter((p) => !p.startsWith("/admin") && p !== "/signin" && p !== "/about")
+    const nonAdmin = paths.filter((p) => !p.startsWith("/admin") && p !== "/signin" && p !== "/about" && p !== "*")
     expect(nonAdmin.length).toBeGreaterThan(10)
     for (const p of nonAdmin) {
       expect(PAGE_ALLOWLIST).toContain(p)

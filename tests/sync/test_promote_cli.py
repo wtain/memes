@@ -379,3 +379,18 @@ def test_files_gate_classify_compares_id_filename_and_hash():
     assert files_gate.classify(rep, rows) == {"files_gate_miss": ["2", "3", "4", "8"],
                                               "missing_file": ["5"], "name_problem": ["6"], "over_member_cap": ["7"]}
     assert files_gate.classify(rep, [Row("1", "1.jpg", None)]) == {}  # no dev content hash: the filename decides
+
+
+@pytest.mark.parametrize("status,says", [("stale", "older than 2h"), ("absent", "no applied files promote"),
+                                         ("manifest_mismatch", "file list changed"), ("env_mismatch", "another environment"),
+                                         ("malformed", "cannot be read")])
+def test_a_refused_files_report_says_why_and_what_to_run(status, says):
+    message = cli.failure_message([{"id": "files_report", "ok": False, "detail": status}], parse("--profile", "staging"))
+    assert message.startswith("precondition failed: files_report") and says in message
+    assert "python -m sync.files promote --env general --profile staging" in message and "apply" in message
+
+
+def test_other_failed_preconditions_are_only_named():
+    failed = [{"id": "running_batches", "ok": False, "detail": "x"}, {"id": "prod_lock", "ok": True, "detail": "ok"}]
+    assert cli.failure_message(failed, parse()) == "precondition failed: running_batches"
+

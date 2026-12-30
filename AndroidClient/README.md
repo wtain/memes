@@ -166,6 +166,8 @@ pre-release under `android-debug-vX.Y.Z`. The in-app update check (`UpdateManage
 build only looks at `android-v` tags and that of a debug build only at `android-debug-v` tags, so each app only ever offers its own
 kind of APK.
 
+The version code of both is derived from the tag (`scripts/version_code.py`: `major*1000000 + minor*1000 + patch`), so it is above 1,000,000. A CI artifact (version code = run number) or a local build (1) cannot be installed over a published release or debug pre-release: Android refuses the downgrade, so uninstall first or use `adb install -r -d`.
+
 ## Default environments
 
 | Name | Default URL |

@@ -4,7 +4,7 @@ Status: implementation
 
 Approved by the owner on 2026-12-28.
 
-Plan: `docs/superpowers/plans/2026-12-28-release-script.md` (delivery stage 1 only)
+Delivery stage 1 (the release script, `deploy/prod/host/release.sh`) is merged and in use; stages 2 and 3 are not built (#136).
 
 Originates from: GitHub issue #136 (comment "Status, and what is left"), `deploy/prod/README.md` "Release runbook"
 (contract: `2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md`).

@@ -52,6 +52,9 @@ export const ru: RuCatalog = {
   "unreachable.message": "Не удаётся связаться с сервером.",
 
   // about page
+  "page.notFound": "Страница не найдена",
+  "page.notFoundHint": "По этому адресу нет страницы.",
+  "page.goHome": "На главную",
   "about.title": "О сайте",
   "about.what": "Поиск по мемам: по тексту на картинке или по тому, что на ней изображено.",
   "about.browsing": "Смотреть мемы может каждый.",
