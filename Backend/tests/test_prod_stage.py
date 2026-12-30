@@ -31,6 +31,7 @@ def _run(env_name: str, base_path: Path, extra_env: dict | None = None) -> subpr
     env = {k: v for k, v in os.environ.items() if k not in {"APP_STAGE", "APP_ENV", "DATABASE_URL", "BASE_PATH"}}
     env.update({
         "APP_STAGE": "prod", "APP_ENV": env_name,
+        "AUTH__ANONYMOUS_ACCESS": "guest",       # an environment opened in its env file (#342)
         "DATABASE_URL": "postgresql+asyncpg://test:test@localhost:5432/test_db",
         "BASE_PATH": str(base_path),
         "CORS__ORIGINS": json.dumps([HOSTILE_ORIGIN]),
@@ -182,7 +183,7 @@ def test_capabilities_payload_on_prod(probe):
     assert out["capabilities"]["status"] == 200
     assert out["capabilities"]["body"] == {
         "stage": "prod", "environment": env_name,
-        # the probe is anonymous and the shipped overlays open the GUEST routes (#342): of the groups only concepts is one
+        # the probe is anonymous and the probe opens the GUEST routes (#342): of the groups only concepts is one
         "features": {"memeFromText": False, "concepts": True, "trends": False, "comics": False, "ratings": False,
                      "statistics": False, "uploads": False, "history": False, "admin": False,
                      "contribute": False, "managePeople": False},
