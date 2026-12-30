@@ -4,6 +4,8 @@ For applications from other repositories on the same VPS. One Caddy (the `memes-
 runs in Docker, **publishes no port**, joins the Docker network `edge-apps`, and is reached by its hostname. Nothing in this
 repository changes when you add one.
 
+The edge and monitoring are expected to move to their own repository later: see [shared-infra.md](../../../docs/shared-infra.md).
+
 ```
 internet ── 80/443 ── Caddy ──┬── memes-edge network ── memes backends
                               └── edge-apps network ─┬─ blog-web:8000
