@@ -27,7 +27,7 @@ This reverses a product choice of the auth epic (invite-only). Accounts stay inv
 - Guests are rate limited per address; signed-in users are not affected.
 - Guest searches and impressions are stored with a `guest` mark; discovery reports leave them out by default.
 - Search engines index the front page only.
-- A short About page (English and Russian) says that searches are recorded without a name or address.
+- A short About page (English and Russian) says what is recorded.
 
 ## Non-goals
 
@@ -117,7 +117,7 @@ All per client address, per worker process (the effective limit is up to twice t
 
 | Setting | Prod | Applies to |
 |---|---|---|
-| `abuse.guest_reads_per_min` | 90 | every guest request on a `GUEST` route (a meme page costs about eight) |
+| `abuse.guest_reads_per_min` | 90 | every guest request on a `GUEST` route (a meme page costs about four; opening its Similar and Stats tabs adds five, and every similar image shown one more) |
 | `abuse.guest_search_per_min` | 20 | additionally, `GET /api/images` with a query or facets, per request (each result page counts); `GET /api/images/{id}/similar` with a `source` other than `image`; `GET /api/recommendations` with a text; `GET /api/concepts/top-images` (it compares every image with the concept's examples, without an index) |
 | `abuse.guest_recording_per_min` | 200 | history and impression rows of guests together; over it the rows are skipped and the response is served |
 | `abuse.guest_max_page_size` | 20 | a larger `limit` from a guest is silently lowered to this, on every paged `GUEST` route |
@@ -165,8 +165,13 @@ All per client address, per worker process (the effective limit is up to twice t
 - A 429 shows a translated "too many requests, try again in a minute, or sign in" message instead of the generic
   load error.
 - New page `/about`, reachable signed out or in (also when guest access is off): what the site is, that searches are
-  recorded without name or address, that accounts are by invitation. Linked from the sign-in page and, for signed-out
-  visitors, from every page. English and Russian. No contact address yet (#344).
+  saved without name or address and so is which memes were shown, a request not to type personal details into search,
+  that accounts are by invitation and that an account's email and name are stored. Linked from the sign-in page and,
+  for signed-out visitors, from the header next to "Sign in" (an endless list never reaches a footer). English and
+  Russian. No contact address yet (#344).
+- The Similar and Stats tabs of a meme load only once opened, so stepping through memes does not spend the read limit;
+  similar images therefore count as shown only when somebody looks at them. A failed load of the descriptions or of a
+  meme's concepts is said as such (a 429 has its own message), and an unknown meme shows "Meme not found".
 - All new text goes through `t` (`en.ts`, `ru.ts`).
 
 ### Indexing

@@ -27,7 +27,7 @@ import {
   type DiscoveryMemes, type DiscoveryMisses, type DiscoveryQueries,
   type MemesParams, type MissesParams, type QueriesParams,
 } from "../../discovery/types"
-import { TooManyRequestsError, MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, LookConceptRequestError, PeopleRequestError, ContributionRequestError } from "../errors"
+import { MemeNotFoundError, TooManyRequestsError, MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, LookConceptRequestError, PeopleRequestError, ContributionRequestError } from "../errors"
 
 const bulkQuery = (bulkId?: string) => (bulkId ? `?bulk_id=${encodeURIComponent(bulkId)}` : "")
 
@@ -266,6 +266,7 @@ export class HttpMemesApi implements MemesApi {
   async getMeme(id: string): Promise<Meme> {
     const res = await authFetch(`${this.baseUrl}/api/images/meme/${id}`)
 
+    if (res.status === 404 || res.status === 422) throw new MemeNotFoundError()
     if (!res.ok) throw readError(res, "Failed to fetch meme")
 
     return res.json()

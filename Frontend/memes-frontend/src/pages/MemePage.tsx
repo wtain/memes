@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import type { MemesApi } from "../api/MemesApi"
+import { MemeNotFoundError } from "../api/errors"
 import { ContributeBar } from "../contributions/ContributeBar"
 import { MemeDetails } from "../components/MemeDetails"
 import ProfileEditor from "../components/curator/ProfileEditor"
@@ -46,6 +47,11 @@ function MemeLoader({ id, memesApi, onRetry }: { id: string; memesApi: MemesApi;
   }
 
   if (state.status === "error") {
+    const backToExplore = <Link to="/explore" className={buttonClasses({ variant: "ghost" })}>{t("meme.backToExplore")}</Link>
+    // Asking again cannot find a meme that is not there.
+    if (state.error instanceof MemeNotFoundError) {
+      return <EmptyState tone="error" title={t("meme.notFound")} description={t("meme.notFoundHint")} action={backToExplore} />
+    }
     const titleKey = loadErrorKey(state.error, "meme.loadFailed")
     return (
       <EmptyState
@@ -55,7 +61,7 @@ function MemeLoader({ id, memesApi, onRetry }: { id: string; memesApi: MemesApi;
         action={
           <div className="flex items-center gap-2">
             <Button onClick={onRetry}>{t("common.tryAgain")}</Button>
-            <Link to="/explore" className={buttonClasses({ variant: "ghost" })}>{t("meme.backToExplore")}</Link>
+            {backToExplore}
           </div>
         }
       />

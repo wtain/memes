@@ -55,8 +55,9 @@ export const ru: RuCatalog = {
   "about.title": "О сайте",
   "about.what": "Поиск по мемам: по тексту на картинке или по тому, что на ней изображено.",
   "about.browsing": "Смотреть мемы может каждый.",
-  "about.recording": "Поисковые запросы сохраняются без вашего имени и адреса.",
-  "about.accounts": "Аккаунты только по приглашению.",
+"about.recording": "Текст поиска сохраняется без вашего имени и адреса, как и то, какие мемы были показаны.",
+  "about.noPersonal": "Пожалуйста, не вводите в поиск личные данные.",
+"about.accounts": "Аккаунты только по приглашениям. Для аккаунта сохраняются ваши почта и имя.",
 
   // concepts
   "concepts.modalTitle": "Концепт: {name}",
@@ -67,6 +68,8 @@ export const ru: RuCatalog = {
   "meme.loadFailed": "Не удалось загрузить этот мем",
   "meme.loadFailedHint": "Возможно, его удалили или произошёл сбой соединения.",
   "meme.backToExplore": "К обзору",
+  "meme.notFound": "Мем не найден",
+  "meme.notFoundHint": "По этому адресу нет мема. Возможно, его удалили.",
 
   // shared states
   "common.loadingMore": "Загрузка...",
@@ -119,6 +122,7 @@ export const ru: RuCatalog = {
   "details.textLines": "Строки текста:",
   "details.descriptions": "Описания:",
   "details.noDescription": "Описания пока нет",
+  "details.descriptionsFailed": "Не удалось загрузить описания",
   "details.tags": "Теги:",
   "details.prompt.general_description": "Общее описание",
   "details.visual": "По картинке",

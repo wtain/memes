@@ -1,4 +1,4 @@
-import { TooManyRequestsError } from "../errors"
+import { MemeNotFoundError, TooManyRequestsError } from "../errors"
 import { HttpMemesApi } from "./HttpMemesApi"
 
 const api = new HttpMemesApi("http://backend")
@@ -23,7 +23,21 @@ describe("a refused read", () => {
   it.each(READS)("%s throws TooManyRequestsError on a 429 only", async (_, read) => {
     answer(429)
     await expect(read()).rejects.toBeInstanceOf(TooManyRequestsError)
+    for (const status of [400, 401, 404, 500, 503]) {
+      answer(status)
+      await expect(read(), String(status)).rejects.not.toBeInstanceOf(TooManyRequestsError)
+    }
+  })
+})
+
+describe("a meme the server does not have", () => {
+  it.each([404, 422])("getMeme throws MemeNotFoundError on a %i", async status => {
+    answer(status)
+    await expect(api.getMeme("m1")).rejects.toBeInstanceOf(MemeNotFoundError)
+  })
+
+  it("another failure of getMeme is not 'not found'", async () => {
     answer(500)
-    await expect(read()).rejects.not.toBeInstanceOf(TooManyRequestsError)
+    await expect(api.getMeme("m1")).rejects.not.toBeInstanceOf(MemeNotFoundError)
   })
 })

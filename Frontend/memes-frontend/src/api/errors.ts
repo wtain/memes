@@ -6,6 +6,14 @@ export class TooManyRequestsError extends Error {
   }
 }
 
+/** There is no such meme: an unknown id (404) or one that is not an id (422). */
+export class MemeNotFoundError extends Error {
+  constructor() {
+    super("Meme not found")
+    this.name = "MemeNotFoundError"
+  }
+}
+
 /** The server rejected the request (HTTP 422). `details` holds the server's messages only (never the input). */
 export class MessageSearchValidationError extends Error {
   readonly details: string[]

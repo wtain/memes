@@ -50,8 +50,9 @@ describe("About page", { timeout: 30_000 }, () => {
     expect(await screen.findByText(BROWSING_EN)).toBeInTheDocument()
     expect(screen.getByRole("heading", { name: "About" })).toBeInTheDocument()
     expect(screen.getByText("A meme search: find a meme by its text or by what it shows.")).toBeInTheDocument()
-    expect(screen.getByText("Searches are recorded without your name or address.")).toBeInTheDocument()
-    expect(screen.getByText("Accounts are by invitation only.")).toBeInTheDocument()
+    expect(screen.getByText("Search text is saved, without your name or address, and so is which memes were shown.")).toBeInTheDocument()
+    expect(screen.getByText("Please do not type personal details into search.")).toBeInTheDocument()
+    expect(screen.getByText("Accounts are by invitation only. For an account, your email and name are stored.")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("href", "/")
     expect(window.location.pathname).toBe("/about")
   })
@@ -62,7 +63,7 @@ describe("About page", { timeout: 30_000 }, () => {
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/capabilities"), expect.anything()))
     await act(() => new Promise<void>(done => setTimeout(done, 20)))
     expect(screen.getByRole("heading", { name: "About" })).toBeInTheDocument()
-    expect(screen.getByText("Accounts are by invitation only.")).toBeInTheDocument()
+    expect(screen.getByText("Accounts are by invitation only. For an account, your email and name are stored.")).toBeInTheDocument()
     expect(screen.queryByText(BROWSING_EN)).not.toBeInTheDocument()
     expect(window.location.pathname).toBe("/about")
   })
@@ -76,18 +77,22 @@ describe("About page", { timeout: 30_000 }, () => {
       },
     )
     expect(screen.getByRole("heading", { name: "О сайте" })).toBeInTheDocument()
-    expect(screen.getByText("Поисковые запросы сохраняются без вашего имени и адреса.")).toBeInTheDocument()
+    expect(screen.getByText("Текст поиска сохраняется без вашего имени и адреса, как и то, какие мемы были показаны.")).toBeInTheDocument()
     expect(screen.queryByText(BROWSING_RU) !== null).toBe(guestAccess)
     expectNoLatin(container)
   })
 })
 
-describe("the About footer link", () => {
+describe("the About link in the header", () => {
   const app = () => <MemoryRouter><AppLayout /></MemoryRouter>
 
   it("is offered to a signed-out visitor, in Russian", () => {
     const { container } = renderRussian(app(), { auth: { status: "anonymous", user: null } })
-    expect(screen.getByRole("link", { name: "О сайте" })).toHaveAttribute("href", "/about")
+    const link = screen.getByRole("link", { name: "О сайте" })
+    expect(link).toHaveAttribute("href", "/about")
+    // In the header: an endless list never lets a footer be reached.
+    expect(screen.getByRole("navigation")).toContainElement(link)
+    expect(screen.queryByRole("contentinfo")).not.toBeInTheDocument()
     expectNoLatin(container)
   })
 

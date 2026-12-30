@@ -17,6 +17,7 @@ export default function AboutPage() {
         <p>{t("about.what")}</p>
         {guestAccess && <p>{t("about.browsing")}</p>}
         <p>{t("about.recording")}</p>
+        <p>{t("about.noPersonal")}</p>
         <p>{t("about.accounts")}</p>
       </div>
       <Link to="/" className="text-sm text-blue-600">{t("nav.home")}</Link>

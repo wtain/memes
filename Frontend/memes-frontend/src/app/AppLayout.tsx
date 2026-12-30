@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react"
-import { Link, Outlet, NavLink, matchPath, useLocation, useNavigate } from "react-router-dom"
+import { Outlet, NavLink, matchPath, useLocation, useNavigate } from "react-router-dom"
 import { AccountMenu } from "../auth/AccountMenu"
 import { useIsGuest } from "../auth/useIsGuest"
 import { FeatureRouteGuard } from "../features/FeaturesProvider"
@@ -215,8 +215,12 @@ export default function AppLayout() {
               </div>
             )
           })}
-          <div className="ml-auto flex items-center gap-4">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
             <LanguageSwitch />
+            {/* In the header, not a footer: an endless list never lets a footer be reached. */}
+            {isGuest && (
+              <NavLink to="/about" className="whitespace-nowrap text-gray-600">{t("about.title")}</NavLink>
+            )}
             <AccountMenu />
           </div>
         </nav>
@@ -233,12 +237,6 @@ export default function AppLayout() {
           <Outlet key={`${location.pathname}:${resetNonce}`} />
         </FeatureRouteGuard>
       </main>
-
-      {isGuest && (
-        <footer className="mx-auto max-w-6xl px-4 pb-6 text-center text-sm">
-          <Link to="/about" className="text-gray-500 hover:underline">{t("about.title")}</Link>
-        </footer>
-      )}
     </div>
   )
 }
