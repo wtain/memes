@@ -30,7 +30,12 @@ router = make_router(prefix="/meme-from-text", tags=["meme-from-text"])
 async def get_meme_from_text_service(
     db: AsyncSession = Depends(get_async_db),
 ) -> AsyncGenerator[MemeFromTextService, None]:
-    recorder = record_history if settings.get("search.meme_from_text.query_log.enabled", False) else None
+    async def record_after_release(**fields):
+        # As in ImageService.search: the history row takes a second connection, so give this one back first.
+        await db.commit()
+        return await record_history(**fields)
+
+    recorder = record_after_release if settings.get("search.meme_from_text.query_log.enabled", False) else None
     yield MemeFromTextService(get_pipeline(), MemeRetrievalRepository(db), ImageRepository(db), recorder,
                                  int(settings.get("parse.max_input_chars")),
                                  impression_recorder=functools.partial(record_impressions, db))

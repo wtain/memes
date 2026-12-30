@@ -142,6 +142,9 @@ class ImageService:
         is_search = bool((q or "").strip() or tags)
         search_history_id = None
         if is_search or record_browse_enabled():     # history.record_browse: false on prod, the browse feed writes no row
+            # End the read transaction first: the history row is written on a second connection, and holding this one while
+            # waiting for it lets concurrent searches exhaust the pool. The impressions below take a connection again.
+            await self.repo.session.commit()
             search_history_id = await self._record_history(
                 q=q, client=client, result_count=len(result.items or []), tags=tag_pairs)
         # An unfiltered listing (no query, no facets) is the browse feed, not a search: it is not an impression (S1, M2).

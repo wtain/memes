@@ -547,6 +547,9 @@ def recording_app(monkeypatch, store):
         async def flush(self):
             pass
 
+        async def commit(self):
+            pass
+
     monkeypatch.setattr(config.stage, "STAGE", "prod")
     monkeypatch.setattr(stage_policy, "settings", Values({"auth.anonymous_access": "guest"}))
     monkeypatch.setattr(abuse, "settings", Values({}))
