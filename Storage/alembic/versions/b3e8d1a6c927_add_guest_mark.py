@@ -20,6 +20,7 @@ _TABLES = ("search_history", "meme_impressions")
 def _lock_timeout() -> None:
     # The ALTER is quick, but it waits for every running reader of the table (a pull snapshot, a backup) and every later
     # insert and read queues behind it. Fail cleanly instead; run the migration again when the reader is done.
+    # SET LOCAL lasts for the transaction, so migrations applied in the same run after this one get the limit too.
     op.execute("SET LOCAL lock_timeout = '5s'")
 
 

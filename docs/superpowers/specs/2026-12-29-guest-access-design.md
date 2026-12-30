@@ -32,7 +32,7 @@ This reverses a product choice of the auth epic (invite-only). Accounts stay inv
 ## Non-goals
 
 - Android guest mode: the app keeps requiring sign-in. No new APK is needed.
-- A way to hide a published meme (#343). The owner decided guest access does not wait for it.
+- A way to hide a published meme (#343). Merging and releasing do not wait for it; opening a site does (it, or a written and rehearsed one-image removal).
 - A takedown address on the About page (#344). Until it is built, a visitor cannot reach the owner through the site.
 - Terms of use or a formal privacy policy.
 - Exact limits across the two gunicorn workers (#139), limits in Caddy, a paging depth cap.
@@ -188,7 +188,7 @@ Per environment, `it` first, then `metal`, then `general`; release tooling and r
 
 1. Run the migration on dev and prod.
 2. Release the backend, web and `compose.yaml`; update the edge's Caddy snippet. The environment stays closed.
-3. Open it in the env file and restart the backend (`deploy/prod/README.md`, "Guest access: open and close").
+3. Meet the runbook's conditions for opening (removal of one image, library check), then open it in the env file and restart the backend (`deploy/prod/README.md`, "Guest access: open and close").
 4. Check signed out: search, meme page, a 429 after the limit, `/about`, response headers; signed in: unchanged;
    the Android app still shows its sign-in screen.
 5. Watch the guest counter, refusals, row growth and bandwidth before opening the next environment.
@@ -208,8 +208,8 @@ Rollback: set `AUTH_ANONYMOUS_ACCESS=closed` in the env file and restart the bac
 
 ## Accepted risks
 
-- Third-party memes become public. A complaint is answered by manual work on the VPS until #343, and there is no
-  contact on the site until #344.
+- Third-party memes become public. No site is opened before there is a way to take one image down (#343, or a rehearsed
+  manual removal); until #344 the site itself shows no contact.
 - A patient scraper on one address, or many addresses, can still copy a library.
 - A disabled or revoked Android session keeps browsing as a guest in an app that still looks signed in, until a `USER`
   route answers 401: a `GUEST` route serves a stale token as a guest and gives the app no sign that the session ended.

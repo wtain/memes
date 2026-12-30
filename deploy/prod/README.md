@@ -227,7 +227,9 @@ watch `du -sh /srv/memes/<env>/contributions-inbox`.
   the dev backends run from, or history and impression rows are lost (each failed write only logs a warning, the search itself
   still answers) and `GET /api/history` answers 500. Prod is migrated before the new backend starts: the first release of each
   environment that carries this migration needs `--allow-migrations` (step 2; `release.sh` refuses without it and takes a backup
-  first with it). A sync pull refuses until both sides have the column. The `ALTER TABLE` takes a brief exclusive lock; the
+  first with it). Every sync command (promote and verify too, not only pull) refuses an environment whose dev and prod
+  databases are at different revisions, so from the dev migration until that environment's release nothing can be promoted
+  to it; release all three soon after (releasing does not open them). The `ALTER TABLE` takes a brief exclusive lock; the
   migration gives up after 5 seconds if it cannot get it (`lock_timeout`), changes nothing, and can be run again.
 - **Releasing does not open an environment.** Guest access is one variable of the environment's env file,
   `AUTH_ANONYMOUS_ACCESS`, which `compose.yaml` passes to the backend; without it the value is `closed`. So release first
@@ -240,6 +242,16 @@ watch `du -sh /srv/memes/<env>/contributions-inbox`.
 #### Guest access: open and close
 
 Order: `it`, then `metal`, then `general`. Open an environment only after it runs a release that has guest access.
+
+**Conditions for opening a site** (each one, every time):
+
+- [#343](https://github.com/wtain/memes/issues/343) (hide a published meme on prod) and
+  [#344](https://github.com/wtain/memes/issues/344) (takedown contact on the About page) are done and released, **or** a
+  removal of one image has been written down and rehearsed. A manual removal is not just a delete: a flag set on dev does
+  not reach prod, a row deleted only on prod is sent again by the next promote, and images are cached for a year
+  (`immutable`), so copies already fetched stay.
+- The environment's library has been checked for content you would not publish, for personal details in file names (guests
+  see them) and for GPS positions in EXIF data (the files are served as they are).
 
 ```
 sudoedit /opt/memes/deploy/env/<env>.prod.env          # open: AUTH_ANONYMOUS_ACCESS=guest    close: =closed, or remove the line
