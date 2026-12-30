@@ -8,12 +8,16 @@ import os
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 import pytest_asyncio
+from fastapi import FastAPI
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
+import Storage.db
+from Backend.app.api import images as images_api
 from Backend.app.api import meme_from_text as meme_from_text_api
 from Backend.app.repositories.image_repository import ImageRepository
 from Backend.app.services import history_recorder
@@ -90,3 +94,31 @@ async def test_a_meme_from_text_search_releases_its_connection_before_the_histor
         await session.commit()
 
     assert len(await _history_ids(one_connection)) == 1
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_the_image_route_gives_its_connection_back_before_the_file_is_streamed(one_connection, monkeypatch, tmp_path):
+    (tmp_path / "a.jpg").write_bytes(b"jpeg")
+    monkeypatch.setattr(images_api, "image_exists", lambda filename: True)
+    monkeypatch.setattr(images_api, "get_image_path", lambda filename: tmp_path / "a.jpg")
+    monkeypatch.setattr(Storage.db, "AsyncSessionLocal", one_connection)      # the real get_async_db over the small pool
+    pool = one_connection.kw["bind"].pool
+    async with one_connection() as session:
+        image_id = (await session.execute(select(OCRLemma.image_id).where(OCRLemma.lemma == _WORD))).scalar_one()
+    api = FastAPI()
+    api.include_router(images_api.router, prefix="/api")
+    checked_out = []
+
+    async def app(scope, receive, send):
+        async def watching(message):
+            if message["type"] == "http.response.start":
+                checked_out.append(pool.checkedout())
+            await send(message)
+
+        await api(scope, receive, watching)
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get(f"/api/images/{image_id}")
+
+    assert response.status_code == 200 and response.content == b"jpeg"
+    assert checked_out == [0]

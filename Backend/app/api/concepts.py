@@ -7,6 +7,7 @@ from Storage.db import AsyncSessionLocal, get_async_db
 from Backend.app.repositories.concept_repository import ConceptRepository
 from Backend.app.services.abuse import current_guest, enforce
 from Backend.app.services.concept_service import ConceptService
+from Backend.app.services.image_ids import malformed_id_is_422
 from Backend.app.types.generated.concept import Schema as ConceptDto
 from Backend.app.types.generated.memesearchresponse import Schema as MemeSearchResponse
 
@@ -46,7 +47,8 @@ async def get_concepts_for_image(
     image_id: str,
     service: ConceptService = Depends(get_concept_service),
 ):
-    return await service.get_for_image(image_id)
+    with malformed_id_is_422(image_id):
+        return await service.get_for_image(image_id)
 
 
 @router.get("/{concept_id}", response_model=ConceptDto)

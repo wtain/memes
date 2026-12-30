@@ -187,9 +187,12 @@ class ImageService:
             index[str(image_id)].tags.append(MemeTag(name=value, category=key, score=1, source=source))
 
     async def get_meme(self, image_id: str) -> Meme:
+        if await self.repo.get_status(image_id) is None:
+            raise HTTPException(status_code=404, detail="Image not found")
         filename, texts, tags = await self.repo.get_meme_data(image_id)
         is_flagged = await self.repo.get_is_flagged(image_id)
-        # The note is the owner's curation text: not for a visitor who is not signed in.
+        # The note is the owner's curation text: a visitor who is not signed in is not shown it. "Hidden" means its text only:
+        # search still matches the note's words, and note-derived tags and similar?source=description_note reflect it.
         note_text = None if current_guest.get() else await self.repo.get_description_note(image_id)
         return Meme(
             id=image_id,
@@ -282,7 +285,9 @@ class ImageService:
         """Read-only. Saves of the image and of the copies folded into it (S2)."""
         image_uuid = await self._existing_image_uuid(image_id)
         count, last_saved_at = await MemeSaveRepository(self.repo.session).summary(image_uuid)
-        return MemeSaves(imageId=str(image_uuid), count=count, lastSavedAt=last_saved_at)
+        # A guest gets the count only: with few users an exact time dates one person's action.
+        return MemeSaves(imageId=str(image_uuid), count=count,
+                         lastSavedAt=None if current_guest.get() else last_saved_at)
 
     async def get_impressions(self, image_id: str) -> MemeImpressions:
         """Read-only. Search impressions of the image and of the copies folded into it, all time and within the
@@ -292,17 +297,20 @@ class ImageService:
         count, count_window, last_shown_at = await MemeImpressionRepository(self.repo.session).summary(
             image_uuid, days)
         return MemeImpressions(imageId=str(image_uuid), count=count, countWindow=count_window, windowDays=days,
-                               lastShownAt=last_shown_at)
+                               lastShownAt=None if current_guest.get() else last_shown_at)   # as in get_saves
 
     async def get_descriptions(self, image_id: str) -> list[ImageDescription]:
-        rows = await self.repo.get_descriptions(image_id)
+        # A guest gets no curation data: no rejected description, no feedback and no model name (empty, as the field is
+        # required by the schema and by installed Android builds).
+        guest = current_guest.get()
+        rows = await self.repo.get_descriptions(image_id, public_only=guest)
         return [
             ImageDescription(
                 promptKey=prompt_key,
                 text=text,
-                modelUsed=model_used,
+                modelUsed="" if guest else model_used,
                 createdAt=created_at.isoformat(),
-                feedback=_feedback_label(approved),
+                feedback=None if guest else _feedback_label(approved),
             )
             for prompt_key, text, model_used, created_at, approved in rows
         ]
@@ -715,7 +723,9 @@ class ImageService:
         tags = defaultdict(set)
         if raw:
             for facet in raw.split(","):
-                category, value = facet.split(":", 1)
+                category, separator, value = facet.partition(":")
+                if not separator or "\x00" in facet:     # PostgreSQL text cannot hold NUL
+                    raise HTTPException(status_code=422, detail="facets must be comma-separated category:value pairs")
                 tags[category].add(value)
         return dict(tags)
 

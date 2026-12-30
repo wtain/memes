@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock
 from fastapi import HTTPException
 
 from Backend.app.services.abuse import current_guest
+from Backend.app.services import image_service as image_service_module
 from Backend.app.services.image_service import ImageService
 
 
@@ -1330,3 +1331,26 @@ class TestRowsWithoutInlineText:
         ]
         assert response.hasNext is True
         assert response.nextCursor == ImageService._encode_cursor(rows[1])
+
+
+class TestGuestActivityTimes:
+    """A guest gets the counts, never when something was last saved or shown (with few users that dates a person's action)."""
+
+    @pytest.mark.parametrize("guest", [True, False])
+    async def test_last_saved_and_last_shown(self, service, mock_repo, monkeypatch, guest):
+        when = datetime(2026, 11, 1, 12, 0, 0, tzinfo=timezone.utc)
+        saves, impressions = AsyncMock(), AsyncMock()
+        saves.summary.return_value = (2, when)
+        impressions.summary.return_value = (5, 3, when)
+        monkeypatch.setattr(image_service_module, "MemeSaveRepository", lambda session: saves)
+        monkeypatch.setattr(image_service_module, "MemeImpressionRepository", lambda session: impressions)
+        image_id = str(uuid.uuid4())
+        token = current_guest.set(guest)
+        try:
+            saved = await service.get_saves(image_id)
+            shown = await service.get_impressions(image_id)
+        finally:
+            current_guest.reset(token)
+
+        assert (saved.count, shown.count, shown.countWindow) == (2, 5, 3)
+        assert (saved.lastSavedAt is None, shown.lastShownAt is None) == (guest, guest)

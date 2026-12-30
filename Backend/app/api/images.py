@@ -22,6 +22,7 @@ from Backend.app.repositories.image_repository import ImageRepository
 from repository.ocr_lemmas import OCRLemmasRepository
 from Backend.app.services.abuse import check_search_inputs, current_guest, enforce, guest_page_limit
 from Backend.app.services.cache import image_cache_headers, no_cache_headers
+from Backend.app.services.image_ids import malformed_id_is_422
 from Backend.app.services.image_service import ImageService
 from Backend.app.services.image_store import get_image_path, image_exists
 from Backend.app.types.generated.meme import Schema as Meme
@@ -164,6 +165,7 @@ async def get_images(
 
 @router.get("/{image_id}/similar", response_model=MemeSearchResponse)
 async def get_similar_images(
+    request: Request,
     image_id: str,
     response: Response,
     limit: int = Query(10, ge=1, le=100),
@@ -171,10 +173,15 @@ async def get_similar_images(
     record: bool = True,
     service: ImageService = Depends(get_image_service),
 ):
+    # The description sources compare against the whole library without an index (the image source uses one), so for a
+    # guest each costs as much as a search: abuse.guest_search_per_min, on top of the gate's guest read.
+    if source != "image" and current_guest.get():
+        enforce("guest_search", request)
     response.headers.update(no_cache_headers())
     started = time.perf_counter()
     try:
-        return await service.get_similar(image_id, limit=guest_page_limit(limit), source=source, record=record)
+        with malformed_id_is_422(image_id):
+            return await service.get_similar(image_id, limit=guest_page_limit(limit), source=source, record=record)
     finally:
         if source == "image":      # the CLIP image-embedding similarity; the description sources are not CLIP
             _record_search_total("clip", started)
@@ -187,7 +194,8 @@ async def get_image_descriptions(
     service: ImageService = Depends(get_image_service),
 ):
     response.headers.update(no_cache_headers())
-    return await service.get_descriptions(image_id)
+    with malformed_id_is_422(image_id):
+        return await service.get_descriptions(image_id)
 
 
 @router.put("/{image_id}/descriptions/{prompt_key}/approve", response_model=DescriptionFeedbackResponse)
@@ -242,7 +250,8 @@ async def get_meme(
     service: ImageService = Depends(get_image_service),
 ):
     response.headers.update(no_cache_headers())
-    return await service.get_meme(image_id)
+    with malformed_id_is_422(image_id):
+        return await service.get_meme(image_id)
 
 
 @router.get("/meme/{image_id}/popularity", response_model=MemePopularity)
@@ -483,9 +492,13 @@ def _record_image_miss() -> None:
 
 
 @router.get("/{image_id}")
-async def get_image(image_id: str, response: Response, db: AsyncSession = Depends(get_async_db)):
+async def get_image(image_id: str, response: Response,
+                    # scope="function": the session is closed, and its connection back in the pool, when this returns
+                    # rather than after the whole file has been sent to a possibly slow client.
+                    db: AsyncSession = Depends(get_async_db, scope="function")):
     repo = ImageRepository(db)
-    filename = await repo.get_filename(image_id)
+    with malformed_id_is_422(image_id):
+        filename = await repo.get_filename(image_id)
 
     if not filename:
         log_sampled(logger, "get_image_404:not_in_db", "get_image 404: image not in DB")

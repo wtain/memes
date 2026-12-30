@@ -572,13 +572,13 @@ def recording_app(monkeypatch, store):
     app.include_router(router, prefix="/api")
     app.dependency_overrides[images_api.get_image_service] = lambda: ImageService(repo, AsyncMock(), AsyncMock())
     abuse.reset_limiters()
-    yield TestClient(app, base_url="https://testserver"), history, impressions
+    yield TestClient(app, base_url="https://testserver"), history, impressions, repo
     abuse.reset_limiters()
     clear_policy_cache()
 
 
 def test_a_guest_search_and_similar_view_are_marked_and_signed_in_ones_are_not(recording_app, store):
-    client, history, impressions = recording_app
+    client, history, impressions, _ = recording_app
     store.add("tok")
     signed_in = {"Authorization": "Bearer tok"}
     for headers in ({}, signed_in, {}):     # the same app: the mark of one request does not reach the next
@@ -590,7 +590,7 @@ def test_a_guest_search_and_similar_view_are_marked_and_signed_in_ones_are_not(r
 
 
 def test_a_guest_over_the_recording_budget_is_served_but_not_recorded(recording_app, store, monkeypatch):
-    client, history, impressions = recording_app
+    client, history, impressions, _ = recording_app
     store.add("tok")
     monkeypatch.setattr(abuse.settings, "values", {"abuse.guest_recording_per_min": 2, "abuse.recording_per_min": 100})
 
@@ -650,3 +650,17 @@ def test_a_served_guest_search_counts_as_read_and_search(metrics_on, recording_a
     assert counted(get(params={"q": "too long"})) == (0, 0)                   # 422: not served
     assert counted(get()) == (1, 0)                                          # no search mark left over
     assert counted(get(params={"q": "cat"}, headers={"Authorization": "Bearer tok"})) == (0, 0)
+
+
+@pytest.mark.parametrize("source", ["description", "description_note", "description_all"])
+def test_a_guest_description_similar_view_draws_on_the_search_limit(recording_app, store, monkeypatch, source):
+    client = recording_app[0]
+    store.add("tok")
+    monkeypatch.setattr(abuse.settings, "values", {"abuse.guest_search_per_min": 1})
+    for name in ("get_similar_by_description", "get_similar_by_note", "get_similar_by_description_all"):
+        getattr(recording_app[3], name).return_value = []
+    url = f"/api/images/{uuid.uuid4()}/similar"
+    assert [client.get(url, params={"source": source}).status_code for _ in range(2)] == [200, 429]
+    assert [client.get(url).status_code for _ in range(3)] == [200] * 3     # the image source is an indexed cheap read
+    signed_in = {"Authorization": "Bearer tok"}
+    assert [client.get(url, params={"source": source}, headers=signed_in).status_code for _ in range(3)] == [200] * 3
