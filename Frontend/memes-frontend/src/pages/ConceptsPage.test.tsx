@@ -42,6 +42,15 @@ describe('ConceptsPage', () => {
   })
 })
 
+describe('ConceptsPage when the list cannot be loaded', () => {
+  it('shows the error without an empty table', async () => {
+    const api = makeMockApi({ listConcepts: vi.fn().mockRejectedValue(new Error('down')) })
+    render(<MemoryRouter><ConceptsPage memesApi={api} /></MemoryRouter>)
+    expect(await screen.findByText('Could not load concepts')).toBeInTheDocument()
+    expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  })
+})
+
 describe('ConceptsPage in Russian', () => {
   it('leaves no English on the table and the concept pop-up', async () => {
     const api = makeMockApi({ listConcepts: vi.fn().mockResolvedValue([{ id: 1, name: 'коты' }]) })

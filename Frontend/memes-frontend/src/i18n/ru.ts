@@ -43,24 +43,41 @@ export const ru: RuCatalog = {
   // sign-in and unreachable screens
   "signin.title": "Вход",
   "signin.invitation": "Личный поиск по мемам. Доступ только по приглашению.",
+  "signin.guestInvitation": "Смотреть мемы может каждый. Аккаунты только по приглашению.",
+  "signin.continueAsGuest": "Продолжить без входа",
   "signin.notInvited": "Этот аккаунт не приглашён.",
   "signin.refused": "Вход отклонён.",
   "signin.failed": "Не удалось войти. Попробуйте ещё раз.",
   "signin.google": "Войти через Google",
   "unreachable.message": "Не удаётся связаться с сервером.",
 
+  // about page
+  "page.notFound": "Страница не найдена",
+  "page.notFoundHint": "По этому адресу нет страницы.",
+  "page.goHome": "На главную",
+  "about.title": "О сайте",
+  "about.what": "Поиск по мемам: по тексту на картинке или по тому, что на ней изображено.",
+  "about.browsing": "Смотреть мемы может каждый.",
+"about.recording": "Текст поиска сохраняется без вашего имени и адреса, как и то, какие мемы были показаны.",
+  "about.noPersonal": "Пожалуйста, не вводите в поиск личные данные.",
+"about.accounts": "Аккаунты только по приглашениям. Для аккаунта сохраняются ваши почта и имя.",
+
   // concepts
   "concepts.modalTitle": "Концепт: {name}",
+  "concepts.loadFailed": "Не удалось загрузить концепты",
 
   // meme page
   "meme.title": "Мем {id}",
   "meme.loadFailed": "Не удалось загрузить этот мем",
   "meme.loadFailedHint": "Возможно, его удалили или произошёл сбой соединения.",
   "meme.backToExplore": "К обзору",
+  "meme.notFound": "Мем не найден",
+  "meme.notFoundHint": "По этому адресу нет мема. Возможно, его удалили.",
 
   // shared states
   "common.loadingMore": "Загрузка...",
   "common.loadingEllipsis": "Загрузка…",
+  "common.tooManyRequests": "Слишком много запросов. Попробуйте через минуту или войдите.",
 
   // meme card
   "card.imageAlt": "Мем",
@@ -108,6 +125,7 @@ export const ru: RuCatalog = {
   "details.textLines": "Строки текста:",
   "details.descriptions": "Описания:",
   "details.noDescription": "Описания пока нет",
+  "details.descriptionsFailed": "Не удалось загрузить описания",
   "details.tags": "Теги:",
   "details.prompt.general_description": "Общее описание",
   "details.visual": "По картинке",

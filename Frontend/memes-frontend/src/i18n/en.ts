@@ -37,24 +37,43 @@ export const en = {
   // sign-in and unreachable screens
   "signin.title": "Sign in",
   "signin.invitation": "Private meme search. Access is by invitation only.",
+  "signin.guestInvitation": "Browsing is open to everyone. Accounts are by invitation only.",
+  "signin.continueAsGuest": "Continue without signing in",
   "signin.notInvited": "This account is not invited.",
   "signin.refused": "Sign-in was refused.",
   "signin.failed": "Sign-in failed. Try again.",
   "signin.google": "Sign in with Google",
   "unreachable.message": "Can't reach the server.",
 
+  // unknown address
+  "page.notFound": "Page not found",
+  "page.notFoundHint": "There is no page at this address.",
+  "page.goHome": "Go to Home",
+
+  // about page
+  "about.title": "About",
+  "about.what": "A meme search: find a meme by its text or by what it shows.",
+  "about.browsing": "Browsing is open to everyone.",
+  "about.recording": "Search text is saved, without your name or address, and so is which memes were shown.",
+  "about.noPersonal": "Please do not type personal details into search.",
+  "about.accounts": "Accounts are by invitation only. For an account, your email and name are stored.",
+
   // concepts
   "concepts.modalTitle": "Concept: {name}",
+  "concepts.loadFailed": "Could not load concepts",
 
   // meme page
   "meme.title": "Meme {id}",
   "meme.loadFailed": "Could not load this meme",
   "meme.loadFailedHint": "It may have been removed, or the connection failed.",
   "meme.backToExplore": "Back to Explore",
+  "meme.notFound": "Meme not found",
+  "meme.notFoundHint": "There is no meme at this address. It may have been removed.",
 
   // shared states
   "common.loadingMore": "Loading...",
   "common.loadingEllipsis": "Loading…",
+  "common.tooManyRequests": "Too many requests. Try again in a minute, or sign in.",
 
   // meme card
   "card.imageAlt": "Meme",
@@ -102,6 +121,7 @@ export const en = {
   "details.textLines": "Text Lines:",
   "details.descriptions": "Descriptions:",
   "details.noDescription": "No description available",
+  "details.descriptionsFailed": "Could not load descriptions",
   "details.tags": "Tags:",
   "details.prompt.general_description": "General description",
   "details.visual": "Visual",

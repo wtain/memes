@@ -58,6 +58,13 @@
 		-Server
 	}
 
+	# Search engines index the front page only. `header` runs before `handle` and `try_files`, so these match the
+	# requested path, not the /index.html it is served from.
+	@front path /
+	@behind not path /
+	header @front X-Robots-Tag noimageindex
+	header @behind X-Robots-Tag noindex
+
 	# Second layer behind the backend's own stage policy: prefixes that are not mounted on prod are refused here too.
 	# (handle blocks run in the order written and the first match wins, so these come before the proxy handles.)
 	@unmounted path /api/admin* /api/uploads* /api/comics* /api/ingestion* /api/recut* /api/trends* /api/meme-from-text/ratings* /api/meme-from-text/profiles* /docs* /redoc* /openapi.json /metrics*

@@ -19,8 +19,10 @@ STAGING = ROOT / "deploy" / "staging"
 # sha256 of the effective prod Caddyfile: before the snippets moved to snippets.caddy (commit 798d5018) it was
 # 9d0b9a500db3e34225d512c98aab67bc92771ea624f2ecf610e0dcdb7d2ed954; auth A6 added the 45MiB handle of /api/contributions/uploads
 # (a deliberate change of the edge); the site files of other applications added the last import; the metrics relay (#330) added :9181, its server block and
-# the source rule of :9180 (re-pin only with such a change).
-EFFECTIVE_PROD_CADDYFILE_SHA256 = "e4b98b42280dc10abdc406ba5c33a208cda602897b455706de5e6886e9823c20"
+# the source rule of :9180; guest access (#342) added the X-Robots-Tag headers of memes_site and nothing else; the separate Prometheus of
+# applications (#340) added `prometheus-apps` to the names :9181 refuses. Without the X-Robots-Tag block the text still hashes to
+# e4b98b42280dc10abdc406ba5c33a208cda602897b455706de5e6886e9823c20 (re-pin only with such a change).
+EFFECTIVE_PROD_CADDYFILE_SHA256 = "7948d9cc29752b246d5e54360a6f80542a3df4d25c85b377d26ee8c284195557"
 
 
 # ------------------------------------------------------------------------------------------------ compose loading and merging
@@ -422,3 +424,10 @@ def test_host_gets_the_staging_gate_free_space_floor():
     assert "${STAGING_GATE_FREE_FLOOR_PCT:-2}" in entry
     assert re.search(r"^free_floor_pct\s*=\s*10\b", (PROD / "gate.conf.example").read_text(encoding="utf-8"), re.M), \
         "prod keeps 10"
+
+
+def test_guest_access_can_be_tried_on_staging_through_its_env_file():
+    """The same line as on the VPS: closed unless staging.env says guest (deploy/staging/README.md, "Guest access")."""
+    assert merged_stack()["services"]["backend"]["environment"]["AUTH__ANONYMOUS_ACCESS"] == "${AUTH_ANONYMOUS_ACCESS:-closed}"
+    lines = (STAGING / "env" / "staging.env.example").read_text(encoding="utf-8").splitlines()
+    assert "AUTH_ANONYMOUS_ACCESS=" in lines

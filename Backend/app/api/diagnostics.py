@@ -154,10 +154,13 @@ def _meme_from_text_available(caller: Caller) -> bool:
 
 def _auth_capabilities() -> CapabilitiesAuth:
     """How a client signs in. Dev enforces nothing: no Google client to offer, everything browsable. On prod the web client id
-    (the audience the Android app asks Google for; null when unset or the staging placeholder) and auth.anonymous_access."""
+    (the audience the Android app asks Google for; null when unset or the staging placeholder); anonymousAccess is `closed` also with
+    auth.anonymous_access: guest, because installed Android builds read any other value as "no sign-in needed";
+    guestAccess carries that mode."""
     if not is_prod():
-        return CapabilitiesAuth(googleWebClientId=None, anonymousAccess="browse")
-    return CapabilitiesAuth(googleWebClientId=web_flow.client_id() or None, anonymousAccess=anonymous_access())
+        return CapabilitiesAuth(googleWebClientId=None, anonymousAccess="browse", guestAccess=False)
+    return CapabilitiesAuth(
+        googleWebClientId=web_flow.client_id() or None, anonymousAccess="closed", guestAccess=anonymous_access() == "guest")
 
 
 @router.get("/capabilities", response_model=CapabilitiesResponse)

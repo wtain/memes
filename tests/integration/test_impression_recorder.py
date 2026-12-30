@@ -47,7 +47,7 @@ async def test_switch_off_writes_nothing(db_session, monkeypatch):
 async def test_failure_is_swallowed_and_session_stays_usable(db_session, monkeypatch, caplog):
     img = await make_image(db_session, "a.jpg")
 
-    async def broken(self, surface, image_ids, search_history_id=None):
+    async def broken(self, surface, image_ids, search_history_id=None, guest=False):
         await self.session.execute(text("SELECT * FROM table_that_does_not_exist"))
 
     monkeypatch.setattr(MemeImpressionRepository, "record_many", broken)
@@ -65,7 +65,7 @@ async def test_failure_is_swallowed_and_session_stays_usable(db_session, monkeyp
 async def test_log_line_has_no_exception_message(db_session, monkeypatch, caplog):
     img = await make_image(db_session, "a.jpg")
 
-    async def broken(self, surface, image_ids, search_history_id=None):
+    async def broken(self, surface, image_ids, search_history_id=None, guest=False):
         raise RuntimeError("secret message text")
 
     monkeypatch.setattr(MemeImpressionRepository, "record_many", broken)

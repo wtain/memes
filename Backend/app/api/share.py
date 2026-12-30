@@ -5,7 +5,7 @@ answers with the tags and sends a person on to the real page. Read only.
 
 Auth A1 (owner decision): on prod an anonymous visitor (with `auth.anonymous_access: closed`, the default) gets an
 image-only page instead: the same tags, the picture (`/api/images/{id}`, ANON) and a "Sign in to see more" link to
-`/signin?next=/memes/{id}`, with no redirect script and no meta refresh. A signed-in caller, `browse` mode and dev get
+`/signin?next=/memes/{id}`, with no redirect script and no meta refresh. A signed-in caller, `guest` mode and dev get
 the redirect page exactly as before. Prod answers are `Cache-Control: private, max-age=300` with
 `Vary: Cookie, Authorization` (the page depends on the caller); dev keeps `public, max-age=300`.
 
@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from Backend.app.auth.roles import Caller, Role
 from Backend.app.repositories.image_repository import ImageRepository
 from Backend.app.services.image_store import image_exists
-from Backend.app.stage_policy import ANON, USER, current_caller, effective_verdict, make_router
+from Backend.app.stage_policy import ANON, GUEST, current_caller, effective_verdict, make_router
 from config.settings import settings
 from config.stage import is_prod
 from Storage.db import get_async_db
@@ -79,8 +79,8 @@ def _meta(attr: str, name: str, content: str) -> str:
 
 
 def _image_only(caller: Caller) -> bool:
-    """True for an anonymous prod caller while anonymous visitors cannot browse (`auth.anonymous_access: closed`)."""
-    return is_prod() and caller.role == Role.ANONYMOUS and effective_verdict(USER) != ANON
+    """True for an anonymous prod caller while guests cannot open the meme page (`auth.anonymous_access: closed`)."""
+    return is_prod() and caller.role == Role.ANONYMOUS and effective_verdict(GUEST) != ANON
 
 
 def _head(tags: list[str]) -> str:

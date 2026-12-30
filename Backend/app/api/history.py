@@ -38,6 +38,7 @@ class SearchHistoryItemResponse(BaseModel):
     fallback: Optional[str] = None
     parseMs: Optional[int] = None
     retrievalMs: Optional[int] = None
+    guest: bool = False
 
 
 class SearchHistoryListResponse(BaseModel):
@@ -71,6 +72,7 @@ async def get_history(
     cursor: Optional[str] = None,
     client: Optional[str] = None,
     kind: Literal["search", "meme_text", "all"] = "search",
+    includeGuests: bool = False,     # searches of signed-out visitors, as on the discovery endpoints
     repo: HistoryRepository = Depends(get_history_repo),
 ):
     cursor_searched_at, cursor_id = _decode_cursor(cursor)
@@ -80,6 +82,7 @@ async def get_history(
         cursor_id=cursor_id,
         client=client,
         kind=kind,
+        include_guests=includeGuests,
     )
     has_next = len(rows) > limit
     rows = rows[:limit]
@@ -100,6 +103,7 @@ async def get_history(
             fallback=r.fallback,
             parseMs=r.parse_ms,
             retrievalMs=r.retrieval_ms,
+            guest=r.guest,
         )
         for r in rows
     ]

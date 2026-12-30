@@ -202,7 +202,14 @@ def test_backend_environment_is_prod_and_holds_no_literal_secret(stack):
     for key in ("DATABASE_URL", "APP_ENV"):
         assert env[key].startswith("${")  # always taken from the env file
     assert set(env) == {"APP_ENV", "APP_STAGE", "DATABASE_URL", "BASE_PATH", "BUG_REPORTS_PATH", "CONTRIBUTIONS_INBOX_PATH",
-                        "PROMETHEUS_MULTIPROC_DIR", *AUTH_REQUIRED, *AUTH_OPTIONAL}
+                        "PROMETHEUS_MULTIPROC_DIR", "AUTH__ANONYMOUS_ACCESS", *AUTH_REQUIRED, *AUTH_OPTIONAL}
+
+
+def test_guest_access_is_opened_by_the_env_file_only_and_is_closed_without_it(stack):
+    """Releasing an image never opens an environment (#342): the variable defaults to closed, also when left empty."""
+    assert stack["services"]["backend"]["environment"]["AUTH__ANONYMOUS_ACCESS"] == "${AUTH_ANONYMOUS_ACCESS:-closed}"
+    for name in ("metrics", "migrate"):
+        assert "AUTH__ANONYMOUS_ACCESS" not in stack["services"][name].get("environment", {})
 
 
 AUTH_REQUIRED = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AUTH_STATE_SECRET")

@@ -105,6 +105,9 @@ services:
       GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:?set GOOGLE_OAUTH_CLIENT_SECRET}
       AUTH_STATE_SECRET: ${AUTH_STATE_SECRET:?set AUTH_STATE_SECRET (random, at least 32 characters)}
       AUTH_BOOTSTRAP_ADMIN_EMAIL: ${AUTH_BOOTSTRAP_ADMIN_EMAIL:-}
+      # Guest access (#342, README "Guest access"): `guest` opens viewing and search to signed-out visitors. Read from the env file, not
+      # from the image, so that releasing never opens and closing needs no build. An image from before #342 does not start with `guest`.
+      AUTH__ANONYMOUS_ACCESS: ${AUTH_ANONYMOUS_ACCESS:-closed}
       # Android sign-in (auth A7a, optional): comma-separated Android OAuth client ids; when set, an app ID token's azp must be one of them.
       GOOGLE_OAUTH_ANDROID_CLIENT_IDS: ${GOOGLE_OAUTH_ANDROID_CLIENT_IDS:-}
     volumes:

@@ -25,6 +25,19 @@ describe("sign-in screen in Russian", () => {
     expectNoLatin(container)
   })
 
+  it("has no English text with guest access", () => {
+    const { container } = renderRussian(
+      <MemoryRouter initialEntries={["/signin"]}><SignInPage /></MemoryRouter>,
+      {
+        auth: { status: "anonymous", user: null },
+        features: { auth: { googleWebClientId: null, anonymousAccess: "closed", guestAccess: true } },
+      },
+    )
+    expect(screen.getByText("Смотреть мемы может каждый. Аккаунты только по приглашению.")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Продолжить без входа" })).toBeInTheDocument()
+    expectNoLatin(container)
+  })
+
   it("shows the switch in a corner, and it switches the screen", () => {
     signIn("/signin")
     expect(corner()).toHaveClass("absolute", "right-4", "top-4")

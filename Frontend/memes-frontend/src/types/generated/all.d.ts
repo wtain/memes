@@ -1072,6 +1072,10 @@ export interface SearchHistoryItem {
   query?: string;
   client: string;
   resultCount: number;
+  /**
+   * The search came from a signed-out visitor
+   */
+  guest?: boolean;
   tags: SearchHistoryTag[];
   [k: string]: unknown;
 }
@@ -1884,7 +1888,7 @@ export interface CapabilitiesResponse {
   [k: string]: unknown;
 }
 /**
- * How a client signs in to this backend. On dev both values are fixed (null, browse): dev enforces nothing.
+ * How a client signs in to this backend. On dev the values are fixed (null, browse, false): dev enforces nothing.
  *
  * This interface was referenced by `AllSchema`'s JSON-Schema
  * via the `definition` "CapabilitiesAuth".
@@ -1895,9 +1899,13 @@ export interface CapabilitiesAuth {
    */
   googleWebClientId: string | null;
   /**
-   * auth.anonymous_access: closed = a signed-out visitor gets only the sign-in screen; browse = a signed-out visitor can browse
+   * closed = a signed-out visitor gets only the sign-in screen (always so on prod, see guestAccess); browse = a signed-out visitor can browse (dev)
    */
   anonymousAccess: "closed" | "browse";
+  /**
+   * True on prod with auth.anonymous_access: guest: a signed-out visitor may view and search. False on dev
+   */
+  guestAccess?: boolean;
 }
 /**
  * Body of POST /api/telemetry/pageview: one page visit. A page outside the server's allowlist, or an unknown client, is counted as other

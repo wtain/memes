@@ -8,6 +8,7 @@ import { MemeDetailsModal } from "./MemeDetailsModal"
 import { neighborsOf } from "./memeNeighbors"
 import { Button, EmptyState, MemeCardSkeleton } from "../ui"
 import { useWindowedPagination, type FetchPageFn } from "../hooks/useWindowedPagination"
+import { loadErrorKey } from "../utils/loadErrorKey"
 import type { MemesApi } from "../api/MemesApi"
 import type { Facet, Meme } from "../types/generated/all"
 
@@ -92,7 +93,7 @@ export function MemesList({ memesApi, filter, onFacetsChanged, onSearchId, tagFi
 
   const resetKey = `${filter ?? ""}:${JSON.stringify(tagFilters ?? {})}:${listUntagged}:${listFlagged}:${listNoOcr}:${listRecommendations}`
 
-  const { items, firstItemIndex, hasMoreForward, hasMoreBackward, loading, error, retry, loadForward, loadBackward } = useWindowedPagination({
+  const { items, firstItemIndex, hasMoreForward, hasMoreBackward, loading, error, failure, retry, loadForward, loadBackward } = useWindowedPagination({
     fetchPage,
     resetKey,
   })
@@ -161,12 +162,12 @@ export function MemesList({ memesApi, filter, onFacetsChanged, onSearchId, tagFi
       )}
 
       {error && items.length === 0 && (
-        <EmptyState tone="error" title={t("list.loadFailed")} action={<Button onClick={retry}>{t("common.tryAgain")}</Button>} />
+        <EmptyState tone="error" title={t(loadErrorKey(failure, "list.loadFailed"))} action={<Button onClick={retry}>{t("common.tryAgain")}</Button>} />
       )}
 
       {error && items.length > 0 && (
         <div role="alert" className="flex items-center justify-center gap-3 py-4 text-sm">
-          <span>{t("list.loadFailed")}</span>
+          <span>{t(loadErrorKey(failure, "list.loadFailed"))}</span>
           <Button onClick={retry}>{t("common.tryAgain")}</Button>
         </div>
       )}

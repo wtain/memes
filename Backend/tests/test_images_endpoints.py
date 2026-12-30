@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
+from fastapi import Response
 from fastapi.testclient import TestClient
 from fastapi import FastAPI
 
@@ -1320,6 +1321,27 @@ class TestGetImage:
         assert "filename*=UTF-8''" in result
         # Verify URL encoding of Cyrillic characters
         assert "%D0%BC%D0%B5%D0%BC" in result  # encoded мем
+
+    @pytest.mark.parametrize("prod", [False, True])
+    def test_get_image_is_named_by_its_id_on_prod(self, client_with_db_mock, monkeypatch, prod):
+        """The route is open and cannot tell who asks, so on prod nobody gets the file name, only its extension."""
+        client, _ = client_with_db_mock
+        monkeypatch.setattr('Backend.app.api.images.is_prod', lambda: prod)
+        image_id = "0f8fad5b-d9cb-469f-a165-70867728950e"
+        repo = AsyncMock()
+        repo.get_filename.return_value = "Jane Doe passport.PNG"
+
+        with patch('Backend.app.api.images.ImageRepository', return_value=repo), \
+                patch('Backend.app.api.images.image_exists', return_value=True), \
+                patch('Backend.app.api.images.get_image_path', return_value=MagicMock()), \
+                patch('Backend.app.api.images.FileResponse') as file_response:
+            file_response.return_value = Response()
+            assert client.get(f"/api/images/{image_id.upper()}").status_code == 200
+
+        disposition = file_response.call_args.kwargs["headers"]["Content-Disposition"]
+        expected = f"{image_id}.png" if prod else "Jane%20Doe%20passport.PNG"
+        assert disposition.endswith(f"filename*=UTF-8''{expected}")
+        assert ("passport" in disposition) is not prod
 
     def test_get_image_mime_type_detection(self, client_with_db_mock):
         """Test MIME type detection for different file extensions."""

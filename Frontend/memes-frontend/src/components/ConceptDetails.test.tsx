@@ -69,6 +69,25 @@ describe('ConceptDetails', () => {
     await waitFor(() => expect(screen.queryByText('Loading...')).not.toBeInTheDocument())
   })
 
+  it('drops an old failure when a later fetch of the same concept succeeds', async () => {
+    const meme = { id: 'meme-1', imageUrl: '/img.jpg', text: [], tags: [], flagged: false }
+    const getTopImagesForConcept = vi.fn()
+      .mockRejectedValueOnce(new Error('down'))
+      .mockResolvedValue({ items: [meme], hasNext: false })
+    const api = makeMockApi({ getTopImagesForConcept })
+    const view = (concept: Concept) => <MemoryRouter><ConceptDetails concept={concept} memesApi={api} /></MemoryRouter>
+    const { rerender } = render(view({ id: 1, name: 'cats' }))
+    await screen.findByRole('button', { name: 'Try again' })
+
+    rerender(view({ id: 2, name: 'dogs' }))
+    await act(async () => {})
+    rerender(view({ id: 1, name: 'cats' }))
+    await act(async () => {})
+
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
+    expect(getCardImg('meme-1')).toBeInTheDocument()
+  })
+
   it('re-fetches when concept ID changes', async () => {
     const api = makeMockApi()
     const conceptA: Concept = { id: 1, name: 'cats' }
