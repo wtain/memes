@@ -154,3 +154,21 @@ async def test_the_command_takes_include_guests(db_session, capsys, command):
     args = cli.build_parser().parse_args([command, "--env", "general", "--include-guests"])
     assert await cli._run_session(db_session, args) == 0
     assert marker in capsys.readouterr().out
+
+
+async def test_a_guest_row_between_two_signed_in_ones_does_not_split_their_miss_session(db_session):
+    await anchor(db_session)
+    await hist(db_session, "mine", 5, client="android")
+    await hist(db_session, "theirs", 5, client="android", guest=True, at=T + timedelta(minutes=1))
+    await hist(db_session, "mine", 5, client="android", at=T + timedelta(minutes=2))
+    mine = (await misses(db_session, include_guests=True))["mine"]
+    assert (mine.times, mine.searches) == (1, 2.0)
+
+
+async def test_a_guest_row_does_not_bridge_the_gap_between_two_signed_in_miss_sessions(db_session):
+    await anchor(db_session)
+    await hist(db_session, "mine", 5, client="android")
+    await hist(db_session, "theirs", 5, client="android", guest=True, at=T + timedelta(minutes=4))
+    await hist(db_session, "mine", 5, client="android", at=T + timedelta(minutes=8))
+    mine = (await misses(db_session, include_guests=True, gap_minutes=5))["mine"]
+    assert (mine.times, mine.searches) == (2, 1.0)

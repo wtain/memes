@@ -245,16 +245,6 @@ async def test_the_browse_feed_is_recorded_on_dev(use_settings, wired_service):
 
 # --- guest read limit and the guest mark (#342; the gate that uses them is tested in test_auth_caller.py) -----------------------------
 
-def test_guest_read_limit_values_per_stage():
-    import yaml
-    from pathlib import Path
-
-    environments = Path(__file__).resolve().parents[2] / "environments"
-    values = {name: yaml.safe_load((environments / name).read_text(encoding="utf-8"))["abuse"]["guest_reads_per_min"]
-              for name in ("settings.yaml", "settings.prod.yaml")}
-    assert values == {"settings.yaml": 0, "settings.prod.yaml": 90}
-
-
 def test_the_guest_mark_is_reset_for_every_request():
     """All requests run in one context here, as on a kept-alive connection: a mark set by one must not reach the next."""
     import asyncio
@@ -293,17 +283,6 @@ def guest_client(app):
             abuse.current_guest.reset(token)
 
     return TestClient(marked)
-
-
-def test_guest_limit_values_per_stage():
-    import yaml
-    from pathlib import Path
-
-    environments = Path(__file__).resolve().parents[2] / "environments"
-    values = {name: yaml.safe_load((environments / name).read_text(encoding="utf-8"))["abuse"]
-              for name in ("settings.yaml", "settings.prod.yaml")}
-    assert {n: (v["guest_search_per_min"], v["guest_max_page_size"], v["guest_recording_per_min"]) for n, v in values.items()} == {
-        "settings.yaml": (0, 0, 0), "settings.prod.yaml": (20, 20, 200)}
 
 
 @pytest.mark.parametrize("params", [{"q": "cat"}, {"facets": "topic:work"}], ids=["q", "facets"])

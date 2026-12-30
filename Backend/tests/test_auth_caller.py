@@ -567,6 +567,7 @@ def recording_app(monkeypatch, store):
     router = make_router(prefix="/images")
     router.get("")(images_api.get_images)
     router.get("/{image_id}/similar")(images_api.get_similar_images)
+    router.get("/meme/{image_id}")(images_api.get_meme)
     app = FastAPI()
     app.add_middleware(ClientContextMiddleware)
     app.include_router(router, prefix="/api")
@@ -664,3 +665,46 @@ def test_a_guest_description_similar_view_draws_on_the_search_limit(recording_ap
     assert [client.get(url).status_code for _ in range(3)] == [200] * 3     # the image source is an indexed cheap read
     signed_in = {"Authorization": "Bearer tok"}
     assert [client.get(url, params={"source": source}, headers=signed_in).status_code for _ in range(3)] == [200] * 3
+
+
+# the guest limits are per client address (#342)
+
+FIRST_ADDRESS, SECOND_ADDRESS = ("203.0.113.1", 50000), ("203.0.113.2", 50000)
+SPOOFED = {"X-Forwarded-For": "198.51.100.9"}
+
+
+def client_at(client, address):
+    return TestClient(client.app, base_url="https://testserver", client=address)
+
+
+def test_the_guest_read_limit_is_per_client_address(guest_app, store):
+    client = guest_app("guest")
+    first, second = client_at(client, FIRST_ADDRESS), client_at(client, SECOND_ADDRESS)
+    assert [first.get(GUEST_URL).status_code for _ in range(91)] == [200] * 90 + [429]
+    assert first.get(GUEST_URL, headers=SPOOFED).status_code == 429     # the header is not what names a client
+    assert second.get(GUEST_URL).status_code == 200
+
+
+def test_the_guest_search_limit_is_per_client_address(recording_app, store, monkeypatch):
+    client = recording_app[0]
+    monkeypatch.setattr(abuse.settings, "values", {"abuse.guest_search_per_min": 1})
+    first, second = client_at(client, FIRST_ADDRESS), client_at(client, SECOND_ADDRESS)
+    search = {"url": "/api/images", "params": {"q": "cat"}}
+    assert [first.get(**search).status_code for _ in range(2)] == [200, 429]
+    assert first.get(**search, headers=SPOOFED).status_code == 429
+    assert second.get(**search).status_code == 200
+
+
+def test_an_anonymous_visitor_opens_a_meme_through_the_gate_and_is_not_shown_its_note(recording_app, store):
+    client, repo = recording_app[0], recording_app[3]
+    repo.get_meme_data.return_value = ("a.jpg", ["text"], [])
+    repo.get_is_flagged.return_value = False
+    repo.get_description_note.return_value = "the owner's note"
+    store.add("tok")
+    url = f"/api/images/meme/{uuid.uuid4()}"
+
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert response.json()["originalFileName"] == "a.jpg" and response.json()["descriptionNote"] is None
+    assert client.get(url, headers={"Authorization": "Bearer tok"}).json()["descriptionNote"] == "the owner's note"

@@ -39,6 +39,7 @@ BAD_SEARCH = {
 BAD_RECOMMENDATIONS = {
     **UNREADABLE,
     "no hash": encoded({"seed": 1}), "seed not a number": encoded({"seed": "1", "last_hash": "abc"}),
+    "seed is true": encoded({"seed": True, "last_hash": "abc"}), "hash of 33 characters": encoded({"seed": 1, "last_hash": "a" * 33}),
     "hash not text": encoded({"seed": 1, "last_hash": 5}), "hash with a nul": encoded({"seed": 1, "last_hash": "ab\x00"}),
     "hash not hex": encoded({"seed": 1, "last_hash": "zz"}),
 }

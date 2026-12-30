@@ -103,7 +103,6 @@ GUEST_ROUTES = {
 
 def test_guest_route_list_is_exact():
     assert {key for key, verdict in ROUTE_POLICY.items() if verdict == GUEST} == GUEST_ROUTES
-    assert len(GUEST_ROUTES) == 14
 
 
 def test_verdict_counts_are_11_anon_14_guest_5_user_6_contributor_8_admin_and_88_dev_only_of_132():
