@@ -153,8 +153,8 @@ class MemeFromTextService:
     async def _hydrate(self, items: list[dict]) -> list[str]:
         """Replace each item's `imageId` by the `meme` object (filename, flagged, OCR text, tags) and return the ids kept.
 
-        The candidate list may come from the pipeline's cache, so on prod an image hidden since it was computed (#343) has
-        no basics row: its item is removed."""
+        On prod an image hidden between the pipeline's answer and this read (#343) has no basics row: its item is removed.
+        A cached answer has already forgotten the memes hidden since it was computed (`withdrawn_ids`)."""
         ids = {item["imageId"] for item in items}
         basics = await self.retrieval_repository.load_basics(ids) if ids else {}
         if apply_hidden():

@@ -1,7 +1,7 @@
 import { useContext, useId, useState } from "react"
 import type { MemesApi } from "../api/MemesApi"
 import { DialogShell } from "../contributions/DialogShell"
-import { FeaturesContext } from "../features/useFeature"
+import { FeaturesContext, useFeature } from "../features/useFeature"
 import { useI18n } from "../i18n/useI18n"
 import { Button } from "../ui"
 
@@ -9,13 +9,15 @@ const NOTE_MAX_CHARS = 500
 
 type Props = { memesApi: MemesApi; imageId: string; onHidden: () => void }
 
-/** The takedown switch (#343), for an admin on prod only: dev keeps showing hidden memes. */
+/** The takedown switch (#343), on prod only (dev keeps showing hidden memes) and only when the backend says the caller
+ * may use it. */
 export function HideMemeControl({ memesApi, imageId, onHidden }: Props) {
-  const { stage, role } = useContext(FeaturesContext)
+  const { stage } = useContext(FeaturesContext)
+  const mayHide = useFeature("hiddenMemes")
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
 
-  if (stage !== "prod" || role !== "admin") return null
+  if (stage !== "prod" || !mayHide) return null
 
   return (
     <div className="mt-4 flex justify-end">

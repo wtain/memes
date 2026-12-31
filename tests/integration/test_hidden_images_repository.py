@@ -41,6 +41,18 @@ async def test_unhide_closes_the_row_and_a_new_hide_opens_another(db_session):
     assert len(rows) == 2 and [note for note, closed in rows if closed is None] == ["again"]
 
 
+async def test_unhide_leaves_the_history_of_earlier_takedowns_alone(db_session):
+    repo, image = HiddenImagesRepository(db_session), await _image(db_session)
+    first_admin, second_admin = uuid.uuid4(), uuid.uuid4()
+    await repo.hide(image.id, first_admin, "first")
+    await repo.unhide(image.id, first_admin)
+    await repo.hide(image.id, first_admin, "second")
+    await repo.unhide(image.id, second_admin)
+    closed_by = (await db_session.execute(select(HiddenImage.note, HiddenImage.unhidden_by)
+                                          .where(HiddenImage.image_id == image.id))).all()
+    assert dict(closed_by) == {"first": first_admin, "second": second_admin}
+
+
 async def test_image_known_and_filename_of_hidden(db_session, monkeypatch):
     monkeypatch.setattr(config.stage, "STAGE", "prod")  # the admin reads must see what prod hides
     repo, image = HiddenImagesRepository(db_session), await _image(db_session)

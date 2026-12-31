@@ -24,6 +24,7 @@ from Backend.app.repositories.concept_repository import ConceptRepository
 from Backend.app.repositories.image_repository import ImageRepository
 from Backend.app.repositories.recommendations_repository import RecommendationsRepository
 from Backend.app.services.meme_from_text_service import MemeFromTextService
+from repository.hidden_images import HiddenImagesRepository
 from repository.meme_profiles import MemeProfileRepository, ProfileData, ProfileMeta
 from repository.meme_retrieval import MemeRetrievalRepository
 from retrieval.model import Filters
@@ -170,6 +171,14 @@ async def test_reply_search_drops_a_hidden_meme_from_cached_candidates(world):
     assert [item["meme"]["id"] for item in items] == [str(world.shown.id)]
 
 
+async def test_withdrawn_ids_are_the_hidden_ones_on_prod_only(world, monkeypatch):
+    repo = MemeRetrievalRepository(world.session)
+    ids = [str(world.shown.id), str(world.gone.id)]
+    assert await repo.withdrawn_ids(ids) == {str(world.gone.id)}
+    monkeypatch.setattr(config.stage, "STAGE", "dev")
+    assert await repo.withdrawn_ids(ids) == set()
+
+
 async def test_lookups_about_a_hidden_image_answer_as_for_an_unknown_one(world):
     repo, gone = ImageRepository(world.session), str(world.gone.id)
     for lookup in (repo.get_filename, repo.get_status, repo.get_popularity, repo.get_share_info, repo.get_embedding,
@@ -214,6 +223,8 @@ async def test_unhidden_comes_back(world):
     rows, _ = await _browse(world)
     assert world.gone.id in [r.id for r in rows]
     assert await ImageRepository(world.session).get_filename(str(world.gone.id)) == world.gone.filename
+    assert world.gone.id in [r.id for r in await ImageRepository(world.session).get_trending_window(None, None, None, 50)]
+    assert await HiddenImagesRepository(world.session).hidden_among([world.gone.id]) == set()
 
 
 # --- through the real routers ----------------------------------------------------------------------------------------

@@ -267,7 +267,8 @@ On the prod site, signed in as an admin. No VPS work, no release, and nothing is
 
 1. Open the meme's page, press **Hide meme**, add a reason if you like (only admins see it) and confirm. An address or id of
    the meme is enough to reach its page: `https://<host>/memes/<id>`.
-2. Check it in a private window: `https://<host>/api/images/<id>` answers 404, and so do the meme page and its share link.
+2. Check it in a private window: `https://<host>/api/images/<id>` and the share link (`https://<host>/api/share/<id>`)
+   answer 404. The meme page says it is not found where guests may browse, and asks to sign in where they may not.
 3. **Duplicates are separate memes.** Look for other copies (search for its words, open "similar" before hiding, or check
    the duplicate clusters on dev) and hide each one.
 4. A browser or app that already holds the picture may show it for **up to a day**; after that it asks the server again and

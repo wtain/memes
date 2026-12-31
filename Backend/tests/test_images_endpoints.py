@@ -13,6 +13,7 @@ Endpoints tested:
 - get_duplicate_decisions
 - get_image (file download)
 """
+import os
 import uuid
 from datetime import datetime, timezone
 
@@ -1958,6 +1959,42 @@ class TestImageCaching:
         etag = serve(prod=True).headers["etag"]
         response = serve(prod=True, filename=None, headers={"If-None-Match": etag})
         assert response.status_code == 404
+
+    @pytest.mark.parametrize("form", ["x{}", "{}x", '"a", x{}'])
+    def test_a_tag_that_only_contains_the_current_one_gets_the_file(self, serve, form):
+        etag = serve(prod=True).headers["etag"]
+        assert serve(prod=True, headers={"If-None-Match": form.format(etag)}).status_code == 200
+
+    def test_a_piece_of_the_current_tag_gets_the_file(self, serve):
+        etag = serve(prod=True).headers["etag"]
+        assert serve(prod=True, headers={"If-None-Match": etag[1:-1]}).status_code == 200
+
+    @pytest.mark.parametrize("change", ["time", "size"])
+    def test_a_changed_file_gets_a_new_tag(self, serve, tmp_path, change):
+        picture = tmp_path / "a.jpg"
+        before = serve(prod=True).headers["etag"]
+        stat = picture.stat()
+        if change == "size":
+            picture.write_bytes(b"JPEG-BYTES-AND-MORE")
+        os.utime(picture, ns=(stat.st_atime_ns, stat.st_mtime_ns + (10 ** 9 if change == "time" else 0)))
+        response = serve(prod=True, headers={"If-None-Match": before})
+        assert response.status_code == 200 and response.headers["etag"] != before
+
+    def test_a_304_is_counted(self, serve, monkeypatch):
+        etag = serve(prod=True).headers["etag"]
+        counted = []
+        monkeypatch.setattr("Backend.app.api.images.metrics_enabled", lambda: True)
+        monkeypatch.setattr("Backend.app.observability.metrics.record_image", counted.append)
+        assert serve(prod=True, headers={"If-None-Match": etag}).status_code == 304
+        assert 304 in counted
+
+    def test_a_file_that_cannot_be_statted_for_the_tag_is_still_served(self, serve, monkeypatch):
+        def refuse(stat_result):
+            raise OSError("gone")
+
+        monkeypatch.setattr("Backend.app.api.images.image_etag", refuse)
+        response = serve(prod=True)
+        assert response.status_code == 200 and response.content == b"JPEG-BYTES"
 
     def test_dev_is_unchanged(self, serve):
         etag = serve(prod=False).headers["etag"]

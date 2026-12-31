@@ -8,9 +8,12 @@ import { makeMockApi, DEFAULT_MOCK_MEME } from "../test/mockApi"
 import { expectNoLatin, renderRussian } from "../test/russian"
 import type { Role } from "../features/capabilities"
 import type { Stage } from "../features/visibility"
+import type { CapabilitiesFeatures } from "../types/generated/all"
 
-function features(stage: Stage, role: Role | null): FeaturesValue {
-  return { stage, role, capabilities: null, auth: null, status: "ready", reload: () => undefined }
+const MAY_HIDE = { hiddenMemes: true } as CapabilitiesFeatures
+
+function features(stage: Stage, role: Role | null, capabilities = role === "admin" ? MAY_HIDE : null): FeaturesValue {
+  return { stage, role, capabilities, auth: null, status: "ready", reload: () => undefined }
 }
 
 function renderControl(stage: Stage, role: Role | null, api = makeMockApi()) {
@@ -31,6 +34,32 @@ describe("HideMemeControl", () => {
       renderControl(stage, role)
       expect(screen.queryByRole("button")).not.toBeInTheDocument()
     })
+
+  it.each<[string, CapabilitiesFeatures | null]>([["a backend without the feature", {} as CapabilitiesFeatures], ["no capabilities answer", null]])(
+    "renders nothing on prod for an admin with %s", (_, capabilities) => {
+      render(
+        <FeaturesContext.Provider value={features("prod", "admin", capabilities)}>
+          <HideMemeControl memesApi={makeMockApi()} imageId="i1" onHidden={() => undefined} />
+        </FeaturesContext.Provider>,
+      )
+      expect(screen.queryByRole("button")).not.toBeInTheDocument()
+    })
+
+  it("cannot be confirmed twice while the request runs, and can be retried after a failure", async () => {
+    let fail: (reason: Error) => void = () => undefined
+    const hideMeme = vi.fn().mockImplementation(() => new Promise<void>((_, reject) => { fail = reject }))
+    renderControl("prod", "admin", makeMockApi({ hideMeme }))
+    fireEvent.click(screen.getByRole("button", { name: "Hide meme" }))
+    const confirm = screen.getByRole("button", { name: "Hide" })
+    fireEvent.click(confirm)
+    expect(confirm).toBeDisabled()
+    fail(new Error("x"))
+    await screen.findByRole("alert")
+    expect(confirm).toBeEnabled()
+    fireEvent.click(confirm)
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+    expect(hideMeme).toHaveBeenCalledTimes(2)
+  })
 
   it("sends the trimmed note after a confirmation", async () => {
     const { api, onHidden } = renderControl("prod", "admin")
@@ -70,7 +99,7 @@ describe("HideMemeControl", () => {
 
   it("is in Russian", () => {
     const { container } = renderRussian(<HideMemeControl memesApi={makeMockApi()} imageId="i1" onHidden={() => undefined} />,
-      { features: { role: "admin" } })
+      { features: { stage: "prod", role: "admin", capabilities: MAY_HIDE } })
     fireEvent.click(screen.getByRole("button"))
     expectNoLatin(container)
   })
@@ -113,6 +142,21 @@ describe("MemePage after hiding", () => {
     await screen.findByText(`Meme ${DEFAULT_MOCK_MEME.id}`)
     expect(api.unhideMeme).toHaveBeenCalledWith(DEFAULT_MOCK_MEME.id)
     expect(api.getMeme).toHaveBeenCalledTimes(2)
+  })
+
+  it("Undo cannot be pressed twice, and an old failure goes away on retry", async () => {
+    let fail: (reason: Error) => void = () => undefined
+    const unhideMeme = vi.fn().mockImplementation(() => new Promise<void>((_, reject) => { fail = reject }))
+    renderPage(makeMockApi({ unhideMeme }))
+    await hide()
+    const undo = screen.getByRole("button", { name: "Undo" })
+    fireEvent.click(undo)
+    expect(undo).toBeDisabled()
+    fail(new Error("x"))
+    await screen.findByRole("alert")
+    expect(undo).toBeEnabled()
+    fireEvent.click(undo)
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
   })
 
   it("stays on the notice and says so when Undo fails", async () => {
