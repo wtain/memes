@@ -1261,7 +1261,8 @@ export interface StatisticsResponse {
  * via the `definition` "HealthResponse".
  */
 export interface HealthResponse {
-  status: string;
+  backend: boolean;
+  database: boolean;
   [k: string]: unknown;
 }
 /**

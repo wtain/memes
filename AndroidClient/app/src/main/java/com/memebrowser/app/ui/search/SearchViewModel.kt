@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -51,15 +54,23 @@ class SearchViewModel @Inject constructor(
     private val settings: AppSettingsStore
 ) : ViewModel() {
 
+    private val selectedBaseUrl = envRepo.environmentsWithSelection.mapNotNull { envs ->
+        (envs.firstOrNull { it.isSelected } ?: envs.firstOrNull())?.environment?.baseUrl
+    }
+
     private val _state = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = _state.asStateFlow()
 
     private var searchJob: Job? = null
     private val queryPerEnv = mutableMapOf<String, String>()
     private var currentEnvId: String? = null
+    private var healthJob: Job? = null
 
     init {
-        checkHealth()
+        // The drawer's status belongs to the selected server: check again on a switch or an address edit.
+        viewModelScope.launch {
+            selectedBaseUrl.distinctUntilChanged().collect { checkHealth() }
+        }
         viewModelScope.launch {
             settings.gridMinSizeDp.collect { dp -> _state.update { it.copy(gridMinSizeDp = dp) } }
         }
@@ -145,9 +156,12 @@ class SearchViewModel @Inject constructor(
     }
 
     fun checkHealth() {
-        viewModelScope.launch {
+        healthJob?.cancel()
+        healthJob = viewModelScope.launch {
             _state.update { it.copy(healthStatus = HealthStatus.Unknown) }
-            repo.health()
+            val result = repo.healthCheck(selectedBaseUrl.first())
+            ensureActive() // a cancelled check must not report the previous server's result
+            result
                 .onSuccess { _state.update { it.copy(healthStatus = HealthStatus.Online) } }
                 .onFailure { _state.update { it.copy(healthStatus = HealthStatus.Offline) } }
         }
