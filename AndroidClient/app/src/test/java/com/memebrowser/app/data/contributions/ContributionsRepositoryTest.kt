@@ -374,6 +374,19 @@ class ContributionsRepositoryTest {
         assertTrue(view.isDecided)
     }
 
+    @Test
+    fun aRowWithoutAPictureLinkHasNoPicture() {
+        fun view(imageUrl: String?) = ContributionMapper.view(
+            com.memebrowser.app.data.model.Contribution(
+                id = contributionId, kind = "note", imageId = contributionId, imageUrl = imageUrl,
+                payload = json("{}") as kotlinx.serialization.json.JsonObject,
+                status = "pending", createdAt = "t", statusChangedAt = "t", decision = null,
+            ),
+        )!!
+        assertTrue(view("/api/images/$contributionId").hasPicture)
+        assertFalse(view(null).hasPicture)
+    }
+
     private fun json(text: String) = NetworkModule.json.parseToJsonElement(text)
 
     @Test

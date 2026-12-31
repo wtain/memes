@@ -257,6 +257,20 @@ async def test_a_withdrawn_meme_leaves_the_cluster_size_of_a_cached_answer():
 
 
 @pytest.mark.asyncio
+async def test_a_withdrawn_cluster_representative_leaves_its_duplicates_in_a_cached_answer():
+    repository = FakeRepository([make_candidate("a", cosine=0.85, cluster_id=7),
+                                 make_candidate("b", cosine=0.65, cluster_id=7)])
+    pipeline = _pipeline()
+    first = await pipeline.search(SearchRequest("hi"), repository)
+    assert [i.scored.candidate.image_id for i in first.items] == ["a"]
+
+    repository.withdrawn = {"a"}
+    again = await pipeline.search(SearchRequest("hi"), repository)
+    assert again.meta["cacheHit"]
+    assert [(i.scored.candidate.image_id, i.cluster_size) for i in again.items] == [("b", 1)]
+
+
+@pytest.mark.asyncio
 async def test_the_cache_expires_and_depends_on_text_filters_and_restriction():
     clock = Clock()
     repository = FakeRepository(_candidates())

@@ -140,7 +140,7 @@ The takedown switch (#343). A hidden meme stays in the database and on disk; on 
 
 | Route | Verdict | Body | Response |
 |---|---|---|---|
-| `POST /api/images/meme/{id}/hide` | `admin` | `{note?}` (at most 500 characters, shown to admins only) | `204`, also when already hidden (the first note is kept); `404` for an image this database does not have |
+| `POST /api/images/meme/{id}/hide` | `admin` | JSON body, required: `{"note"?: string}`, `{}` for no note (at most 500 characters, shown to admins only) | `204`, also when already hidden (the first note is kept); `404` for an image this database does not have |
 | `POST /api/images/meme/{id}/unhide` | `admin` | | `204`, also when it was not hidden |
 | `GET /api/hidden-images?cursor=&limit=` | `admin` | | `200` `{items: [{imageId, imageUrl, note, hiddenAt, hiddenBy}], nextCursor}`, newest first; `limit` 1 to 100 (default 50); `imageUrl` is `null` when this database has no such image, `hiddenBy` (a display name) when it has no such account; `Cache-Control: private, no-store` |
 | `GET /api/hidden-images/{id}/image` | `admin` | | The file of a hidden meme, `Cache-Control: private, no-store`; `404` when it is not hidden or the file is missing |

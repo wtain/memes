@@ -153,7 +153,9 @@ def test_list_pages_and_matches_the_schema(world):
 
 
 @pytest.mark.parametrize("cursor", ["###", base64.urlsafe_b64encode(b"{}").decode(),
-                                    base64.urlsafe_b64encode(b'{"at": "x", "id": "y"}').decode()])
+                                    base64.urlsafe_b64encode(b'{"at": "x", "id": "y"}').decode(),
+                                    base64.urlsafe_b64encode(b'{"at": "2026-12-30T00:00:00",'
+                                                             b' "id": "11111111-2222-3333-4444-555555555555"}').decode()])
 def test_a_cursor_the_server_did_not_make_is_422(world, cursor):
     _, client = world
     assert client.get("/api/hidden-images", params={"cursor": cursor}).status_code == 422

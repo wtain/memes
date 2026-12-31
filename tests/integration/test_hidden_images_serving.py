@@ -24,6 +24,7 @@ from Backend.app.repositories.concept_repository import ConceptRepository
 from Backend.app.repositories.image_repository import ImageRepository
 from Backend.app.repositories.recommendations_repository import RecommendationsRepository
 from Backend.app.services.meme_from_text_service import MemeFromTextService
+from repository.hidden_images import HiddenImagesRepository
 from repository.meme_profiles import MemeProfileRepository, ProfileData, ProfileMeta
 from repository.meme_retrieval import MemeRetrievalRepository
 from retrieval.model import Filters
@@ -222,6 +223,8 @@ async def test_unhidden_comes_back(world):
     rows, _ = await _browse(world)
     assert world.gone.id in [r.id for r in rows]
     assert await ImageRepository(world.session).get_filename(str(world.gone.id)) == world.gone.filename
+    assert world.gone.id in [r.id for r in await ImageRepository(world.session).get_trending_window(None, None, None, 50)]
+    assert await HiddenImagesRepository(world.session).hidden_among([world.gone.id]) == set()
 
 
 # --- through the real routers ----------------------------------------------------------------------------------------

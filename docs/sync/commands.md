@@ -135,7 +135,7 @@ Writes `files-promoted.json` into its apply run folder; `sync.promote` reads it.
 
 ## `python -m sync.pull --env E [options]`
 
-Pulls the seven class P tables (and bug-report files) from prod into dev's mirror. Details: [pull.md](pull.md).
+Pulls the nine class P tables (and bug-report files) from prod into dev's mirror. Details: [pull.md](pull.md).
 
 | Flag | Meaning |
 |---|---|

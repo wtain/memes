@@ -56,6 +56,26 @@ describe("HiddenMemesPage", () => {
     expect(screen.getByText("asked to remove")).toBeInTheDocument()
   })
 
+  it("cannot unhide twice while the request runs, and an old failure goes away on retry", async () => {
+    let fail: (reason: Error) => void = () => undefined
+    const unhideMeme = vi.fn().mockImplementation(() => new Promise<void>((_, reject) => { fail = reject }))
+    setup({ listHiddenMemes: listOf(row()), unhideMeme })
+    const unhide = await screen.findByRole("button", { name: "Unhide m1" })
+    fireEvent.click(unhide)
+    expect(unhide).toBeDisabled()
+    fail(new Error("x"))
+    await screen.findByRole("alert")
+    expect(unhide).toBeEnabled()
+    fireEvent.click(unhide)
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument()
+  })
+
+  it("does not say nothing is hidden while there are more pages", async () => {
+    setup({ listHiddenMemes: vi.fn().mockResolvedValue({ items: [], nextCursor: "c2" }) })
+    expect(await screen.findByRole("button", { name: "Load more" })).toBeInTheDocument()
+    expect(screen.queryByText("Nothing is hidden.")).not.toBeInTheDocument()
+  })
+
   it("loads the next page with the cursor", async () => {
     // By argument, not by call count: StrictMode mounts the effect twice.
     const list = vi.fn().mockImplementation(async (cursor?: string) =>
