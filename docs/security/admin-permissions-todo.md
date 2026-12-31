@@ -196,6 +196,13 @@ name or id in free text. `people_actions_total{action}` counts them. On dev ever
 (people are managed on prod; the next pull would overwrite a dev edit). An answer carries emails (admins only) but never a token hash
 or a session id, and an email never reaches a log line or a metric label.
 
+The takedown routes (#343, `Backend/app/api/hidden_images.py`, `backend_api.md` "Hidden memes"):
+
+| Route | Prod | Why it is admin only |
+|---|---|---|
+| `POST /api/images/meme/{image_id}/hide`, `/unhide` | `ADMIN` | Takes a published meme off prod or puts it back. Nothing is deleted; `hidden_images` keeps who and when. On dev both answer `409 memes_are_hidden_on_prod` |
+| `GET /api/hidden-images`, `GET /api/hidden-images/{image_id}/image` | `ADMIN` | The only places that still serve a hidden meme; the list carries the private note |
+
 ### Dev only, low risk
 
 | Route | Why |

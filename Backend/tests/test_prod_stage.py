@@ -186,7 +186,7 @@ def test_capabilities_payload_on_prod(probe):
         # the probe is anonymous and the probe opens the GUEST routes (#342): of the groups only concepts is one
         "features": {"memeFromText": False, "concepts": True, "trends": False, "comics": False, "ratings": False,
                      "statistics": False, "uploads": False, "history": False, "admin": False,
-                     "contribute": False, "managePeople": False},
+                     "contribute": False, "managePeople": False, "hiddenMemes": False},
         "auth": {"googleWebClientId": "probe-client-id", "anonymousAccess": "closed", "guestAccess": True},
         "role": "anonymous",
     }

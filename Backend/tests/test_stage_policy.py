@@ -19,7 +19,7 @@ from Backend.app.stage_policy import (
 
 ROUTER_MODULES = [
     "admin", "admin_contributions", "admin_discovery", "admin_profiles", "auth", "bug_reports", "comics", "concepts", "contributions", "diagnostics", "history", "look_concepts",
-    "images", "ingestion", "meme_from_text", "meme_profiles", "meme_text_ratings", "people", "recommendations", "recut", "share",
+    "hidden_images", "images", "ingestion", "meme_from_text", "meme_profiles", "meme_text_ratings", "people", "recommendations", "recut", "share",
     "telemetry",
     "trends", "uploads",
 ]
@@ -39,6 +39,8 @@ ADDED_BY_P5A = {   # the second one by observability O4a, the third by the share
     ("GET", "/api/contributions/context/{image_id}"), ("POST", "/api/contributions/uploads"),   # the last: auth A6
     ("GET", "/api/admin/contributions"), ("GET", "/api/admin/contributions/contributors"),
     ("POST", "/api/admin/contributions/{contribution_id}/decide"),
+    ("GET", "/api/hidden-images"), ("GET", "/api/hidden-images/{image_id}/image"),   # takedown switch (#343)
+    ("POST", "/api/images/meme/{image_id}/hide"), ("POST", "/api/images/meme/{image_id}/unhide"),
     ("GET", "/api/look-concepts"),
     ("POST", "/api/look-concepts"),
     ("GET", "/api/look-concepts/suggestions"),
@@ -105,13 +107,14 @@ def test_guest_route_list_is_exact():
     assert {key for key, verdict in ROUTE_POLICY.items() if verdict == GUEST} == GUEST_ROUTES
 
 
-def test_verdict_counts_are_11_anon_14_guest_5_user_6_contributor_8_admin_and_88_dev_only_of_132():
+def test_verdict_counts_are_11_anon_14_guest_5_user_6_contributor_12_admin_and_88_dev_only_of_136():
     # the 24 former READER routes: 5 ANON, 19 USER (14 of them GUEST since #342); plus the 5 ANON sign-in routes of auth A1 and the
     # Android sign-in nonce of auth A7a; plus the 8 ADMIN people routes of auth A2;
-    # plus the 5 CONTRIBUTOR contribution routes of auth A4 and the upload route of auth A6; plus the 3 DEV_ONLY review routes of auth A5
+    # plus the 5 CONTRIBUTOR contribution routes of auth A4 and the upload route of auth A6; plus the 3 DEV_ONLY review routes of auth A5;
+    # plus the 4 ADMIN takedown routes of #343
     counts = {verdict: sum(1 for v in ROUTE_POLICY.values() if v == verdict) for verdict in (ANON, GUEST, USER, CONTRIBUTOR, ADMIN, DEV_ONLY)}
-    assert counts == {ANON: 11, GUEST: 14, USER: 5, CONTRIBUTOR: 6, ADMIN: 8, DEV_ONLY: 88}
-    assert len(ROUTE_POLICY) == 132
+    assert counts == {ANON: 11, GUEST: 14, USER: 5, CONTRIBUTOR: 6, ADMIN: 12, DEV_ONLY: 88}
+    assert len(ROUTE_POLICY) == 136
 
 
 def test_every_router_is_made_by_make_router_and_every_route_is_a_stage_route():
@@ -232,7 +235,7 @@ def test_capabilities_on_dev_lists_every_group_as_served():
     assert body["auth"] == {"googleWebClientId": None, "anonymousAccess": "browse", "guestAccess": False}
     features = body["features"]
     assert set(features) == {"memeFromText", "concepts", "trends", "comics", "ratings", "statistics", "uploads",
-                             "history", "admin", "contribute", "managePeople"}
+                             "history", "admin", "contribute", "managePeople", "hiddenMemes"}
     assert all(isinstance(value, bool) for value in features.values())
     assert all(features[name] for name in ("concepts", "trends", "comics", "ratings", "statistics", "uploads",
-                                           "history", "admin", "contribute", "managePeople"))
+                                           "history", "admin", "contribute", "managePeople", "hiddenMemes"))

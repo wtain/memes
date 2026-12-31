@@ -23,7 +23,7 @@ from Backend.app.repositories.duplicate_decisions_repository import DuplicateDec
 from Backend.app.repositories.image_repository import ImageRepository
 from repository.ocr_lemmas import OCRLemmasRepository
 from Backend.app.services.abuse import check_search_inputs, current_guest, enforce, guest_page_limit
-from Backend.app.services.cache import image_cache_headers, no_cache_headers
+from Backend.app.services.cache import image_cache_headers, image_etag, no_cache_headers, not_modified
 from Backend.app.services.image_ids import malformed_id_is_422
 from Backend.app.services.image_service import ImageService
 from Backend.app.services.image_store import get_image_path, image_exists
@@ -495,16 +495,21 @@ def download_name(image_id: str, filename: str) -> str:
 
 
 def _record_image_miss() -> None:
+    _record_image_status(404)
+
+
+def _record_image_status(code: int) -> None:
+    """Count an image answer that sends no file."""
     if metrics_enabled():
         try:
             from Backend.app.observability.metrics import record_image
-            record_image(404)
+            record_image(code)
         except Exception:
             pass
 
 
 @router.get("/{image_id}")
-async def get_image(image_id: str, response: Response,
+async def get_image(image_id: str, request: Request, response: Response,
                     # scope="function": the session is closed, and its connection back in the pool, when this returns
                     # rather than after the whole file has been sent to a possibly slow client.
                     db: AsyncSession = Depends(get_async_db, scope="function")):
@@ -525,6 +530,17 @@ async def get_image(image_id: str, response: Response,
     mime_type, _ = mimetypes.guess_type(filename)
 
     headers = image_cache_headers()
+    # Prod caches expire, so give them something to revalidate with. The hidden and missing checks above come first: a
+    # revalidation of a meme that was hidden since is 404, never 304.
+    if is_prod():
+        try:
+            headers["ETag"] = image_etag(os.stat(get_image_path(filename)))
+        except OSError:
+            pass
+        else:
+            if not_modified(request.headers.get("if-none-match"), headers["ETag"]):
+                _record_image_status(304)
+                return Response(status_code=304, headers={**headers, "Access-Control-Allow-Origin": "*"})
     # On prod the download is named by the id: this route is open and cannot tell who asks, and a file name can hold
     # personal details. A signed-in client still gets originalFileName in the meme's JSON.
     cd = content_disposition(download_name(image_id, filename) if is_prod() else filename)

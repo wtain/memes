@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, REAL, UUID as PG_UUID
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from repository.hidden_images import not_hidden
 from repository.ocr_lemmas import lexical_or_scores
 from retrieval.candidates import merge_ranked
 from retrieval.model import AxisValues, Candidate, Filters
@@ -72,7 +73,8 @@ class MemeRetrievalRepository:
 
     @staticmethod
     def _active_unflagged() -> list:
-        return [Image.status == "active", or_(ImageExtras.flagged.is_(None), ImageExtras.flagged.is_(False))]
+        return [Image.status == "active", or_(ImageExtras.flagged.is_(None), ImageExtras.flagged.is_(False)),
+                not_hidden(Image.id)]
 
     @staticmethod
     def _tag_condition(tags: Mapping[str, Sequence[str]]):
@@ -278,5 +280,5 @@ class MemeRetrievalRepository:
         rows = await self.session.execute(
             select(Image.id, Image.filename, ImageExtras.flagged)
             .outerjoin(ImageExtras, ImageExtras.image_id == Image.id)
-            .where(_in_ids(Image.id, ids)))
+            .where(_in_ids(Image.id, ids), not_hidden(Image.id)))
         return {str(image_id): (filename, bool(flagged)) for image_id, filename, flagged in rows.all()}

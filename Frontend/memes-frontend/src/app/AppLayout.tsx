@@ -71,6 +71,7 @@ const MENU: MenuGroup[] = [
       { to: "/admin/concepts", label: { english: "Concept looks" }, feature: "admin" },
       { to: "/admin/discovery", label: { english: "Discovery" }, feature: "admin" },
       { to: "/admin/people", label: { english: "People" }, feature: "people" },
+      { to: "/admin/hidden", label: { english: "Hidden" }, feature: "hiddenMemes" },
       { to: "/admin/contributions", label: { english: "Contributions" }, feature: "admin" },
     ],
   },

@@ -130,6 +130,7 @@ _FEATURE_ROUTES: dict[str, tuple[tuple[str, str], ...]] = {
     # Routes of later auth phases (A4, A2): without a verdict a route counts as not served, so both are false until then.
     "contribute": (("POST", "/api/contributions/notes"),),
     "managePeople": (("GET", "/api/people/users"),),
+    "hiddenMemes": (("GET", "/api/hidden-images"),),
 }
 
 

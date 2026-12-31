@@ -4,6 +4,7 @@ from typing import Optional
 
 from Backend.app.types.generated.memefromtextrequest import Schema as MemeFromTextRequest
 from Backend.app.types.generated.memefromtextresponse import Schema as MemeFromTextResponse
+from repository.hidden_images import apply_hidden
 from repository.search_outcomes import outcomes_enabled
 from parse.language import guess_language
 from parse.parser import normalise_text
@@ -129,8 +130,7 @@ class MemeFromTextService:
         result = await self.pipeline.search(search_request, self.retrieval_repository)
         _record_outcome(result.meta, result.fallback, request.cursor)
         items = [result_item_dict(item) for item in result.items]
-        image_ids = [item["imageId"] for item in items]  # _hydrate replaces imageId by the meme object
-        await self._hydrate(items)
+        image_ids = await self._hydrate(items)
         search_history_id = None
         if self.history_recorder is not None and _is_fresh_message(request):
             try:
@@ -150,10 +150,17 @@ class MemeFromTextService:
             payload["searchId"] = str(search_history_id)
         return MemeFromTextResponse.model_validate(payload)
 
-    async def _hydrate(self, items: list[dict]) -> None:
-        """Replace each item's `imageId` by the `meme` object (filename, flagged, OCR text, tags)."""
+    async def _hydrate(self, items: list[dict]) -> list[str]:
+        """Replace each item's `imageId` by the `meme` object (filename, flagged, OCR text, tags) and return the ids kept.
+
+        The candidate list may come from the pipeline's cache, so on prod an image hidden since it was computed (#343) has
+        no basics row: its item is removed."""
         ids = {item["imageId"] for item in items}
         basics = await self.retrieval_repository.load_basics(ids) if ids else {}
+        if apply_hidden():
+            items[:] = [item for item in items if item["imageId"] in basics]
+        kept = [item["imageId"] for item in items]
+        ids = set(kept)
         texts: dict[str, list[str]] = {}
         tags: dict[str, list[dict]] = {}
         if ids:
@@ -175,6 +182,7 @@ class MemeFromTextService:
             for key in ("clusterId", "clusterSize"):
                 if item.get(key) is None:
                     item.pop(key, None)
+        return kept
 
     def _unavailable(self, request: MemeFromTextRequest) -> MemeFromTextResponse:
         tax = load()
