@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, REAL, UUID as PG_UUID
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from repository.hidden_images import not_hidden
+from repository.hidden_images import HiddenImagesRepository, not_hidden
 from repository.ocr_lemmas import lexical_or_scores
 from retrieval.candidates import merge_ranked
 from retrieval.model import AxisValues, Candidate, Filters
@@ -271,6 +271,11 @@ class MemeRetrievalRepository:
                 cluster_id=clusters.get(image_id),
             ))
         return candidates
+
+    async def withdrawn_ids(self, image_ids: Collection[str]) -> set[str]:
+        """Which of `image_ids` prod hides now (#343); nothing on dev. The pipeline asks before serving a cached answer."""
+        hidden = await HiddenImagesRepository(self.session).hidden_among([uuid.UUID(i) for i in image_ids])
+        return {str(image_id) for image_id in hidden}
 
     async def load_basics(self, image_ids: Collection[str]) -> dict[str, tuple[str, bool]]:
         """Filename and flagged state for hydrating result items."""
