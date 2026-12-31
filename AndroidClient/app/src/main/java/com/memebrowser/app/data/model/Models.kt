@@ -341,7 +341,8 @@ data class FailedFile(
 
 @Serializable
 data class HealthResponse(
-    @SerialName("status") val status: String
+    @SerialName("backend") val backend: Boolean,
+    @SerialName("database") val database: Boolean
 )
 
 @Serializable
