@@ -46,6 +46,14 @@ jobs:
         run: pnpm test
         working-directory: Frontend/memes-frontend
 
+      - name: Install the browser for the layout tests
+        run: pnpm exec playwright install --with-deps chromium
+        working-directory: Frontend/memes-frontend
+
+      - name: Layout tests (Playwright)
+        run: pnpm test:e2e
+        working-directory: Frontend/memes-frontend
+
       - name: Check generated types are up to date
         working-directory: Frontend
         run: |
