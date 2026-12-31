@@ -145,8 +145,6 @@ Type mapping:
 
 Fields absent from `required[]` are emitted as nullable with `= null`.
 
-`HealthResponse` is appended manually at the bottom of the script — it is an API-only utility type not represented in the shared schemas.
-
 ### Adding a new schema type
 
 1. Add `yourtype.schema.json` to `shared/schemas/`
