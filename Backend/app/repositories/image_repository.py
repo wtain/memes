@@ -17,6 +17,7 @@ from Storage.models import (
     ImageDescription, ImageDescriptionEmbedding, ImageDescriptionFeedback,
     DescriptionNote, DescriptionNoteEmbedding, DescriptionNoteLemma,
 )
+from repository.hidden_images import apply_hidden, not_hidden
 from repository.description_note_lemmas import DescriptionNoteLemmasSaver, compute_note_lemmas
 from repository.image_descriptions import description_not_rejected
 from repository.ocr_lemmas import scored_image_matches
@@ -66,6 +67,8 @@ _TRENDING_WINDOW_SQL = text(f"""
     JOIN images i ON i.id = r.id
     LEFT JOIN image_extras x ON x.image_id = i.id
     WHERE i.status = 'active' AND COALESCE(x.flagged, FALSE) IS FALSE AND r.gain >= 1
+      AND (CAST(:apply_hidden AS boolean) IS FALSE
+           OR NOT EXISTS (SELECT 1 FROM hidden_images h WHERE h.image_id = i.id AND h.unhidden_at IS NULL))
       AND (CAST(:use_cursor AS boolean) IS FALSE OR (r.gain, i.created_at, i.id) < (:c_gain, :c_created, :c_id))
     ORDER BY r.gain DESC, i.created_at DESC, i.id DESC
     LIMIT :limit_plus_one
@@ -99,7 +102,7 @@ class ImageRepository:
         img = aliased(Image)
         image_tag = aliased(ImageTag)
 
-        query = select(img.id).where(img.status == "active")
+        query = select(img.id).where(img.status == "active", not_hidden(img.id))
 
         if exclude_flagged:
             flagged_ids = select(ImageExtras.image_id).where(ImageExtras.flagged.is_(True))
@@ -232,14 +235,14 @@ class ImageRepository:
 
     async def get_filename(self, image_id: str) -> Optional[str]:
         result = await self.session.execute(
-            select(Image.filename).where(Image.id == image_id)
+            select(Image.filename).where(Image.id == image_id, not_hidden(Image.id))
         )
         return result.scalar_one_or_none()
 
     async def get_status(self, image_id: str) -> Optional[str]:
         """The image's status; None when there is no such image."""
         result = await self.session.execute(
-            select(Image.status).where(Image.id == image_id)
+            select(Image.status).where(Image.id == image_id, not_hidden(Image.id))
         )
         return result.scalar_one_or_none()
 
@@ -248,7 +251,7 @@ class ImageRepository:
         row = (await self.session.execute(
             select(Image.filename, Image.status, ImageExtras.flagged, Image.width, Image.height)
             .outerjoin(ImageExtras, ImageExtras.image_id == Image.id)
-            .where(Image.id == image_id)
+            .where(Image.id == image_id, not_hidden(Image.id))
         )).first()
         if row is None:
             return None
@@ -263,7 +266,7 @@ class ImageRepository:
     async def get_popularity(self, image_id: str) -> Optional[int]:
         """The cached images.popularity; None when there is no such image."""
         result = await self.session.execute(
-            select(Image.popularity).where(Image.id == image_id)
+            select(Image.popularity).where(Image.id == image_id, not_hidden(Image.id))
         )
         return result.scalar_one_or_none()
 
@@ -283,7 +286,7 @@ class ImageRepository:
 
     async def get_embedding(self, image_id: str):
         result = await self.session.execute(
-            select(Embedding.embedding).where(Embedding.image_id == image_id)
+            select(Embedding.embedding).where(Embedding.image_id == image_id, not_hidden(Embedding.image_id))
         )
         return result.scalars().first()
 
@@ -295,7 +298,7 @@ class ImageRepository:
             select(embed.image_id, embed.embedding.cosine_distance(embedding), img.filename, extras.flagged)
             .join(img, img.id == embed.image_id)
             .outerjoin(extras, img.id == extras.image_id)
-            .filter(embed.image_id != image_id, img.status == "active")
+            .filter(embed.image_id != image_id, img.status == "active", not_hidden(img.id))
             .order_by(embed.embedding.cosine_distance(embedding))
             .limit(limit)
         )
@@ -304,7 +307,8 @@ class ImageRepository:
     async def get_description_note_embedding(self, image_id: str):
         result = await self.session.execute(
             select(DescriptionNoteEmbedding.embedding)
-            .where(DescriptionNoteEmbedding.description_note_id == image_id)
+            .where(DescriptionNoteEmbedding.description_note_id == image_id,
+                   not_hidden(DescriptionNoteEmbedding.description_note_id))
         )
         return result.scalars().first()
 
@@ -316,7 +320,7 @@ class ImageRepository:
             select(embed.description_note_id, embed.embedding.cosine_distance(embedding), img.filename, extras.flagged)
             .join(img, img.id == embed.description_note_id)
             .outerjoin(extras, img.id == extras.image_id)
-            .filter(embed.description_note_id != image_id, img.status == "active")
+            .filter(embed.description_note_id != image_id, img.status == "active", not_hidden(img.id))
             .order_by(embed.embedding.cosine_distance(embedding))
             .limit(limit)
         )
@@ -344,6 +348,7 @@ class ImageRepository:
                 source_desc.image_id == image_id,
                 cand_desc.image_id != image_id,
                 img.status == "active",
+                not_hidden(img.id),
                 description_not_rejected(source_desc.id),
                 description_not_rejected(cand_desc.id),
             )
@@ -364,12 +369,12 @@ class ImageRepository:
             )
             .select_from(ImageDescriptionEmbedding)
             .join(ImageDescription, ImageDescription.id == ImageDescriptionEmbedding.image_description_id)
-            .where(description_not_rejected(ImageDescription.id))
+            .where(description_not_rejected(ImageDescription.id), not_hidden(ImageDescription.image_id))
         )
         note_vectors = select(
             DescriptionNoteEmbedding.description_note_id.label("image_id"),
             DescriptionNoteEmbedding.embedding.label("embedding"),
-        )
+        ).where(not_hidden(DescriptionNoteEmbedding.description_note_id))
         if image_id_filter is not None:
             description_vectors = description_vectors.where(ImageDescription.image_id == image_id_filter)
             note_vectors = note_vectors.where(DescriptionNoteEmbedding.description_note_id == image_id_filter)
@@ -407,7 +412,8 @@ class ImageRepository:
         result = await self.session.execute(
             select(ImageDescriptionEmbedding.image_description_id)
             .join(ImageDescription, ImageDescription.id == ImageDescriptionEmbedding.image_description_id)
-            .where(ImageDescription.image_id == image_id, description_not_rejected(ImageDescription.id))
+            .where(ImageDescription.image_id == image_id, description_not_rejected(ImageDescription.id),
+                   not_hidden(ImageDescription.image_id))
             .limit(1)
         )
         return result.first() is not None
@@ -424,7 +430,8 @@ class ImageRepository:
                 ImageDescriptionFeedback,
                 ImageDescriptionFeedback.image_description_id == ImageDescription.id,
             )
-        query = query.where(ImageDescription.image_id == image_id).order_by(ImageDescription.prompt_key)
+        query = query.where(ImageDescription.image_id == image_id, not_hidden(ImageDescription.image_id))
+        query = query.order_by(ImageDescription.prompt_key)
         result = await self.session.execute(query)
         return result.all()
 
@@ -588,6 +595,7 @@ class ImageRepository:
                 img.status == "active",
                 func.coalesce(extras.flagged, False).is_(False),
                 img.popularity >= min_popularity,
+                not_hidden(img.id),
             )
         )
 
@@ -621,6 +629,7 @@ class ImageRepository:
             ),
             {
                 "days": TRENDING_WINDOW_DAYS,
+                "apply_hidden": apply_hidden(),
                 "use_cursor": use_cursor,
                 "c_gain": cursor_gain if use_cursor else 0,
                 "c_created": cursor_created_at if use_cursor else datetime(2000, 1, 1),

@@ -239,17 +239,64 @@ watch `du -sh /srv/memes/<env>/contributions-inbox`.
   `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d --force-recreate caddy`; validate first, as in step 4 of
   "Starting `memes-obs`") before the first environment is opened.
 
+### Releasing the takedown switch (#343)
+
+- **Migration `c9d4f2a7b1e5`** adds the table `hidden_images`, and nothing else. The first release of each environment that
+  carries it needs `--allow-migrations`, and its step 3 applies the new grants from `roles.<env>.sql`. The same rule as for
+  any migration applies: from the dev migration until that environment's release, every sync command refuses it (different
+  `alembic_version`), so release all three soon after migrating dev.
+- **Edge:** `edge/snippets.caddy` now covers `/api/hidden-images/*` with the same sandbox policy as `/api/images/*`. Copy it
+  and recreate Caddy, as for the guest-access release above.
+- **Images are now cached for a day with revalidation,** not for a year. Copies that a browser or app fetched before this
+  release still carry the old `immutable` header and stay where they are.
+- **The web build is released too** (`docs/sync/prod-operations.md`): without it there is no Hide button and no Hidden screen.
+- **Backup list, after all three environments are released, and not before.** `backup.sh` reads `/opt/memes/backup.tables`,
+  which only `setup-host.sh` installs; `release.sh` does not. Until it is installed, the backups succeed without
+  `hidden_images`, and a restore from them would show every hidden meme again. The file is shared by the three environments,
+  and installed earlier it fails the backup (the pre-migration one too) of an environment that has no such table yet. From
+  the copied tree, then take a backup of each environment and check that its manifest (`*.meta.json`) counts `hidden_images`:
+
+```
+sudo install -m 0644 -o root -g root backup.tables /opt/memes/backup.tables
+sudo /opt/memes/backup.sh <env>
+```
+
+### Hide a meme (takedown)
+
+On the prod site, signed in as an admin. No VPS work, no release, and nothing is deleted.
+
+1. Open the meme's page, press **Hide meme**, add a reason if you like (only admins see it) and confirm. An address or id of
+   the meme is enough to reach its page: `https://<host>/memes/<id>`.
+2. Check it in a private window: `https://<host>/api/images/<id>` and the share link (`https://<host>/api/share/<id>`)
+   answer 404. The meme page says it is not found where guests may browse, and asks to sign in where they may not.
+3. **Duplicates are separate memes.** Look for other copies (search for its words, open "similar" before hiding, or check
+   the duplicate clusters on dev) and hide each one.
+4. A browser or app that already holds the picture may show it for **up to a day**; after that it asks the server again and
+   gets 404. Copies someone downloaded or forwarded cannot be called back.
+5. **Undo:** the Undo button right after hiding, or **Admin → Hidden** → Unhide.
+
+Hidden memes are listed under **Admin → Hidden** (with thumbnail, reason, who and when). The next `sync.pull` brings the list
+to dev, where the memes stay visible and the list is read only. A promote does not undo a hide: the hidden list is a table
+that only prod writes.
+
+**Rolling back to a release from before the takedown switch shows every hidden meme again:** that code does not read the
+table. If anything is hidden, roll forward instead, or stop the backend (`memes <env> stop backend`).
+`AUTH_ANONYMOUS_ACCESS=closed` is not enough: the picture (`/api/images/<id>`) and the share page stay open to anyone with
+the link.
+
+**A restore can unhide.** `restore.sh` replaces `hidden_images` with what the dump holds, so a dump taken before a hide
+brings that meme back. After any restore, compare **Admin → Hidden** with the list on dev (from the last pull) and hide
+again what is missing, before the next pull replaces dev's list.
+
 #### Guest access: open and close
 
 Order: `it`, then `metal`, then `general`. Open an environment only after it runs a release that has guest access.
 
 **Conditions for opening a site** (each one, every time):
 
-- [#343](https://github.com/wtain/memes/issues/343) (hide a published meme on prod) and
-  [#344](https://github.com/wtain/memes/issues/344) (takedown contact on the About page) are done and released, **or** a
-  removal of one image has been written down and rehearsed. A manual removal is not just a delete: a flag set on dev does
-  not reach prod, a row deleted only on prod is sent again by the next promote, and images are cached for a year
-  (`immutable`), so copies already fetched stay.
+- [#344](https://github.com/wtain/memes/issues/344) (takedown contact on the About page) is done and released.
+- The environment runs a release with the takedown switch, and hiding and unhiding one meme has been rehearsed on it
+  ("Hide a meme (takedown)" above).
 - The environment's library has been checked for content you would not publish, and for GPS positions and other personal details in EXIF data (the
   files are served byte for byte; guests are not given file names).
 

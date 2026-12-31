@@ -86,7 +86,7 @@
 	}
 
 	# File responses: sandbox the document, never sniff.
-	@files path /api/images/*
+	@files path /api/images/* /api/hidden-images/*
 	header @files Content-Security-Policy "sandbox; default-src 'none'"
 
 	# Bug reports carry a screenshot: the one route with a larger body (11 MB).

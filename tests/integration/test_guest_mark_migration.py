@@ -4,10 +4,8 @@ import importlib.util
 from pathlib import Path
 
 import pytest
-from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, text
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,10 +34,7 @@ def _guest_columns(connection):
             for table in TABLES for c in inspector.get_columns(table) if c["name"] == "guest"}
 
 
-def test_guest_mark_migration_is_the_single_head():
-    config = Config(str(ROOT / "Storage" / "alembic.ini"))
-    config.set_main_option("script_location", str(ROOT / "Storage" / "alembic"))
-    assert list(ScriptDirectory.from_config(config).get_heads()) == [REVISION]
+def test_guest_mark_migration_follows_concept_looks():
     assert _load().down_revision == "a7c3e1f9b2d4"
 
 

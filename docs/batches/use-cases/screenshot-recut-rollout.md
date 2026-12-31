@@ -8,8 +8,8 @@ The commands are PowerShell from the repo root unless a step says `Storage/`. `$
 
 ## The migrations
 
-A behind environment receives these twenty-two in one `alembic upgrade head`, in this order. The popularity, saves and impressions migrations sit
-between the recut ones. All twenty-two add tables, columns, constraints and indexes; the ingestion bulks one also backfills new rows and swaps one foreign key, and none rewrites an existing row.
+A behind environment receives these twenty-three in one `alembic upgrade head`, in this order. The popularity, saves and impressions migrations sit
+between the recut ones. All twenty-three add tables, columns, constraints and indexes; the ingestion bulks one also backfills new rows and swaps one foreign key, and none rewrites an existing row.
 
 1. `b8d4f1a6c935` R1: `image_cuts`, `stale` columns
 2. `c5e2a9d7b140` M1: `process_events`
@@ -33,6 +33,7 @@ between the recut ones. All twenty-two add tables, columns, constraints and inde
 20. `f5c8a2d9e316` contribution decisions (A5): `contribution_decisions` (new, empty table with two CHECKs and no foreign key; written on prod only by the promote's `sync_writer`, the backend only reads it)
 21. `a7c3e1f9b2d4` concept looks: `look_concepts`, `concept_looks`, `concept_decisions`, `concept_members`, `look_suggestions` and `look_suggestion_images` (new, empty tables; dev only for now)
 22. `b3e8d1a6c927` guest access: `guest boolean not null default false` on `search_history` and `meme_impressions` (existing rows become `false`)
+23. `c9d4f2a7b1e5` hidden memes: `hidden_images` (new, empty table with a partial unique index; written only by the prod backend, pulled to dev)
 
 `tools/rollout_preflight.py` reads the same chain from `Storage/alembic`; a test fails when this list and the chain differ.
 Migrations 10 to 12 are the comics migrations; the comics-specific steps (what the build triggers, the smoke build, the

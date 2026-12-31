@@ -51,6 +51,12 @@ describe("MySuggestionsPage", () => {
     expect(document.querySelector('img[src="http://example.com/api/images/m1"]')).not.toBeNull()
   })
 
+  it("shows no thumbnail for a meme that has no picture link (hidden on prod)", async () => {
+    setup({ listMyContributions: vi.fn().mockResolvedValue({ items: [row({ imageUrl: null })], nextCursor: null }) })
+    expect(await screen.findByText("a note")).toBeInTheDocument()
+    expect(document.querySelector("img")).toBeNull()
+  })
+
   it("offers Withdraw on waiting rows only, with the hint, and reloads after it", async () => {
     // StrictMode mounts the effect twice, so the answer depends on whether a withdraw happened, not on the call count.
     let withdrawn = false

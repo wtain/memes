@@ -13,6 +13,7 @@ Endpoints tested:
 - get_duplicate_decisions
 - get_image (file download)
 """
+import os
 import uuid
 from datetime import datetime, timezone
 
@@ -1905,3 +1906,98 @@ class TestMemeSaves:
         mock_image_service.get_saves.side_effect = HTTPException(status_code=404, detail="Image not found")
         assert client.post("/api/images/meme/nope/saves").status_code == 404
         assert client.get("/api/images/meme/nope/saves").status_code == 404
+
+
+class TestImageCaching:
+    """#343: prod image bytes are cached for a day and then revalidated, so a hidden meme stops being shown."""
+
+    IMAGE_ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
+
+    @pytest.fixture
+    def serve(self, monkeypatch, tmp_path):
+        """get(prod, filename="a.jpg", **request) against a real file; the repository answers `filename`."""
+        from Backend.app.api.images import get_async_db
+
+        picture = tmp_path / "a.jpg"
+        picture.write_bytes(b"JPEG-BYTES")
+
+        async def db():
+            yield AsyncMock()
+
+        app.dependency_overrides[get_async_db] = db
+
+        def get(prod, filename="a.jpg", headers=None):
+            monkeypatch.setattr("config.stage.STAGE", "prod" if prod else "dev")
+            repo = AsyncMock()
+            repo.get_filename.return_value = filename
+            with patch("Backend.app.api.images.ImageRepository", return_value=repo), \
+                    patch("Backend.app.api.images.image_exists", return_value=True), \
+                    patch("Backend.app.api.images.get_image_path", return_value=picture):
+                return TestClient(app).get(f"/api/images/{self.IMAGE_ID}", headers=headers or {})
+
+        yield get
+        app.dependency_overrides.clear()
+
+    def test_prod_caches_for_a_day_with_an_etag(self, serve):
+        response = serve(prod=True)
+        assert response.status_code == 200 and response.content == b"JPEG-BYTES"
+        assert response.headers["cache-control"] == "public, max-age=86400"
+        assert response.headers["etag"].startswith('"')
+
+    @pytest.mark.parametrize("form", ["{}", "W/{}", '"other", {}', "*"])
+    def test_a_matching_tag_is_304_without_a_body(self, serve, form):
+        etag = serve(prod=True).headers["etag"]
+        response = serve(prod=True, headers={"If-None-Match": form.format(etag)})
+        assert response.status_code == 304 and response.content == b""
+        assert response.headers["etag"] == etag
+        assert response.headers["cache-control"] == "public, max-age=86400"
+
+    def test_a_stale_tag_gets_the_file(self, serve):
+        assert serve(prod=True, headers={"If-None-Match": '"old"'}).status_code == 200
+
+    def test_a_hidden_image_is_404_even_to_a_revalidation(self, serve):
+        etag = serve(prod=True).headers["etag"]
+        response = serve(prod=True, filename=None, headers={"If-None-Match": etag})
+        assert response.status_code == 404
+
+    @pytest.mark.parametrize("form", ["x{}", "{}x", '"a", x{}'])
+    def test_a_tag_that_only_contains_the_current_one_gets_the_file(self, serve, form):
+        etag = serve(prod=True).headers["etag"]
+        assert serve(prod=True, headers={"If-None-Match": form.format(etag)}).status_code == 200
+
+    def test_a_piece_of_the_current_tag_gets_the_file(self, serve):
+        etag = serve(prod=True).headers["etag"]
+        assert serve(prod=True, headers={"If-None-Match": etag[1:-1]}).status_code == 200
+
+    @pytest.mark.parametrize("change", ["time", "size"])
+    def test_a_changed_file_gets_a_new_tag(self, serve, tmp_path, change):
+        picture = tmp_path / "a.jpg"
+        before = serve(prod=True).headers["etag"]
+        stat = picture.stat()
+        if change == "size":
+            picture.write_bytes(b"JPEG-BYTES-AND-MORE")
+        os.utime(picture, ns=(stat.st_atime_ns, stat.st_mtime_ns + (10 ** 9 if change == "time" else 0)))
+        response = serve(prod=True, headers={"If-None-Match": before})
+        assert response.status_code == 200 and response.headers["etag"] != before
+
+    def test_a_304_is_counted(self, serve, monkeypatch):
+        etag = serve(prod=True).headers["etag"]
+        counted = []
+        monkeypatch.setattr("Backend.app.api.images.metrics_enabled", lambda: True)
+        monkeypatch.setattr("Backend.app.observability.metrics.record_image", counted.append)
+        assert serve(prod=True, headers={"If-None-Match": etag}).status_code == 304
+        assert 304 in counted
+
+    def test_a_file_that_cannot_be_statted_for_the_tag_is_still_served(self, serve, monkeypatch):
+        def refuse(stat_result):
+            raise OSError("gone")
+
+        monkeypatch.setattr("Backend.app.api.images.image_etag", refuse)
+        response = serve(prod=True)
+        assert response.status_code == 200 and response.content == b"JPEG-BYTES"
+
+    def test_dev_is_unchanged(self, serve):
+        etag = serve(prod=False).headers["etag"]
+        response = serve(prod=False, headers={"If-None-Match": etag})
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "public, max-age=31536000, immutable"

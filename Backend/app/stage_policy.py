@@ -84,6 +84,11 @@ ROUTE_POLICY: dict[tuple[str, str], str] = {
     ("GET", "/api/contributions/mine"): CONTRIBUTOR,
     ("GET", "/api/contributions/context/{image_id}"): CONTRIBUTOR,
     ("POST", "/api/contributions/uploads"): CONTRIBUTOR,   # auth A6: files into the prod contributions inbox (dev: 409)
+    # hidden_images.py (#343 takedown switch; on dev both POSTs answer 409 memes_are_hidden_on_prod)
+    ("GET", "/api/hidden-images"): ADMIN,
+    ("GET", "/api/hidden-images/{image_id}/image"): ADMIN,
+    ("POST", "/api/images/meme/{image_id}/hide"): ADMIN,
+    ("POST", "/api/images/meme/{image_id}/unhide"): ADMIN,
     # admin.py
     ("GET", "/api/admin/batches/metrics"): DEV_ONLY,
     ("GET", "/api/admin/batches/names"): DEV_ONLY,

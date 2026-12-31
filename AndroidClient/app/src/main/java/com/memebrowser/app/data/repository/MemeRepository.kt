@@ -11,8 +11,10 @@ import com.memebrowser.app.data.model.StatisticsResponse
 import com.memebrowser.app.data.model.TrendEntry
 import com.memebrowser.app.data.model.TrendsRun
 import com.memebrowser.app.data.model.UploadResponse
+import com.memebrowser.app.di.NetworkModule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -25,6 +27,14 @@ open class MemeRepository @Inject constructor(
     private val api: MemeApiService,
     private val okHttpClient: OkHttpClient
 ) {
+    // Without the app client's interceptors: they send every request to the selected server, with its token.
+    private val healthClient by lazy {
+        okHttpClient.newBuilder()
+            .apply { interceptors().clear() }
+            .cache(null)
+            .build()
+    }
+
     companion object {
         private const val TAG = "MemeRepository"
     }
@@ -57,16 +67,18 @@ open class MemeRepository @Inject constructor(
         if (!response.isSuccessful) error("HTTP ${response.code()}")
     }
 
-    suspend fun health(): Result<HealthResponse> = runCatching {
-        api.health()
-    }
-
+    /**
+     * Succeeds only when the server at [baseUrl] (selected or not) reports that it and its database are up. The path is
+     * under `/api`, the only part a prod proxy forwards to the backend.
+     */
     suspend fun healthCheck(baseUrl: String): Result<Unit> = runCatching {
         withContext(Dispatchers.IO) {
-            val url = baseUrl.trimEnd('/') + "/health"
-            val request = Request.Builder().url(url).get().build()
-            okHttpClient.newCall(request).execute().use { response ->
+            // Replaces the whole path, as the base URL rewrite of the API calls keeps only scheme, host and port.
+            val url = requireNotNull(baseUrl.toHttpUrl().resolve("/api/diagnostics/health"))
+            healthClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
                 if (!response.isSuccessful) error("HTTP ${response.code}")
+                val health = NetworkModule.json.decodeFromString<HealthResponse>(response.body.string())
+                check(health.backend && health.database) { "Server is up, its database is not" }
             }
         }
     }

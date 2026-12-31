@@ -20,9 +20,10 @@ STAGING = ROOT / "deploy" / "staging"
 # 9d0b9a500db3e34225d512c98aab67bc92771ea624f2ecf610e0dcdb7d2ed954; auth A6 added the 45MiB handle of /api/contributions/uploads
 # (a deliberate change of the edge); the site files of other applications added the last import; the metrics relay (#330) added :9181, its server block and
 # the source rule of :9180; guest access (#342) added the X-Robots-Tag headers of memes_site and nothing else; the separate Prometheus of
-# applications (#340) added `prometheus-apps` to the names :9181 refuses. Without the X-Robots-Tag block the text still hashes to
-# e4b98b42280dc10abdc406ba5c33a208cda602897b455706de5e6886e9823c20 (re-pin only with such a change).
-EFFECTIVE_PROD_CADDYFILE_SHA256 = "7948d9cc29752b246d5e54360a6f80542a3df4d25c85b377d26ee8c284195557"
+# applications (#340) added `prometheus-apps` to the names :9181 refuses; the takedown switch (#343) added /api/hidden-images/* to the
+# @files sandbox matcher, and nothing else: without that path the text still hashes to
+# 7948d9cc29752b246d5e54360a6f80542a3df4d25c85b377d26ee8c284195557 (re-pin only with such a change).
+EFFECTIVE_PROD_CADDYFILE_SHA256 = "3b22063518aa1ec30635078ad95848d176ba73c3af1ea5c8bb825489adc2b127"
 
 
 # ------------------------------------------------------------------------------------------------ compose loading and merging
