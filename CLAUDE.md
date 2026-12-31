@@ -42,6 +42,7 @@ tsc -b && vite build   # production build
 eslint .               # lint (use --max-warnings 0 for CI)
 vitest run             # tests (single run)
 vitest                 # tests (watch mode)
+pnpm test:e2e          # Playwright layout tests in e2e/ (prod build, mocked API, port 5199); first run: pnpm exec playwright install chromium
 ```
 
 ### Tests
@@ -179,6 +180,7 @@ There is no automated test gate for the backend. At minimum:
 tsc -b          # type-check
 eslint src/     # lint (must pass with 0 warnings)
 vitest run      # tests
+pnpm test:e2e   # if the header or other page layout changed
 
 # If shared/schemas/ changed, regenerate types first (from Frontend/):
 bash generate-types.sh

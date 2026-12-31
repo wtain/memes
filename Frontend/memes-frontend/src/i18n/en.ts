@@ -13,6 +13,7 @@ export const en = {
 
   // header
   "nav.label": "Main",
+  "nav.menu": "Menu",
   "nav.home": "Home",
   "nav.find": "Find",
   "nav.library": "Library",

@@ -19,6 +19,7 @@ export const ru: RuCatalog = {
 
   // header
   "nav.label": "Основное меню",
+  "nav.menu": "Меню",
   "nav.home": "Главная",
   "nav.find": "Найти",
   "nav.library": "Библиотека",

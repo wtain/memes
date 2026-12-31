@@ -9,6 +9,7 @@ import { LanguageSwitch } from "../i18n/LanguageSwitch"
 import type { TextKey } from "../i18n/translate"
 import { useI18n } from "../i18n/useI18n"
 import { sendPageview } from "../telemetry/pageview"
+import { useIsNarrow } from "./useIsNarrow"
 
 // handleListNavClick below is wired up on the NavLinks marked `list` in MENU -- /explore,
 // /untagged, /duplicates, /no-ocr, /flagged, /search, /recommendations -- the pages backed by
@@ -77,6 +78,9 @@ const MENU: MenuGroup[] = [
   },
 ]
 
+/** The id in `opened` of the one menu button a narrow screen has instead of the group buttons. */
+const MAIN_MENU = "main"
+
 function isLink(entry: MenuEntry): entry is MenuLink {
   return entry !== "separator"
 }
@@ -119,6 +123,8 @@ export default function AppLayout() {
   const [opened, setOpened] = useState<{ group: string; path: string } | null>(null)
   const openGroup = opened !== null && opened.path === location.pathname ? opened.group : null
   const navRef = useRef<HTMLElement>(null)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const narrow = useIsNarrow()
   // One beacon per navigation: a StrictMode double mount re-runs the effect but keeps the ref.
   const lastReported = useRef<string | null>(null)
 
@@ -131,7 +137,9 @@ export default function AppLayout() {
   useEffect(() => {
     if (openGroup === null) return
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpened(null)
+      if (e.key !== "Escape") return
+      setOpened(null)
+      if (openGroup === MAIN_MENU) menuButtonRef.current?.focus()
     }
     function onMouseDown(e: MouseEvent) {
       if (navRef.current !== null && !navRef.current.contains(e.target as Node)) setOpened(null)
@@ -143,6 +151,12 @@ export default function AppLayout() {
       document.removeEventListener("mousedown", onMouseDown)
     }
   }, [openGroup])
+
+  const [wasNarrow, setWasNarrow] = useState(narrow)
+  if (wasNarrow !== narrow) {
+    setWasNarrow(narrow)
+    setOpened(null)
+  }
 
   function handleListNavClick(path: string) {
     return (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -158,10 +172,32 @@ export default function AppLayout() {
     return matchPath({ path: link.to, end: link.end ?? false }, location.pathname) !== null
   }
 
+  const menuLink = (entry: MenuLink, role?: "menuitem") => (
+    <NavLink
+      to={entry.to}
+      end={entry.end}
+      role={role}
+      onClick={entry.list ? handleListNavClick(entry.to) : () => setOpened(null)}
+      className={({ isActive }) =>
+        `block px-4 py-2 hover:bg-gray-100 ${isActive ? "font-semibold text-blue-600" : "text-gray-700"}`
+      }
+    >
+      {text(entry.label)}
+    </NavLink>
+  )
+
+  // In the header, not a footer: an endless list never lets a footer be reached.
+  const aboutLink = (className: string) =>
+    isGuest && (
+      <NavLink to="/about" onClick={() => setOpened(null)} className={className}>{t("about.title")}</NavLink>
+    )
+
+  const menuOpen = openGroup === MAIN_MENU
+
   return (
     <div className="min-h-screen bg-gray-100 text-gray-900">
       <header className="border-b bg-white sticky top-0 z-50">
-        <nav ref={navRef} aria-label={t("nav.label")} className="mx-auto max-w-6xl px-4 py-3 flex flex-wrap gap-x-6 gap-y-2">
+        <nav ref={navRef} aria-label={t("nav.label")} className={`mx-auto max-w-6xl px-4 py-3 flex gap-x-6 gap-y-2 ${narrow ? "items-center" : "flex-wrap"}`}>
           <NavLink
             to="/"
             end
@@ -170,7 +206,7 @@ export default function AppLayout() {
           >
             {t("nav.home")}
           </NavLink>
-          {menu.map((group) => {
+          {!narrow && menu.map((group) => {
             const open = openGroup === group.id
             const active = group.entries.some((entry) => isLink(entry) && isCurrent(entry))
             return (
@@ -195,17 +231,7 @@ export default function AppLayout() {
                     {group.entries.map((entry, i) =>
                       isLink(entry) ? (
                         <li key={entry.to} role="none">
-                          <NavLink
-                            to={entry.to}
-                            end={entry.end}
-                            role="menuitem"
-                            onClick={entry.list ? handleListNavClick(entry.to) : () => setOpened(null)}
-                            className={({ isActive }) =>
-                              `block px-4 py-2 hover:bg-gray-100 ${isActive ? "font-semibold text-blue-600" : "text-gray-700"}`
-                            }
-                          >
-                            {text(entry.label)}
-                          </NavLink>
+                          {menuLink(entry, "menuitem")}
                         </li>
                       ) : (
                         <li key={`sep-${i}`} role="separator" className="my-1 border-t" />
@@ -216,14 +242,52 @@ export default function AppLayout() {
               </div>
             )
           })}
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
-            <LanguageSwitch />
-            {/* In the header, not a footer: an endless list never lets a footer be reached. */}
-            {isGuest && (
-              <NavLink to="/about" className="whitespace-nowrap text-gray-600">{t("about.title")}</NavLink>
-            )}
-            <AccountMenu />
-          </div>
+          {narrow ? (
+            <div className="ml-auto flex items-center gap-4">
+              <AccountMenu compact />
+              <div>
+                <button
+                  ref={menuButtonRef}
+                  type="button"
+                  aria-label={t("nav.menu")}
+                  aria-expanded={menuOpen}
+                  aria-controls={menuOpen ? "main-menu" : undefined}
+                  onClick={() => setOpened(menuOpen ? null : { group: MAIN_MENU, path: location.pathname })}
+                  className="flex size-8 items-center justify-center text-xl text-gray-700"
+                >
+                  <span aria-hidden="true">☰</span>
+                </button>
+                {menuOpen && (
+                  // Placed against the header, and scrolls by itself: the header is sticky, so the page cannot.
+                  <div
+                    id="main-menu"
+                    className="absolute right-2 top-full max-h-[calc(100dvh-100%-0.5rem)] w-64 overflow-y-auto overscroll-contain rounded-md border bg-white py-1 shadow-lg"
+                  >
+                    {menu.map((group) => (
+                      <div key={group.id} className="border-b pb-1">
+                        <p id={`main-menu-${group.id}`} className="px-4 pt-2 pb-1 text-xs font-semibold uppercase text-gray-500">
+                          {text(group.label)}
+                        </p>
+                        <ul aria-labelledby={`main-menu-${group.id}`}>
+                          {group.entries.filter(isLink).map((entry) => <li key={entry.to}>{menuLink(entry)}</li>)}
+                        </ul>
+                      </div>
+                    ))}
+                    {aboutLink("block px-4 py-2 text-gray-700 hover:bg-gray-100")}
+                    <div className="px-4 py-2">
+                      <LanguageSwitch />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="ml-auto flex items-center justify-end gap-x-4">
+              <LanguageSwitch />
+              {aboutLink("whitespace-nowrap text-gray-600")}
+              <AccountMenu />
+            </div>
+          )}
         </nav>
       </header>
 
