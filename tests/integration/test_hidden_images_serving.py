@@ -170,6 +170,14 @@ async def test_reply_search_drops_a_hidden_meme_from_cached_candidates(world):
     assert [item["meme"]["id"] for item in items] == [str(world.shown.id)]
 
 
+async def test_withdrawn_ids_are_the_hidden_ones_on_prod_only(world, monkeypatch):
+    repo = MemeRetrievalRepository(world.session)
+    ids = [str(world.shown.id), str(world.gone.id)]
+    assert await repo.withdrawn_ids(ids) == {str(world.gone.id)}
+    monkeypatch.setattr(config.stage, "STAGE", "dev")
+    assert await repo.withdrawn_ids(ids) == set()
+
+
 async def test_lookups_about_a_hidden_image_answer_as_for_an_unknown_one(world):
     repo, gone = ImageRepository(world.session), str(world.gone.id)
     for lookup in (repo.get_filename, repo.get_status, repo.get_popularity, repo.get_share_info, repo.get_embedding,

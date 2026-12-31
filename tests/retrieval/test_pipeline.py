@@ -51,10 +51,14 @@ class FakeRepository:
     def __init__(self, candidates):
         self.candidates = candidates
         self.calls = []
+        self.withdrawn = set()      # ids no longer to be served (hidden on prod, #343)
 
     async def generate_candidates(self, **kwargs):
         self.calls.append(kwargs)
         return list(self.candidates)
+
+    async def withdrawn_ids(self, image_ids):
+        return self.withdrawn & set(image_ids)
 
 
 class Clock:
@@ -220,6 +224,36 @@ async def test_paging_uses_the_cache_and_a_cursor():
     assert [i.scored.candidate.image_id for i in first.items] == ["a", "b"] and first.has_next is True
     assert [i.scored.candidate.image_id for i in second.items] == ["c"] and second.has_next is False
     assert len(repository.calls) == 1 and second.meta["cacheHit"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_cached_answer_forgets_a_withdrawn_meme_in_counts_and_pages():
+    repository = FakeRepository(_candidates())
+    pipeline = _pipeline()
+    first = await pipeline.search(SearchRequest(text="hello", limit=2), repository)
+    assert first.facets["emotion"]["joy"] == 2 and first.meta["candidates"] == 3
+
+    repository.withdrawn = {"a"}
+    again = await pipeline.search(SearchRequest(text="hello", limit=2), repository)
+
+    assert [i.scored.candidate.image_id for i in again.items] == ["b", "c"]     # a full page, not a short one
+    assert again.facets["emotion"]["joy"] == 1 and again.has_next is False
+    assert again.meta["candidates"] == 2 and again.meta["cacheHit"] is True
+    assert len(repository.calls) == 1                                           # no new candidate query
+
+
+@pytest.mark.asyncio
+async def test_a_withdrawn_meme_leaves_the_cluster_size_of_a_cached_answer():
+    repository = FakeRepository([make_candidate("a", cosine=0.85, cluster_id=7),
+                                 make_candidate("b", cosine=0.65, cluster_id=7)])
+    pipeline = _pipeline()
+    first = await pipeline.search(SearchRequest(text="hello"), repository)
+    assert first.items[0].cluster_size == 2
+
+    repository.withdrawn = {"b"}
+    again = await pipeline.search(SearchRequest(text="hello"), repository)
+
+    assert [(i.scored.candidate.image_id, i.cluster_size) for i in again.items] == [("a", 1)]
 
 
 @pytest.mark.asyncio
