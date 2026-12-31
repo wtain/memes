@@ -1,0 +1,47 @@
+# Prometheus of the applications of other repositories (../edge/APPS.md), apart from the memes one so that what an application
+# exposes can fill only this one. Read by the memes Prometheus (remote_read in prometheus.yml); not published.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # Applications of other repositories (edge/APPS.md), one target file each in /srv/obs/apps.d, re-read while running. Prometheus
+  # is not on their network: it asks the relay of the edge Caddy, http://caddy:9181/<service>:<port>/metrics. The `env` label
+  # belongs to the memes environments (the dashboards select on it), so it is dropped from targets and samples.
+  # The applications are not trusted: a redirect would be followed by Prometheus itself, on memes-edge, past the relay, and a
+  # huge page or huge labels would take the memory the other applications share.
+  - job_name: apps
+    follow_redirects: false
+    sample_limit: 1000
+    body_size_limit: 2MB
+    label_limit: 30
+    label_name_length_limit: 200
+    label_value_length_limit: 500
+    file_sd_configs:
+      - files: ["/etc/prometheus/apps.d/*.yml"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+      - source_labels: [__address__, __metrics_path__]
+        separator: ""
+        regex: (.+)
+        replacement: /$1
+        target_label: __metrics_path__
+      - target_label: job
+        replacement: apps
+      - action: labeldrop
+        regex: env
+      # A target file chooses the service, the port and the path, not how it is scraped.
+      - target_label: __scheme__
+        replacement: http
+      - target_label: __scrape_interval__
+        replacement: 15s
+      - target_label: __scrape_timeout__
+        replacement: 10s
+      - action: labeldrop
+        regex: __param_.*
+      - target_label: __address__
+        replacement: caddy:9181
+    metric_relabel_configs:
+      - action: labeldrop
+        regex: env

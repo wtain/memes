@@ -391,7 +391,7 @@
             "type": "prometheus",
             "uid": "memes-prometheus"
           },
-          "expr": "up{job=~\"caddy|node\"}",
+          "expr": "up{job=~\"caddy|node|prometheus-apps\"}",
           "legendFormat": "{{job}}"
         },
         {

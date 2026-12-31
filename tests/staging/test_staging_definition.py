@@ -19,10 +19,11 @@ STAGING = ROOT / "deploy" / "staging"
 # sha256 of the effective prod Caddyfile: before the snippets moved to snippets.caddy (commit 798d5018) it was
 # 9d0b9a500db3e34225d512c98aab67bc92771ea624f2ecf610e0dcdb7d2ed954; auth A6 added the 45MiB handle of /api/contributions/uploads
 # (a deliberate change of the edge); the site files of other applications added the last import; the metrics relay (#330) added :9181, its server block and
-# the source rule of :9180; guest access (#342) added the X-Robots-Tag headers of memes_site and nothing else: without that block the text
-# still hashes to 64af58d29bab8a275ae5e0b2d625bea66a16d4d6c5725d5df17763d117a8b09a (re-pin only with such a change); the takedown switch (#343) added /api/hidden-images/* to the @files sandbox
-# matcher, and nothing else.
-EFFECTIVE_PROD_CADDYFILE_SHA256 = "e3161272b5445333acc2b1d8aeb362b286847ec00eb30a5f002413de9c671261"
+# the source rule of :9180; guest access (#342) added the X-Robots-Tag headers of memes_site and nothing else; the separate Prometheus of
+# applications (#340) added `prometheus-apps` to the names :9181 refuses; the takedown switch (#343) added /api/hidden-images/* to the
+# @files sandbox matcher, and nothing else: without that path the text still hashes to
+# 7948d9cc29752b246d5e54360a6f80542a3df4d25c85b377d26ee8c284195557 (re-pin only with such a change).
+EFFECTIVE_PROD_CADDYFILE_SHA256 = "3b22063518aa1ec30635078ad95848d176ba73c3af1ea5c8bb825489adc2b127"
 
 
 # ------------------------------------------------------------------------------------------------ compose loading and merging
