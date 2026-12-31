@@ -432,7 +432,10 @@ For a host that already runs `memes-obs` with one Prometheus (#340). No ssh or G
    `prometheus-apps` are healthy, and `up{job="prometheus-apps"}` is 1. Then remove `deploy/prod.bak`.
 
 A host that starts `memes-obs` for the first time gets both with the steps above. Series an application had already written
-into the old single Prometheus are no longer shown.
+into the old single Prometheus stay there: queries still return them, with or without `job="apps"`, until its retention (30 days,
+2 GB) removes them, and they take up its space and memory until then. No application should have been registered before this
+upgrade, so normally there are none. The admin API is off, so they cannot be deleted one by one; deleting the volume
+`memes-obs_prometheus_data` would delete the memes metrics too.
 
 ## Files owned elsewhere
 

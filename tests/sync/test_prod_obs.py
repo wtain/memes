@@ -56,6 +56,8 @@ def test_services_follow_the_hardening_anchor_and_have_limits(stack):
         assert svc["logging"] == {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}}, name
         assert svc["mem_limit"] and svc["cpus"] and svc["pids_limit"], name
         assert "privileged" not in svc and svc.get("network_mode") is None and "pid" not in svc, name
+        assert "cap_add" not in svc, name
+        assert svc.get("user") == ("65534:65534" if name.startswith("postgres-exporter-") else None), name
 
 
 def test_prometheus_flags_and_budget(stack):
@@ -65,6 +67,16 @@ def test_prometheus_flags_and_budget(stack):
         assert flag in svc["command"]
     assert "./prometheus.yml:/etc/prometheus/prometheus.yml:ro" in svc["volumes"]
     assert "edge" in svc["networks"]
+
+
+def test_neither_prometheus_enables_an_api_that_changes_its_data_or_stops_it(stack):
+    # containers on memes-edge reach both: no admin API, lifecycle API or remote-write receiver
+    for name in ("prometheus", "prometheus-apps"):
+        assert not any(flag.startswith("--web.enable-") for flag in stack["services"][name]["command"]), name
+
+
+def test_the_memes_prometheus_does_not_wait_for_the_applications_one(stack):
+    assert "depends_on" not in stack["services"]["prometheus"]
 
 
 def test_edge_network_is_the_external_shared_one(stack):
@@ -97,7 +109,8 @@ def test_the_memes_prometheus_reads_application_series_only_when_asked_for(prom)
 def test_applications_have_a_prometheus_of_their_own(stack, prom_apps):
     svc = stack["services"]["prometheus-apps"]
     assert svc["image"] == stack["services"]["prometheus"]["image"]
-    assert svc["mem_limit"] == "200m" and "ports" not in svc
+    assert (svc["mem_limit"], svc["cpus"], svc["pids_limit"]) == ("200m", 0.25, 100) and "ports" not in svc
+    assert svc["healthcheck"]["test"] == ["CMD", "promtool", "check", "healthy", "--url=http://127.0.0.1:9090"]
     assert svc["networks"] == ["edge", "obs"]    # edge: the relay answers only there
     assert "--storage.tsdb.retention.time=30d" in svc["command"] and "--storage.tsdb.retention.size=1GB" in svc["command"]
     assert svc["volumes"] == ["./prometheus-apps.yml:/etc/prometheus/prometheus.yml:ro",
@@ -120,6 +133,7 @@ def test_apps_job_scrapes_through_the_relay_and_cannot_pose_as_the_memes(prom_ap
     apps = prom_apps["scrape_configs"][0]
     assert apps["file_sd_configs"] == [{"files": ["/etc/prometheus/apps.d/*.yml"]}]
     assert apps["sample_limit"] == 1000
+    assert "honor_labels" not in apps    # a sample cannot override job or instance
     # a redirect would be followed by Prometheus itself, on memes-edge, past every rule of the relay
     assert apps["follow_redirects"] is False
     # one application cannot exhaust the shared memory with a huge page or huge labels
@@ -381,9 +395,12 @@ def test_application_metrics_are_read_through_the_memes_prometheus(stack, prom, 
     memes, apps = f"o340-memes-{suffix}", f"o340-apps-{suffix}"
     image = _image(stack, "prometheus")
 
-    def query(expr):
+    def query(expr, starting=False):
         run = _docker("exec", memes, "promtool", "query", "instant", "-o", "json", "http://127.0.0.1:9090", expr)
-        return json.loads(run.stdout or "[]") if run.returncode == 0 else []
+        if starting and run.returncode != 0:
+            return []
+        assert run.returncode == 0, (expr, run.stderr)    # a failed query must not pass for an empty result
+        return json.loads(run.stdout)
 
     try:
         run = _docker("run", "-d", "--name", apps, "--network", relay["edge"], "--network-alias", "prometheus-apps",
@@ -403,9 +420,9 @@ def test_application_metrics_are_read_through_the_memes_prometheus(stack, prom, 
         result, jobs = [], set()
         for _ in range(30):     # the jobs have their first scrape at different moments: wait for all of them
             time.sleep(2)
-            result = query('demo_up{job="apps"}')
-            jobs = {(r["metric"]["job"], r["metric"].get("env")) for r in query("up")}
-            if result and wanted <= jobs and query('up{job="apps",app="redir"}'):
+            result = query('demo_up{job="apps"}', starting=True)
+            jobs = {(r["metric"]["job"], r["metric"].get("env")) for r in query("up", starting=True)}
+            if result and wanted <= jobs and query('up{job="apps",app="redir"}', starting=True):
                 break
         assert result, _docker("logs", apps).stderr[-2000:] + _docker("logs", memes).stderr[-2000:]
         assert len(result) == 1, "the redirect of the second target must not be followed"
