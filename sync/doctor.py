@@ -57,6 +57,8 @@ def main(argv: list[str] | None = None) -> int:
         print(text)
         for r in results:
             print(f"{r['step']:<4} {'ok' if r['ok'] else 'FAILED':<7} {r['detail']}")
+            if r.get("note"):
+                print(r["note"])
     return EXIT_OK if ok else EXIT_PRECONDITION
 
 

@@ -19,7 +19,7 @@ Each database is a separate Postgres instance/port, not just a separate schema â
 The prod instances run on a VPS, **not on this workstation**, and occupy none of the ports above. The only prod-related ports that are ever bound on the workstation are the three
 local ends of the sync tool's ssh tunnel (16432, 16434, 16436); the tool opens and closes them itself, only while a `sync.*` command runs, and they do not clash with any port in the table above.
 Prod is a separate stack per environment on the VPS (design: `docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md`, "Environment table";
-runbook: `deploy/prod/README.md`; operator docs: `docs/sync/`). Nothing below is secret; credentials and real hostnames are never written here.
+runbook: `deploy/prod/README.md`; operator docs: `docs/sync/`). Nothing below is secret; credentials and server addresses are never written here. Public hosts: `metal.ramiz.fyi`, `general.ramiz.fyi`, `it.ramiz.fyi`.
 
 | Env | Compose project (VPS) | Prod DB name | Postgres on the VPS loopback | Local tunnel port (workstation, only while sync runs) | Backend on the edge network | Project subnet (VPS) | ssh aliases (workstation ssh config: tunnel, verbs, upload) |
 |---|---|---|---|---|---|---|---|

@@ -2,7 +2,8 @@ package com.memebrowser.app.ui.search
 
 import androidx.lifecycle.SavedStateHandle
 import app.cash.turbine.test
-import com.memebrowser.app.data.model.HealthResponse
+import com.memebrowser.app.data.model.BackendEnvironment
+import com.memebrowser.app.data.repository.EnvironmentWithSelection
 import com.memebrowser.app.data.repository.EnvironmentRepository
 import com.memebrowser.app.data.repository.MemeRepository
 import com.memebrowser.app.data.settings.AppSettingsStore
@@ -39,6 +40,8 @@ class SearchViewModelTest {
     private val selectedEnvId = MutableStateFlow("env-1")
     private lateinit var viewModel: SearchViewModel
 
+    private lateinit var environments: MutableStateFlow<List<EnvironmentWithSelection>>
+
     @Before
     fun setup() {
         repo = mockk(relaxed = true)
@@ -48,8 +51,24 @@ class SearchViewModelTest {
         every { settings.resultsPerPage } returns flowOf(20)
         every { settings.gridMinSizeDp } returns flowOf(160)
         coEvery { repo.search(any(), any(), any(), any()) } returns Result.success(fakeSearchPage1)
-        coEvery { repo.health() } returns Result.success(HealthResponse("healthy"))
+        environments = MutableStateFlow(environmentList(selected = "dev"))
+        every { envRepo.environmentsWithSelection } returns environments
+        coEvery { repo.healthCheck(any()) } returns Result.success(Unit)
     }
+
+    @Test
+    fun `health status follows the selected environment`() = runTest {
+        coEvery { repo.healthCheck("https://prod.example") } returns Result.failure(Exception("down"))
+        viewModel = SearchViewModel(SavedStateHandle(), repo, envRepo, settings)
+        assertEquals(HealthStatus.Online, viewModel.state.value.healthStatus)
+
+        environments.value = environmentList(selected = "prod")
+
+        assertEquals(HealthStatus.Offline, viewModel.state.value.healthStatus)
+    }
+
+    private fun environmentList(selected: String) = listOf("dev" to "http://dev.example", "prod" to "https://prod.example")
+        .map { (id, url) -> EnvironmentWithSelection(BackendEnvironment(id, id, url, false), id == selected) }
 
     @Test
     fun `initial load populates items from search`() = runTest {
@@ -72,7 +91,7 @@ class SearchViewModelTest {
 
     @Test
     fun `health check failure sets Offline status`() = runTest {
-        coEvery { repo.health() } returns Result.failure(Exception("unreachable"))
+        coEvery { repo.healthCheck(any()) } returns Result.failure(Exception("unreachable"))
         viewModel = SearchViewModel(SavedStateHandle(), repo, envRepo, settings)
         viewModel.state.test {
             assertEquals(HealthStatus.Offline, awaitItem().healthStatus)

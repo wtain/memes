@@ -1,6 +1,7 @@
+import { useI18n } from "../../i18n/useI18n"
 import { labelFor } from "../../reply/taxonomy"
 import type { Facet, Filters, TaxonomyResponse } from "../../reply/types"
-import { AXES, AXIS_LABELS } from "../../reply/types"
+import { AXES } from "../../reply/types"
 import { hasFilters } from "../../reply/filters"
 
 type Props = {
@@ -14,11 +15,14 @@ type Props = {
 }
 
 export default function AxisFacets({ facets, selected, taxonomy, onChange, onClear, onRowRemoved }: Props) {
+  const { t, lang } = useI18n()
+  const labelOf = (axis: string, value: string) => labelFor(taxonomy, axis, value, lang)
+
   return (
     <div>
       {hasFilters(selected) && (
         <button type="button" onClick={onClear} className="mb-3 min-h-11 text-sm text-blue-600 hover:underline">
-          Clear filters
+          {t("filters.clear")}
         </button>
       )}
       {AXES.map((axis) => {
@@ -26,11 +30,11 @@ export default function AxisFacets({ facets, selected, taxonomy, onChange, onCle
         const counts = new Map(buckets.map((bucket) => [bucket.value, bucket.count]))
         // A selected value that the filtered results no longer contain stays visible (count 0) so it can be unchecked.
         for (const value of selected[axis]) if (!counts.has(value)) counts.set(value, 0)
-        const rows = [...counts.entries()].sort((a, b) => b[1] - a[1] || labelFor(taxonomy, axis, a[0]).localeCompare(labelFor(taxonomy, axis, b[0])))
+        const rows = [...counts.entries()].sort((a, b) => b[1] - a[1] || labelOf(axis, a[0]).localeCompare(labelOf(axis, b[0]), lang))
         if (rows.length === 0) return null
         return (
           <fieldset key={axis} className="mb-4">
-            <legend tabIndex={-1} className="mb-1 font-medium focus:outline-none">{AXIS_LABELS[axis]}</legend>
+            <legend tabIndex={-1} className="mb-1 font-medium focus:outline-none">{t(`reply.axis.${axis}`)}</legend>
             {rows.map(([value, count]) => {
               const checked = selected[axis].includes(value)
               return (
@@ -47,7 +51,7 @@ export default function AxisFacets({ facets, selected, taxonomy, onChange, onCle
                       onChange(axis, checked ? selected[axis].filter((v) => v !== value) : [...selected[axis], value])
                     }}
                   />
-                  <span>{`${labelFor(taxonomy, axis, value)} (${count})`}</span>
+                  <span>{`${labelOf(axis, value)} (${count})`}</span>
                 </label>
               )
             })}

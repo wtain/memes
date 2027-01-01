@@ -9,7 +9,7 @@ import { AuthGate } from "./AuthGate"
 import { AuthContext, type AuthStatus, type AuthValue } from "./useAuth"
 
 const closed: CapabilitiesAuth = { googleWebClientId: null, anonymousAccess: "closed" }
-const browse: CapabilitiesAuth = { googleWebClientId: null, anonymousAccess: "browse" }
+const guest: CapabilitiesAuth = { ...closed, guestAccess: true }
 
 function Where() {
   const l = useLocation()
@@ -62,9 +62,31 @@ describe("AuthGate", () => {
     expect(screen.getByText("app")).toBeInTheDocument()
   })
 
-  it("renders the app for an anonymous visitor on a browse server", () => {
-    setup({ auth: browse, me: "anonymous" })
+  it("renders the app for an anonymous visitor when guest access is on", () => {
+    setup({ auth: guest, me: "anonymous" })
     expect(screen.getByText("app")).toBeInTheDocument()
+  })
+
+  it("does not open the app to a guest when /me is unavailable", () => {
+    setup({ auth: guest, me: "unavailable" })
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument()
+    expect(screen.queryByText("app")).not.toBeInTheDocument()
+    expect(screen.queryByText("signin-page")).not.toBeInTheDocument()
+  })
+
+  it("still waits for the caller when guest access is on", () => {
+    setup({ auth: guest, me: "loading" })
+    expect(screen.getByRole("status")).toBeInTheDocument()
+    expect(screen.queryByText("app")).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ["guestAccess false", { ...closed, guestAccess: false }],
+    ["guestAccess absent", closed],
+    ["anonymousAccess browse alone", { ...closed, anonymousAccess: "browse" as const }],
+  ])("sends an anonymous visitor to /signin with %s", (_, auth) => {
+    setup({ auth, me: "anonymous" })
+    expect(screen.getByText("signin-page")).toBeInTheDocument()
   })
 
   it("shows a spinner and no app while the capabilities load", () => {
@@ -90,8 +112,8 @@ describe("AuthGate", () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
-  it("shows the unreachable screen when capabilities failed even if a browse answer was seen before", () => {
-    setup({ status: "failed", auth: browse, me: "anonymous" })
+  it("shows the unreachable screen when capabilities failed even if a guest answer was seen before", () => {
+    setup({ status: "failed", auth: guest, me: "anonymous" })
     expect(screen.getByText("Can't reach the server.")).toBeInTheDocument()
   })
 

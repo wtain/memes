@@ -3,6 +3,7 @@ import { TagList } from "./TagList"
 import { CardComicsAction } from "./comics/CardComicsAction"
 import { MemeActions } from "./MemeActions"
 import { useHoverZoom, ZOOM_SCALE } from "./useHoverZoom"
+import { useI18n } from "../i18n/useI18n"
 import { useFeature } from "../features/useFeature"
 import { Badge, Button, Card, FlagIcon } from "../ui"
 import type { MemesApi } from "../api/MemesApi"
@@ -33,6 +34,7 @@ const ACTIONS_REVEAL = `${REVEAL_VISIBILITY} motion-safe:transition-[opacity,tra
 export default function MemeCard({ meme, memesApi, onClick, variant = "square", selectable = false, selected = false, onToggleSelect, isKeeper = false, onSetKeeper, similarity, comicsAction = false, href }: Props) {
   const curator = useFeature("curator")
   const comicsOn = useFeature("comics")
+  const { t } = useI18n()
   const [showText, setShowText] = useState(false)
   const [isFlagged, setIsFlagged] = useState(meme.flagged ?? false)
   const [copied, setCopied] = useState(false)
@@ -85,7 +87,7 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
         <a href={href ?? `/memes/${meme.id}`} onClick={onImageClick} className="block focus-visible:outline-offset-[-2px]">
           <img
             src={memesApi.getImageUrl(meme)}
-            alt="Meme"
+            alt={t("card.imageAlt")}
             aria-describedby={description ? descriptionId : undefined}
             className={`w-full object-cover ${variant === "square" ? "aspect-square" : ""}`}
             loading="lazy"
@@ -148,7 +150,7 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
               }
             }}
           >
-            <div className="font-semibold mb-2">OCR <span className="text-xs font-normal opacity-60">(click to close)</span></div>
+            <div className="font-semibold mb-2">OCR <span className="text-xs font-normal opacity-60">{t("card.closeHint")}</span></div>
             <ul className="space-y-1">
               {textLines.map((line, i) => (
                 <li key={i} className="opacity-90">{line}</li>
@@ -159,14 +161,14 @@ export default function MemeCard({ meme, memesApi, onClick, variant = "square", 
       </div>
       {meme.clusterId != null && (
         <div className="px-4 py-1 text-xs text-gray-500 border-b flex items-center gap-2">
-          <span>Cluster {meme.clusterId}</span>
+          <span>{t("card.cluster", { id: meme.clusterId })}</span>
           <button
             onClick={copyId}
             className="hover:text-gray-800 transition-colors cursor-pointer"
-            title="Copy image ID"
+            title={t("card.copyId")}
           >🔗</button>
           <span className={`transition-opacity duration-500 ${copied ? "opacity-100" : "opacity-0"}`}>
-            Copied
+            {t("card.copied")}
           </span>
         </div>
       )}

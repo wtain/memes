@@ -11,7 +11,10 @@
 #   4. the first migration: NOT here, it is the `migrate` service (release runbook, P5d-T8).
 #   5. provision.sh grants <env>            roles.<env>.sql and the monitor role again (the table grants need the schema), then
 #                                           verifies both.
-#   6. by hand, after the first seed and the HNSW rebuild: ALTER DATABASE memes_<env> SET memes.state = 'serving'.
+#   6. provision.sh serving <env>          after the first seed and the index rebuild: checks the marker, that there are active images and
+#                                           that every HNSW and GIN index is there and valid, then sets memes.state = 'serving'.
+#                                           It cannot tell whether the seed finished (read the seed report first).
+#                                           Running it again on a serving database changes nothing. `apply` and `grants` never do this.
 #
 # Passwords are never written to a file and never appear in an argument list: `apply` takes them from the environment
 # variables MEMES_PW_OWNER, MEMES_PW_APP, MEMES_PW_SYNC_W, MEMES_PW_SYNC_R, MEMES_PW_RO (or asks on the terminal) and feeds
@@ -28,9 +31,22 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SQL_DIR="$HERE/../sql"
 
 usage() {
-    echo "usage: provision.sh render <env> <outdir> | apply <env> | grants <env> | prune-logs <env>   (env: metal general it)" >&2
+    echo "usage: provision.sh render <env> <outdir> | apply <env> | grants <env> | serving <env> | prune-logs <env>   (env: metal general it)" >&2
     exit 2
 }
+
+# The indexes a first seed runs without and the owner builds afterwards; tests/sync keeps the list equal to the HNSW and GIN
+# indexes of Storage/models.py (sync/promote/preconditions.py rebuildable_indexes).
+REQUIRED_INDEXES=(
+    ix_description_lemmas_lemma_trgm
+    ix_description_note_embeddings_embedding
+    ix_description_note_lemmas_lemma_trgm
+    ix_embeddings_embedding_hnsw_cosine
+    ix_image_description_embeddings_embedding
+    ix_meme_profile_situation_embeddings_embedding
+    ix_ocr_lemmas_lemma_trgm
+    ix_tags_value_trgm
+)
 
 fixed_subnet_of() {
     case "$1" in
@@ -184,6 +200,37 @@ cmd_grants() {
     echo "grants applied and verified"
 }
 
+# one value, as the bootstrap superuser
+query_su() {
+    local container="$1" db="$2" sql="$3"
+    printf '%s\n' "$sql" | docker exec -i -u postgres "$container" psql -X -q -At -v ON_ERROR_STOP=1 -d "$db" | tr -d '\r'
+}
+
+cmd_serving() {
+    local env="$1" container db marker state images index missing=()
+    db="memes_$env"
+    container="$(container_of "$env")"
+    marker="$(query_su "$container" "$db" "SELECT coalesce(current_setting('memes.environment', true), '')")"
+    [ "$marker" = "$env" ] || { echo "marker memes.environment of $db is '$marker', not '$env'; nothing changed" >&2; exit 1; }
+    state="$(query_su "$container" "$db" "SELECT coalesce(current_setting('memes.state', true), '')")"
+    if [ "$state" = serving ]; then
+        echo "$db is already serving; nothing changed"
+        return
+    fi
+    [ "$state" = seeding ] || { echo "memes.state of $db is '$state', not 'seeding'; nothing changed" >&2; exit 1; }
+    [ "$(query_su "$container" "$db" "SELECT to_regclass('public.images') IS NOT NULL")" = t ] ||
+        { echo "$db has no schema: run the migrate service and the first seed; nothing changed" >&2; exit 1; }
+    images="$(query_su "$container" "$db" "SELECT count(*) FROM public.images WHERE status = 'active'")"
+    [ "$images" -gt 0 ] || { echo "$db has no active images: run the first seed; nothing changed" >&2; exit 1; }
+    for index in "${REQUIRED_INDEXES[@]}"; do
+        [ "$(query_su "$container" "$db" "SELECT count(*) FROM pg_index WHERE indexrelid = to_regclass('public.$index') AND indisvalid")" = 1 ] ||
+            missing+=("$index")
+    done
+    [ "${#missing[@]}" -eq 0 ] || { echo "indexes missing or invalid: ${missing[*]}; rebuild them (deploy/prod/README.md), nothing changed" >&2; exit 1; }
+    printf 'ALTER DATABASE "%s" SET memes.state = '"'"'serving'"'"';\n' "$db" | psql_su "$container" postgres
+    echo "$db is now serving ($images active images, ${#REQUIRED_INDEXES[@]} indexes)"
+}
+
 [ "$#" -ge 2 ] || usage
 sub="$1"
 env="$2"
@@ -192,6 +239,7 @@ case "$sub" in
     render) [ "$#" -eq 3 ] || usage; cmd_render "$env" "$3" ;;
     apply) [ "$#" -eq 2 ] || usage; cmd_apply "$env" ;;
     grants) [ "$#" -eq 2 ] || usage; cmd_grants "$env" ;;
+    serving) [ "$#" -eq 2 ] || usage; cmd_serving "$env" ;;
     # keep the Postgres log directory within its bound (newest files, total bytes; see prune_logs.py); needs no docker
     prune-logs) [ "$#" -eq 2 ] || usage; python3 "$HERE/prune_logs.py" "/srv/memes/$env/logs/postgres" ;;
     *) usage ;;

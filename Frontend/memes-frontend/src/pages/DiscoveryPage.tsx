@@ -1,5 +1,7 @@
+import { useState } from "react"
 import { useSearchParams } from "react-router-dom"
 import type { MemesApi } from "../api/MemesApi"
+import { CheckField } from "../components/discovery/fields"
 import MemesTab from "../components/discovery/MemesTab"
 import MissesTab from "../components/discovery/MissesTab"
 import QueriesTab from "../components/discovery/QueriesTab"
@@ -14,6 +16,7 @@ type Props = { memesApi: MemesApi }
 
 export default function DiscoveryPage({ memesApi }: Props) {
   const [searchParams, setSearchParams] = useSearchParams()
+  const [includeGuests, setIncludeGuests] = useState(false)
   const requested = searchParams.get("view")
   const active = TABS.find((tab) => tab.view === requested)?.view ?? "memes"
 
@@ -31,9 +34,10 @@ export default function DiscoveryPage({ memesApi }: Props) {
           </button>
         ))}
       </div>
-      {active === "memes" && <MemesTab memesApi={memesApi} />}
-      {active === "queries" && <QueriesTab memesApi={memesApi} />}
-      {active === "misses" && <MissesTab memesApi={memesApi} />}
+      <CheckField label="Include guests" checked={includeGuests} onChange={setIncludeGuests} />
+      {active === "memes" && <MemesTab memesApi={memesApi} includeGuests={includeGuests} />}
+      {active === "queries" && <QueriesTab memesApi={memesApi} includeGuests={includeGuests} />}
+      {active === "misses" && <MissesTab memesApi={memesApi} includeGuests={includeGuests} />}
     </div>
   )
 }

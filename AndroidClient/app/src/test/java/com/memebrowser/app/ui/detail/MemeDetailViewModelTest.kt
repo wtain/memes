@@ -4,7 +4,6 @@ import app.cash.turbine.test
 import androidx.lifecycle.SavedStateHandle
 import com.memebrowser.app.data.contributions.ContributionsRepository
 import com.memebrowser.app.data.model.DescriptionFeedbackResponse
-import com.memebrowser.app.data.model.HealthResponse
 import com.memebrowser.app.data.model.ImageDescription
 import com.memebrowser.app.data.repository.EnvironmentRepository
 import com.memebrowser.app.data.repository.MemeRepository

@@ -299,7 +299,7 @@ def test_recording_refusal_and_body_limit_count(on, monkeypatch):
 
 def test_scope_set_matches_the_contract():
     assert metrics.RATE_LIMITED_SCOPES == {"saves", "not_found", "bug_reports", "recording", "telemetry", "meme_search", "body_limit",
-                                           "auth", "contributions"}
+                                           "auth", "contributions", "guest_read", "guest_search", "guest_recording"}
 
 
 def test_failed_creation_is_remembered(monkeypatch):
@@ -307,3 +307,23 @@ def test_failed_creation_is_remembered(monkeypatch):
     monkeypatch.delitem(metrics.__dict__, "HTTP_REQUESTS", raising=False)
     with pytest.raises(RuntimeError):
         metrics._create()
+
+
+def test_guest_requests_count_the_known_kinds_only(on):
+    before = {kind: total(metrics.GUEST_REQUESTS, "_total", kind=kind) for kind in ("read", "search")}
+    everything = total(metrics.GUEST_REQUESTS, "_total")
+    metrics.record_guest_request("read")
+    metrics.record_guest_request("search")
+    metrics.record_guest_request(SECRET)
+    metrics.record_guest_request(None)
+    assert {kind: total(metrics.GUEST_REQUESTS, "_total", kind=kind) for kind in before} == {
+        kind: value + 1 for kind, value in before.items()}
+    assert total(metrics.GUEST_REQUESTS, "_total") == everything + 2
+    assert SECRET not in exposition()
+
+
+def test_guest_requests_are_not_counted_while_metrics_are_off(monkeypatch):
+    before = total(metrics.GUEST_REQUESTS, "_total")
+    monkeypatch.setattr(observability, "enabled", lambda: False)
+    metrics.record_guest_request("read")
+    assert total(metrics.GUEST_REQUESTS, "_total") == before

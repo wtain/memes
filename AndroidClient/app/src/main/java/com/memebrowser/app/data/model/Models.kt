@@ -69,7 +69,8 @@ data class BatchProgress(
 @Serializable
 data class CapabilitiesAuth(
     @SerialName("googleWebClientId") val googleWebClientId: String?,
-    @SerialName("anonymousAccess") val anonymousAccess: String
+    @SerialName("anonymousAccess") val anonymousAccess: String,
+    @SerialName("guestAccess") val guestAccess: Boolean? = null
 )
 
 @Serializable
@@ -84,7 +85,8 @@ data class CapabilitiesFeatures(
     @SerialName("history") val history: Boolean,
     @SerialName("admin") val admin: Boolean,
     @SerialName("contribute") val contribute: Boolean? = null,
-    @SerialName("managePeople") val managePeople: Boolean? = null
+    @SerialName("managePeople") val managePeople: Boolean? = null,
+    @SerialName("hiddenMemes") val hiddenMemes: Boolean? = null
 )
 
 @Serializable
@@ -340,7 +342,22 @@ data class FailedFile(
 
 @Serializable
 data class HealthResponse(
-    @SerialName("status") val status: String
+    @SerialName("backend") val backend: Boolean,
+    @SerialName("database") val database: Boolean
+)
+
+@Serializable
+data class HiddenImage(
+    @SerialName("imageId") val imageId: String,
+    @SerialName("imageUrl") val imageUrl: String?,
+    @SerialName("note") val note: String?,
+    @SerialName("hiddenAt") val hiddenAt: String,
+    @SerialName("hiddenBy") val hiddenBy: String?
+)
+
+@Serializable
+data class HideImageRequest(
+    @SerialName("note") val note: String? = null
 )
 
 @Serializable
@@ -881,6 +898,12 @@ data class Facet(
 )
 
 @Serializable
+data class HiddenImagePage(
+    @SerialName("items") val items: List<HiddenImage>,
+    @SerialName("nextCursor") val nextCursor: String?
+)
+
+@Serializable
 data class IngestionBulkList(
     @SerialName("items") val items: List<IngestionBulk>
 )
@@ -1057,6 +1080,7 @@ data class SearchHistoryItem(
     @SerialName("query") val query: String? = null,
     @SerialName("client") val client: String,
     @SerialName("resultCount") val resultCount: Int,
+    @SerialName("guest") val guest: Boolean? = null,
     @SerialName("tags") val tags: List<SearchHistoryTag>
 )
 

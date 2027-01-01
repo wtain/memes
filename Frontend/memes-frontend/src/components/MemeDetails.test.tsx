@@ -5,6 +5,7 @@ import { MemeDetails } from './MemeDetails'
 import { makeMockApi, DEFAULT_MOCK_MEME } from '../test/mockApi'
 import { getCardImg, queryCardImg } from '../test/cardQueries'
 import { useFeature } from '../features/useFeature'
+import { TooManyRequestsError } from '../api/errors'
 
 vi.mock('../features/useFeature', async importOriginal => {
   const actual = await importOriginal<typeof import('../features/useFeature')>()
@@ -27,9 +28,20 @@ function openTab(name: string) {
 }
 
 describe('MemeDetails', () => {
+  it('shows no file name row when the backend sends none (guests)', () => {
+    renderMemeDetails({ ...DEFAULT_MOCK_MEME, originalFileName: null as unknown as undefined })
+    expect(screen.queryByText('File name:', { exact: false })).not.toBeInTheDocument()
+  })
+
+  it('shows the file name when there is one', () => {
+    renderMemeDetails({ ...DEFAULT_MOCK_MEME, originalFileName: 'holiday.jpg' })
+    expect(screen.getByText('holiday.jpg', { exact: false })).toBeInTheDocument()
+  })
+
   describe('getTopConceptsForImage', () => {
     it('calls the backend once per mount (production behaviour)', async () => {
       const { api } = renderMemeDetails()
+      openTab('Stats')
       await act(async () => {})
       expect(api.getTopConceptsForImage).toHaveBeenCalledTimes(1)
       expect(api.getTopConceptsForImage).toHaveBeenCalledWith(DEFAULT_MOCK_MEME.id)
@@ -42,6 +54,7 @@ describe('MemeDetails', () => {
           { id: 2, name: 'dogs' },
         ]),
       })
+      openTab('Stats')
       await waitFor(() => {
         expect(screen.getByText('cats')).toBeInTheDocument()
         expect(screen.getByText('dogs')).toBeInTheDocument()
@@ -59,9 +72,11 @@ describe('MemeDetails', () => {
       const { rerender } = render(
         <MemoryRouter><MemeDetails meme={memeA} memesApi={api} /></MemoryRouter>
       )
+      openTab('Stats')
       await waitFor(() => expect(screen.getByText('cats')).toBeInTheDocument())
 
       rerender(<MemoryRouter><MemeDetails meme={memeB} memesApi={api} /></MemoryRouter>)
+      openTab('Stats')
       await waitFor(() => expect(screen.getByText('dogs')).toBeInTheDocument())
       expect(api.getTopConceptsForImage).toHaveBeenCalledWith('meme-B')
     })
@@ -75,6 +90,7 @@ describe('MemeDetails', () => {
           <MemoryRouter><MemeDetails meme={DEFAULT_MOCK_MEME} memesApi={api} /></MemoryRouter>
         </StrictMode>
       )
+      openTab('Stats')
       await waitFor(() => expect(screen.getByText('cats')).toBeInTheDocument())
       // Ref-guard prevents the duplicate StrictMode request; exactly one network call
       expect(api.getTopConceptsForImage).toHaveBeenCalledTimes(1)
@@ -87,6 +103,7 @@ describe('MemeDetails', () => {
       renderMemeDetails(DEFAULT_MOCK_MEME, {
         getMemePopularity: vi.fn().mockResolvedValue({ popularity: 7, status: 'normal', breakdown: [{ source: 'own', count: 7 }] }),
       })
+      openTab('Stats')
       await waitFor(() => expect(screen.getByTestId('popularity-value')).toHaveTextContent('7'))
     })
 
@@ -99,8 +116,10 @@ describe('MemeDetails', () => {
       const memeA = { ...DEFAULT_MOCK_MEME, id: 'meme-A' }
       const memeB = { ...DEFAULT_MOCK_MEME, id: 'meme-B' }
       const { rerender } = render(<MemoryRouter><MemeDetails meme={memeA} memesApi={api} /></MemoryRouter>)
+      openTab('Stats')
       await waitFor(() => expect(screen.getByTestId('popularity-value')).toHaveTextContent('7'))
       rerender(<MemoryRouter><MemeDetails meme={memeB} memesApi={api} /></MemoryRouter>)
+      openTab('Stats')
       await act(async () => {})
       expect(api.getMemePopularity).toHaveBeenCalledWith('meme-B')
       expect(screen.queryByTestId('popularity-value')).not.toBeInTheDocument()
@@ -112,6 +131,7 @@ describe('MemeDetails', () => {
       renderMemeDetails(DEFAULT_MOCK_MEME, {
         getMemeSaves: vi.fn().mockResolvedValue({ imageId: 'x', count: 3, lastSavedAt: null }),
       })
+      openTab('Stats')
       await waitFor(() => expect(screen.getByTestId('save-count-value')).toHaveTextContent('3'))
     })
 
@@ -124,8 +144,10 @@ describe('MemeDetails', () => {
       const memeA = { ...DEFAULT_MOCK_MEME, id: 'meme-A' }
       const memeB = { ...DEFAULT_MOCK_MEME, id: 'meme-B' }
       const { rerender } = render(<MemoryRouter><MemeDetails meme={memeA} memesApi={api} /></MemoryRouter>)
+      openTab('Stats')
       await waitFor(() => expect(screen.getByTestId('save-count-value')).toHaveTextContent('3'))
       rerender(<MemoryRouter><MemeDetails meme={memeB} memesApi={api} /></MemoryRouter>)
+      openTab('Stats')
       await act(async () => {})
       expect(api.getMemeSaves).toHaveBeenCalledWith('meme-B')
       expect(screen.queryByTestId('save-count-value')).not.toBeInTheDocument()
@@ -138,6 +160,7 @@ describe('MemeDetails', () => {
         getMemeImpressions: vi.fn().mockResolvedValue({
           imageId: 'x', count: 7, countWindow: 2, windowDays: 30, lastShownAt: null }),
       })
+      openTab('Stats')
       await waitFor(() => expect(screen.getByTestId('impression-count')).toHaveTextContent('7'))
     })
 
@@ -150,8 +173,10 @@ describe('MemeDetails', () => {
       const memeA = { ...DEFAULT_MOCK_MEME, id: 'meme-A' }
       const memeB = { ...DEFAULT_MOCK_MEME, id: 'meme-B' }
       const { rerender } = render(<MemoryRouter><MemeDetails meme={memeA} memesApi={api} /></MemoryRouter>)
+      openTab('Stats')
       await waitFor(() => expect(screen.getByTestId('impression-count')).toHaveTextContent('7'))
       rerender(<MemoryRouter><MemeDetails meme={memeB} memesApi={api} /></MemoryRouter>)
+      openTab('Stats')
       await act(async () => {})
       expect(api.getMemeImpressions).toHaveBeenCalledWith('meme-B')
       expect(screen.queryByTestId('impression-count')).not.toBeInTheDocument()
@@ -168,6 +193,7 @@ describe('MemeDetails', () => {
           .mockResolvedValueOnce({ popularity: 3, status: 'normal', breakdown: [] }),
       })
       render(<MemoryRouter><MemeDetails meme={DEFAULT_MOCK_MEME} memesApi={api} /></MemoryRouter>)
+      openTab('Stats')
       await waitFor(() => expect(screen.getByTestId('popularity-value')).toHaveTextContent('0'))
       openTab('Curate')
       const checkbox = await screen.findByRole('checkbox')
@@ -181,6 +207,7 @@ describe('MemeDetails', () => {
   describe('similarMemes', () => {
     it('calls the backend once per mount (production behaviour)', async () => {
       const { api } = renderMemeDetails()
+      openTab('Similar')
       await act(async () => {})
       expect(api.similarMemes).toHaveBeenCalledTimes(1)
       expect(api.similarMemes).toHaveBeenCalledWith(DEFAULT_MOCK_MEME.id, "image")
@@ -193,9 +220,11 @@ describe('MemeDetails', () => {
       const { rerender } = render(
         <MemoryRouter><MemeDetails meme={memeA} memesApi={api} /></MemoryRouter>
       )
+      openTab('Similar')
       await act(async () => {})
 
       rerender(<MemoryRouter><MemeDetails meme={memeB} memesApi={api} /></MemoryRouter>)
+      openTab('Similar')
       await act(async () => {})
       expect(api.similarMemes).toHaveBeenCalledWith('meme-B', "image")
       expect(api.similarMemes).toHaveBeenCalledTimes(2)
@@ -422,9 +451,9 @@ describe('MemeDetails', () => {
   describe('similarity mode toggle', () => {
     it('defaults to Visual and fetches with source=image', async () => {
       const { api } = renderMemeDetails()
+      openTab('Similar')
       await act(async () => {})
       expect(api.similarMemes).toHaveBeenCalledWith(DEFAULT_MOCK_MEME.id, "image")
-      openTab('Similar')
       expect(screen.getByRole('button', { name: 'Visual' })).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Semantic' })).toBeInTheDocument()
     })
@@ -438,8 +467,8 @@ describe('MemeDetails', () => {
       render(
         <MemoryRouter><MemeDetails meme={DEFAULT_MOCK_MEME} memesApi={api} /></MemoryRouter>
       )
-      await act(async () => {})
       openTab('Similar')
+      await act(async () => {})
 
       screen.getByRole('button', { name: 'Semantic' }).click()
       await act(async () => {})
@@ -457,9 +486,9 @@ describe('MemeDetails', () => {
       render(
         <MemoryRouter><MemeDetails meme={DEFAULT_MOCK_MEME} memesApi={api} /></MemoryRouter>
       )
+      openTab('Similar')
       await act(async () => {})
       expect(getCardImg('vis-1')).toBeInTheDocument()
-      openTab('Similar')
 
       screen.getByRole('button', { name: 'Semantic' }).click()
       await act(async () => {})
@@ -472,6 +501,7 @@ describe('MemeDetails', () => {
       renderMemeDetails(DEFAULT_MOCK_MEME, {
         similarMemes: vi.fn().mockResolvedValue({ items: [], facets: [], hasNext: false }),
       })
+      openTab('Similar')
       await waitFor(() => {
         expect(screen.getByText('No similar images found')).toBeInTheDocument()
       })
@@ -484,8 +514,8 @@ describe('MemeDetails', () => {
       render(
         <MemoryRouter><MemeDetails meme={DEFAULT_MOCK_MEME} memesApi={api} /></MemoryRouter>
       )
-      await act(async () => {})
       openTab('Similar')
+      await act(async () => {})
 
       screen.getByRole('button', { name: 'Semantic' }).click()
       await act(async () => {})
@@ -502,13 +532,14 @@ describe('MemeDetails', () => {
       const { rerender } = render(
         <MemoryRouter><MemeDetails meme={memeA} memesApi={api} /></MemoryRouter>
       )
-      await act(async () => {})
       openTab('Similar')
+      await act(async () => {})
 
       screen.getByRole('button', { name: 'Semantic' }).click()
       await act(async () => {})
 
       rerender(<MemoryRouter><MemeDetails meme={memeB} memesApi={api} /></MemoryRouter>)
+      openTab('Similar')
       await act(async () => {})
 
       expect(api.similarMemes).toHaveBeenCalledWith('meme-B', "description")
@@ -569,8 +600,8 @@ describe('MemeDetails panel tabs', () => {
     expect(screen.getByText('Text Lines:')).toBeVisible()
     expect(screen.getByText('Descriptions:')).toBeVisible()
     expect(screen.getByText('Tags:')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Visual', hidden: true })).not.toBeVisible()
-    expect(screen.getByTestId('popularity-value')).not.toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Visual', hidden: true })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('popularity-value')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Description note')).not.toBeVisible()
   })
 
@@ -578,8 +609,8 @@ describe('MemeDetails panel tabs', () => {
     renderMemeDetails(DEFAULT_MOCK_MEME, {
       similarMemes: vi.fn().mockResolvedValue({ items: [{ id: 'vis-1', imageUrl: '/vis-1.jpg' }], facets: [], hasNext: false }),
     })
-    await act(async () => {})
     open('Similar')
+    await act(async () => {})
     expect(screen.getByRole('button', { name: 'Visual' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Semantic' })).toBeVisible()
     expect(getCardImg('vis-1')).toBeVisible()
@@ -591,8 +622,8 @@ describe('MemeDetails panel tabs', () => {
       getMemeSaves: vi.fn().mockResolvedValue({ imageId: 'x', count: 3, lastSavedAt: null }),
       getMemeImpressions: vi.fn().mockResolvedValue({ imageId: 'x', count: 9, countWindow: 2, windowDays: 30, lastShownAt: null }),
     })
-    await act(async () => {})
     open('Stats')
+    await act(async () => {})
     expect(screen.getByTestId('popularity-value')).toBeVisible()
     expect(screen.getByTestId('save-count-value')).toBeVisible()
     expect(screen.getByTestId('impression-count')).toBeVisible()
@@ -615,12 +646,12 @@ describe('MemeDetails panel tabs', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   })
 
-  it('keeps hidden panels mounted: similar and concepts fetch once without opening any tab', async () => {
+  it('keeps an opened tab mounted: its data is fetched once however often it is revisited', async () => {
     const { api } = renderMemeDetails()
+    for (const name of ['Similar', 'Stats', 'Info', 'Similar', 'Stats']) open(name)
     await act(async () => {})
     expect(api.similarMemes).toHaveBeenCalledTimes(1)
     expect(api.getTopConceptsForImage).toHaveBeenCalledTimes(1)
-    // the Stats blocks sit in a hidden panel and still fetch on mount, once
     expect(api.getMemePopularity).toHaveBeenCalledTimes(1)
     expect(api.getMemeSaves).toHaveBeenCalledTimes(1)
     expect(api.getMemeImpressions).toHaveBeenCalledTimes(1)
@@ -644,6 +675,8 @@ describe('MemeDetails panel tabs', () => {
     const memeA = { ...DEFAULT_MOCK_MEME, id: 'meme-A' }
     const memeB = { ...DEFAULT_MOCK_MEME, id: 'meme-B' }
     const { rerender } = render(<MemoryRouter><MemeDetails meme={memeA} memesApi={api} /></MemoryRouter>)
+    openTab('Similar')
+    openTab('Stats')
     await act(async () => {})
     openTab('Curate')
     expect(screen.getByRole('textbox', { name: 'Description note' })).toHaveValue('note of A')
@@ -654,6 +687,8 @@ describe('MemeDetails panel tabs', () => {
 
     rerender(<MemoryRouter><MemeDetails meme={memeB} memesApi={api} /></MemoryRouter>)
     // B's own fetches are still pending
+    openTab('Similar')
+    openTab('Stats')
     openTab('Curate')
     expect(screen.getByRole('textbox', { name: 'Description note' })).toBeDisabled()
     expect(screen.getByRole('textbox', { name: 'Description note' })).toHaveValue('')
@@ -693,8 +728,8 @@ describe('MemeDetails panel tabs', () => {
 
   it('omits the concepts table header when there are no concepts', async () => {
     renderMemeDetails(DEFAULT_MOCK_MEME, { getTopConceptsForImage: vi.fn().mockResolvedValue([]) })
-    await act(async () => {})
     open('Stats')
+    await act(async () => {})
     expect(screen.queryByRole('columnheader', { name: 'Name' })).not.toBeInTheDocument()
   })
 
@@ -702,8 +737,103 @@ describe('MemeDetails panel tabs', () => {
     renderMemeDetails(DEFAULT_MOCK_MEME, {
       getTopConceptsForImage: vi.fn().mockResolvedValue([{ id: 1, name: 'cats' }]),
     })
-    await act(async () => {})
     open('Stats')
+    await act(async () => {})
     expect(screen.getByRole('columnheader', { name: 'Name' })).toBeVisible()
+  })
+})
+
+describe('MemeDetails loads the Similar and Stats tabs only once opened', () => {
+  const LAZY = ['similarMemes', 'getTopConceptsForImage', 'getMemePopularity', 'getMemeSaves', 'getMemeImpressions'] as const
+  const memeA = { ...DEFAULT_MOCK_MEME, id: 'meme-A' }
+  const memeB = { ...DEFAULT_MOCK_MEME, id: 'meme-B' }
+  const tree = (meme: typeof memeA, api: ReturnType<typeof makeMockApi>) => (
+    <StrictMode><MemoryRouter><MemeDetails meme={meme} memesApi={api} /></MemoryRouter></StrictMode>
+  )
+
+  it('stepping through memes on Info calls none of them, also after a visit to another tab', async () => {
+    const api = makeMockApi()
+    const { rerender } = render(tree(memeA, api))
+    await act(async () => {})
+    for (const name of LAZY) expect(api[name], name).not.toHaveBeenCalled()
+    openTab('Similar')
+    openTab('Stats')
+    await act(async () => {})
+    rerender(tree(memeB, api))
+    await act(async () => {})
+    for (const name of LAZY) expect(api[name], name).toHaveBeenCalledTimes(1)
+  })
+
+  it('never shows a late answer for the previous meme', async () => {
+    let resolveSimilar: (v: unknown) => void = () => {}
+    let resolveConcepts: (v: unknown) => void = () => {}
+    const api = makeMockApi({
+      similarMemes: vi.fn().mockReturnValueOnce(new Promise(r => { resolveSimilar = r })).mockReturnValue(new Promise(() => {})),
+      getTopConceptsForImage: vi.fn().mockReturnValueOnce(new Promise(r => { resolveConcepts = r })).mockReturnValue(new Promise(() => {})),
+    })
+    const { rerender } = render(tree(memeA, api))
+    openTab('Similar')
+    openTab('Stats')
+    rerender(tree(memeB, api))
+    await act(async () => {
+      resolveSimilar({ items: [{ id: 'sim-A', imageUrl: '/a.jpg' }], facets: [], hasNext: false })
+      resolveConcepts([{ id: 1, name: 'cats' }])
+    })
+    openTab('Similar')
+    openTab('Stats')
+    expect(queryCardImg('sim-A')).not.toBeInTheDocument()
+    expect(screen.queryByText('cats')).not.toBeInTheDocument()
+  })
+
+  it('loads again when the same meme is shown again', async () => {
+    const api = makeMockApi({ getTopConceptsForImage: vi.fn().mockResolvedValue([{ id: 1, name: 'cats' }]) })
+    const { rerender } = render(tree(memeA, api))
+    openTab('Stats')
+    await act(async () => {})
+    rerender(tree(memeB, api))
+    rerender(tree(memeA, api))
+    openTab('Stats')
+    await act(async () => {})
+    expect(api.getTopConceptsForImage).toHaveBeenCalledTimes(2)
+    expect(screen.getByText('cats')).toBeInTheDocument()
+  })
+
+  it('does not say there are no similar images before the answer arrives', () => {
+    renderMemeDetails(DEFAULT_MOCK_MEME, { similarMemes: vi.fn().mockReturnValue(new Promise(() => {})) })
+    openTab('Similar')
+    expect(screen.queryByText('No similar images found')).not.toBeInTheDocument()
+  })
+})
+
+describe('MemeDetails failed loads', () => {
+  const TOO_MANY = 'Too many requests. Try again in a minute, or sign in.'
+
+  it.each([
+    [new TooManyRequestsError(), TOO_MANY],
+    [new Error('down'), 'Could not load descriptions'],
+  ])('descriptions: %s is not "no description"', async (error, text) => {
+    renderMemeDetails(DEFAULT_MOCK_MEME, { getDescriptions: vi.fn().mockRejectedValue(error) })
+    expect(await screen.findByText(text)).toBeVisible()
+    expect(screen.queryByText('No description available')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [new TooManyRequestsError(), TOO_MANY],
+    [new Error('down'), 'Could not load concepts'],
+  ])('concepts of the image: %s is said on the Stats tab', async (error, text) => {
+    renderMemeDetails(DEFAULT_MOCK_MEME, { getTopConceptsForImage: vi.fn().mockRejectedValue(error) })
+    openTab('Stats')
+    expect(await screen.findByText(text)).toBeVisible()
+  })
+
+  it('the next meme does not inherit the errors', async () => {
+    const api = makeMockApi({
+      getDescriptions: vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue([]),
+    })
+    const { rerender } = render(<MemoryRouter><MemeDetails meme={DEFAULT_MOCK_MEME} memesApi={api} /></MemoryRouter>)
+    await screen.findByText('Could not load descriptions')
+    rerender(<MemoryRouter><MemeDetails meme={{ ...DEFAULT_MOCK_MEME, id: 'other' }} memesApi={api} /></MemoryRouter>)
+    expect(await screen.findByText('No description available')).toBeInTheDocument()
+    expect(screen.queryByText('Could not load descriptions')).not.toBeInTheDocument()
   })
 })

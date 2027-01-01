@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { useI18n } from "../i18n/useI18n"
 import { ToastContext, type ToastTone } from "./toastContext"
 import { ToastTimers } from "./toastTimers"
 
@@ -8,6 +9,7 @@ const MAX_TOASTS = 3
 const DURATION_MS: Record<ToastTone, number> = { success: 2500, info: 2500, error: 6000 }
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const { t: text } = useI18n()
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const [timers] = useState(() => new ToastTimers())
   const unmounted = useRef(false)
@@ -52,7 +54,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       >
         <span>{t.message}</span>
         {t.tone === "error" && (
-          <button type="button" aria-label="Dismiss" onClick={() => remove(t.id)} className="rounded px-1 text-fg">
+          <button type="button" aria-label={text("toast.dismiss")} onClick={() => remove(t.id)} className="rounded px-1 text-fg">
             ×
           </button>
         )}

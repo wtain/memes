@@ -99,7 +99,7 @@ class EnvironmentViewModelTest {
 
     @Test
     fun `checkHealth sets Online on success`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(200))
+        server.enqueue(MockResponse().setBody("""{"backend":true,"database":true}"""))
         viewModel = EnvironmentViewModel(envRepo, memeRepo, mockk(relaxed = true), mockk(relaxed = true))
         viewModel.uiState.test {
             awaitItem() // initial state, before checkHealth is called

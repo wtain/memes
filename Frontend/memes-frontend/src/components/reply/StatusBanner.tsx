@@ -1,4 +1,6 @@
 import type { ErrorKind, Status } from "../../reply/messageSearchReducer"
+import { useI18n } from "../../i18n/useI18n"
+import type { TextKey } from "../../i18n/translate"
 
 type Props = {
   status: Status
@@ -7,37 +9,34 @@ type Props = {
   onRetry: () => void
 }
 
-const REASONS: Record<string, string> = {
-  unavailable: "the language model is not reachable",
-  timeout: "the language model took too long",
-  invalid_output: "the language model gave an unusable answer",
-  breaker_open: "the language model was temporarily skipped after repeated failures",
-  embed_unavailable: "the similarity model is not reachable",
-  empty_input: "there was nothing to read",
+const REASONS: Record<string, TextKey> = {
+  unavailable: "reply.reason.unavailable",
+  timeout: "reply.reason.timeout",
+  invalid_output: "reply.reason.invalid_output",
+  breaker_open: "reply.reason.breaker_open",
+  embed_unavailable: "reply.reason.embed_unavailable",
+  empty_input: "reply.reason.empty_input",
 }
 
-function reasonsFor(fallback: string): string {
-  return fallback
-    .split("+")
-    .map((part) => (Object.hasOwn(REASONS, part) ? REASONS[part] : ""))
-    .filter(Boolean)
-    .join("; ")
+function reasonKeys(fallback: string): TextKey[] {
+  return fallback.split("+").flatMap((part) => (Object.hasOwn(REASONS, part) ? [REASONS[part]] : []))
 }
 
 function InfoMessage({ status, fallback }: Pick<Props, "status" | "fallback">) {
+  const { t } = useI18n()
   if (status === "reading") {
-    return <p className="rounded-md bg-blue-50 p-3">Reading your message…</p>
+    return <p className="rounded-md bg-blue-50 p-3">{t("reply.status.reading")}</p>
   }
   if (status === "degraded") {
-    const reasons = reasonsFor(fallback)
+    const reasons = reasonKeys(fallback).map((key) => t(key)).join("; ")
     return (
       <div className="rounded-md bg-yellow-50 p-3">
-        <strong>Limited understanding.</strong> A simpler match was used{reasons ? `: ${reasons}` : ""}. Results may be less precise.
+        <strong>{t("reply.degraded.title")}</strong> {reasons ? t("reply.degraded.textWithReasons", { reasons }) : t("reply.degraded.text")}
       </div>
     )
   }
   if (status === "unavailable") {
-    return <p className="rounded-md bg-gray-100 p-3">Message search isn't available in this environment.</p>
+    return <p className="rounded-md bg-gray-100 p-3">{t("reply.status.unavailable")}</p>
   }
   return null
 }
@@ -58,14 +57,13 @@ export default function StatusBanner({ status, fallback, error, onRetry }: Props
 }
 
 function ErrorAlert({ error, onRetry }: Pick<Props, "error" | "onRetry">) {
+  const { t } = useI18n()
   return (
     <div role="alert" className="flex flex-wrap items-center gap-3 rounded-md bg-red-50 p-3">
       <span>
-        {error === "validation"
-          ? "The search request was rejected. Check the message and your edits, then try again."
-          : "Something went wrong while searching. Please try again."}
+        {t(error === "validation" ? "reply.error.validation" : "reply.error.failed")}
       </span>
-      <button type="button" onClick={onRetry} className="min-h-11 rounded border px-3">Try again</button>
+      <button type="button" onClick={onRetry} className="min-h-11 rounded border px-3">{t("common.tryAgain")}</button>
     </div>
   )
 }
