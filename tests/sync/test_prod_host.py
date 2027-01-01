@@ -505,6 +505,12 @@ def test_prune_logs_unit_is_hourly_hardened_and_touches_only_the_postgres_log_di
     assert 'install -m 0755 -o root -g root "$DEPLOY/postgres/prune_logs.py" "$OPT/prune_logs.py"' in setup
 
 
+def test_setup_host_makes_the_folders_of_the_shared_alerting():
+    setup = (DEPLOY / "host" / "setup-host.sh").read_text(encoding="utf-8")
+    assert "\ninstall -d -m 0755 -o root -g root /srv/obs/rules.d\n" in setup
+    assert "\ninstall -d -m 0700 -o 65534 -g 65534 /etc/obs/alerting\n" in setup   # the user of the Alertmanager container
+
+
 def test_sweep_unit_runs_a_verb_the_gate_has():
     assert "sweep" in re.search(r"^VERBS = \{(.*?)^\}", (DEPLOY / "memesync-gate.py").read_text(encoding="utf-8"), re.S | re.M).group(1)
 
@@ -620,7 +626,7 @@ def test_no_secret_material_in_deliverables():
 
 
 @pytest.mark.skipif(BASH is None, reason="bash not available")
-@pytest.mark.parametrize("script", ["backup.sh", "restore.sh", "host/setup-host.sh"])
+@pytest.mark.parametrize("script", ["backup.sh", "restore.sh", "host/setup-host.sh", "host/install-rules.sh"])
 def test_bash_syntax(script):
     out = subprocess.run([BASH, "-n", str(DEPLOY / script)], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
