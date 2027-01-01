@@ -1,10 +1,13 @@
 import base64
 import hashlib
 import json
+import re
 from typing import Optional
 
 from Backend.app.repositories.image_repository import ImageRepository
 from Backend.app.repositories.recommendations_repository import RecommendationsRepository
+from Backend.app.services.abuse import visible_file_name
+from Backend.app.services.cursors import cursor_payload, invalid_cursor
 from Backend.app.types.generated.meme import Schema as Meme
 from Backend.app.types.generated.memesearchresponse import Schema as MemeSearchResponse
 from Backend.app.types.generated.memetag import Schema as MemeTag
@@ -33,7 +36,7 @@ class RecommendationsService:
                 imageUrl=f"/api/images/{r.id}",
                 text=[],
                 tags=[],
-                originalFileName=r.filename,
+                originalFileName=visible_file_name(r.filename),
                 flagged=r.flagged if r.flagged is not None else False,
             )
             for r in rows
@@ -65,5 +68,9 @@ class RecommendationsService:
 
     @staticmethod
     def decode_cursor(cursor: str) -> tuple[int, str]:
-        obj = json.loads(base64.urlsafe_b64decode(cursor).decode())
-        return obj["seed"], obj["last_hash"]
+        """(seed, last_hash); 422 for a malformed cursor."""
+        obj = cursor_payload(cursor)
+        seed, last_hash = obj.get("seed"), obj.get("last_hash")
+        if type(seed) is not int or not isinstance(last_hash, str) or not re.fullmatch(r"[0-9a-f]{1,32}", last_hash):
+            raise invalid_cursor()
+        return seed, last_hash

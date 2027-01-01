@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Virtuoso } from "react-virtuoso"
 import MemeCard from "./MemeCard"
+import { useI18n } from "../i18n/useI18n"
 import { useFeature } from "../features/useFeature"
 import { WorkingComicsBar } from "./comics/WorkingComicsBar"
 import { MemeDetailsModal } from "./MemeDetailsModal"
 import { neighborsOf } from "./memeNeighbors"
 import { Button, EmptyState, MemeCardSkeleton } from "../ui"
 import { useWindowedPagination, type FetchPageFn } from "../hooks/useWindowedPagination"
+import { loadErrorKey } from "../utils/loadErrorKey"
 import type { MemesApi } from "../api/MemesApi"
 import type { Facet, Meme } from "../types/generated/all"
 
@@ -51,6 +53,7 @@ function hasActiveFilter(filter: string | undefined, tagFilters: Record<string, 
 
 export function MemesList({ memesApi, filter, onFacetsChanged, onSearchId, tagFilters, listUntagged, listFlagged, listNoOcr, listRecommendations }: MemesListProps) {
   const comicsOn = useFeature("comics")
+  const { t } = useI18n()
   const [selectedMeme, setSelectedMeme] = useState<Meme | null>(null)
 
   const fetchPage: FetchPageFn = useCallback(async (cursor) => {
@@ -90,7 +93,7 @@ export function MemesList({ memesApi, filter, onFacetsChanged, onSearchId, tagFi
 
   const resetKey = `${filter ?? ""}:${JSON.stringify(tagFilters ?? {})}:${listUntagged}:${listFlagged}:${listNoOcr}:${listRecommendations}`
 
-  const { items, firstItemIndex, hasMoreForward, hasMoreBackward, loading, error, retry, loadForward, loadBackward } = useWindowedPagination({
+  const { items, firstItemIndex, hasMoreForward, hasMoreBackward, loading, error, failure, retry, loadForward, loadBackward } = useWindowedPagination({
     fetchPage,
     resetKey,
   })
@@ -129,7 +132,7 @@ export function MemesList({ memesApi, filter, onFacetsChanged, onSearchId, tagFi
       {!listFlagged && comicsOn && <WorkingComicsBar />}
       {loading && items.length === 0 && (
         <>
-          <span role="status" className="sr-only">Loading...</span>
+          <span role="status" className="sr-only">{t("common.loadingMore")}</span>
           <div className={GRID_CLASSES}>
             {Array.from({ length: COLUMNS }, (_, i) => <MemeCardSkeleton key={i} />)}
           </div>
@@ -155,24 +158,24 @@ export function MemesList({ memesApi, filter, onFacetsChanged, onSearchId, tagFi
       )}
 
       {loading && items.length > 0 && (
-        <div className="h-10 flex items-center justify-center"><span role="status">Loading...</span></div>
+        <div className="h-10 flex items-center justify-center"><span role="status">{t("common.loadingMore")}</span></div>
       )}
 
       {error && items.length === 0 && (
-        <EmptyState tone="error" title="Could not load memes" action={<Button onClick={retry}>Try again</Button>} />
+        <EmptyState tone="error" title={t(loadErrorKey(failure, "list.loadFailed"))} action={<Button onClick={retry}>{t("common.tryAgain")}</Button>} />
       )}
 
       {error && items.length > 0 && (
         <div role="alert" className="flex items-center justify-center gap-3 py-4 text-sm">
-          <span>Could not load memes</span>
-          <Button onClick={retry}>Try again</Button>
+          <span>{t(loadErrorKey(failure, "list.loadFailed"))}</span>
+          <Button onClick={retry}>{t("common.tryAgain")}</Button>
         </div>
       )}
 
       {items.length === 0 && !loading && !error && (
         hasActiveFilter(filter, tagFilters)
-          ? <EmptyState title="No memes match" description="Try fewer words or clear a filter." />
-          : <EmptyState title="Nothing to show" />
+          ? <EmptyState title={t("list.noMatch")} description={t("list.noMatchHint")} />
+          : <EmptyState title={t("list.empty")} />
       )}
     </div>
   )

@@ -13,7 +13,7 @@ import type {
   LookConcept, LookConceptList, LookSuggestionPage, LookSuggestionDetail, LookCandidatePage, LookConceptCreateRequest,
   ConceptLookCreateRequest, LookApplyRequest,
   ComicsPage, ComicsDetail, ComicsAddability, ComicsByImage, ComicsBuildResult, ComicsCandidatePage,
-  PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
+  PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, HiddenImagePage, PeopleRevokedResponse,
   Contribution, ContributionContext, ContributionFlagRequest, ContributionNoteRequest, ContributionPage,
   ContributionContributor, ContributionDecideRequest, ContributionReviewItem, ContributionReviewPage,
 } from "../types/generated/all";
@@ -200,6 +200,11 @@ export interface MemesApi {
   disablePerson(id: string): Promise<PeopleUser>
   enablePerson(id: string): Promise<PeopleUser>
   revokePersonSessions(id: string): Promise<PeopleRevokedResponse>
+
+  /** The takedown switch (#343), admins only. A refusal throws HiddenRequestError. */
+  hideMeme(id: string, note: string | null): Promise<void>
+  unhideMeme(id: string): Promise<void>
+  listHiddenMemes(cursor?: string): Promise<HiddenImagePage>
 
   /** Contributions on prod (auth A4). A refusal throws ContributionRequestError with the status and the reason code only. */
   getContributionContext(imageId: string): Promise<ContributionContext>

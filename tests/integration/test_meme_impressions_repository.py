@@ -114,3 +114,27 @@ async def test_deleted_image_rows_still_count(db_session):
     image_id = img.id
     await db_session.execute(delete(Image).where(Image.id == image_id))
     assert (await repo.summary(image_id, 30))[0] == 1
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_record_many_stores_the_guest_mark(db_session):
+    img = await make_image(db_session, "guest.jpg")
+    repo = MemeImpressionRepository(db_session)
+    await repo.record_many("search", [img.id], None, guest=True)
+    await repo.record_many("similar", [img.id])
+    stored = (await db_session.execute(
+        select(MemeImpression.surface, MemeImpression.guest).where(MemeImpression.image_id == img.id)
+        .order_by(MemeImpression.id))).all()
+    assert [tuple(r) for r in stored] == [("search", True), ("similar", False)]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_summary_leaves_guest_impressions_out_like_the_memes_report(db_session):
+    img = await make_image(db_session, "a.jpg")
+    repo = MemeImpressionRepository(db_session)
+    await repo.record_many("search", [img.id])
+    signed_in = await repo.summary(img.id, 30)
+    await db_session.execute(insert(MemeImpression).values(
+        image_id=img.id, rank=1, surface="search", guest=True, shown_at=datetime.now(timezone.utc) + timedelta(hours=1)))
+    assert await repo.summary(img.id, 30) == signed_in     # neither the counts nor the newest time move
+    assert signed_in[:2] == (1, 1)

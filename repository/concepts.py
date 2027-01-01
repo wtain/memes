@@ -1,6 +1,7 @@
 from sqlalchemy import delete, select, func, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from repository.hidden_images import not_hidden
 from Storage.models import Concept, ConceptImage, ConceptImageSet, Embedding, Image
 
 
@@ -35,7 +36,7 @@ class ConceptRepositoryBase:
                 e.embedding.label("embedding"),
             )
             .join(e, e.image_id == i.id)
-            .where(i.status == "active")  # not cut_proposed or pending: their vectors must not take top-N slots
+            .where(i.status == "active", not_hidden(i.id))  # not cut_proposed or pending: their vectors must not take top-N slots
             .subquery()
         )
 

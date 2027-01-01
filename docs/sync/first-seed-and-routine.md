@@ -6,8 +6,8 @@ canary: smallest), then `metal`, then `general`. Commands are explained in [comm
 
 ## Before either flow
 
-- The stack of this environment is up on the VPS and released at the commit you are running from (the working tree's `git rev-parse HEAD`
-  must equal the database marker `memes.revision`; step H10). The release steps are in [deploy/prod/README.md](../../deploy/prod/README.md).
+- The stack of this environment is up on the VPS and released from the code you are running (no relevant path differs between the database
+  marker `memes.revision` and your committed working tree; step H10). The release steps are in [deploy/prod/README.md](../../deploy/prod/README.md).
 - Workstation setup is done: `environments/.env.<env>.sync` (two passwords), the three `ssh` host aliases of the environment, and the
   tracked settings `sync.dev.database` and `sync.prod.api_url` filled ([prod-operations.md](prod-operations.md)).
 - The dev database runs the SAME Postgres image as prod (the digest pinned in `deploy/prod/compose.yaml`: Postgres 18.7, pgvector 0.8.7) and
@@ -28,14 +28,14 @@ State after provisioning: the database marker `memes.state` is `seeding` (set by
 and `--first-seed` refuses `serving`. The first seed uses the same image-batch path as a routine promote, so it is **resumable by
 running the same command again**; there is no wipe mode and none is needed.
 
-1. **Release the schema** on the empty prod database (release runbook steps 1 to 3 in `deploy/prod/README.md`): `sync.release` migrates,
+1. **Release the schema** on the empty prod database (release runbook steps 1 and 2 in `deploy/prod/README.md`): `sync.release` migrates,
    applies the grants and verifies them; then the backend starts and `memes.revision` is set.
 2. **Optional, faster load (owner step on the VPS):** drop the HNSW and GIN trigram indexes first, saving their definitions. The sync
    writer cannot do DDL. Without this the load still works, just slower.
 3. **Dry run on dev:** `python -m sync.run --env <env> --first-seed`. Read `Storage/sync-state/<env>/runs/<run id>/report.md`:
    - handshake H1 to H10 all ok, H9 is the `seeding` check;
    - files section: everything `added`, plus `skipped_with_reason` entries (missing file, name problem, hash mismatch) to look at;
-   - data section: new images and rows per table, the completeness floor (new images without `embeddings` or `ocr_texts` are held back),
+   - data section: new images and rows per table, the completeness floor (new images without `embeddings` are held back),
      `waiting_for_files` (data that depends on files the same run adds);
    - guards: mass change does not apply to a first seed; zero images and dev-emptied still do;
    - the estimate (about 11 minutes for the whole files part of `general` at 50 Mbit/s, measured on loopback only, so treat it as a lower bound).
@@ -54,8 +54,8 @@ running the same command again**; there is no wipe mode and none is needed.
    definitions with a raised `maintenance_work_mem` (a 43k x 1024-d HNSW build took 149 s at 64 MB and 30 s at 1 GB), or `REINDEX INDEX CONCURRENTLY`
    if they were kept. The promote report for a first seed (`--first-seed`) carries one informational entry `rebuild_indexes:<table>` (detail `missing=<n>`) per table that lacks an HNSW or GIN index of
    the model, or a single `rebuild_indexes` (`all_present`) when none is missing; the console repeats it as "owner step: rebuild the HNSW and GIN indexes of <tables>".
-6. **Owner step, last:** `ALTER DATABASE memes_<env> SET memes.state = 'serving'` (the exact `exec -u postgres db psql` call is in the release runbook).
-   The sync tools never change this marker: the promote prints "owner step, last: ALTER DATABASE ... SET memes.state = 'serving'" after a first seed and does not run it.
+6. **Owner step, last:** on the host, `postgres/provision.sh serving <env>` from `deploy/prod` (it does not check that the seed finished, read the report first; it refuses a database without active images or with a missing index, then sets `memes.state = 'serving'`).
+   The sync tools never change this marker: the promote prints "owner step, last: on the host, from deploy/prod, postgres/provision.sh serving <env>" (with `--profile staging`, the local form with `MEMES_DB_CONTAINER`) after a first seed and does not run it.
 7. **Verify:** `python -m sync.verify --env <env> --deep-files` (exit 0 expected; while seeding, the index check S5 is relaxed, after step 6 it is strict).
 8. Confirm the backup timer has run once the data exists ([prod-operations.md](prod-operations.md)); only class P tables are backed up, class D is rebuilt by a promote.
 
@@ -64,7 +64,7 @@ running the same command again**; there is no wipe mode and none is needed.
 The cycle is: **pull, dry run, review, apply, verify.** `sync.run` does all of it; run the steps alone only for rehearsal or repair.
 
 1. **Release first if code or schema changed** (migration additive, grants verified, `memes.revision` set). A promote refuses a prod whose
-   `alembic_version` or `memes.revision` differs from the dev working tree (H10): check out the released commit before syncing.
+   `alembic_version` differs from dev's, or whose released commit differs from the dev working tree in a relevant path (H10).
 2. **Dry run:** `python -m sync.run --env <env>`. It plans the pull (what prod readers did since the last pull), the files, the data and a
    verify of the drift. Exit 0, a report folder, a plan hash and the apply command are printed.
 3. **Review `report.md`** (open `report.json` for complete id lists):

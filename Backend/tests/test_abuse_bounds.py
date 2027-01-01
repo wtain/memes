@@ -4,6 +4,7 @@ Settings are swapped by replacing `abuse.settings` with a dict-backed fake (`.ge
 developer default, so a test that sets nothing is a dev backend. No database.
 """
 import uuid
+from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -12,8 +13,10 @@ from fastapi.testclient import TestClient
 
 from Backend.app.api import bug_reports as bug_reports_module
 from Backend.app.api.bug_reports import router as bug_reports_router
+from Backend.app.api.concepts import get_concept_service, router as concepts_router
 from Backend.app.api.history import router as history_router
 from Backend.app.api.images import get_image_service, router as images_router
+from Backend.app.api.recommendations import get_recommendations_service, router as recommendations_router
 from Backend.app.middleware import BodyLimitMiddleware, ClientContextMiddleware
 from Backend.app.services import abuse, history_recorder, image_store, impression_recorder
 from Backend.app.services.image_service import ImageService
@@ -174,7 +177,7 @@ async def test_impression_rows_are_capped_per_call_and_share_the_budget_with_his
         def __init__(self, session):
             pass
 
-        async def record_many(self, surface, ids, history_id):
+        async def record_many(self, surface, ids, history_id, guest=False):
             written.append(len(ids))
 
     monkeypatch.setattr(impression_recorder, "MemeImpressionRepository", Repo)
@@ -198,7 +201,7 @@ async def test_dev_keeps_every_impression_row_and_has_no_budget(use_settings, mo
         def __init__(self, session):
             pass
 
-        async def record_many(self, surface, ids, history_id):
+        async def record_many(self, surface, ids, history_id, guest=False):
             written.append(len(ids))
 
     monkeypatch.setattr(impression_recorder, "MemeImpressionRepository", Repo)
@@ -238,6 +241,222 @@ async def test_the_browse_feed_is_recorded_on_dev(use_settings, wired_service):
     use_settings({})
     await service.search(q=None, raw_facets=None, cursor=None, limit=10)
     history.assert_called_once()
+
+
+# --- guest read limit and the guest mark (#342; the gate that uses them is tested in test_auth_caller.py) -----------------------------
+
+def test_the_guest_mark_is_reset_for_every_request():
+    """All requests run in one context here, as on a kept-alive connection: a mark set by one must not reach the next."""
+    import asyncio
+
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(abuse.current_guest.get())
+        abuse.current_guest.set(True)
+
+    async def run():
+        middleware = ClientContextMiddleware(app)
+        for _ in range(2):
+            await middleware({"type": "http", "client": ("203.0.113.5", 1)}, None, None)
+        seen.append(abuse.current_guest.get())
+        abuse.current_guest.set(True)                          # even a mark left in the surrounding context
+        await middleware({"type": "http", "client": None}, None, None)
+
+    assert abuse.current_guest.get() is False
+    asyncio.run(run())
+    assert seen == [False, False, False, False]
+
+
+# --- guest search limit and page cap (#342) -----------------------------------------------------------------------------------------
+
+GUEST_PROD = {**PROD, "abuse.guest_search_per_min": 20, "abuse.guest_max_page_size": 20, "abuse.guest_recording_per_min": 200}
+
+
+def guest_client(app):
+    """A client whose every request is a guest's, as the gate marks an anonymous prod caller on a GUEST route."""
+    async def marked(scope, receive, send):
+        token = abuse.current_guest.set(True)
+        try:
+            await app(scope, receive, send)
+        finally:
+            abuse.current_guest.reset(token)
+
+    return TestClient(marked)
+
+
+@pytest.mark.parametrize("params", [{"q": "cat"}, {"facets": "topic:work"}], ids=["q", "facets"])
+def test_the_21st_guest_search_is_429_while_the_browse_feed_still_answers(use_settings, service, params):
+    use_settings(GUEST_PROD)
+    client = guest_client(images_client(service).app)
+    responses = [client.get("/api/images", params=params) for _ in range(21)]
+    assert [r.status_code for r in responses] == [200] * 20 + [429]
+    assert responses[-1].headers["retry-after"] == "60"
+    assert service.search.await_count == 20
+    assert client.get("/api/images").status_code == 200
+    assert client.get("/api/images", params={"q": "  "}).status_code == 200     # a blank q is the browse feed
+
+
+def test_signed_in_searches_and_guest_browsing_spend_no_search_budget(use_settings, service):
+    use_settings(GUEST_PROD)
+    signed_in = images_client(service)
+    assert {signed_in.get("/api/images", params={"q": "cat"}).status_code for _ in range(30)} == {200}
+    guest = guest_client(signed_in.app)
+    assert {guest.get("/api/images").status_code for _ in range(30)} == {200}
+    assert len(abuse.limiter("guest_search")) == 0
+
+
+def test_a_refused_search_input_spends_no_search_budget(use_settings, service):
+    use_settings(GUEST_PROD)
+    client = guest_client(images_client(service).app)
+    assert client.get("/api/images", params={"q": "a" * 600}).status_code == 422
+    assert len(abuse.limiter("guest_search")) == 0
+
+
+def test_guest_page_limit(use_settings):
+    use_settings(GUEST_PROD)
+    assert abuse.guest_page_limit(100) == 100                  # not a guest
+    token = abuse.current_guest.set(True)
+    try:
+        assert [abuse.guest_page_limit(n) for n in (100, 20, 5)] == [20, 20, 5]
+        use_settings({})
+        assert abuse.guest_page_limit(100) == 100              # 0 = off
+    finally:
+        abuse.current_guest.reset(token)
+
+
+def test_a_guest_gets_a_capped_page_whose_cursor_pages_onward(use_settings, monkeypatch):
+    rows = [MagicMock(id=uuid.uuid4(), filename=f"{i}.jpg", flagged=False, created_at=datetime(2026, 1, 1), score=None)
+            for i in range(30)]
+    repo = AsyncMock()
+
+    async def search(**kwargs):
+        start = 0
+        if kwargs["cursor_id"] is not None:
+            start = [row.id for row in rows].index(kwargs["cursor_id"]) + 1
+        return rows[start:start + kwargs["limit"] + 1], {}
+
+    repo.search.side_effect = search
+    monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+    client = images_client(ImageService(repo, AsyncMock(), AsyncMock()))
+    use_settings(GUEST_PROD)
+    params = {"limit": 100, "record": False}
+    assert len(client.get("/api/images", params=params).json()["items"]) == 30     # signed in: not capped
+    guest = guest_client(client.app)
+    first = guest.get("/api/images", params=params).json()
+    assert len(first["items"]) == 20 and first["hasNext"] is True
+    second = guest.get("/api/images", params={**params, "cursor": first["nextCursor"]}).json()
+    assert [m["id"] for m in first["items"] + second["items"]] == [str(row.id) for row in rows]
+    assert second["hasNext"] is False
+
+
+@pytest.mark.parametrize("url,method", [
+    ("/api/images", "search"),
+    ("/api/images/trending", "get_trending"),
+    ("/api/images/some-id/similar", "get_similar"),
+    ("/api/recommendations", "get_recommendations"),
+])
+def test_every_guest_route_with_a_limit_caps_it_for_guests_only(use_settings, url, method):
+    target = AsyncMock()
+    getattr(target, method).return_value = {"items": [], "hasNext": False, "facets": []}
+    app = FastAPI()
+    app.include_router(images_router, prefix="/api")
+    app.include_router(recommendations_router, prefix="/api")
+    app.dependency_overrides[get_image_service] = lambda: target
+    app.dependency_overrides[get_recommendations_service] = lambda: target
+    use_settings(GUEST_PROD)
+    assert TestClient(app).get(url, params={"limit": 100}).status_code == 200
+    assert getattr(target, method).await_args.kwargs["limit"] == 100
+    assert guest_client(app).get(url, params={"limit": 100}).status_code == 200
+    assert getattr(target, method).await_args.kwargs["limit"] == 20
+
+
+def recommendations_client() -> tuple[TestClient, AsyncMock]:
+    target = AsyncMock()
+    target.get_recommendations.return_value = {"items": [], "hasNext": False, "facets": []}
+    app = FastAPI()
+    app.include_router(recommendations_router, prefix="/api")
+    app.dependency_overrides[get_recommendations_service] = lambda: target
+    return TestClient(app), target
+
+
+def test_recommendations_caps_the_search_text_like_the_images_search(use_settings):
+    use_settings(GUEST_PROD)
+    signed_in, target = recommendations_client()
+    for client in (signed_in, guest_client(signed_in.app)):
+        assert client.get("/api/recommendations", params={"q": "a" * 600}).status_code == 422
+    target.get_recommendations.assert_not_awaited()
+    assert len(abuse.limiter("guest_search")) == 0          # a refused input spends no search budget
+
+
+def test_a_guest_text_search_on_recommendations_spends_the_search_budget(use_settings):
+    use_settings(GUEST_PROD)
+    signed_in, _ = recommendations_client()
+    guest = guest_client(signed_in.app)
+    assert {signed_in.get("/api/recommendations", params={"q": "cat"}).status_code for _ in range(30)} == {200}
+    assert {guest.get("/api/recommendations").status_code for _ in range(30)} == {200}
+    assert guest.get("/api/recommendations", params={"q": "  "}).status_code == 200
+    assert len(abuse.limiter("guest_search")) == 0
+    responses = [guest.get("/api/recommendations", params={"q": "cat"}) for _ in range(21)]
+    assert [r.status_code for r in responses] == [200] * 20 + [429]
+    assert responses[-1].headers["retry-after"] == "60"
+
+
+def test_guest_top_images_of_a_concept_spend_the_search_budget(use_settings):
+    use_settings(GUEST_PROD)
+    target = AsyncMock()
+    target.get_top_images.return_value = {"items": []}
+    app = FastAPI()
+    app.include_router(concepts_router, prefix="/api")
+    app.dependency_overrides[get_concept_service] = lambda: target
+    url = "/api/concepts/top-images"
+    assert {TestClient(app).get(url, params={"concept_id": 1}).status_code for _ in range(30)} == {200}     # signed in
+    assert len(abuse.limiter("guest_search")) == 0
+    target.get_top_images.reset_mock()
+    responses = [guest_client(app).get(url, params={"concept_id": 1}) for _ in range(21)]
+    assert [r.status_code for r in responses] == [200] * 20 + [429]
+    assert responses[-1].headers["retry-after"] == "60"
+    assert target.get_top_images.await_count == 20
+
+
+# --- guest recording budget (#342) --------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def as_guest():
+    token = abuse.current_guest.set(True)
+    yield
+    abuse.current_guest.reset(token)
+
+
+def test_guests_have_their_own_recording_budget_and_signed_in_callers_keep_theirs(use_settings, monkeypatch):
+    refused = []
+    monkeypatch.setattr(abuse, "count_refusal", refused.append)
+    use_settings({"abuse.recording_per_min": 60, "abuse.guest_recording_per_min": 5})
+    token = abuse.current_guest.set(True)
+    try:
+        assert [abuse.recording_allowed(cost) for cost in (1, 4, 1)] == [True, True, False]   # history and impressions together
+    finally:
+        abuse.current_guest.reset(token)
+    assert refused == ["guest_recording"]
+    assert abuse.recording_allowed(60) is True          # the same address, signed in: the guest rows spent nothing of this
+    assert abuse.recording_allowed(1) is False
+    assert refused == ["guest_recording", "recording"]
+
+
+def test_each_address_has_its_own_guest_recording_budget(use_settings, as_guest):
+    use_settings({"abuse.guest_recording_per_min": 1})
+    for address in ("198.51.100.1", "198.51.100.2"):
+        token = abuse.current_client.set(address)
+        try:
+            assert [abuse.recording_allowed(1) for _ in range(2)] == [True, False]
+        finally:
+            abuse.current_client.reset(token)
+
+
+def test_without_a_guest_budget_guests_draw_on_the_common_one(use_settings, as_guest):
+    use_settings({"abuse.recording_per_min": 1})
+    assert [abuse.recording_allowed(1) for _ in range(2)] == [True, False]
+    assert len(abuse.limiter("guest_recording")) == 0
 
 
 # --- 429 paths ------------------------------------------------------------------------------------------------------------------------

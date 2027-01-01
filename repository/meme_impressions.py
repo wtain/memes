@@ -24,6 +24,7 @@ _SUMMARY_SQL = text(f"""
            count(*) FILTER (WHERE s.shown_at >= now() - make_interval(days => :days)),
            max(s.shown_at)
     FROM meme_impressions s JOIN tree t ON s.image_id = t.id
+    WHERE NOT s.guest
 """)
 
 
@@ -54,19 +55,21 @@ class MemeImpressionRepository:
         self.session = session
 
     async def record_many(self, surface: str, image_ids: list[uuid.UUID],
-                          search_history_id: uuid.UUID | None = None) -> None:
+                          search_history_id: uuid.UUID | None = None, guest: bool = False) -> None:
         """Append one row per image, rank = 1-based list position, in one INSERT. Flushes, never commits."""
         if surface not in SURFACES:
             raise ValueError(f"unknown impression surface {surface!r}")
         if not image_ids:
             return
-        rows = [{"image_id": image_id, "surface": surface, "rank": rank, "search_history_id": search_history_id}
+        rows = [{"image_id": image_id, "surface": surface, "rank": rank, "search_history_id": search_history_id,
+                 "guest": guest}
                 for rank, image_id in enumerate(image_ids, 1)]
         await self.session.execute(insert(MemeImpression), rows)
         await self.session.flush()
 
     async def summary(self, image_id: uuid.UUID, days: int) -> tuple[int, int, datetime | None]:
-        """Impressions of the image and of every image in its tree through open absorb edges: all-time count,
+        """Impressions of signed-in searches (guest rows are left out, as in the discovery memes report) of the image and
+        of every image in its tree through open absorb edges: all-time count,
         count within the last `days` days, and the newest time; (0, 0, None) when there are none."""
         row = (await self.session.execute(_SUMMARY_SQL, {"root": image_id, "days": days})).one()
         return int(row[0]), int(row[1]), row[2]

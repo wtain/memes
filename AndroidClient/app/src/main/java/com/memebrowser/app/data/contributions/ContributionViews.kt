@@ -43,6 +43,8 @@ data class ContributionView(
     val statusChangedAt: String,
     val payload: Map<String, String>,
     val decision: Decision?,
+    /** False when the server sends no picture link: an upload, or a meme hidden on prod (#343). */
+    val hasPicture: Boolean = true,
 ) {
     /** True once the owner decided this row. */
     val isDecided: Boolean get() = decision != null
@@ -80,6 +82,7 @@ object ContributionMapper {
             statusChangedAt = dto.statusChangedAt,
             payload = payload(dto.payload),
             decision = decision(dto.decision),
+            hasPicture = dto.imageUrl != null,
         )
     }
 

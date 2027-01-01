@@ -40,6 +40,7 @@ from Backend.app.types.generated.contribution_flag_request import Schema as Cont
 from Backend.app.types.generated.contribution_note_request import Schema as ContributionNoteRequest
 from Backend.app.types.generated.contribution_page import Schema as ContributionPage
 from config.stage import is_prod
+from repository.hidden_images import HiddenImagesRepository
 from Storage.db import get_async_db
 
 router = make_router(prefix="/contributions", tags=["contributions"])
@@ -78,10 +79,11 @@ def _refuse(error: ContributionError) -> HTTPException:
     return HTTPException(status_code=STATUS_BY_CODE.get(error.code, 409), detail=error.code, headers=NO_STORE)
 
 
-def _contribution(row, decision=None) -> Contribution:
-    """`decision` is the owner's decision matched to this row by the repository (id and payload hash), or None."""
+def _contribution(row, decision=None, hidden=frozenset()) -> Contribution:
+    """`decision` is the owner's decision matched to this row by the repository (id and payload hash), or None. An image
+    in `hidden` (#343) keeps its id and gets no picture link."""
     return Contribution(id=row.id, kind=row.kind, imageId=row.image_id,
-                        imageUrl=f"/api/images/{row.image_id}" if row.image_id is not None else None,
+                        imageUrl=f"/api/images/{row.image_id}" if row.image_id is not None and row.image_id not in hidden else None,
                         payload=dict(row.payload), status=row.status, createdAt=row.created_at,
                         statusChangedAt=row.status_changed_at,
                         decision=None if decision is None else Decision(result=decision.decision, comment=decision.comment,
@@ -121,7 +123,8 @@ async def withdraw(contribution_id: uuid.UUID, response: Response, db: AsyncSess
         row = await _service(db).withdraw(caller, _now(), contribution_id)
     except ContributionError as error:
         raise _refuse(error) from None
-    return _contribution(row)
+    hidden = await HiddenImagesRepository(db).hidden_among([row.image_id] if row.image_id is not None else [])
+    return _contribution(row, hidden=hidden)
 
 
 def _upload_service(db: AsyncSession) -> ContributionUploadService:
@@ -163,7 +166,8 @@ async def list_mine(response: Response, kind: Literal["note", "flag", "upload"] 
         page = await _service(db).list_mine(caller, _now(), kind, cursor, limit)
     except ContributionError as error:
         raise _refuse(error) from None
-    return ContributionPage(items=[_contribution(r, d) for r, d in page.items], nextCursor=page.next_cursor)
+    hidden = await HiddenImagesRepository(db).hidden_among([r.image_id for r, _ in page.items if r.image_id is not None])
+    return ContributionPage(items=[_contribution(r, d, hidden) for r, d in page.items], nextCursor=page.next_cursor)
 
 
 @router.get("/context/{image_id}", response_model=ContributionContext)

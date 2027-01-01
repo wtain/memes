@@ -1,19 +1,20 @@
 """Sign-in routes (auth A1): Google web flow, Android token exchange, me and logout. Every route is ANON.
 
 - `GET /api/auth/login/google?next=` -> 302 to Google with PKCE; the flow cookie `__Host-memes_oauth` (web_flow.py).
-- `GET /api/auth/callback/google?code=&state=` -> sign-in, a `web` session cookie, 302 to `next`; any refusal is a 302 to
-  REFUSAL_REDIRECT, whatever the reason.
+- `GET /api/auth/callback/google?code=&state=` -> sign-in, a `web` session cookie, 302 to `next`; a refusal is a 302 to
+  `/signin?error=<code>`.
 - `GET /api/auth/nonce` -> `{nonce}`: the server nonce of an Android sign-in (android_nonce.py, 10 minutes).
 - `POST /api/auth/token/google {idToken}` -> `{sessionToken, expiresAt, user}` for Android (`android` session); the token
-  must carry a nonce from `GET /api/auth/nonce` and, when GOOGLE_OAUTH_ANDROID_CLIENT_IDS is set, an `azp` in that list; any
-  refusal is 401 {"detail": "This account is not invited."}.
+  must carry a nonce from `GET /api/auth/nonce` and, when GOOGLE_OAUTH_ANDROID_CLIENT_IDS is set, an `azp` in that list; a
+  refusal is 401 {"detail": <message>, "code": <code>}.
 - `POST /api/auth/logout` -> revokes the session of every token the request carries (bearer and cookie), clears the
   cookie, 204. A successful sign-in also revokes the sessions the request carried (shared browser).
 - `GET /api/auth/me` -> `{user: {displayName, role} | null}`; never the email.
 
 The login, callback, token and nonce routes share the per-client `auth` limit (`abuse.auth_per_min`). Each sign-in attempt
-is counted in `auth_signin_total{outcome}` (a nonce call is not one); the outcome is the only place the reason of a refusal
-shows.
+is counted in `auth_signin_total{outcome}` (a nonce call is not one). The client gets only a coarse code (claim.refusal_code):
+`not_invited` (not invited or disabled) or `refused` (anything else). The operator gets the outcome and a fixed reason in one
+"sign-in refused" log line.
 Privacy (docs/observability.md): no email, name, subject, token, nonce, code or state in a log line or a metric.
 Design: docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md (6.2-6.5).
 """
@@ -33,7 +34,7 @@ from Backend.app import observability
 from Backend.app.auth import google, web_flow
 from Backend.app.auth.android_nonce import issue_nonce, nonce_valid
 from Backend.app.auth.caller import MAX_TOKEN_CHARS, session_lifetime
-from Backend.app.auth.claim import NOT_INVITED_MESSAGE, SigninRefused, sign_in
+from Backend.app.auth.claim import SigninRefused, refusal_code, refusal_message, sign_in
 from Backend.app.auth.google import GoogleIdentity, TokenInvalid
 from Backend.app.auth.roles import Caller, Role
 from Backend.app.auth.sessions import carried_tokens, clear_session_cookie, set_session_cookie
@@ -50,7 +51,6 @@ from Storage.db import get_async_db
 router = make_router(prefix="/auth", tags=["auth"])
 logger = logging.getLogger(__name__)
 
-REFUSAL_REDIRECT = "/signin?error=not_invited"
 NO_STORE = {"Cache-Control": "no-store"}
 ROLE_NAMES = {Role.USER: "user", Role.CONTRIBUTOR: "contributor", Role.ADMIN: "admin"}
 
@@ -157,8 +157,14 @@ def _user_body(display_name: str | None, role: str) -> dict:
     return {"displayName": display_name or "", "role": role}
 
 
-def _refusal_redirect() -> RedirectResponse:
-    response = RedirectResponse(REFUSAL_REDIRECT, status_code=302, headers=NO_STORE)
+def _log_refusal(client: str, refusal: TokenInvalid | SigninRefused) -> None:
+    """The operator's side of a refusal. A TokenInvalid message is a fixed reason (never a claim, email or token)."""
+    reason = str(refusal) if isinstance(refusal, TokenInvalid) else refusal.outcome
+    logger.info("sign-in refused client=%s outcome=%s reason=%s", client, refusal.outcome, reason)
+
+
+def _refusal_redirect(outcome: str) -> RedirectResponse:
+    response = RedirectResponse(f"/signin?error={refusal_code(outcome)}", status_code=302, headers=NO_STORE)
     _clear_flow_cookie(response)
     return response
 
@@ -179,7 +185,7 @@ async def login_google(request: Request, next: str | None = None):
     except web_flow.FlowNotConfigured:
         logger.warning("google sign-in is not configured (client id or secret, state secret or cors.origins missing)")
         _record("other")
-        return _refusal_redirect()
+        return _refusal_redirect("other")
     response = RedirectResponse(web_flow.authorize_url(flow, client, web_flow.callback_uri(origin)), status_code=302,
                                 headers=NO_STORE)
     response.set_cookie(web_flow.FLOW_COOKIE, cookie, max_age=web_flow.FLOW_MAX_AGE_S, path="/", secure=True,
@@ -205,7 +211,8 @@ async def callback_google(request: Request, code: str | None = None, state: str 
         _user, token, _expires_at = await _open_session(db, ident, "web", request)
     except (TokenInvalid, SigninRefused) as refusal:
         _record(refusal.outcome)
-        return _refusal_redirect()
+        _log_refusal("web", refusal)
+        return _refusal_redirect(refusal.outcome)
     except Exception:
         _record("other")
         raise
@@ -217,7 +224,7 @@ async def callback_google(request: Request, code: str | None = None, state: str 
     return response
 
 
-@router.post("/token/google", response_model=AuthToken, responses={401: {"description": NOT_INVITED_MESSAGE}})
+@router.post("/token/google", response_model=AuthToken, responses={401: {"description": "Sign-in refused: {detail, code}"}})
 async def token_google(body: AuthTokenRequest, request: Request, response: Response,
                        db: AsyncSession = Depends(get_async_db)):
     _limit(request)
@@ -227,7 +234,9 @@ async def token_google(body: AuthTokenRequest, request: Request, response: Respo
         user, token, expires_at = await _open_session(db, ident, "android", request)
     except (TokenInvalid, SigninRefused) as refusal:
         _record(refusal.outcome)
-        return JSONResponse({"detail": NOT_INVITED_MESSAGE}, status_code=401, headers=NO_STORE)
+        _log_refusal("android", refusal)
+        body = {"detail": refusal_message(refusal.outcome), "code": refusal_code(refusal.outcome)}
+        return JSONResponse(body, status_code=401, headers=NO_STORE)
     except Exception:
         _record("other")
         raise
