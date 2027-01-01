@@ -1,6 +1,7 @@
-import { fireEvent, screen } from "@testing-library/react"
+import { screen } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import SignInPage from "../pages/SignInPage"
+import { chooseLanguage } from "../test/chooseLanguage"
 import { expectNoLatin, renderRussian } from "../test/russian"
 import { AuthGate } from "./AuthGate"
 
@@ -41,7 +42,7 @@ describe("sign-in screen in Russian", () => {
   it("shows the switch in a corner, and it switches the screen", () => {
     signIn("/signin")
     expect(corner()).toHaveClass("absolute", "right-4", "top-4")
-    fireEvent.click(screen.getByRole("button", { name: "EN" }))
+    chooseLanguage("English")
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument()
   })
 

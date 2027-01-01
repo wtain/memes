@@ -7,6 +7,7 @@ import { MessageSearchFailedError, MessageSearchValidationError } from "../api/e
 import { TEST_TAXONOMY, makeProfile, makeResponse, makeResult } from "../reply/fixtures"
 import { findAllCardImgs, getAllCardImgs } from "../test/cardQueries"
 import { makeMockApi } from "../test/mockApi"
+import { chooseLanguage } from "../test/chooseLanguage"
 import { expectNoLatin, renderRussian } from "../test/russian"
 
 beforeEach(() => {
@@ -133,7 +134,7 @@ describe("ReplyPage in Russian", () => {
     await screen.findByLabelText("Радость (2)")
     const box = screen.getByLabelText("Сообщение, на которое отвечаете")
 
-    await user.click(screen.getByRole("button", { name: "EN" }))
+    chooseLanguage("English")
 
     expect(screen.getByLabelText("Message to reply to")).toBe(box)
     expect(box).toHaveValue(MESSAGE)

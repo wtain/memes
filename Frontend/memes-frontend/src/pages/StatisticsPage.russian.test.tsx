@@ -1,6 +1,8 @@
-import { act, fireEvent, screen } from "@testing-library/react"
+import { act, screen } from "@testing-library/react"
 import type { MemesApi } from "../api/MemesApi"
+import { MemoryRouter } from "react-router-dom"
 import { LanguageSwitch } from "../i18n/LanguageSwitch"
+import { chooseLanguage } from "../test/chooseLanguage"
 import { expectNoLatin, renderRussian } from "../test/russian"
 import type { StatisticsResponse } from "../types/generated/all"
 import StatisticsPage from "./StatisticsPage"
@@ -32,10 +34,10 @@ function setup() {
   const snapshot = new Promise<StatisticsResponse>((res, rej) => { resolve = res; reject = rej })
   const live = new Promise<StatisticsResponse>((res, rej) => { resolveLive = res; rejectLive = rej })
   const getStatistics = vi.fn((options?: { live?: boolean }) => (options?.live ? live : snapshot))
-  const view = renderRussian(<>
+  const view = renderRussian(<MemoryRouter>
     <LanguageSwitch />
     <StatisticsPage memesApi={{ getStatistics } as unknown as MemesApi} />
-  </>)
+  </MemoryRouter>)
   return { resolve, resolveLive, reject, rejectLive, getStatistics, ...view }
 }
 
@@ -68,7 +70,7 @@ describe("StatisticsPage in Russian", () => {
     expect(card("Всего мемов").className).not.toContain("bg-amber-100")
 
     await act(async () => { vi.advanceTimersByTime(700) })
-    fireEvent.click(screen.getByRole("button", { name: "EN" }))
+    chooseLanguage("English")
     expect(card("Flagged").className).toContain("bg-amber-100")
     expect(value("Total memes")).toBe("12,345")
     expect(getStatistics).toHaveBeenCalledTimes(2)

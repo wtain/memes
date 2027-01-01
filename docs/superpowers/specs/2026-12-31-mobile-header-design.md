@@ -23,6 +23,7 @@ account initial (signed in), then the menu button.
 
 - The menu holds every page group under its heading, About (guest) and the `EN | RU` switch. It scrolls when
   it is taller than the screen. It closes on Escape, an outside click and navigation.
+  (Since [#356](https://github.com/wtain/memes/issues/356) the switch is one flag that opens a dropdown, upwards in this menu.)
 - The account menu holds the display name, the role and Sign out.
 - From 768 px up the header is as before. A long display name is truncated.
 - The layout is chosen with `matchMedia`, so only one of the two is in the DOM.

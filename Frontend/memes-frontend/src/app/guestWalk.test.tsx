@@ -161,7 +161,8 @@ describe("a guest on a prod build", { timeout: 30_000 }, () => {
   it("offers only the open pages in the menu", async () => {
     await openApp()
     const names: (string | null)[] = []
-    for (const button of screen.getAllByRole("button", { expanded: false })) {
+    // The language switch's own menu is not part of the site menu.
+    for (const button of screen.getAllByRole("button", { expanded: false }).filter(b => b.closest('[role="group"]') === null)) {
       fireEvent.click(button)
       names.push(...screen.queryAllByRole("menuitem").map(item => item.textContent))
     }
