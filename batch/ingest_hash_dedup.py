@@ -59,9 +59,10 @@ from collections.abc import Collection
 from sqlalchemy import and_, or_, select
 
 from batch.utils.bulk_lock import acquire_bulk_lock, acquire_run_lock  # noqa: F401 (acquire_run_lock re-exported)
+from batch.utils.cli_args import positive_int
 from batch.utils.file_hash import sha256_file
 from batch.utils.run_progress import report_progress
-from batch.utils.safe_move import move_without_overwrite
+from batch.utils.safe_move import available_filename, move_without_overwrite
 from config.settings import load_env, settings
 from repository.images import ImagesRepository
 from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
@@ -159,7 +160,8 @@ async def dedupe_cross_corpus(
 async def register_and_move_to_base_path(
     session, source_path: str, base_path: str, survivors: dict[str, str], batch_id
 ) -> list:
-    """Move each survivor's file into base_path (renaming on a filename collision --
+    """Move each survivor's file into base_path (renaming on a filename collision,
+    with a file or with an image row --
     the ingestion inbox and the active library can share a filename despite having
     different content, since identical-content files were already caught by hash-based
     dedup above) and register it as a pending Image row using whichever filename it
@@ -169,7 +171,12 @@ async def register_and_move_to_base_path(
     renamed = 0
     os.makedirs(base_path, exist_ok=True)
     for filename, content_hash in survivors.items():
-        final_filename = move_without_overwrite(os.path.join(source_path, filename), base_path)
+        # A name is also taken when an image row has it, even with no file left (a rejected image's file
+        # leaves base_path, its row keeps the name): two rows of one name break find_image_by_filename.
+        reserved: set[str] = set()
+        while await images_repo.filename_taken(available_filename(base_path, filename, reserved)):
+            reserved.add(available_filename(base_path, filename, reserved))
+        final_filename = move_without_overwrite(os.path.join(source_path, filename), base_path, reserved)
         if final_filename != filename:
             renamed += 1
         image = await images_repo.register_image(
@@ -406,19 +413,12 @@ async def main(
     return result
 
 
-def _positive_int(value: str) -> int:
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("must be a positive integer")
-    return number
-
-
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--env", choices=["metal", "general", "it"], default=None)
     parser.add_argument("--bulk-id", type=uuid.UUID, default=None,
                         help="add files to this existing bulk (hash_dedup / format_validation stage only)")
-    parser.add_argument("--limit", type=_positive_int, default=None,
+    parser.add_argument("--limit", type=positive_int, default=None,
                         help="claim only the N oldest files of the inbox")
     parser.add_argument("--name", default=None, help="name of a new bulk")
     args = parser.parse_args()

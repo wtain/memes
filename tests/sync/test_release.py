@@ -286,3 +286,44 @@ def test_the_migrate_service_has_no_network_no_published_port_and_runs_the_relea
     assert svc["image"].startswith("memes-migrate:")
     assert [v.split(":")[0] for v in svc["volumes"]] == ["pgsocket"]  # nothing else is mounted
     assert svc["environment"]["DATABASE_URL"].startswith("${DATABASE_URL_OWNER")
+
+
+# ------------------------------------------------------------------------------------------------------------- pending
+
+class _Conn:
+    def close(self):
+        pass
+
+
+def _pending(monkeypatch, database, head="h2", known=("h1", "h2")):
+    monkeypatch.setattr(release, "_connect", lambda: _Conn())
+    monkeypatch.setattr(release, "_check_identity", lambda conn, env, require_owner: None)
+    monkeypatch.setattr(release, "_alembic_revision", lambda conn: database)
+    monkeypatch.setattr(release, "code_head", lambda: head)
+    monkeypatch.setattr(release, "code_knows", lambda revision: revision in known)
+    return release.run_pending("it")
+
+
+def test_pending_is_ok_when_the_database_is_at_the_head_of_the_image(monkeypatch, capsys):
+    assert _pending(monkeypatch, "h2") == 0
+    assert "h2" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("database", ["h1", None])
+def test_pending_exits_4_when_the_image_has_migrations_to_run(monkeypatch, database):
+    assert _pending(monkeypatch, database) == release.EXIT_PENDING == 4
+
+
+def test_pending_refuses_a_database_ahead_of_the_image(monkeypatch, capsys):
+    assert _pending(monkeypatch, "h3") == release.EXIT_REFUSED
+    assert "does not know" in capsys.readouterr().err
+
+
+def test_code_knows_its_own_head_and_not_an_invented_revision():
+    pytest.importorskip("alembic")
+    assert release.code_knows(release.code_head())
+    assert not release.code_knows("000000000000")
+
+
+def test_pending_is_a_subcommand():
+    assert release.COMMANDS["pending"] is release.run_pending

@@ -383,6 +383,8 @@ class MemeImpression(Base):
     rank = Column(SmallInteger, nullable=False)
     surface = Column(String(16), nullable=False)
     search_history_id = Column(UUID(as_uuid=True), nullable=True)
+    # served to a visitor who is not signed in (prod only; dev rows are never guest)
+    guest = Column(Boolean, nullable=False, server_default=sa.false(), default=False)
 
     __table_args__ = (
         Index("ix_meme_impressions_image_id_shown_at", "image_id", "shown_at"),
@@ -939,6 +941,8 @@ class SearchHistory(Base):
     fallback = Column(String(64), nullable=True)
     parse_ms = Column(Integer, nullable=True)
     retrieval_ms = Column(Integer, nullable=True)
+    # searched by a visitor who is not signed in (prod only; dev rows are never guest)
+    guest = Column(Boolean, nullable=False, server_default=sa.false(), default=False)
 
     tags = relationship("SearchHistoryTag", back_populates="search", cascade="all, delete-orphan")
 
@@ -1364,4 +1368,147 @@ class Contribution(Base):
         CheckConstraint("kind IN ('note', 'flag', 'upload')", name="ck_contributions_kind"),
         CheckConstraint("status IN ('pending', 'withdrawn', 'superseded')", name="ck_contributions_status"),
         CheckConstraint("kind = 'upload' OR image_id IS NOT NULL", name="ck_contributions_image_for_kind"),
+    )
+
+
+class HiddenImage(Base):
+    """A takedown (#343): while a row with `unhidden_at` null exists, prod serves the image nowhere. Class P: written by the prod
+    backend, pulled to dev. A table of its own because a promotion rewrites the images row. No foreign keys (the mirror replace must
+    never cascade, and dev may not have the image). Rows are never deleted: unhide closes the open one."""
+    __tablename__ = "hidden_images"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    image_id = Column(UUID(as_uuid=True), nullable=False)
+    hidden_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    hidden_by = Column(UUID(as_uuid=True), nullable=False)
+    note = Column(String(500), nullable=True)
+    unhidden_at = Column(DateTime(timezone=True), nullable=True)
+    unhidden_by = Column(UUID(as_uuid=True), nullable=True)
+
+    __table_args__ = (
+        Index("uq_hidden_images_open", "image_id", unique=True, postgresql_where=text("unhidden_at IS NULL")),
+        Index("ix_hidden_images_hidden_at", "hidden_at", "id"),
+    )
+
+
+# -----------------------
+# CONCEPT LOOKS (docs/superpowers/specs/2026-12-23-concept-looks-design.md)
+# -----------------------
+
+class ConceptKind:
+    TEMPLATE = "template"
+    SUBJECT = "subject"
+    ALL = (TEMPLATE, SUBJECT)
+
+
+class MemberLevel:
+    APPROVED = "approved"
+    SURE = "sure"
+    POSSIBLE = "possible"
+    ALL = (APPROVED, SURE, POSSIBLE)
+
+
+class Verdict:
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    ALL = (APPROVED, REJECTED)
+
+
+class SuggestionState:
+    PENDING = "pending"
+    USED = "used"
+    DISMISSED = "dismissed"
+    ALL = (PENDING, USED, DISMISSED)
+
+
+class LookConcept(Base):
+    """A named template or subject; a union of looks. Separate from the older `concepts` tables."""
+    __tablename__ = "look_concepts"
+
+    id = Column(Integer, primary_key=True)
+    kind = Column(String(16), nullable=False)
+    name = Column(String, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("uq_look_concepts_kind_name", "kind", func.lower(name), unique=True),
+        CheckConstraint("kind IN ('template', 'subject')", name="ck_look_concepts_kind"),
+    )
+
+
+class ConceptLook(Base):
+    """One visually similar group of a concept. sure_max is NULL until the owner sets it: nothing is accepted
+    automatically before that."""
+    __tablename__ = "concept_looks"
+
+    id = Column(Integer, primary_key=True)
+    concept_id = Column(Integer, ForeignKey("look_concepts.id", ondelete="CASCADE"), nullable=False, index=True)
+    centre = Column(Vector(EMBEDDING_DIM), nullable=False)
+    sure_max = Column(Float, nullable=True)
+    possible_max = Column(Float, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("sure_max IS NULL OR sure_max <= possible_max", name="ck_concept_looks_thresholds"),
+    )
+
+
+class ConceptDecision(Base):
+    """The owner's approve or reject of an image for a concept. Human data: no batch job changes it."""
+    __tablename__ = "concept_decisions"
+
+    concept_id = Column(Integer, ForeignKey("look_concepts.id", ondelete="CASCADE"), primary_key=True)
+    image_id = Column(UUID(as_uuid=True), ForeignKey("images.id", ondelete="CASCADE"), primary_key=True)
+    verdict = Column(String(16), nullable=False)
+    look_id = Column(Integer, ForeignKey("concept_looks.id", ondelete="SET NULL"), nullable=True)
+    decided_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_concept_decisions_image_id", "image_id"),
+        CheckConstraint("verdict IN ('approved', 'rejected')", name="ck_concept_decisions_verdict"),
+    )
+
+
+class ConceptMember(Base):
+    """Rebuildable from looks, decisions and embeddings. look_id is a plain integer on purpose."""
+    __tablename__ = "concept_members"
+
+    concept_id = Column(Integer, ForeignKey("look_concepts.id", ondelete="CASCADE"), primary_key=True)
+    image_id = Column(UUID(as_uuid=True), ForeignKey("images.id", ondelete="CASCADE"), primary_key=True)
+    level = Column(String(16), nullable=False)
+    distance = Column(Float, nullable=True)
+    look_id = Column(Integer, nullable=True)
+
+    __table_args__ = (
+        Index("ix_concept_members_image_id", "image_id"),
+        CheckConstraint("level IN ('approved', 'sure', 'possible')", name="ck_concept_members_level"),
+    )
+
+
+class LookSuggestion(Base):
+    """A group proposed by suggest_concept_looks. size counts different images (near-duplicates count once)."""
+    __tablename__ = "look_suggestions"
+
+    id = Column(Integer, primary_key=True)
+    centre = Column(Vector(EMBEDDING_DIM), nullable=False)
+    size = Column(Integer, nullable=False)
+    share = Column(Float, nullable=False)
+    state = Column(String(16), nullable=False, server_default=SuggestionState.PENDING)
+    suggested_name = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("state IN ('pending', 'used', 'dismissed')", name="ck_look_suggestions_state"),
+    )
+
+
+class LookSuggestionImage(Base):
+    __tablename__ = "look_suggestion_images"
+
+    suggestion_id = Column(Integer, ForeignKey("look_suggestions.id", ondelete="CASCADE"), primary_key=True)
+    image_id = Column(UUID(as_uuid=True), ForeignKey("images.id", ondelete="CASCADE"), primary_key=True)
+    distance = Column(Float, nullable=False)
+
+    __table_args__ = (
+        Index("ix_look_suggestion_images_image_id", "image_id"),
     )

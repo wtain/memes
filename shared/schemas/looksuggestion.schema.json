@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "looksuggestion.schema.json",
+  "title": "LookSuggestion",
+  "description": "A suggested group of similar images, with its first images",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "size": {
+      "type": "integer"
+    },
+    "share": {
+      "type": "number"
+    },
+    "suggestedName": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "imageCount": {
+      "type": "integer"
+    },
+    "images": {
+      "type": "array",
+      "items": {
+        "$ref": "./lookimage.schema.json"
+      }
+    }
+  },
+  "required": [
+    "id",
+    "size",
+    "share",
+    "suggestedName",
+    "imageCount",
+    "images"
+  ]
+}

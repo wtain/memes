@@ -121,7 +121,7 @@ The web sign-in page is at `https://<lan-ip>:18443/signin`.
 
 Staging runs the prod backend, so it needs the three sign-in secrets. `init` generates `AUTH_STATE_SECRET` and writes
 `not-configured` for `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`: the backend starts, but every sign-in lands on
-`/signin?error=not_invited` until you fill in real values. `init` also writes `STAGING_BACKEND_CORS`, the backend's `cors` block
+`/signin?error=refused` until you fill in real values. `init` also writes `STAGING_BACKEND_CORS`, the backend's `cors` block
 (env var `CORS` of `compose.staging.yaml`): `https://localhost:18443` first (the redirect URI is built from the first origin), plus
 `https://<LAN address>:18443` after `init --lan-ip`; it is also the allow-list of the cookie `Origin` check. It follows
 `STAGING_HTTPS_PORT` and the LAN address on every `init`.
@@ -154,7 +154,7 @@ python -m tools.staging status    # addresses, then `docker compose ps` of both 
 Postgres (database `memes_it`, the roles of `deploy/prod/sql/roles.it.sql`) and starts db, backend, metrics, host and Caddy. A rebuild
 after a code change is `up` again. The database is now in state `seeding`, as a freshly provisioned VPS is.
 
-Set the revision marker to the commit the images were built from (handshake H10 compares it with `git rev-parse HEAD`; on the VPS
+Set the revision marker to the commit the images were built from (handshake H10 compares the relevant paths of that commit with `HEAD`; on the VPS
 this is release step 3 of `deploy/prod/README.md`):
 
 ```sh
@@ -186,10 +186,10 @@ python -m sync.run    --env it --profile staging --first-seed --apply --plan-has
 ```
 
 `--first-seed` only while the database is in state `seeding`. Once seeded, mark it serving, as step 5 of "First seed" in
-`deploy/prod/README.md` does on the VPS; from then on `sync.run` runs without `--first-seed`:
+`deploy/prod/README.md` does on the VPS (in PowerShell run the line in Git Bash: `& "C:\Program Files\Git\bin\bash.exe" -c '...'`); from then on `sync.run` runs without `--first-seed`:
 
 ```sh
-docker compose -p memes-staging-it exec -u postgres db psql -X -d memes_it -c "ALTER DATABASE memes_it SET memes.state = 'serving'"
+MEMES_DB_CONTAINER=memes-staging-it-db-1 MSYS_NO_PATHCONV=1 deploy/prod/postgres/provision.sh serving it
 ```
 
 `sync.run` promotes the image files too (its `files` step). The single tools work the same way, each with `--profile staging`:
@@ -223,6 +223,16 @@ and loopback-only ports. The FIX commands it prints carry `--profile staging` (a
 - Quick checks: `curl -k https://localhost:18443/api/diagnostics/capabilities` answers `"stage": "prod"` and `"environment": "it"`; a
   dev-only route such as `/api/admin/batches/runs` answers 404.
 
+### Guest access
+
+Staging is closed to signed-out visitors by default, like a VPS that was not opened (#342). To try guest access, set
+`AUTH_ANONYMOUS_ACCESS=guest` in `deploy/staging/env/staging.env` and run `python -m tools.staging up`. A `staging.env` written
+before this key existed is refused until `init` has added it (run `init` again, with the same `--lan-ip`, then edit). Empty or
+`closed` closes it again, also after `up`.
+
+With `--lan-ip`, "open" means that anyone on that LAN who trusts the certificate, or clicks through the warning, can view and
+search the staging library without signing in. Close it when the trial is over.
+
 ### 6. Stop, start, remove
 
 ```sh
@@ -234,7 +244,13 @@ python -m tools.staging reset    # type "reset staging": down -v, deletes state/
 `reset` removes both Postgres volumes, the Caddy CA, the ssh keys and every file under `state/`. It does not touch
 `environments/.env.it.staging(.sync)` (the next `clone-dev` rewrites them), `Storage/sync-state/staging-it/` or your ssh config; delete
 those by hand if you want them gone. After a `reset`, `init` generates new ssh keys and a new host key: remove the old
-`[127.0.0.1]:12222` line from `~/.ssh/known_hosts` (`ssh-keygen -R "[127.0.0.1]:12222"`).
+`[127.0.0.1]:12222` line from `~/.ssh/known_hosts` (`ssh-keygen -R "[127.0.0.1]:12222"`) and, after `up`, add the new one:
+removing alone leaves the tunnel failing with `No ED25519 host key is known`. From the repo root in PowerShell:
+
+```powershell
+$key = ((Get-Content deploy/staging/state/host-keys/etc/ssh/ssh_host_ed25519_key.pub) -split ' ')[0..1] -join ' '
+Add-Content -Encoding ascii "$env:USERPROFILE\.ssh\known_hosts" "[127.0.0.1]:12222 $key"
+```
 
 ## The sync profile (`--profile staging`)
 

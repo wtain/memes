@@ -168,6 +168,31 @@ describe("DiscoveryPage", () => {
       expect(screen.queryByRole("link", { name: "Search this" })).toBeNull()
     })
 
+    it("shows the kind of each row", async () => {
+      await openQueries([makeQueryItem({ kind: "meme_text" })])
+      const row = (await screen.findByText("funny cat")).closest("tr")!
+      expect(within(row).getByText("meme_text")).toBeInTheDocument()
+    })
+
+    it("offers every kind in the filter", async () => {
+      await openQueries()
+      await screen.findByText("funny cat")
+      const options = within(screen.getByLabelText("Kind")).getAllByRole("option").map((o) => o.textContent)
+      expect(options).toEqual(["search", "meme_text", "all"])
+    })
+
+    it("gives rows that differ only by kind or tags their own React key", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {})
+      await openQueries([
+        makeQueryItem({ kind: "search", tags: [] }),
+        makeQueryItem({ kind: "meme_text", tags: [] }),
+        makeQueryItem({ kind: "search", tags: ["topic:work"] }),
+      ])
+      await waitFor(() => expect(screen.getAllByText("funny cat")).toHaveLength(3))
+      expect(error.mock.calls.flat().join(" ")).not.toMatch(/same key/)
+      error.mockRestore()
+    })
+
     it("refetches with includeDegraded", async () => {
       const { user, api } = await openQueries()
       await screen.findByText("funny cat")
@@ -190,6 +215,33 @@ describe("DiscoveryPage", () => {
       expect(screen.getByRole("link", { name: "Search this" })).toHaveAttribute("href", "/search?q=lost+quokka")
     })
 
+    it("shows the kind of each row", async () => {
+      openMisses({ items: [makeMissItem({ kind: "meme_text" })] })
+      const row = (await screen.findByText("lost quokka")).closest("tr")!
+      expect(within(row).getByText("meme_text")).toBeInTheDocument()
+    })
+
+    it("offers every kind in the filter", async () => {
+      openMisses()
+      await screen.findByText("lost quokka")
+      const options = within(screen.getByLabelText("Kind")).getAllByRole("option").map((o) => o.textContent)
+      expect(options).toEqual(["search", "meme_text", "all"])
+    })
+
+    it("gives rows that differ only by kind or tags their own React key", async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => {})
+      openMisses({
+        items: [
+          makeMissItem({ kind: "search", tags: [] }),
+          makeMissItem({ kind: "meme_text", tags: [] }),
+          makeMissItem({ kind: "search", tags: ["topic:work"] }),
+        ],
+      })
+      await waitFor(() => expect(screen.getAllByText("lost quokka")).toHaveLength(3))
+      expect(error.mock.calls.flat().join(" ")).not.toMatch(/same key/)
+      error.mockRestore()
+    })
+
     it("says the migration has not run when the schema is missing", async () => {
       openMisses({ status: "no_schema", cutoff: null, items: [] })
       expect(await screen.findByText(/the S6 migration has not run here yet/)).toBeInTheDocument()
@@ -208,6 +260,29 @@ describe("DiscoveryPage", () => {
       await user.click(screen.getByLabelText("Explicit only"))
       await waitFor(() => expect(vi.mocked(api.getDiscoveryMisses).mock.calls.at(-1)![0].explicitOnly).toBe(true))
     })
+  })
+
+  it.each([
+    ["memes", "getDiscoveryMemes", "quokka.jpg"],
+    ["queries", "getDiscoveryQueries", "funny cat"],
+    ["misses", "getDiscoveryMisses", "lost quokka"],
+  ] as const)("leaves guests out of %s until Include guests is checked", async (view, method, shown) => {
+    const user = userEvent.setup()
+    const api = setup({}, `/admin/discovery?view=${view}`)
+    await screen.findByText(shown)
+    expect(vi.mocked(api[method]).mock.calls[0][0].includeGuests).toBeUndefined()
+    await user.click(screen.getByLabelText("Include guests"))
+    await waitFor(() => expect(vi.mocked(api[method]).mock.calls.at(-1)![0].includeGuests).toBe(true))
+  })
+
+  it("keeps Include guests checked across tabs", async () => {
+    const user = userEvent.setup()
+    const api = setup()
+    await screen.findByText("quokka.jpg")
+    await user.click(screen.getByLabelText("Include guests"))
+    await user.click(screen.getByRole("tab", { name: "Queries" }))
+    await screen.findByText("funny cat")
+    expect(vi.mocked(api.getDiscoveryQueries).mock.calls.at(-1)![0].includeGuests).toBe(true)
   })
 
   it("gives every control an accessible name and a touch-sized height", async () => {

@@ -63,7 +63,7 @@ def test_auth_migration_is_in_the_chain_and_contributions_is_the_single_head():
     script = ScriptDirectory.from_config(config)
     assert REVISION in {r.revision for r in script.walk_revisions()}
     assert CONTRIBUTIONS_REVISION in {r.revision for r in script.walk_revisions()}
-    assert script.get_heads() == ["f5c8a2d9e316"]
+    assert len(script.get_heads()) == 1  # the head itself is asserted by the newest migration's test
     assert _load_audit().down_revision == REVISION
     assert _load().down_revision == "b7d2e9a4c316"
 

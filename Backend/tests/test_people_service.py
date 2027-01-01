@@ -36,9 +36,6 @@ class FakeRepo:
     async def get_invite_for_update(self, invite_id):
         return next((i for i in self.invites if i.id == invite_id), None)
 
-    async def get_invite(self, invite_id):
-        return next((i for i in self.invites if i.id == invite_id), None)
-
     async def lock_active_admins(self):
         self.lock_calls = getattr(self, 'lock_calls', 0) + 1
         return sorted((u for u in self.users if u.role == "admin" and u.status == "active"), key=lambda u: u.id)

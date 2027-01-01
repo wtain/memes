@@ -46,7 +46,7 @@ async def test_a_stopped_producer_lets_the_other_tasks_finish_before_the_error_s
     finished = {}
     committer = MagicMock(close=AsyncMock())
 
-    async def fake_cpu_worker(io_queue, cpu_queue, executor, metrics):
+    async def fake_cpu_worker(io_queue, cpu_queue, executor, metrics, *rest):
         while (item := await io_queue.get()) is not None:
             await cpu_queue.put(item)
         await cpu_queue.put(None)

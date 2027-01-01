@@ -5,7 +5,10 @@ invite is read with SELECT ... FOR UPDATE, so two first sign-ins on the same inv
 then finds the invite claimed and the identity linked, and signs in as the same user. An invite only ever creates a
 new user: an email that already has a users row is refused (ruling R11).
 
-Every refusal carries one generic message; only `outcome` (a bounded metric value) says which case it was.
+A refusal tells the caller only one of two things (`refusal_code`): the account may not sign in (`not_invited`, which
+covers a disabled one) or the sign-in was refused (`refused`, everything else). `not_invited` is reachable only with a
+verified Google token and email, so it reveals nothing about an address the caller does not own. `outcome` (a bounded
+metric value) says which case it was.
 Privacy: nothing here logs.
 """
 from datetime import datetime
@@ -16,16 +19,27 @@ from Storage.models import User
 
 PROVIDER_GOOGLE = "google"
 NOT_INVITED_MESSAGE = "This account is not invited."
+REFUSED_MESSAGE = "Sign-in was refused."
+ACCOUNT_OUTCOMES = ("not_invited", "disabled")
 REFUSAL_OUTCOMES = ("not_invited", "disabled", "invalid_token", "unverified_email", "other")
 
 
+def refusal_code(outcome: str) -> str:
+    """The coarse code a client gets for `outcome`: "not_invited" (an account case) or "refused" (anything else)."""
+    return "not_invited" if outcome in ACCOUNT_OUTCOMES else "refused"
+
+
+def refusal_message(outcome: str) -> str:
+    return NOT_INVITED_MESSAGE if refusal_code(outcome) == "not_invited" else REFUSED_MESSAGE
+
+
 class SigninRefused(Exception):
-    """Sign-in refused. `str()` is always the generic message; `outcome` is the metric label."""
+    """Sign-in refused. `str()` is the message of its refusal code; `outcome` is the metric label."""
 
     def __init__(self, outcome: str):
         if outcome not in REFUSAL_OUTCOMES:
             raise ValueError(f"unknown sign-in outcome {outcome!r}")
-        super().__init__(NOT_INVITED_MESSAGE)
+        super().__init__(refusal_message(outcome))
         self.outcome = outcome
 
 

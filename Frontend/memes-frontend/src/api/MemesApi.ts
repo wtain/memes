@@ -10,8 +10,10 @@ import type {
   RatingRequest, RatingResponse, RatingsResponse,
   CuratedProfile, CuratedProfileSaveRequest, ProfileCoverage, ProfileCoverageImages,
   RecutAdjustRequest, RecutDecision, RecutProposalDetail, RecutProposalPage, RecutStats, MemePopularity, MemeSaves, MemeImpressions, TrendingMemesResponse,
+  LookConcept, LookConceptList, LookSuggestionPage, LookSuggestionDetail, LookCandidatePage, LookConceptCreateRequest,
+  ConceptLookCreateRequest, LookApplyRequest,
   ComicsPage, ComicsDetail, ComicsAddability, ComicsByImage, ComicsBuildResult, ComicsCandidatePage,
-  PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
+  PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, HiddenImagePage, PeopleRevokedResponse,
   Contribution, ContributionContext, ContributionFlagRequest, ContributionNoteRequest, ContributionPage,
   ContributionContributor, ContributionDecideRequest, ContributionReviewItem, ContributionReviewPage,
 } from "../types/generated/all";
@@ -175,6 +177,20 @@ export interface MemesApi {
   dismissComicsCandidate(id: string): Promise<void>
   comicsPreviewUrl(id: string, maxWidth: number, version: string): string
 
+  /** Concepts built from reviewed image groups (dev only). A refusal throws LookConceptRequestError with the reason code. */
+  listLookSuggestions(offset?: number, limit?: number): Promise<LookSuggestionPage>
+  getLookSuggestion(id: number, offset?: number, limit?: number): Promise<LookSuggestionDetail>
+  dismissLookSuggestion(id: number): Promise<void>
+  listLookConcepts(): Promise<LookConceptList>
+  getLookConcept(id: number): Promise<LookConcept>
+  createLookConcept(request: LookConceptCreateRequest): Promise<LookConcept>
+  addConceptLook(conceptId: number, request: ConceptLookCreateRequest): Promise<LookConcept>
+  renameLookConcept(id: number, name: string): Promise<LookConcept>
+  deleteLookConcept(id: number): Promise<void>
+  deleteConceptLook(conceptId: number, lookId: number): Promise<void>
+  listLookCandidates(conceptId: number, lookId: number, offset?: number, limit?: number): Promise<LookCandidatePage>
+  applyLookReview(conceptId: number, lookId: number, request: LookApplyRequest): Promise<LookConcept>
+
   /** Admin people management (auth A2). A refusal throws PeopleRequestError with the reason code. */
   listPeopleUsers(): Promise<PeopleUsersResponse>
   listPeopleInvites(): Promise<PeopleInvitesResponse>
@@ -184,6 +200,11 @@ export interface MemesApi {
   disablePerson(id: string): Promise<PeopleUser>
   enablePerson(id: string): Promise<PeopleUser>
   revokePersonSessions(id: string): Promise<PeopleRevokedResponse>
+
+  /** The takedown switch (#343), admins only. A refusal throws HiddenRequestError. */
+  hideMeme(id: string, note: string | null): Promise<void>
+  unhideMeme(id: string): Promise<void>
+  listHiddenMemes(cursor?: string): Promise<HiddenImagePage>
 
   /** Contributions on prod (auth A4). A refusal throws ContributionRequestError with the status and the reason code only. */
   getContributionContext(imageId: string): Promise<ContributionContext>

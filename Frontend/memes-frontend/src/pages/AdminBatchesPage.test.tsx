@@ -392,6 +392,25 @@ describe('AdminBatchesPage', () => {
     })
   })
 
+  describe('stats', () => {
+    const renderWith = async (run: RunStatusResponse) => {
+      const api = makeMockApi({ listBatchRuns: vi.fn().mockResolvedValue(makeList([run])) })
+      render(<AdminBatchesPage memesApi={api} />)
+      await waitFor(() => expect(screen.getAllByText('trends_batch')).toHaveLength(2))
+    }
+
+    it('shows what the run recorded, the whole object in the tooltip', async () => {
+      await renderWith(makeRun({ stats: { skipped_out_of_memory: 2, steps: { ocr: 'done' } } }))
+      const cell = screen.getByText('skipped_out_of_memory: 2')
+      expect(cell).toHaveAttribute('title', expect.stringContaining('"ocr": "done"'))
+    })
+
+    it('shows nothing for a run that recorded no stats', async () => {
+      await renderWith(makeRun({ stats: null }))
+      expect(screen.queryByText(/skipped_out_of_memory/)).not.toBeInTheDocument()
+    })
+  })
+
   describe('progress', () => {
     const progress = (over: Partial<BatchProgress> = {}): BatchProgress => ({
       label: 'images', unit: 'images', done: 5203, total: 12336, rate_per_min: 19.7,

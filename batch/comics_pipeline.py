@@ -14,7 +14,6 @@ vocabulary (`it`): it is recorded skipped_not_configured up front instead of fai
 import argparse
 import asyncio
 import uuid
-from pathlib import Path
 
 from batch import (
     build_image_embeddings, build_ocr_lemmas, build_ocr_text_embeddings, build_tags_from_ocr,
@@ -22,17 +21,8 @@ from batch import (
 )
 from batch.description_pipeline import FAILED, Step, run_steps
 from batch.run_tracking import finish_existing_run, record_stats, tracked_run
+from batch.utils.tagging_config import tagging_configured
 from config.settings import load_env, settings
-
-_TAGGING_DIR = Path(__file__).resolve().parent / "data" / "tagging"
-
-
-def tagging_configured() -> bool:
-    """Mirrors what ConceptTagger.load (build_tags_from_ocr) needs: the profile's tags and concepts files. `it` has none."""
-    data_dir = Path(settings.get("RULES.TAGGING_DATA_DIR") or _TAGGING_DIR)
-    profile = settings.get("GENERAL.TAGGING_PROFILE")
-    return (data_dir / f"tags.{profile}.yaml").is_file() and (data_dir / f"concepts.{profile}.yaml").is_file()
-
 
 STEPS = [
     Step("ocr", lambda t: extract_text_from_memes.main(trigger=t)),

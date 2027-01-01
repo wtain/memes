@@ -1,0 +1,3 @@
+# CI coverage of the integration and Backend suites, both run from the repo root (integration-tests.yml).
+[run]
+relative_files = true

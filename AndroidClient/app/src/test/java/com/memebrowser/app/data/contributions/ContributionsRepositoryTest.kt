@@ -78,6 +78,9 @@ class ContributionsRepositoryTest {
         urls.setBaseUrl(baseUrl)
         val client = OkHttpClient.Builder()
             .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+            // A dropped connection must fail at once. With the retry on, OkHttp reconnects, the mock server has nothing queued
+            // and the call waits out the 10 s read timeout; the stuck handler then made server.shutdown() time out (flaky).
+            .retryOnConnectionFailure(false)
             .addInterceptor { chain -> beforeRewrite(); chain.proceed(chain.request()) }
             .addInterceptor(NetworkModule.baseUrlInterceptor(urls))
             .addInterceptor(AuthInterceptor(sessions, urls, clock) {})
@@ -369,6 +372,19 @@ class ContributionsRepositoryTest {
         // A5: any decision object settles the row, an unknown result is UNKNOWN, not "no decision".
         assertEquals(DecisionResult.UNKNOWN, view.decision!!.result)
         assertTrue(view.isDecided)
+    }
+
+    @Test
+    fun aRowWithoutAPictureLinkHasNoPicture() {
+        fun view(imageUrl: String?) = ContributionMapper.view(
+            com.memebrowser.app.data.model.Contribution(
+                id = contributionId, kind = "note", imageId = contributionId, imageUrl = imageUrl,
+                payload = json("{}") as kotlinx.serialization.json.JsonObject,
+                status = "pending", createdAt = "t", statusChangedAt = "t", decision = null,
+            ),
+        )!!
+        assertTrue(view("/api/images/$contributionId").hasPicture)
+        assertFalse(view(null).hasPicture)
     }
 
     private fun json(text: String) = NetworkModule.json.parseToJsonElement(text)

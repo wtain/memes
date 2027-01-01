@@ -279,6 +279,10 @@ export function MemesDuplicatesList({ memesApi, initialCursor, onCursorChange }:
 
   return (
     <div>
+      <p data-testid="duplicates-hint" className="mb-3 text-sm text-gray-600">
+        Select the images to judge, mark the Keeper (best), then use the buttons under the row. The Flag button on a card is separate:
+        it marks just that one image to be moved out of the library.
+      </p>
       <Virtuoso
         useWindowScroll
         firstItemIndex={rowFirstItemIndex}

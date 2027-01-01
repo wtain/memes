@@ -12,7 +12,7 @@ REG = registry.REGISTRY
 # The class boundaries are pinned here on purpose, so moving a table across them is a visible, reviewed change.
 PULLED = {
     "meme_saves", "meme_impressions", "search_history", "search_history_tags", "search_not_found", "meme_text_ratings",
-    "users", "contributions",
+    "users", "contributions", "hidden_images",
 }
 # Class Q: prod-only, never synced (auth epic A1): written by the prod backend, never pulled, shipped or counted as class X.
 PROD_ONLY = {"user_identities", "invites", "auth_sessions", "auth_audit"}
@@ -21,6 +21,7 @@ EXPECTED_X = {
     "image_classifications", "tmp_duplicates", "tmp_clusters", "duplicate_decisions", "comics_candidates",
     "comics_candidate_images", "image_cuts", "trend_sources", "trends_run_results",
     "comics", "comics_panels", "statistics_snapshots", "ingestion_bulks",
+    "look_concepts", "concept_looks", "concept_decisions", "concept_members", "look_suggestions", "look_suggestion_images",
 }
 EXPECTED_D = set(TABLES) - PULLED - EXPECTED_X - PROD_ONLY
 # D tables outside the image scope that are append-only or a single row: upsert is enough, nothing to prune.

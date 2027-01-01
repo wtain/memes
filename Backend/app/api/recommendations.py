@@ -2,12 +2,13 @@ import logging
 import random
 from typing import Optional
 
-from fastapi import Depends, Query, Response
+from fastapi import Depends, Query, Request, Response
 from Backend.app.stage_policy import make_router
 
 from Storage.db import get_async_db, AsyncSessionLocal
 from Backend.app.repositories.image_repository import ImageRepository
 from Backend.app.repositories.recommendations_repository import RecommendationsRepository
+from Backend.app.services.abuse import check_search_inputs, current_guest, enforce, guest_page_limit
 from Backend.app.services.cache import no_cache_headers
 from Backend.app.services.recommendations_service import RecommendationsService
 from Backend.app.types.generated.memesearchresponse import Schema as MemeSearchResponse
@@ -30,6 +31,7 @@ async def get_recommendations_service(
 
 @router.get("", response_model=MemeSearchResponse)
 async def get_recommendations(
+    request: Request,
     response: Response,
     q: Optional[str] = None,
     seed: Optional[int] = None,
@@ -37,6 +39,9 @@ async def get_recommendations(
     cursor: Optional[str] = None,
     service: RecommendationsService = Depends(get_recommendations_service),
 ):
+    check_search_inputs(q, None)     # abuse.max_q_chars (422), as on GET /api/images
+    if (q or "").strip() and current_guest.get():
+        enforce("guest_search", request)     # a text search: abuse.guest_search_per_min, shared with GET /api/images
     response.headers.update(no_cache_headers())
 
     if cursor:
@@ -55,5 +60,5 @@ async def get_recommendations(
         q=q if q else None,
         seed=effective_seed,
         last_hash=last_hash,
-        limit=limit,
+        limit=guest_page_limit(limit),
     )

@@ -1,0 +1,4 @@
+# Jobs only the general environment offers; merged over batch_registry.yaml.
+suggest_concept_looks:
+  module: batch.suggest_concept_looks
+  kind: suggest_concept_looks

@@ -124,7 +124,9 @@ async def spawn_and_track(args: list[str], log_path: Path, label: str,
     # can't encode most non-Latin1 text (e.g. Cyrillic article titles trends_batch
     # scrapes from Russian-language sources) and crashes the child with
     # UnicodeEncodeError.
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    # PYTHONUNBUFFERED keeps stdout and stderr in the order they happened: with stdout block-buffered into the
+    # file, a traceback (stderr) landed in the middle of progress lines printed minutes earlier.
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1"}
     try:
         with open(log_path, "ab") as log_file:
             proc = subprocess.Popen(args, stdout=log_file, stderr=log_file, env=env)

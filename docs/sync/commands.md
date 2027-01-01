@@ -106,7 +106,7 @@ Promotes the class D rows of the promotable images to prod (additions and overwr
 | `--plan-hash H` | with `--apply`: refuse (exit 3) if the re-planned hash differs |
 | `--first-seed` | prod is in state `seeding` (`memes.state`); resumable by running again |
 | `--verify-only` | only the verify phase (read only) against the newest `committed.json` of the environment; not combinable with `--first-seed` |
-| `--only TABLE[,..]` | restrict to class D tables (parents are added). While the plan adds new images, every `sync.promote.required_tables` table must be among the compared ones, or the guard `only_excludes_required_tables` refuses the apply (exit 3, no lift): a new image must not reach prod without its OCR and embeddings |
+| `--only TABLE[,..]` | restrict to class D tables (parents are added). While the plan adds new images, every `sync.promote.required_tables` table must be among the compared ones, or the guard `only_excludes_required_tables` refuses the apply (exit 3, no lift): a new image must not reach prod without its embeddings |
 | `--limit-images N` | cap new and changed images per run; the global sets (concepts, contribution decisions, absorptions) are then skipped, so owner decisions on contributions reach prod only with a promote without this flag |
 | `--batch-size N` | images per prod transaction (default `sync.promote.batch_size`, 500) |
 | `--max-report-age AGE` | age limit of `files-promoted.json` (`2h`, `90m`, `7200s`, `1d`; default 2h) |
@@ -135,7 +135,7 @@ Writes `files-promoted.json` into its apply run folder; `sync.promote` reads it.
 
 ## `python -m sync.pull --env E [options]`
 
-Pulls the seven class P tables (and bug-report files) from prod into dev's mirror. Details: [pull.md](pull.md).
+Pulls the nine class P tables (and bug-report files) from prod into dev's mirror. Details: [pull.md](pull.md).
 
 | Flag | Meaning |
 |---|---|
@@ -199,13 +199,15 @@ Generates `deploy/prod/sql/roles.<env>.sql` (grants of the five prod roles) from
 when the committed file differs from a regeneration; `--stdout` prints instead of writing. Dev-side, no database needed. A new table or
 a class change requires regenerating and committing this file.
 
-## `python -m sync.release [--env E] {all,grants,migrate,verify-grants}`
+## `python -m sync.release [--env E] {all,grants,migrate,pending,verify-grants}`
 
 Release steps 2 and 2b on the VPS, run by the compose `migrate` job (`docker compose -p memes-<env> --env-file env/<env>.prod.env --profile ops run --rm migrate [step]`).
 `--env` defaults to `APP_ENV`. Steps: `migrate` (`alembic upgrade head` as the owner role), `grants` (apply `roles.<env>.sql`), `verify-grants`
 (compare the live privileges of the four service roles with the registry); `all` runs the three and stops at the first failure.
+`pending` changes nothing and says whether this image has migrations to run; `deploy/prod/host/release.sh`, the usual way to release, asks it first.
 Exit codes: 0 ok, 1 a step failed, 2 refused (`APP_ENV` differs from the database marker, not connected as the owner role, a roles file that
-differs from what the registry generates, no `DATABASE_URL`), 3 a grant differs from the registry. Never prints the URL. The full runbook is
+differs from what the registry generates, no `DATABASE_URL`, `pending` on a database ahead of the image), 3 a grant differs from the registry,
+4 `pending` found migrations to run. Never prints the URL. The full runbook is
 [deploy/prod/README.md](../../deploy/prod/README.md).
 
 ## `python -m sync.backup [--write | --check]`
@@ -223,7 +225,6 @@ to stdout with no flag. Run `--write` after adding a table or changing a registr
 Tracked, non-secret, under `sync:` in `environments/settings.yaml` and `environments/settings.<env>.yaml` (key table in
 `interfaces.md` section b): `sync.state_dir`, `sync.ssh_bin`, `sync.sftp_bin`, `sync.dev.database`, `sync.prod.{database, writer_role, reader_role,
 ssh_alias, gate_alias, upload_alias, local_port, pg_host, pg_port, api_url}`, `sync.tunnel.*`, `sync.files.batch_mb`,
-`sync.promote.{required_tables, batch_size}`, `sync.pull.*` (including `ratings_mode`, `max_dev_discard_rows`, `max_dev_discard_ratio`), `sync.report.*`, `sync.verify.*`. Two values are not yet
-filled: `sync.dev.database` (empty by design until the owner names each dev database) and `sync.prod.api_url`; the tools fail loudly
-while they are unset. The only secrets are `SYNC_WRITER_PASSWORD` and `SYNC_READER_PASSWORD` in the git-ignored
+`sync.promote.{required_tables, batch_size}`, `sync.pull.*` (including `ratings_mode`, `max_dev_discard_rows`, `max_dev_discard_ratio`), `sync.report.*`, `sync.verify.*`. `sync.dev.database` is `ocrdb` in all three
+environments; the tools refuse a dev connection that reports another database. The only secrets are `SYNC_WRITER_PASSWORD` and `SYNC_READER_PASSWORD` in the git-ignored
 `environments/.env.<env>.sync`; the loader refuses a git-tracked file and warns when other accounts can read it.

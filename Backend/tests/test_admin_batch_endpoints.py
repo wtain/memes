@@ -96,6 +96,30 @@ class TestGetRun:
         assert body["progress"]["step"] == {"index": 1, "count": 3, "label": "embed"}
         assert body["progress"]["updated_at"].startswith("2026-11-23T10:00:00")
 
+    def test_get_run_returns_stats(self, client, mock_service):
+        from datetime import datetime, timezone
+        run_id = "123e4567-e89b-12d3-a456-426614174000"
+        mock_service.get_run.return_value = {
+            "run_id": run_id, "batch_name": "extract_text_from_memes", "trigger": "manual",
+            "status": "completed", "created_at": datetime.now(timezone.utc),
+            "completed_at": None, "error": None, "progress": None, "stats": {"skipped_out_of_memory": 2},
+        }
+
+        body = client.get(f"/api/admin/batches/runs/{run_id}").json()
+
+        assert body["stats"] == {"skipped_out_of_memory": 2}
+
+    def test_stats_is_null_when_the_run_recorded_none(self, client, mock_service):
+        from datetime import datetime, timezone
+        run_id = "123e4567-e89b-12d3-a456-426614174000"
+        mock_service.get_run.return_value = {
+            "run_id": run_id, "batch_name": "trends_batch", "trigger": "manual",
+            "status": "running", "created_at": datetime.now(timezone.utc),
+            "completed_at": None, "error": None, "progress": None,
+        }
+
+        assert client.get(f"/api/admin/batches/runs/{run_id}").json()["stats"] is None
+
     def test_not_found(self, client, mock_service):
         from fastapi import HTTPException
         mock_service.get_run.side_effect = HTTPException(status_code=404, detail="not found")
@@ -152,7 +176,7 @@ class TestListRuns:
         def run(progress):
             return MagicMock(run_id="123e4567-e89b-12d3-a456-426614174000", kind="trends",
                              trigger="manual", status="completed", error=None,
-                             created_at=now, completed_at=None, progress=progress)
+                             created_at=now, completed_at=None, progress=progress, stats=None)
 
         repo = AsyncMock()
         repo.list_runs.return_value = ([run({"label": "x", "updated_at": now.isoformat()}),

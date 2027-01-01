@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { Role } from "../features/capabilities"
 import { FeaturesContext } from "../features/useFeature"
 import { UNAUTHORIZED_EVENT } from "./authFetch"
@@ -38,7 +38,7 @@ function loadMe(): Promise<State> {
 
 /** A dev build is the local admin and never calls /api/auth/*. */
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const { stage } = useContext(FeaturesContext)
+  const { stage, role, auth, reload } = useContext(FeaturesContext)
   const dev = stage !== "prod"
   const [state, setState] = useState<State>({ status: "loading", user: null })
 
@@ -47,13 +47,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState(await loadMe())
   }, [dev])
 
+  // With guest access the app stays open when the session ends, so the capabilities of the old role (contribute,
+  // upload, people) must be read again. Without it the gate leaves for the sign-in page.
+  const onSessionEnded = useRef<() => void>(() => undefined)
+  useEffect(() => {
+    onSessionEnded.current = () => {
+      if (auth?.guestAccess === true && role !== null && role !== "anonymous") reload()
+    }
+  })
+
   useEffect(() => {
     if (dev) return
     let cancelled = false
     loadMe().then(s => { if (!cancelled) setState(s) })
     const onUnauthorized = () => {
       setState({ status: "anonymous", user: null })
-      loadMe().then(s => { if (!cancelled) setState(s) })
+      loadMe().then(s => {
+        if (cancelled) return
+        setState(s)
+        if (s.status === "anonymous") onSessionEnded.current()
+      })
     }
     // A page restored from the back/forward cache (Back after sign out) shows stale signed-in state: reload it.
     const onPageShow = (event: PageTransitionEvent) => {

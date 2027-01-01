@@ -5,7 +5,7 @@
 | Workflow | Status |
 |----------|--------|
 | Backend Tests | [![Backend Tests](https://github.com/wtain/memes/actions/workflows/backend-tests.yml/badge.svg)](https://github.com/wtain/memes/actions/workflows/backend-tests.yml) |
-| Backend Coverage | [![Backend Coverage](https://github.com/wtain/memes/actions/workflows/backend-coverage.yml/badge.svg)](https://github.com/wtain/memes/actions/workflows/backend-coverage.yml) |
+| Integration Tests and Coverage | [![Integration Tests](https://github.com/wtain/memes/actions/workflows/integration-tests.yml/badge.svg)](https://github.com/wtain/memes/actions/workflows/integration-tests.yml) |
 | Backend Docker Build | [![Backend Docker Build](https://github.com/wtain/memes/actions/workflows/backend-docker.yml/badge.svg)](https://github.com/wtain/memes/actions/workflows/backend-docker.yml) |
 | Frontend CI | [![Frontend CI](https://github.com/wtain/memes/actions/workflows/frontend-ci.yml/badge.svg)](https://github.com/wtain/memes/actions/workflows/frontend-ci.yml) |
 | Frontend Release | [![Frontend Release](https://github.com/wtain/memes/actions/workflows/frontend-release.yml/badge.svg)](https://github.com/wtain/memes/actions/workflows/frontend-release.yml) |
@@ -23,7 +23,7 @@ descriptions, tags), a FastAPI backend serves the pre-computed results, and Reac
 - **Curate**: near-duplicate review, new-image ingestion, cropping screenshots to the meme, multi-image comics
 - **Trends**: entity mentions collected from news sources
 - **Clients**: web app and Android app, including phone album sync into ingestion
-- **Production stage** (no server deployed yet): invite-only Google sign-in with roles, and dev-to-prod data sync
+- **Production stage** (no server deployed yet): invite-only Google sign-in with roles, optional guest access (view and search without an account, opened per environment), and dev-to-prod data sync
 
 ```
 image files → batch jobs → PostgreSQL + pgvector → FastAPI backend → web and Android clients

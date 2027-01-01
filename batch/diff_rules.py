@@ -1,19 +1,10 @@
 """
 Compare two rule versions over the full OCR corpus and report tag changes.
 
-Two modes:
-
-  Two ConceptTagger profiles:
-    python -m batch.diff_rules \\
-        --data-dir batch/data/tagging \\
-        --profile-a general \\
-        --profile-b general-v2
-
-  Legacy RulesEngine JSON vs ConceptTagger (migration validation):
-    python -m batch.diff_rules \\
-        --old-json batch/data/rules.general.json \\
-        --data-dir batch/data/tagging \\
-        --profile-b general
+  python -m batch.diff_rules \\
+      --data-dir batch/data/tagging \\
+      --profile-a general \\
+      --profile-b general-v2
 
 Options:
   --limit N   Sample filenames to show per changed tag (default 5)
@@ -46,17 +37,6 @@ class _ConceptTaggerAdapter:
     def tag_set(self, text: str) -> set[str]:
         result = self._engine.tag(text)
         return {f"{k}:{v}" for k, v in result.tags}
-
-
-class _LegacyEngineAdapter:
-    def __init__(self, json_path: str):
-        from rules.engine import RulesEngine
-        # Use the same defaults that build_tags_from_ocr.py used in production:
-        # lemmatize=False (substring matching), no fuzzy
-        self._engine = RulesEngine(json_path, lemmatize=False)
-
-    def tag_set(self, text: str) -> set[str]:
-        return {f"{name}:{value}" for name, value in self._engine.get_tags_for_ocr_text(text)}
 
 
 async def _load_corpus(confidence_min: float = 0.4) -> list[tuple[str, int, str]]:
@@ -117,14 +97,9 @@ def _run_diff(
 async def main_async(args: argparse.Namespace) -> None:
     corpus = await _load_corpus()
 
-    if args.old_json:
-        print(f"Loading legacy engine from {args.old_json} ...")
-        tagger_a: _Tagger = _LegacyEngineAdapter(args.old_json)
-        label_a = f"legacy:{Path(args.old_json).name}"
-    else:
-        print(f"Loading profile '{args.profile_a}' ...")
-        tagger_a = _ConceptTaggerAdapter(ConceptTagger.load(Path(args.data_dir), args.profile_a))
-        label_a = args.profile_a
+    print(f"Loading profile '{args.profile_a}' ...")
+    tagger_a: _Tagger = _ConceptTaggerAdapter(ConceptTagger.load(Path(args.data_dir), args.profile_a))
+    label_a = args.profile_a
 
     print(f"Loading profile '{args.profile_b}' ...")
     tagger_b: _Tagger = _ConceptTaggerAdapter(ConceptTagger.load(Path(args.data_dir), args.profile_b))
@@ -136,14 +111,10 @@ async def main_async(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", required=True)
-    parser.add_argument("--profile-a", default=None, help="ConceptTagger profile for side A")
+    parser.add_argument("--profile-a", required=True, help="ConceptTagger profile for side A")
     parser.add_argument("--profile-b", required=True, help="ConceptTagger profile for side B")
-    parser.add_argument("--old-json", default=None, help="Legacy rules JSON for side A")
     parser.add_argument("--limit", type=int, default=5, help="Sample filenames per changed tag")
     args = parser.parse_args()
-
-    if not args.old_json and not args.profile_a:
-        parser.error("provide either --profile-a or --old-json for side A")
 
     asyncio.run(main_async(args))
 

@@ -1,3 +1,19 @@
+/** A read was refused by a rate limit (HTTP 429). */
+export class TooManyRequestsError extends Error {
+  constructor(message = "Too many requests: 429") {
+    super(message)
+    this.name = "TooManyRequestsError"
+  }
+}
+
+/** There is no such meme: an unknown id (404) or one that is not an id (422). */
+export class MemeNotFoundError extends Error {
+  constructor() {
+    super("Meme not found")
+    this.name = "MemeNotFoundError"
+  }
+}
+
 /** The server rejected the request (HTTP 422). `details` holds the server's messages only (never the input). */
 export class MessageSearchValidationError extends Error {
   readonly details: string[]
@@ -55,6 +71,18 @@ export class ComicsRequestError extends Error {
   }
 }
 
+/** A concept-looks call failed. `code` is the server's reason code (`detail.code`). */
+export class LookConceptRequestError extends Error {
+  readonly status: number
+  readonly code?: string
+  constructor(status: number, code?: string) {
+    super(`Concept request failed (HTTP ${status})`)
+    this.name = "LookConceptRequestError"
+    this.status = status
+    this.code = code
+  }
+}
+
 /** A people-management call failed. `code` is the server's reason code (a string `detail`); the message is fixed text and never carries an email. */
 export class PeopleRequestError extends Error {
   readonly status: number
@@ -64,6 +92,16 @@ export class PeopleRequestError extends Error {
     this.name = "PeopleRequestError"
     this.status = status
     this.code = code
+  }
+}
+
+/** A takedown call failed. The message is fixed text: it never contains the note. */
+export class HiddenRequestError extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super(`Hidden memes request failed (HTTP ${status})`)
+    this.name = "HiddenRequestError"
+    this.status = status
   }
 }
 

@@ -232,6 +232,32 @@ describe("ProfileEditor", () => {
     void user
   })
 
+  it("keeps a focus request when a click lands before the effects of the previous render have run", async () => {
+    const reactGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    const before = reactGlobal.IS_REACT_ACT_ENVIRONMENT
+    // Outside act React paints first and runs effects later, as in a browser.
+    reactGlobal.IS_REACT_ACT_ENVIRONMENT = false
+    try {
+      let resolve!: (value: ReturnType<typeof makeCuratedProfile>) => void
+      const pending = new Promise<ReturnType<typeof makeCuratedProfile>>((res) => { resolve = res })
+      const shown = new Promise<HTMLElement>((found) => {
+        const observer = new MutationObserver(() => {
+          const button = screen.queryByRole("button", { name: "Confirm as correct" })
+          if (button) { observer.disconnect(); found(button) }
+        })
+        observer.observe(document.body, { childList: true, subtree: true })
+      })
+      setup({ confirmCuratedProfile: vi.fn().mockReturnValue(pending) })
+      const button = await shown
+      button.click()
+      await vi.waitFor(() => expect(button).toBeDisabled())
+      resolve(makeCuratedProfile({ humanVerified: true }))
+      await vi.waitFor(() => expect(screen.getByRole("heading", { name: "Profile" })).toHaveFocus())
+    } finally {
+      reactGlobal.IS_REACT_ACT_ENVIRONMENT = before
+    }
+  })
+
   it("shows each value's source and confidence, and (new) for an added key", async () => {
     const { user } = await loaded()
     const emotion = await screen.findByRole("list", { name: "Emotion values" })

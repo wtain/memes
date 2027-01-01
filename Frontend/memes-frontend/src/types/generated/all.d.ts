@@ -1072,6 +1072,10 @@ export interface SearchHistoryItem {
   query?: string;
   client: string;
   resultCount: number;
+  /**
+   * The search came from a signed-out visitor
+   */
+  guest?: boolean;
   tags: SearchHistoryTag[];
   [k: string]: unknown;
 }
@@ -1257,7 +1261,8 @@ export interface StatisticsResponse {
  * via the `definition` "HealthResponse".
  */
 export interface HealthResponse {
-  status: string;
+  backend: boolean;
+  database: boolean;
   [k: string]: unknown;
 }
 /**
@@ -1640,6 +1645,12 @@ export interface RunStatusResponse {
   completed_at: string | null;
   error: string | null;
   /**
+   * What the run recorded about itself (counters, step results, notes); free-form and different per batch, null when it recorded none. Optional for older servers.
+   */
+  stats?: {
+    [k: string]: unknown;
+  } | null;
+  /**
    * Latest progress of a tracked run, null when the batch reports none
    */
   progress: BatchProgress | null;
@@ -1855,6 +1866,10 @@ export interface CapabilitiesFeatures {
    * The caller may manage users (GET and POST /api/people/*, admins only)
    */
   managePeople?: boolean;
+  /**
+   * The caller may list hidden memes (GET /api/hidden-images, admins only)
+   */
+  hiddenMemes?: boolean;
   [k: string]: unknown;
 }
 /**
@@ -1878,7 +1893,7 @@ export interface CapabilitiesResponse {
   [k: string]: unknown;
 }
 /**
- * How a client signs in to this backend. On dev both values are fixed (null, browse): dev enforces nothing.
+ * How a client signs in to this backend. On dev the values are fixed (null, browse, false): dev enforces nothing.
  *
  * This interface was referenced by `AllSchema`'s JSON-Schema
  * via the `definition` "CapabilitiesAuth".
@@ -1889,9 +1904,13 @@ export interface CapabilitiesAuth {
    */
   googleWebClientId: string | null;
   /**
-   * auth.anonymous_access: closed = a signed-out visitor gets only the sign-in screen; browse = a signed-out visitor can browse
+   * closed = a signed-out visitor gets only the sign-in screen (always so on prod, see guestAccess); browse = a signed-out visitor can browse (dev)
    */
   anonymousAccess: "closed" | "browse";
+  /**
+   * True on prod with auth.anonymous_access: guest: a signed-out visitor may view and search. False on dev
+   */
+  guestAccess?: boolean;
 }
 /**
  * Body of POST /api/telemetry/pageview: one page visit. A page outside the server's allowlist, or an unknown client, is counted as other
@@ -2043,6 +2062,44 @@ export interface ChangeRoleRequest {
  */
 export interface PeopleRevokedResponse {
   revoked: number;
+}
+/**
+ * One hidden meme as the admin list shows it
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "HiddenImage".
+ */
+export interface HiddenImage {
+  imageId: string;
+  /**
+   * The admin-only picture; null when this database has no such image
+   */
+  imageUrl: string | null;
+  note: string | null;
+  hiddenAt: string;
+  /**
+   * Display name; null when the account is not in this database
+   */
+  hiddenBy: string | null;
+}
+/**
+ * GET /api/hidden-images: the hidden memes, newest first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "HiddenImagePage".
+ */
+export interface HiddenImagePage {
+  items: HiddenImage[];
+  nextCursor: string | null;
+}
+/**
+ * POST /api/images/meme/{id}/hide: why, for the admin list (optional)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "HideImageRequest".
+ */
+export interface HideImageRequest {
+  note?: string | null;
 }
 /**
  * One suggestion of the signed-in contributor (a note replacement, a flag suggestion or an uploaded file); never another person's. `decision` is null until the owner has decided this exact payload (A5)
@@ -2231,4 +2288,168 @@ export interface ContributionContributor {
    * Their suggestions pulled as pending and not decided yet
    */
   pending: number;
+}
+/**
+ * An image shown while reviewing concept looks
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookImage".
+ */
+export interface LookImage {
+  id: string;
+  filename: string;
+  width: number | null;
+  height: number | null;
+  distance: number | null;
+  verdict: string | null;
+}
+/**
+ * A suggested group of similar images, with its first images
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookSuggestion".
+ */
+export interface LookSuggestion {
+  id: number;
+  size: number;
+  share: number;
+  suggestedName: string | null;
+  imageCount: number;
+  images: LookImage[];
+}
+/**
+ * Pending suggestions, best first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookSuggestionPage".
+ */
+export interface LookSuggestionPage {
+  items: LookSuggestion[];
+  hasMore: boolean;
+}
+/**
+ * One suggestion with a page of its images, nearest the centre first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookSuggestionDetail".
+ */
+export interface LookSuggestionDetail {
+  id: number;
+  size: number;
+  share: number;
+  suggestedName: string | null;
+  images: LookImage[];
+  hasMore: boolean;
+}
+/**
+ * One look of a concept
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookConceptLook".
+ */
+export interface LookConceptLook {
+  id: number;
+  sureMax: number | null;
+  possibleMax: number;
+  approvedCount: number;
+}
+/**
+ * A concept with its looks and member counts
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookConcept".
+ */
+export interface LookConcept {
+  id: number;
+  kind: string;
+  name: string;
+  approved: number;
+  sure: number;
+  possible: number;
+  looks: LookConceptLook[];
+  rejectedIds: string[];
+}
+/**
+ * A concept in the list
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookConceptSummary".
+ */
+export interface LookConceptSummary {
+  id: number;
+  kind: string;
+  name: string;
+  lookCount: number;
+  approved: number;
+  sure: number;
+  possible: number;
+  coverImageId: string | null;
+}
+/**
+ * All concepts
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookConceptList".
+ */
+export interface LookConceptList {
+  items: LookConceptSummary[];
+}
+/**
+ * Images around one look, nearest first, with the current and proposed thresholds
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookCandidatePage".
+ */
+export interface LookCandidatePage {
+  items: LookImage[];
+  hasMore: boolean;
+  sureMax: number | null;
+  possibleMax: number;
+  proposedSureMax: number | null;
+  proposedPossibleMax: number | null;
+}
+/**
+ * Create a concept from a suggestion
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookConceptCreateRequest".
+ */
+export interface LookConceptCreateRequest {
+  kind: "template" | "subject";
+  name: string;
+  suggestionId: number;
+  approvedIds: string[];
+  rejectedIds: string[];
+}
+/**
+ * Add a suggestion to a concept as another look
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "ConceptLookCreateRequest".
+ */
+export interface ConceptLookCreateRequest {
+  suggestionId: number;
+  approvedIds: string[];
+  rejectedIds: string[];
+}
+/**
+ * Apply one review of a look
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookApplyRequest".
+ */
+export interface LookApplyRequest {
+  approvedIds: string[];
+  rejectedIds: string[];
+  sureMax: number | null;
+  possibleMax: number;
+}
+/**
+ * Rename a concept
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "LookConceptRenameRequest".
+ */
+export interface LookConceptRenameRequest {
+  name: string;
 }

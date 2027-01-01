@@ -1,0 +1,48 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "lookcandidatepage.schema.json",
+  "title": "LookCandidatePage",
+  "description": "Images around one look, nearest first, with the current and proposed thresholds",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "./lookimage.schema.json"
+      }
+    },
+    "hasMore": {
+      "type": "boolean"
+    },
+    "sureMax": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "possibleMax": {
+      "type": "number"
+    },
+    "proposedSureMax": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "proposedPossibleMax": {
+      "type": [
+        "number",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "items",
+    "hasMore",
+    "sureMax",
+    "possibleMax",
+    "proposedSureMax",
+    "proposedPossibleMax"
+  ]
+}

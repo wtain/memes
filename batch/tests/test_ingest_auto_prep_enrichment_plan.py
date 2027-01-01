@@ -13,7 +13,8 @@ def _configured(names):
 
 
 def test_default_plan_is_the_ocr_tagging_step():
-    with patch.object(module.settings, "get", side_effect=lambda key, default=None: default):
+    with patch.object(module.settings, "get", side_effect=lambda key, default=None: default), \
+            patch.object(module, "tagging_configured", return_value=True):
         plan = module._enrichment_plan()
 
     assert [(name, kwargs) for name, _main, kwargs in plan] == [("build_tags_from_ocr", {"status": "pending"})]
@@ -27,7 +28,8 @@ def test_shipped_settings_configure_the_ingestion_block():
 
 
 def test_plan_skips_unknown_steps_and_steps_without_pending_support(capsys):
-    with _configured(["build_tags_from_ocr", "no_such_script", "build_statistics"]):
+    with _configured(["build_tags_from_ocr", "no_such_script", "build_statistics"]), \
+            patch.object(module, "tagging_configured", return_value=True):
         plan = module._enrichment_plan()
 
     assert [(name, kwargs) for name, _main, kwargs in plan] == [("build_tags_from_ocr", {"status": "pending"})]
@@ -39,3 +41,12 @@ def test_plan_skips_unknown_steps_and_steps_without_pending_support(capsys):
 def test_plan_with_no_steps_is_empty():
     with _configured([]):
         assert module._enrichment_plan() == []
+
+
+def test_tagging_steps_are_skipped_where_there_is_no_tagging_vocabulary(capsys):
+    """`it` has no tags/concepts files: build_tags_from_ocr would fail there with FileNotFoundError on every prep."""
+    with _configured(["build_tags_from_ocr"]), patch.object(module, "tagging_configured", return_value=False):
+        plan = module._enrichment_plan()
+
+    assert plan == []
+    assert "build_tags_from_ocr skipped (this environment has no tagging vocabulary)" in capsys.readouterr().out

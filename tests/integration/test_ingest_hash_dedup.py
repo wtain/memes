@@ -318,3 +318,25 @@ async def test_acquire_run_lock_blocks_while_another_session_holds_it(db_engine,
 
     acquired_after_release = await acquire_run_lock(db_session)
     assert acquired_after_release is True
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_register_and_move_avoids_filename_of_a_rejected_image_whose_file_is_gone(tmp_path, db_session):
+    """A rejected image's file leaves BASE_PATH but its row keeps the filename; a new file of the same name
+    must not be registered under it, or find_image_by_filename (extract_text_from_memes) finds two rows."""
+    source = tmp_path / "source"
+    base = tmp_path / "base"
+    source.mkdir()
+    base.mkdir()
+    _write(source, "again.jpg", b"new-bytes")  # nothing named again.jpg on disk
+    db_session.add(Image(filename="again.jpg", status="rejected", content_hash="old"))
+    await db_session.flush()
+
+    batch_id = await make_run_bulk(db_session, kind="ingestion", trigger="manual", stage="hash_dedup")
+    ids = await register_and_move_to_base_path(
+        db_session, str(source), str(base), {"again.jpg": "abc123"}, batch_id
+    )
+
+    image = await db_session.get(Image, ids[0])
+    assert image.filename == "again_1.jpg"
+    assert os.path.exists(base / "again_1.jpg")

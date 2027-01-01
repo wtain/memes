@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "lookapplyrequest.schema.json",
+  "title": "LookApplyRequest",
+  "description": "Apply one review of a look",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "approvedIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "rejectedIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sureMax": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "possibleMax": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "approvedIds",
+    "rejectedIds",
+    "sureMax",
+    "possibleMax"
+  ]
+}

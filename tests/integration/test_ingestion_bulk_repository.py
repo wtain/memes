@@ -97,6 +97,19 @@ async def test_add_stats_sums_counters(db_session):
 
 
 @pytest.mark.asyncio(loop_scope="session")
+async def test_set_stats_overwrites_and_removes_keys(db_session):
+    repo = IngestionBulkRepository(db_session)
+    bulk = await repo.create("st2")
+    await repo.add_stats(bulk.id, {"registered": 3})
+    await repo.set_stats(bulk.id, {"ocr_skipped_out_of_memory": 2})
+    await repo.set_stats(bulk.id, {"ocr_skipped_out_of_memory": 1})  # overwritten, not summed
+    assert (await repo.get(bulk.id)).stats == {"registered": 3, "ocr_skipped_out_of_memory": 1}
+    await repo.set_stats(bulk.id, {"ocr_skipped_out_of_memory": None})  # a clean retry clears it
+    assert (await repo.get(bulk.id)).stats == {"registered": 3}
+    await repo.set_stats(uuid.uuid4(), {"x": 1})  # an unknown bulk is a no-op
+
+
+@pytest.mark.asyncio(loop_scope="session")
 async def test_complete_and_abort(db_session):
     repo = IngestionBulkRepository(db_session)
     a = await repo.create("a")

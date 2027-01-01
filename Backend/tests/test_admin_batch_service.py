@@ -14,9 +14,9 @@ from repository.batch_runs import BatchAlreadyRunningError
 
 
 def _fake_run(*, run_id, kind, trigger="manual", status="started", error=None,
-              created_at=None, completed_at=None, progress=None):
+              created_at=None, completed_at=None, progress=None, stats=None):
     return MagicMock(
-        run_id=run_id, kind=kind, trigger=trigger, status=status, error=error, progress=progress,
+        run_id=run_id, kind=kind, trigger=trigger, status=status, error=error, progress=progress, stats=stats,
         created_at=created_at or datetime.now(timezone.utc), completed_at=completed_at,
     )
 
@@ -134,6 +134,19 @@ class TestGetRun:
         mock_repo.get_run.return_value = _fake_run(run_id=run_id, kind="trends", progress=None)
         result = await service.get_run(run_id)
         assert "progress" in result and result["progress"] is None
+
+    async def test_to_response_includes_the_stats_the_run_recorded(self, service, mock_repo):
+        run_id = uuid.uuid4()
+        stats = {"skipped_out_of_memory": 2, "steps": {"ocr": {"status": "completed"}}}
+        mock_repo.get_run.return_value = _fake_run(run_id=run_id, kind="trends", stats=stats)
+        assert (await service.get_run(run_id))["stats"] == stats
+
+    async def test_a_run_that_recorded_nothing_has_null_stats(self, service, mock_repo):
+        run_id = uuid.uuid4()
+        for recorded in (None, {}):
+            mock_repo.get_run.return_value = _fake_run(run_id=run_id, kind="trends", stats=recorded)
+            result = await service.get_run(run_id)
+            assert "stats" in result and result["stats"] is None
 
     async def test_progress_without_step_is_normalised(self, service, mock_repo):
         run_id = uuid.uuid4()

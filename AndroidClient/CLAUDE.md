@@ -38,10 +38,10 @@ Install to a connected device:
 
 The backend returns `imageUrl` as a **relative path** (`/api/images/{id}`), not
 an absolute URL. Coil requires an absolute URL, so callers must prepend
-`http://localhost`:
+`PLACEHOLDER_BASE_URL` (`data/api/PlaceholderUrl.kt`, `http://localhost`):
 
 ```kotlin
-AsyncImage(model = "http://localhost${meme.imageUrl}", ...)
+AsyncImage(model = "$PLACEHOLDER_BASE_URL${meme.imageUrl}", ...)
 ```
 
 The OkHttp application interceptor in `NetworkModule` rewrites `localhost` to

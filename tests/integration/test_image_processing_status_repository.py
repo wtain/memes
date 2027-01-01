@@ -195,3 +195,27 @@ async def test_delete_for_images_removes_only_the_given_images_rows_of_this_pipe
 
     assert await repo.get_image_ids_with_status("failed") == {second.id}
     assert await other.get_image_ids_with_status("failed") == {first.id}
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_an_image_the_ocr_skipped_stays_unprocessed_in_its_bulk(db_session):
+    """What ingest_auto_prep's OCR-complete check relies on: an image left `processing` (skipped for lack of memory) still
+    counts as work of its bulk, a `done` one and one of another bulk do not."""
+    pipeline = "easyocr:en"
+    repo = ImageProcessingStatusRepository(db_session, pipeline)
+    bulk = await make_bulk(db_session, stage="format_validation")
+    other = await make_bulk(db_session, stage="format_validation")
+
+    skipped = await _insert_image(db_session, status="pending")
+    finished = await _insert_image(db_session, status="pending")
+    elsewhere = await _insert_image(db_session, status="pending")
+    skipped.ingestion_batch_id = finished.ingestion_batch_id = bulk
+    elsewhere.ingestion_batch_id = other
+    db_session.add(ImageProcessingStatus(image_id=skipped.id, pipeline=pipeline, status="processing"))
+    await repo.mark_done_by_id(finished.id)
+    await db_session.flush()
+
+    assert await repo.count_unprocessed("pending", bulk) == 1
+    await repo.mark_done_by_id(skipped.id)
+    await db_session.flush()
+    assert await repo.count_unprocessed("pending", bulk) == 0

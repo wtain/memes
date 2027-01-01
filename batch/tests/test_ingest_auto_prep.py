@@ -51,6 +51,7 @@ def _no_database(monkeypatch):
     monkeypatch.setattr(module, "_attach_run", AsyncMock())
     monkeypatch.setattr(module, "_bulk_stage", AsyncMock(return_value="hash_dedup"))
     monkeypatch.setattr(module, "_enrichment_plan", lambda: [])
+    monkeypatch.setattr(module, "_require_ocr_complete", AsyncMock())
 
 
 def _patched_steps(module, **overrides):

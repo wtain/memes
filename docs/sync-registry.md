@@ -40,11 +40,12 @@ rows reached through a scoped parent; `global_set` no image relation. Level is t
 | `meme_profile_situation_embeddings` | replace_per_image | via(meme_profiles.image_id) | 2 | profile | sync_writer | 1024-d, bound to a model name and digest |
 | `meme_profile_values` | replace_per_image | via(meme_profiles.image_id) | 2 | profile | sync_writer |  |
 
-## Class P: prod-origin, pulled to dev (8 tables)
+## Class P: prod-origin, pulled to dev (9 tables)
 
 | Table | Mode | Scope | Level | Digest group | Prod writer | Notes |
 |---|---|---|---|---|---|---|
 | `contributions` | mirror_replace | prod_all | 0 |  | backend_app | prod-origin; pulled for owner review |
+| `hidden_images` | mirror_replace | prod_all | 0 |  | backend_app | prod-origin takedown state; pulled so dev can list it |
 | `meme_impressions` | mirror_replace | prod_all | 0 |  | backend_app | bigint id: the dev sequence moves past max(id) after a pull |
 | `meme_saves` | mirror_replace | prod_all | 0 |  | backend_app |  |
 | `meme_text_ratings` | mirror_replace | prod_all | 0 |  | backend_app | FK to images with CASCADE: pull before any promote retires an image; skip ratings of images missing on dev (pull before any promote) |
@@ -53,7 +54,7 @@ rows reached through a scoped parent; `global_set` no image relation. Level is t
 | `users` | mirror_replace | prod_all | 0 |  | backend_app | prod-origin accounts; pulled so dev can show who contributed |
 | `search_history_tags` | mirror_replace | prod_all | 1 |  | backend_app | FK to search_history |
 
-## Class X: dev-only, never synced (19 tables)
+## Class X: dev-only, never synced (25 tables)
 
 | Table | Mode | Scope | Level | Digest group | Prod writer | Notes |
 |---|---|---|---|---|---|---|
@@ -62,12 +63,18 @@ rows reached through a scoped parent; `global_set` no image relation. Level is t
 | `comics_candidate_images` | skip | never |  |  | none | review suggestions |
 | `comics_candidates` | skip | never |  |  | none | review suggestions |
 | `comics_panels` | skip | never |  |  | none | not shipped (decision 22) |
+| `concept_decisions` | skip | never |  |  | none | owner approve/reject; back up on dev |
+| `concept_looks` | skip | never |  |  | none | centres and thresholds of the looks |
+| `concept_members` | skip | never |  |  | none | rebuilt from looks and decisions; class D from stage 3 |
 | `duplicate_decisions` | skip | never |  |  | none | consumed by clusterize only; back up on dev |
 | `image_classifications` | skip | never |  |  | none | text-heavy classifier, review UI only |
 | `image_cuts` | skip | never |  |  | none | recut proposals, admin only |
 | `image_metrics` | skip | never |  |  | none | OCR timing scratch |
 | `image_processing_status` | skip | never |  |  | none | pipeline skip markers; prod runs no pipelines |
 | `ingestion_bulks` | skip | never |  |  | none | ingestion bulk lifecycle (dev only) |
+| `look_concepts` | skip | never |  |  | none | named concepts; class D from stage 3 |
+| `look_suggestion_images` | skip | never |  |  | none | review suggestions |
+| `look_suggestions` | skip | never |  |  | none | review suggestions |
 | `ocr_text_embeddings` | skip | never |  |  | none | duplicate matching only |
 | `process_events` | skip | never |  |  | none | business metrics of dev review flows |
 | `processing_errors` | skip | never |  |  | none | no writers |
@@ -120,12 +127,12 @@ Columns left out of the per-image digest (a change of only these is not a change
 
 ## Prod write sets
 
-- `backend_app` (12): `auth_audit`, `auth_sessions`, `contributions`, `invites`, `meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `user_identities`, `users`
+- `backend_app` (13): `auth_audit`, `auth_sessions`, `contributions`, `hidden_images`, `invites`, `meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `user_identities`, `users`
 - `sync_writer` (23): `concept_image_sets`, `concept_images`, `concept_text_sets`, `concept_texts`, `concepts`, `contribution_decisions`, `description_lemmas`, `description_note_embeddings`, `description_note_lemmas`, `description_notes`, `embeddings`, `image_description_embeddings`, `image_description_feedback`, `image_descriptions`, `image_extras`, `images`, `meme_profile_situation_embeddings`, `meme_profile_values`, `meme_profiles`, `ocr_lemmas`, `ocr_texts`, `popularity_absorptions`, `tags`
 
 ## Prod backup (`deploy/prod/backup.tables`)
 
-`contributions`, `meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `users`, `auth_audit`, `invites`, `user_identities`
+`contributions`, `hidden_images`, `meme_impressions`, `meme_saves`, `meme_text_ratings`, `search_history`, `search_history_tags`, `search_not_found`, `users`, `auth_audit`, `invites`, `user_identities`
 
 ## Integer-keyed tables (sequence moved past max(id) after a load)
 

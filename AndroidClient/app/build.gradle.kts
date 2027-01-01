@@ -130,6 +130,12 @@ androidComponents {
     }
 }
 
+// Dagger/Hilt bundles a kotlin-metadata-jvm older than the Kotlin compiler, which then fails in hiltJavaCompile.
+// Remove once a Hilt release reads this Kotlin version's metadata.
+configurations.configureEach {
+    resolutionStrategy.force(libs.kotlin.metadata.jvm.get().toString())
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

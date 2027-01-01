@@ -1,6 +1,5 @@
 package com.memebrowser.app.util
 
-import com.memebrowser.app.data.model.HealthResponse
 import com.memebrowser.app.data.model.Meme
 import com.memebrowser.app.data.model.MemeSearchResponse
 
@@ -22,4 +21,3 @@ val androidFakeSearchResponse = MemeSearchResponse(
     hasNext = false
 )
 
-val androidFakeHealthy = HealthResponse("healthy")

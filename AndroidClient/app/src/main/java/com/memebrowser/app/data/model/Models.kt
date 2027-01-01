@@ -69,7 +69,8 @@ data class BatchProgress(
 @Serializable
 data class CapabilitiesAuth(
     @SerialName("googleWebClientId") val googleWebClientId: String?,
-    @SerialName("anonymousAccess") val anonymousAccess: String
+    @SerialName("anonymousAccess") val anonymousAccess: String,
+    @SerialName("guestAccess") val guestAccess: Boolean? = null
 )
 
 @Serializable
@@ -84,7 +85,8 @@ data class CapabilitiesFeatures(
     @SerialName("history") val history: Boolean,
     @SerialName("admin") val admin: Boolean,
     @SerialName("contribute") val contribute: Boolean? = null,
-    @SerialName("managePeople") val managePeople: Boolean? = null
+    @SerialName("managePeople") val managePeople: Boolean? = null,
+    @SerialName("hiddenMemes") val hiddenMemes: Boolean? = null
 )
 
 @Serializable
@@ -174,6 +176,13 @@ data class ComicsSummary(
 data class Concept(
     @SerialName("id") val id: Int,
     @SerialName("name") val name: String
+)
+
+@Serializable
+data class ConceptLookCreateRequest(
+    @SerialName("suggestionId") val suggestionId: Int,
+    @SerialName("approvedIds") val approvedIds: List<String>,
+    @SerialName("rejectedIds") val rejectedIds: List<String>
 )
 
 @Serializable
@@ -333,7 +342,22 @@ data class FailedFile(
 
 @Serializable
 data class HealthResponse(
-    @SerialName("status") val status: String
+    @SerialName("backend") val backend: Boolean,
+    @SerialName("database") val database: Boolean
+)
+
+@Serializable
+data class HiddenImage(
+    @SerialName("imageId") val imageId: String,
+    @SerialName("imageUrl") val imageUrl: String?,
+    @SerialName("note") val note: String?,
+    @SerialName("hiddenAt") val hiddenAt: String,
+    @SerialName("hiddenBy") val hiddenBy: String?
+)
+
+@Serializable
+data class HideImageRequest(
+    @SerialName("note") val note: String? = null
 )
 
 @Serializable
@@ -432,6 +456,58 @@ data class IngestionRunStatus(
 data class IngestionUndoRejectResponse(
     @SerialName("image_id") val image_id: String,
     @SerialName("status") val status: String
+)
+
+@Serializable
+data class LookApplyRequest(
+    @SerialName("approvedIds") val approvedIds: List<String>,
+    @SerialName("rejectedIds") val rejectedIds: List<String>,
+    @SerialName("sureMax") val sureMax: Float?,
+    @SerialName("possibleMax") val possibleMax: Float
+)
+
+@Serializable
+data class LookConceptCreateRequest(
+    @SerialName("kind") val kind: String,
+    @SerialName("name") val name: String,
+    @SerialName("suggestionId") val suggestionId: Int,
+    @SerialName("approvedIds") val approvedIds: List<String>,
+    @SerialName("rejectedIds") val rejectedIds: List<String>
+)
+
+@Serializable
+data class LookConceptLook(
+    @SerialName("id") val id: Int,
+    @SerialName("sureMax") val sureMax: Float?,
+    @SerialName("possibleMax") val possibleMax: Float,
+    @SerialName("approvedCount") val approvedCount: Int
+)
+
+@Serializable
+data class LookConceptRenameRequest(
+    @SerialName("name") val name: String
+)
+
+@Serializable
+data class LookConceptSummary(
+    @SerialName("id") val id: Int,
+    @SerialName("kind") val kind: String,
+    @SerialName("name") val name: String,
+    @SerialName("lookCount") val lookCount: Int,
+    @SerialName("approved") val approved: Int,
+    @SerialName("sure") val sure: Int,
+    @SerialName("possible") val possible: Int,
+    @SerialName("coverImageId") val coverImageId: String?
+)
+
+@Serializable
+data class LookImage(
+    @SerialName("id") val id: String,
+    @SerialName("filename") val filename: String,
+    @SerialName("width") val width: Int?,
+    @SerialName("height") val height: Int?,
+    @SerialName("distance") val distance: Float?,
+    @SerialName("verdict") val verdict: String?
 )
 
 @Serializable
@@ -822,6 +898,12 @@ data class Facet(
 )
 
 @Serializable
+data class HiddenImagePage(
+    @SerialName("items") val items: List<HiddenImage>,
+    @SerialName("nextCursor") val nextCursor: String?
+)
+
+@Serializable
 data class IngestionBulkList(
     @SerialName("items") val items: List<IngestionBulk>
 )
@@ -846,6 +928,59 @@ data class IngestionTierBReviewPage(
     @SerialName("items") val items: List<IngestionTierBReviewItem>,
     @SerialName("next_cursor") val next_cursor: String?,
     @SerialName("has_next") val has_next: Boolean
+)
+
+@Serializable
+data class LookCandidatePage(
+    @SerialName("items") val items: List<LookImage>,
+    @SerialName("hasMore") val hasMore: Boolean,
+    @SerialName("sureMax") val sureMax: Float?,
+    @SerialName("possibleMax") val possibleMax: Float,
+    @SerialName("proposedSureMax") val proposedSureMax: Float?,
+    @SerialName("proposedPossibleMax") val proposedPossibleMax: Float?
+)
+
+@Serializable
+data class LookConcept(
+    @SerialName("id") val id: Int,
+    @SerialName("kind") val kind: String,
+    @SerialName("name") val name: String,
+    @SerialName("approved") val approved: Int,
+    @SerialName("sure") val sure: Int,
+    @SerialName("possible") val possible: Int,
+    @SerialName("looks") val looks: List<LookConceptLook>,
+    @SerialName("rejectedIds") val rejectedIds: List<String>
+)
+
+@Serializable
+data class LookConceptList(
+    @SerialName("items") val items: List<LookConceptSummary>
+)
+
+@Serializable
+data class LookSuggestion(
+    @SerialName("id") val id: Int,
+    @SerialName("size") val size: Int,
+    @SerialName("share") val share: Float,
+    @SerialName("suggestedName") val suggestedName: String?,
+    @SerialName("imageCount") val imageCount: Int,
+    @SerialName("images") val images: List<LookImage>
+)
+
+@Serializable
+data class LookSuggestionDetail(
+    @SerialName("id") val id: Int,
+    @SerialName("size") val size: Int,
+    @SerialName("share") val share: Float,
+    @SerialName("suggestedName") val suggestedName: String?,
+    @SerialName("images") val images: List<LookImage>,
+    @SerialName("hasMore") val hasMore: Boolean
+)
+
+@Serializable
+data class LookSuggestionPage(
+    @SerialName("items") val items: List<LookSuggestion>,
+    @SerialName("hasMore") val hasMore: Boolean
 )
 
 @Serializable
@@ -934,6 +1069,7 @@ data class RunStatusResponse(
     @SerialName("created_at") val created_at: String,
     @SerialName("completed_at") val completed_at: String?,
     @SerialName("error") val error: String?,
+    @SerialName("stats") val stats: JsonObject? = null,
     @SerialName("progress") val progress: BatchProgress?
 )
 
@@ -944,6 +1080,7 @@ data class SearchHistoryItem(
     @SerialName("query") val query: String? = null,
     @SerialName("client") val client: String,
     @SerialName("resultCount") val resultCount: Int,
+    @SerialName("guest") val guest: Boolean? = null,
     @SerialName("tags") val tags: List<SearchHistoryTag>
 )
 

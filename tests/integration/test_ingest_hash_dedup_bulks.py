@@ -257,11 +257,11 @@ async def test_failed_start_after_registering_images_keeps_the_bulk_open_and_rec
     real_move = ingest_hash_dedup.move_without_overwrite
     moves = []
 
-    def move_then_fail(src, dst_dir):
+    def move_then_fail(src, dst_dir, *rest):
         if moves:
             raise OSError("disk gone")
         moves.append(src)
-        return real_move(src, dst_dir)
+        return real_move(src, dst_dir, *rest)
 
     monkeypatch.setattr(ingest_hash_dedup, "move_without_overwrite", move_then_fail)
     with pytest.raises(OSError):

@@ -72,7 +72,8 @@ export default function MySuggestionsPage({ memesApi }: Props) {
       <ul className="space-y-3">
         {list.items.map((item) => (
           <li key={item.id} className="flex gap-3 rounded border bg-white p-3">
-            {item.imageId !== null && (
+            {/* no picture link: an upload has no meme yet, and a meme hidden on prod has no picture (#343) */}
+            {item.imageId !== null && item.imageUrl !== null && (
               <Link to={`/memes/${encodeURIComponent(item.imageId)}`} className="shrink-0">
                 <img src={memesApi.getImageUrlById(item.imageId)} alt="" loading="lazy" className="h-20 w-20 rounded object-cover" />
               </Link>

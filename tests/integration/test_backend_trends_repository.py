@@ -13,6 +13,11 @@ from repository.batch_runs import BatchRunRepository
 from Storage.models import TrendSource, BatchRun, TrendsRunResult
 
 
+# A fixed mid-day in the past: "now" plus a few minutes falls on the next day when the run starts near midnight UTC, and
+# today's date is shared with the runs other tests create.
+_MIDDAY = datetime(2001, 6, 15, 12, 0, tzinfo=timezone.utc)
+
+
 async def _make_source(db_session) -> TrendSource:
     source = TrendSource(
         name="test-source",
@@ -87,7 +92,7 @@ async def test_get_runs_for_date_returns_runs_on_that_date(db_session):
 
 @pytest.mark.asyncio(loop_scope="session")
 async def test_get_latest_run_for_date_returns_most_recent(db_session):
-    base = datetime.now(timezone.utc)
+    base = _MIDDAY
     earlier = await _make_run(db_session, created_at=base)
     # Complete earlier run before creating another to satisfy the unique index constraint
     await BatchRunRepository(db_session).commit(earlier.run_id)
@@ -113,7 +118,7 @@ async def test_get_latest_run_for_date_ignores_a_more_recent_non_completed_run(d
     # Reproduces the real-world bug: the most recent run of the day is still running (or
     # failed), but an earlier run that day did complete successfully -- the completed one
     # must win, not the merely-most-recent one.
-    base = datetime.now(timezone.utc)
+    base = _MIDDAY
     completed = await _make_run(db_session, created_at=base)
     await BatchRunRepository(db_session).commit(completed.run_id)
     still_running = await _make_run(db_session, created_at=base + timedelta(minutes=5))

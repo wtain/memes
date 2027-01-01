@@ -69,7 +69,7 @@ def test_identity_and_catalog_queries_run_on_a_real_server(pair):
         assert len(identity) == 5 and identity[2] and identity[3]
         facts = connect.gather_role_facts(conn, ENV)
         assert all(v["exists"] for v in facts["table_priv"].values())  # every registry table + alembic_version
-        assert len(facts["table_priv"]) == len(registry.names()) + 1 == 55
+        assert len(facts["table_priv"]) == len(registry.names()) + 1 == 62
         assert set(facts["col_priv"]["meme_text_ratings"]) >= {"image_id", "query_hash", "updated_at", "query_text"}
         assert connect._alembic(conn) == (pair.alembic_head,)
         conn.close()
@@ -140,7 +140,7 @@ def test_h8_empty_prod_passes(pair, tmp_path):
 
 @pytest.mark.parametrize("kw,step,detail", [
     ({"state": "seeding"}, "H9", "state_seeding_want_serving"),
-    ({"revision": "d" * 40}, "H10", "revision_mismatch"),
+    ({"revision": "d" * 40}, "H10", "revision_unknown"),
     ({"revision": None}, "H10", "revision_unset"),
     ({"environment": "metal"}, "H4", "prod_environment_mismatch"),
     ({"environment": None}, "H4", "prod_environment_mismatch"),

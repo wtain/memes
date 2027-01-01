@@ -8,9 +8,8 @@ import json
 import re
 
 from taxonomy.model import Taxonomy
-from taxonomy.prompt import vocabulary_prompt
-
-CONFIDENCE_LEVELS = {"low": 0.3, "medium": 0.6, "high": 0.9}
+from taxonomy.prompt import (CONFIDENCE_LEVELS, axis_lines as render_axis_lines, axis_schema_properties,
+                             vocabulary_blocks)
 
 SYSTEM_PROMPT = (
     "You label memes for a search engine. People use the search to find a meme to send as a reply to a "
@@ -81,19 +80,7 @@ def build_response_schema(tax: Taxonomy) -> dict:
     """JSON schema for Ollama structured output, built from the taxonomy. maxLength is deliberately
     omitted (not reliably supported by constrained decoding); validate_profile enforces it afterwards."""
     properties = {"situation": {"type": "string"}, "useWhen": {"type": "string"}}
-    for axis in tax.controlled_axes():
-        properties[axis] = {
-            "type": "array",
-            "maxItems": tax.axes[axis].max_values,
-            "items": {
-                "type": "object",
-                "properties": {
-                    "key": {"type": "string", "enum": list(tax.values[axis])},
-                    "confidence": {"type": "string", "enum": list(CONFIDENCE_LEVELS)},
-                },
-                "required": ["key", "confidence"],
-            },
-        }
+    properties.update(axis_schema_properties(tax))
     return {"type": "object", "properties": properties, "required": list(properties)}
 
 
@@ -121,19 +108,10 @@ def _render_data(note: str | None, descriptions: list[tuple[str, str]], ocr: str
 
 def build_messages(*, note: str | None, descriptions: list[tuple[str, str]], ocr: str | None,
                    tax: Taxonomy, has_image: bool) -> list[dict]:
-    axis_lines = "\n".join(
-        AXIS_LINE_TEMPLATE.format(
-            axis=axis,
-            max_values=tax.axes[axis].max_values,
-            guide=AXIS_GUIDE.get(axis, AXIS_GUIDE_FALLBACK.format(axis=axis))
-        )
-        for axis in tax.controlled_axes()
-    )
-    vocabularies = "\n\n".join(f"{axis}:\n{vocabulary_prompt(axis, tax)}" for axis in tax.controlled_axes())
     user = USER_TEMPLATE.format(
         situation_guide=SITUATION_GUIDE,
-        axis_lines=axis_lines,
-        vocabularies=vocabularies,
+        axis_lines=render_axis_lines(tax, AXIS_LINE_TEMPLATE, AXIS_GUIDE, AXIS_GUIDE_FALLBACK),
+        vocabularies=vocabulary_blocks(tax),
         data=_render_data(note, descriptions, ocr),
         image_line=f"{IMAGE_LINE}\n" if has_image else "",
     )

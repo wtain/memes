@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.memebrowser.app.data.api.PLACEHOLDER_BASE_URL
 import com.memebrowser.app.ui.theme.MemeBrowserTheme
 
 /** What the list rows can do; stateless content reports through it. */
@@ -182,7 +183,7 @@ private fun SuggestionCard(row: SuggestionRow, busy: Boolean, actions: MySuggest
         Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             row.imageId?.let { imageId ->
                 AsyncImage(
-                    model = "http://localhost/api/images/$imageId",
+                    model = "$PLACEHOLDER_BASE_URL/api/images/$imageId",
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier

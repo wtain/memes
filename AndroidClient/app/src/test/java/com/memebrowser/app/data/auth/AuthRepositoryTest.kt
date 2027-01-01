@@ -94,6 +94,9 @@ class AuthRepositoryTest {
 
         val client = OkHttpClient.Builder()
             .sslSocketFactory(clientCerts.sslSocketFactory(), clientCerts.trustManager)
+            // A dropped connection must fail at once. With the retry on, OkHttp reconnects, the mock server has nothing queued
+            // and the call waits out the 10 s read timeout; the stuck handler then made server.shutdown() time out (flaky).
+            .retryOnConnectionFailure(false)
             .addInterceptor { chain -> beforeRewrite(); chain.proceed(chain.request()) }
             .addInterceptor(NetworkModule.baseUrlInterceptor(urls))
             .addInterceptor(AuthInterceptor(sessions, urls, clock) {})
@@ -153,9 +156,23 @@ class AuthRepositoryTest {
     }
 
     @Test
-    fun exchange401IsNotInvitedAndSavesNothing() = runTest {
-        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"detail":"not_invited"}"""))
+    fun exchange401WithTheNotInvitedCodeIsNotInvitedAndSavesNothing() = runTest {
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"detail":"x","code":"not_invited"}"""))
         assertEquals(SignInResult.NotInvited, repo.exchange("google-id-token"))
+        assertNull(sessions.current("env-prod"))
+    }
+
+    /** Only the server's `not_invited` code blames the invite: another code, an old server or a proxy page does not. */
+    @Test
+    fun exchange401WithoutTheNotInvitedCodeIsRefused() = runTest {
+        val bodies = listOf(
+            """{"detail":"x","code":"refused"}""", """{"detail":"This account is not invited."}""",
+            """{"code":["not_invited"]}""", """["not_invited"]""", "<html>401</html>", "",
+        )
+        for (body in bodies) {
+            server.enqueue(MockResponse().setResponseCode(401).setBody(body))
+            assertEquals(body, SignInResult.Refused, repo.exchange("google-id-token"))
+        }
         assertNull(sessions.current("env-prod"))
     }
 

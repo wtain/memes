@@ -65,14 +65,18 @@ export default function ProfileEditor({ memesApi, imageId }: Props) {
   const confirmResetRef = useRef<HTMLButtonElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
-  const pendingFocus = useRef<FocusTarget | null>(null)
+  const pendingFocus = useRef<{ target: FocusTarget; request: number } | null>(null)
+  // Counts focus requests, so an effect can tell that its render is older than the request.
+  const [requests, setRequests] = useState(0)
 
   // Focus returns to the button that was used once the work is done, or to the heading when that button
   // is gone (or disabled). The request is made in a handler and consumed here, after the state settled.
   useEffect(() => {
-    const target = pendingFocus.current
-    if (target === null || busy !== null) return
+    const pending = pendingFocus.current
+    // An effect of an earlier render can still run after the click; it must leave the request alone.
+    if (pending === null || pending.request > requests || busy !== null) return
     pendingFocus.current = null
+    const { target } = pending
     const buttons: Record<FocusTarget, HTMLElement | null> = {
       save: saveRef.current, confirm: confirmRef.current, reset: resetRef.current, discard: discardRef.current,
       confirmReset: confirmResetRef.current, cancel: cancelRef.current, stay: stayRef.current, heading: headingRef.current,
@@ -111,7 +115,9 @@ export default function ProfileEditor({ memesApi, imageId }: Props) {
   // Focus is requested only when the action really started: a click ignored because another action
   // is in flight must not queue a focus move that would fire later.
   function request(target: FocusTarget, action: () => boolean | void) {
-    if (action() !== false) pendingFocus.current = target
+    if (action() === false) return
+    pendingFocus.current = { target, request: requests + 1 }
+    setRequests(requests + 1)
   }
 
   const exists = profile.exists

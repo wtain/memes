@@ -32,7 +32,7 @@ from Backend.app.repositories.ingestion_repository import IngestionRepository
 from config.settings import load_env, settings
 from repository import ingestion_text_filter as repo
 from batch.utils.bulk_lock import acquire_bulk_lock
-from repository.batch_runs import BatchRunRepository
+from batch.utils.bulk_run import attach_run as _attach_run
 from repository.ingestion_bulks import BulkResolutionError, IngestionBulkRepository
 from repository.ingestion_text_filter import ELIGIBLE, FAR_WEAK_TEXT, SETTLED_BUCKETS, FilterParams, PlannedPair
 from Storage.db import AsyncSessionLocal
@@ -189,17 +189,6 @@ async def apply_plan(session, run_id: uuid.UUID, expected_hash: str, bulk_id: uu
 
 async def undo(session, undo_run_id: uuid.UUID) -> int:
     return await repo.undo_run(session, undo_run_id)
-
-
-async def _attach_run(run_id: uuid.UUID, bulk_id: uuid.UUID | None) -> uuid.UUID:
-    """Resolves the bulk and attaches this run to it in its own committed transaction, so the one-stage-job-per-bulk
-    guard is visible to other jobs at once (a conflict raises BatchAlreadyRunningError and fails the run).
-    Returns the resolved bulk id."""
-    async with AsyncSessionLocal() as session:
-        bulk = await IngestionBulkRepository(session).resolve(bulk_id)
-        await BatchRunRepository(session).set_bulk(run_id, bulk.id)
-        await session.commit()
-        return bulk.id
 
 
 async def _dry_run(run_id: uuid.UUID, bulk_id: uuid.UUID | None) -> None:

@@ -52,7 +52,7 @@ Related pages: [image-status.md](./image-status.md) (values of `images.status`),
 | `description_notes` | Human note on an image | Its `*_built_at` columns tell the jobs when to re-index |
 | `description_note_lemmas` | Lemma index of a note | |
 | `description_note_embeddings` | Embedding of a note | |
-| `tags` | (key, value, source) per image | Sources: `OCR`, `Ollama`, `Note`, `YOLO`, `CONCEPT`. A job rebuilds only its own source |
+| `tags` | (key, value, source) per image | Sources: `OCR`, `Ollama`, `Note`, `YOLO`, `CONCEPT`, `LOOK`. A job rebuilds only its own source |
 
 ## Duplicates and popularity
 
@@ -63,7 +63,7 @@ Related pages: [image-status.md](./image-status.md) (values of `images.status`),
 | `duplicate_decisions` | Human "not duplicates" decisions | Never wiped by a job |
 | `popularity_absorptions` | A dropped duplicate's weight passing to the kept image, and reversals | The source of `images.popularity` |
 | `meme_saves` | One row per save | |
-| `meme_impressions` | One row per image returned in a results page | |
+| `meme_impressions` | One row per image returned in a results page | `guest` as in `search_history` |
 | `search_not_found` | "I didn't find it" presses | One per search |
 
 ## Recut, comics and review metrics
@@ -95,12 +95,18 @@ Related pages: [image-status.md](./image-status.md) (values of `images.status`),
 | `concept_images` | One reference image | |
 | `concept_text_sets` | Phrases of a concept, with centroid | |
 | `concept_texts` | One phrase | |
+| `look_concepts` | A named template or subject built from looks | Separate from `concepts` above |
+| `concept_looks` | One visually similar group of a concept: centre and two thresholds | Changes only when the owner applies a review |
+| `concept_decisions` | Owner approve or reject of an image for a concept | Never wiped by a job |
+| `concept_members` | Images of a concept with level `approved`, `sure` or `possible` | Rebuildable; `approved` and `sure` also become `LOOK` tags |
+| `look_suggestions` | Groups proposed by `suggest_concept_looks` | Pending ones are replaced by each run; dismissed ones stay |
+| `look_suggestion_images` | The images of a suggestion | |
 
 ## Search history, jobs and statistics
 
 | Table | What it holds | Lifecycle and notes |
 |---|---|---|
-| `search_history` | Searches and reply-search messages (`kind`) | Holds the user's text |
+| `search_history` | Searches and reply-search messages (`kind`) | Holds the user's text; `guest` marks a signed-out visitor's row (prod only) |
 | `search_history_tags` | Tag filters of a search | |
 | `batch_runs` | One row per tracked job run | At most one `started` run per kind, and one stage job per ingestion bulk |
 | `statistics_snapshots` | Precomputed numbers of the statistics page | |
@@ -120,3 +126,4 @@ Accounts exist on prod. See [security/admin-permissions-todo.md](./security/admi
 | `auth_audit` | People administration actions | No email, no free text |
 | `contributions` | Suggestions made by readers on prod | Untrusted input; the payload never changes |
 | `contribution_decisions` | The owner's accept or reject, made on dev | Ignored by prod if the row's hash differs |
+| `hidden_images` | Takedowns made on prod: who hid which image, when and why | An open row (no `unhidden_at`) keeps the image off prod; rows are never deleted |

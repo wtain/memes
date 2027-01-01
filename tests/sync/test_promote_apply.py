@@ -10,6 +10,7 @@ from sync import registry, report
 from sync.model import Klass
 from sync.promote import apply as A
 from sync.promote import cli, digest as dg
+from tests.sync.report_helpers import plan_vs_result
 
 I1 = "00000000-0000-0000-0000-000000000001"
 I2 = "00000000-0000-0000-0000-000000000002"
@@ -161,7 +162,7 @@ def test_the_result_block_carries_counts_reasons_and_failed_ids_only():
     res = cli.result_of(p, outcome)
     entry = res["data"]["images"]
     assert (entry.added, entry.overwritten, entry.skipped) == (1, 0, {"files_gate_miss": [I2]})
-    assert report.plan_vs_result(sec, {"images": entry}) == []
+    assert plan_vs_result(sec, {"images": entry}) == []
     failed = cli.result_of(p, A.ApplyOutcome(failed=[I2], failure="db_error:23505", skipped={"digest_mismatch": [I1]}))["data"]["images"]
     doc = report.Document(env="general", run_id="20261113T120000Z-00000001", tool="sync.promote", dry=False, sections=[sec],
                           result={"data": {"images": failed}})

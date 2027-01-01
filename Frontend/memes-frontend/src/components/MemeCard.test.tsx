@@ -1,6 +1,7 @@
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import MemeCard from './MemeCard'
+import { ZOOM_DELAY_MS, ZOOM_SCALE } from './useHoverZoom'
 import { FeaturesContext } from '../features/useFeature'
 import { makeMockApi } from '../test/mockApi'
 import type { Meme } from '../types/generated/all'
@@ -88,6 +89,11 @@ describe('MemeCard', () => {
   it('does not show OCR button when meme has no text', () => {
     render(<MemeCard meme={{ ...mockMeme, text: [] }} memesApi={cardApi()} />)
     expect(screen.queryByRole('button', { name: 'OCR' })).not.toBeInTheDocument()
+  })
+
+  it('flag button says what flagging does', () => {
+    render(<MemeCard meme={mockMeme} memesApi={cardApi()} />)
+    expect(screen.getByRole('button', { name: 'Flag' })).toHaveAttribute('title', expect.stringContaining('moved out of the library'))
   })
 
   it('flag toggle is not pressed when meme is not flagged', () => {
@@ -306,11 +312,74 @@ describe('MemeCard selection (duplicates review)', () => {
     expect(onSetKeeper).toHaveBeenCalledTimes(1)
   })
 
+  it('explains Select and Keeper with tooltips and a visible keeper label', () => {
+    const meme = { id: 'a', imageUrl: '/a.jpg', text: [], tags: [] }
+    render(<MemeCard meme={meme} memesApi={makeMockApi()} selectable selected onToggleSelect={vi.fn()} onSetKeeper={vi.fn()} />)
+
+    expect(screen.getByRole('checkbox', { name: 'Select' }).closest('label')).toHaveAttribute('title', expect.stringContaining('action buttons'))
+    expect(screen.getByRole('radio', { name: 'Keeper' }).closest('label')).toHaveTextContent('Keeper (best)')
+    expect(screen.getByRole('radio', { name: 'Keeper' }).closest('label')).toHaveAttribute('title', expect.stringContaining('flagged'))
+  })
+
   it('renders a similarity badge when a similarity score is provided', () => {
     const api = makeMockApi()
     const meme = { id: 'a', imageUrl: '/a.jpg', text: [], tags: [] }
     render(<MemeCard meme={meme} memesApi={api} similarity={0.82} />)
 
     expect(screen.getByText('Caption match: 82%')).toBeInTheDocument()
+  })
+
+  describe('hover zoom', () => {
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+
+    const renderCard = () => {
+      render(<MemeCard meme={mockMeme} memesApi={cardApi()} />)
+      return screen.getByTestId('card-root')
+    }
+
+    it('is not zoomed before the hover delay', () => {
+      const root = renderCard()
+      fireEvent.pointerEnter(root)
+      act(() => { vi.advanceTimersByTime(ZOOM_DELAY_MS - 1) })
+      expect(root.style.transform).toBe('')
+    })
+
+    it('zooms after the hover delay and restores on mouse leave', () => {
+      const root = renderCard()
+      fireEvent.pointerEnter(root)
+      act(() => { vi.advanceTimersByTime(ZOOM_DELAY_MS) })
+      expect(root.style.transform).toContain(`scale(${ZOOM_SCALE})`)
+      expect(root.className).toContain('z-30')
+      fireEvent.pointerLeave(root)
+      expect(root.style.transform).toBe('')
+      expect(root.className).not.toContain('z-30')
+    })
+
+    it('keeps the quick actions at their size by counter-scaling them only while zoomed', () => {
+      const root = renderCard()
+      const actions = screen.getByTestId('card-actions')
+      expect(actions.style.transform).toBe('')
+      fireEvent.pointerEnter(root)
+      act(() => { vi.advanceTimersByTime(ZOOM_DELAY_MS) })
+      expect(actions.style.transform).toBe(`scale(${1 / ZOOM_SCALE})`)
+      expect(actions.className).toContain('origin-top-right')
+    })
+
+    it('never zooms a selectable card, so its Select row stays where the pointer aims', () => {
+      render(<MemeCard meme={mockMeme} memesApi={cardApi()} selectable />)
+      const root = screen.getByTestId('card-root')
+      fireEvent.pointerEnter(root)
+      act(() => { vi.advanceTimersByTime(ZOOM_DELAY_MS * 3) })
+      expect(root.style.transform).toBe('')
+    })
+
+    it('un-zooms when the OCR overlay opens', () => {
+      const root = renderCard()
+      fireEvent.pointerEnter(root)
+      act(() => { vi.advanceTimersByTime(ZOOM_DELAY_MS) })
+      fireEvent.click(screen.getByRole('button', { name: 'OCR' }))
+      expect(root.style.transform).toBe('')
+    })
   })
 })

@@ -112,6 +112,7 @@ _ENTRIES = (
        notes="FK to images with CASCADE: pull before any promote retires an image; skip ratings of images missing on dev"),
     _p("users", ("id",), 0, notes="prod-origin accounts; pulled so dev can show who contributed"),
     _p("contributions", ("id",), 0, notes="prod-origin; pulled for owner review"),
+    _p("hidden_images", ("id",), 0, notes="prod-origin takedown state; pulled so dev can list it"),
     # ---- class Q: prod-only, never pulled or promoted (auth epic A1); backed-up ones reach dev in the fetched dump ----
     _q("user_identities", ("provider", "subject"), "Google account links of prod users"),
     _q("invites", ("id",), "registration invites"),
@@ -135,6 +136,14 @@ _ENTRIES = (
     _x("comics_candidates", "review suggestions"),
     _x("comics_candidate_images", "review suggestions"),
     _x("image_cuts", "recut proposals, admin only"),
+    # concept looks, stage 1: dev only; look_concepts and concept_members become class D in stage 3 (their sure matches
+    # already reach prod as LOOK rows of tags)
+    _x("look_concepts", "named concepts; class D from stage 3"),
+    _x("concept_looks", "centres and thresholds of the looks"),
+    _x("concept_decisions", "owner approve/reject; back up on dev"),
+    _x("concept_members", "rebuilt from looks and decisions; class D from stage 3"),
+    _x("look_suggestions", "review suggestions"),
+    _x("look_suggestion_images", "review suggestions"),
     _x("trend_sources", "trends_batch stays on dev; hidden on prod"),
     _x("trends_run_results", "trends_batch stays on dev; hidden on prod"),
 )

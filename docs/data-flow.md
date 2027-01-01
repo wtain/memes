@@ -54,7 +54,7 @@ Notes:
   (visual, English prose) may match it differently. Tags are kept apart by `source`. Description votes are not accumulated across
   prompts: a tag must reach its threshold within a single description.
 - `ConceptTagger` needs `batch/data/tagging/{concepts,tags}.<profile>.yaml`; only `metal` and `general` have them, so neither tagging job runs on `it`.
-- The old `RulesEngine` (`rules/engine.py`) is no longer used by any batch job, only by dev tools under `batch/tools/`.
+- The old `RulesEngine` (`rules/engine.py`) is removed; `batch/data/rules.*.json` is still read by `build_bow` (`rules.file`).
 - `rules/normalize.py` is shared by `ConceptTagger` and `build_bow`.
 - Concept discovery (`build_bow`, `build_lemma_clusters`, `draft_concepts_from_clusters`) drafts new concept/tag YAML entries
   for human review. It is a human-in-the-loop step, not an automatic tagger.

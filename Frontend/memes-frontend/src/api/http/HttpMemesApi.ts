@@ -13,9 +13,13 @@ import type {
   CuratedProfile, CuratedProfileSaveRequest, ProfileCoverage, ProfileCoverageImages,
   RecutAdjustRequest, RecutDecision, RecutProposalDetail, RecutProposalPage, RecutStats, MemePopularity, MemePopularityUpdate, MemeSaves, MemeImpressions, TrendingMemesResponse,
   ComicsPage, ComicsDetail, ComicsAddability, ComicsByImage, ComicsBuildResult, ComicsCandidatePage,
-  PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
+  HiddenImagePage, PeopleUser, PeopleInvite, PeopleUsersResponse, PeopleInvitesResponse, CreateInviteRequest, ChangeRoleRequest, PeopleRevokedResponse,
   Contribution, ContributionContext, ContributionFlagRequest, ContributionNoteRequest, ContributionPage,
   ContributionContributor, ContributionDecideRequest, ContributionReviewItem, ContributionReviewPage,
+} from "../../types/generated/all"
+import type {
+  LookConcept, LookConceptList, LookSuggestionPage, LookSuggestionDetail, LookCandidatePage, LookConceptCreateRequest,
+  ConceptLookCreateRequest, LookApplyRequest,
 } from "../../types/generated/all"
 import type { Category } from "../../curator/types"
 import {
@@ -23,7 +27,7 @@ import {
   type DiscoveryMemes, type DiscoveryMisses, type DiscoveryQueries,
   type MemesParams, type MissesParams, type QueriesParams,
 } from "../../discovery/types"
-import { MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, PeopleRequestError, ContributionRequestError } from "../errors"
+import { MemeNotFoundError, TooManyRequestsError, MessageSearchFailedError, MessageSearchValidationError, RatingFailedError, CuratorRequestError, ComicsRequestError, LookConceptRequestError, PeopleRequestError, ContributionRequestError, HiddenRequestError } from "../errors"
 
 const bulkQuery = (bulkId?: string) => (bulkId ? `?bulk_id=${encodeURIComponent(bulkId)}` : "")
 
@@ -105,7 +109,7 @@ export class HttpMemesApi implements MemesApi {
       { headers: { "Accept": "application/json" } },
     )
     if (!response.ok) {
-      throw new Error(`Trending memes failed: ${response.status}`)
+      throw readError(response, `Trending memes failed: ${response.status}`)
     }
     return response.json()
   }
@@ -262,7 +266,8 @@ export class HttpMemesApi implements MemesApi {
   async getMeme(id: string): Promise<Meme> {
     const res = await authFetch(`${this.baseUrl}/api/images/meme/${id}`)
 
-    if (!res.ok) throw new Error("Failed to fetch meme")
+    if (res.status === 404 || res.status === 422) throw new MemeNotFoundError()
+    if (!res.ok) throw readError(res, "Failed to fetch meme")
 
     return res.json()
   }
@@ -270,7 +275,7 @@ export class HttpMemesApi implements MemesApi {
   async getConcept(id: number): Promise<Concept> {
     const res = await authFetch(`${this.baseUrl}/api/concepts/${id}`)
 
-    if (!res.ok) throw new Error("Failed to fetch concept")
+    if (!res.ok) throw readError(res, "Failed to fetch concept")
 
     return res.json()
   }
@@ -759,6 +764,87 @@ export class HttpMemesApi implements MemesApi {
     return `${this.baseUrl}/api/comics/${encodeURIComponent(id)}/preview?maxWidth=${maxWidth}&v=${encodeURIComponent(version)}`
   }
 
+  listLookSuggestions(offset = 0, limit = 20): Promise<LookSuggestionPage> {
+    return this.lookJson(`/suggestions?offset=${offset}&limit=${limit}`)
+  }
+
+  getLookSuggestion(id: number, offset = 0, limit = 100): Promise<LookSuggestionDetail> {
+    return this.lookJson(`/suggestions/${id}?offset=${offset}&limit=${limit}`)
+  }
+
+  async dismissLookSuggestion(id: number): Promise<void> {
+    await this.lookFetch(`/suggestions/${id}/dismiss`, "POST")
+  }
+
+  listLookConcepts(): Promise<LookConceptList> {
+    return this.lookJson("")
+  }
+
+  getLookConcept(id: number): Promise<LookConcept> {
+    return this.lookJson(`/${id}`)
+  }
+
+  createLookConcept(request: LookConceptCreateRequest): Promise<LookConcept> {
+    return this.lookJson("", "POST", request)
+  }
+
+  addConceptLook(conceptId: number, request: ConceptLookCreateRequest): Promise<LookConcept> {
+    return this.lookJson(`/${conceptId}/looks`, "POST", request)
+  }
+
+  renameLookConcept(id: number, name: string): Promise<LookConcept> {
+    return this.lookJson(`/${id}`, "PATCH", { name })
+  }
+
+  async deleteLookConcept(id: number): Promise<void> {
+    await this.lookFetch(`/${id}`, "DELETE")
+  }
+
+  async deleteConceptLook(conceptId: number, lookId: number): Promise<void> {
+    await this.lookFetch(`/${conceptId}/looks/${lookId}`, "DELETE")
+  }
+
+  listLookCandidates(conceptId: number, lookId: number, offset = 0, limit = 100): Promise<LookCandidatePage> {
+    return this.lookJson(`/${conceptId}/looks/${lookId}/candidates?offset=${offset}&limit=${limit}`)
+  }
+
+  applyLookReview(conceptId: number, lookId: number, request: LookApplyRequest): Promise<LookConcept> {
+    return this.lookJson(`/${conceptId}/looks/${lookId}/apply`, "POST", request)
+  }
+
+  private async lookFetch(path: string, method = "GET", body?: unknown): Promise<Response> {
+    const response = await this.send(`/api/look-concepts${path}`, method, body)
+    if (!response.ok) {
+      const { code } = await readDetailObject(response)
+      throw new LookConceptRequestError(response.status, typeof code === "string" ? code : undefined)
+    }
+    return response
+  }
+
+  private async lookJson<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+    return (await this.lookFetch(path, method, body)).json()
+  }
+
+  async hideMeme(id: string, note: string | null): Promise<void> {
+    await this.hiddenFetch(`/api/images/meme/${encodeURIComponent(id)}/hide`, "POST", { note })
+  }
+
+  async unhideMeme(id: string): Promise<void> {
+    await this.hiddenFetch(`/api/images/meme/${encodeURIComponent(id)}/unhide`, "POST")
+  }
+
+  async listHiddenMemes(cursor?: string): Promise<HiddenImagePage> {
+    const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""
+    return (await this.hiddenFetch(`/api/hidden-images${query}`)).json()
+  }
+
+  /** Same-origin call of a takedown route; a refusal never carries the server text. */
+  private async hiddenFetch(path: string, method = "GET", body?: unknown): Promise<Response> {
+    const response = await this.send(path, method, body)
+    if (!response.ok) throw new HiddenRequestError(response.status)
+    return response
+  }
+
   async listPeopleUsers(): Promise<PeopleUsersResponse> {
     const response = await this.peopleFetch("/api/people/users")
     return response.json()
@@ -861,7 +947,7 @@ export class HttpMemesApi implements MemesApi {
   /** A plain read; `failure` names it in the error, followed by the status. */
   private async getJson<T>(path: string, failure: string): Promise<T> {
     const response = await authFetch(`${this.baseUrl}${path}`, { headers: { Accept: "application/json" } })
-    if (!response.ok) throw new Error(`${failure}: ${response.status}`)
+    if (!response.ok) throw readError(response, `${failure}: ${response.status}`)
     return response.json()
   }
 
@@ -883,6 +969,11 @@ export class HttpMemesApi implements MemesApi {
   private async comicsJson<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     return (await this.comicsFetch(path, method, body)).json()
   }
+}
+
+/** The error of a refused read: a 429 has its own class, so a screen can say so. */
+function readError(response: Response, message: string): Error {
+  return response.status === 429 ? new TooManyRequestsError(message) : new Error(message)
 }
 
 /** The `detail` object of an error body; empty when the body is not JSON or the detail is a string or missing. */
