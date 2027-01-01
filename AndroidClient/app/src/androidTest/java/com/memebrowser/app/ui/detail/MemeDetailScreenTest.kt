@@ -56,6 +56,13 @@ class MemeDetailScreenTest {
         )
     }
 
+    /** The repository calls made for an image the screen moves to. */
+    private fun stubImage(id: String) {
+        coEvery { repo.getMeme(id) } returns Result.success(androidFakeMeme.copy(id = id))
+        coEvery { repo.getSimilarMemes(id, "image") } returns Result.success(emptyList())
+        coEvery { repo.getDescriptions(id) } returns Result.success(emptyList())
+    }
+
     private fun setContent(
         onBack: () -> Unit = {},
         resultList: ResultList? = null,
@@ -119,6 +126,7 @@ class MemeDetailScreenTest {
     fun similarThumbnail_click_showsThatImage() {
         val similarMeme = androidFakeMeme.copy(id = "similar-1", originalFileName = "similar.jpg")
         coEvery { repo.getSimilarMemes("meme-1", "image") } returns Result.success(listOf(similarMeme))
+        stubImage("similar-1")
         viewModel = MemeDetailViewModel(SavedStateHandle(mapOf("memeId" to "meme-1")), repo, envRepo, contributions)
         setContent()
         composeTestRule.onNodeWithContentDescription("similar.jpg").performClick()
@@ -132,6 +140,7 @@ class MemeDetailScreenTest {
             override val results = flowOf(ResultListState(listOf("meme-1", "meme-2").map(ResultItem::of)))
             override fun loadMore() = Unit
         }
+        stubImage("meme-2")
         var viewed: String? = null
         setContent(resultList = list, onViewed = { viewed = it })
         composeTestRule.onNodeWithTag("detail_pager").performTouchInput { swipeLeft() }
