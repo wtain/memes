@@ -1,4 +1,4 @@
-# Observability: metrics and logs
+# Observability: metrics, alerts and logs
 
 Design: `docs/superpowers/specs/2026-11-19-observability/2026-11-19-observability-design.md` (status line there). Prod stack details: `deploy/prod/README.md`. Dev-side Grafana: `deploy/observability/README.md`. Ports: `environments/Environments.md`.
 
@@ -11,6 +11,7 @@ Caddy  caddy:9180 (/metrics, internal site)     node-exporter:9100     postgres-
    -> Prometheus (project memes-obs, VPS loopback 127.0.0.1:9090, 15 s scrape, 30 d / 2 GB retention)
 applications of other repositories (network edge-apps) <- relay caddy:9181 <- prometheus-apps (job apps, 30 d / 1 GB)
    Prometheus reads prometheus-apps for queries with job="apps"
+   both Prometheus -> alertmanager:9093 (memes-obs network only) -> Telegram, and the Watchdog -> heartbeat service
    -> ssh tunnel from the workstation (python -m sync.obs_tunnel, local port 19090)
    -> Grafana on the workstation (127.0.0.1:3300)
 ```
@@ -70,6 +71,31 @@ There are no business metrics in this epic (deferred on purpose; see the tracker
 
 `pageviews_total` is **advisory**. The clients send a fire-and-forget beacon (`POST /api/telemetry/pageview`, `{client, page}`, at most 1 KB, answers 204) when a page is shown. `page` must be one of the fixed templates in `PAGE_ALLOWLIST` (the web router templates such as `/`, `/search`, `/memes/:id`, and the Android destination names such as `search`, `detail`); anything else, and any other `client`, is counted under `other`. A visitor with many addresses can inflate the counts, which is accepted: the label set is bounded, so nothing else is harmed. The beacon is limited per client address by `abuse.telemetry_per_min` (120 on prod); the address is held in memory only. Visits without JavaScript, from blocked beacons, or from an older Android build are not counted. The web client sends only on a `VITE_STAGE=prod` build; Android stops sending for the rest of the session when the beacon answers 404.
 
+## Alerts
+
+Both Prometheus servers evaluate rules and send alerts to one Alertmanager, which writes to one Telegram chat (design:
+`docs/superpowers/specs/2026-12-31-shared-alerting-design.md`; setup and silencing: `deploy/prod/README.md`, "Alerting"). A
+message shows the state, severity, application, environment, alert name and a description. An alert that keeps firing repeats
+every 4 hours. Every alert has the labels `app` and `severity`; `origin` (`memes` or `apps`) names the server that raised it.
+
+| Alert | Fires when | What to do |
+|---|---|---|
+| `Watchdog` | always, except while Telegram refuses messages | Nothing: it goes to the heartbeat service only. A heartbeat reported missing means the VPS, `memes-obs` or Telegram delivery is broken: `docker compose -p memes-obs ... ps` and `logs alertmanager` |
+| `MonitoringTargetDown` (critical) | Caddy, node-exporter, `prometheus-apps` or Alertmanager not scraped for 5 min | `docker ps`, `docker logs` of that service |
+| `PrometheusRuleFailures`, `PrometheusReloadFailed` | a rule fails to evaluate; a reload failed | the log of the server named in the alert; a rule file in `/srv/obs/rules.d` may be broken |
+| `HostDiskLow` (warning), `HostDiskCritical` | under 15% / 5% of a disk free for 5 min | `df -h`; old images (`docker system df`), backups, logs. A full disk stops the databases |
+| `HostMemoryLow` | under 10% of memory available for 10 min | `docker stats` |
+| `BackendDown` (critical) | no metrics from a backend for 5 min | `docker logs` of the `memes-<env>` backend and metrics sidecar |
+| `DatabaseDown` (critical) | `pg_up` 0, or its exporter down, for 5 min | `docker logs` of the `db` service and of the exporter |
+| `BackendErrors` | over 5% of requests answered 5xx in 10 min, at least 20 requests | the backend log files (below), by request id |
+| `ApplicationDown` (critical) | a target of `/srv/obs/apps.d` not scraped for 10 min | that application's container, or remove its target file |
+
+Applications of other repositories add rules of their own (`deploy/prod/edge/APPS.md`, "Alerts"). The nightly backup is not an
+alert: it pings a heartbeat URL itself, so it is noticed even with monitoring down. Whether a public site answers from outside
+is watched by an external uptime service.
+
+Alert text goes to a third party, so the privacy rules below apply to every label and annotation of a rule.
+
 ## Privacy rules
 
 No search text, query string, image id, client address, header or body ever appears in a metric label, a metric value or a log line written by the application. A new metric label must be a bounded enum or a route template. Concretely:
@@ -122,7 +148,7 @@ None of this could be exercised without a VPS (agents have no prod access). Chec
 2. **Role rollout:** `postgres/provision.sh grants <env>` run once per environment before the first release that contains the monitoring role `memes_<env>_mon` (otherwise `verify-grants` exits 3 with `missing role`); `provision.sh render` and a restart of `db` so the peer line and ident map take effect.
 3. **systemd:** `memes-prune-logs@<env>.timer` (hourly), `memes-facts@<env>.timer`, `memes-sweep@<env>.timer` and `memes-backup@<env>.timer` are enabled and active (`systemctl list-timers`).
 4. **Obs key:** the key was given with `setup-host.sh --obs-key`; `/etc/ssh/memes-keys/memesync-obs` exists and its line starts with `restrict,port-forwarding,permitopen="127.0.0.1:9090",command="/bin/false"`; the account is in `AllowUsers`; `python -m sync.obs_tunnel` connects and `curl 127.0.0.1:19090/-/ready` answers.
-5. **Prometheus:** Status > Targets shows every target up: `backend` and `postgres` (one per listed environment), `caddy` (1), `node` (1), `prometheus-apps` (1). Registered applications are targets of `prometheus-apps`; check them with the query `up{job="apps"}`. The Health panel "Scrape targets up" is all 1.
+5. **Prometheus:** Status > Targets shows every target up: `backend` and `postgres` (one per listed environment), `caddy` (1), `node` (1), `prometheus-apps` (1), `prometheus` (1), `alertmanager` (1). Registered applications are targets of `prometheus-apps`; check them with the query `up{job="apps"}`. The Health panel "Scrape targets up" is all 1.
 6. **Caddy `:9180`:** `caddy_http_request_duration_seconds_count` has samples (the `metrics` option is really live on the pinned image), and the public hostnames answer 404 to `/metrics`. From a container on `edge-apps`, `:9180` and `:9181` answer 404.
 7. **postgres-exporter really connects:** over the read-only `pgsocket` volume shared across compose projects, as `memes_<env>_mon`; the default collectors are live (`pg_stat_database_numbackends` and `pg_database_size_bytes` have samples). The tests do not exercise the cross-project volume sharing.
 8. **node-exporter:** filesystem metrics (`node_filesystem_avail_bytes`) appear for the host disks, not only for the container.
@@ -130,3 +156,4 @@ None of this could be exercised without a VPS (agents have no prod access). Chec
 10. **Memory budget:** the whole addition should stay near 400 MB resident without application metrics, 600 MB with them (Prometheus about 150, the applications' one up to 200, node-exporter and three postgres-exporters about 80, three sidecars up to 64 MB each; the compose limits are higher than the expected use: Prometheus 400 MB, the applications' one 200 MB, node-exporter and each postgres-exporter 48 MB, each sidecar 64 MB). Check `docker stats`. If it is more, drop the per-environment sidecar in favour of one shared exporter first.
 11. **Multiprocess:** after a backend restart `/metrics-mp` is emptied and the counters of both workers are summed (`http_requests_total` grows when you use the site).
 12. **Beacon:** open a page on the production web build; `pageviews_total{client="web"}` grows in Prometheus.
+13. **Alerting:** the test of the whole path in `deploy/prod/README.md` ("Alerting"): a test alert arrives in Telegram, the Watchdog check and each backup check of the heartbeat service are green, and the uptime service sees every site.

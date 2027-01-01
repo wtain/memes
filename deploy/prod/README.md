@@ -411,7 +411,7 @@ If `grants` itself fails with `permission denied for table X`, a table of `publi
 
 Operator guide (metrics, dashboards, log bounds, privacy rules, verify list): `docs/observability.md`.
 
-- **Services:** the `metrics` sidecar per environment (above); the `memes-obs` project: Prometheus (400 MB limit, retention 30 d / 2 GB, scrape 15 s), `prometheus-apps` for other applications (200 MB, 30 d / 1 GB), node-exporter (48 MB), one postgres-exporter per environment (48 MB each, over the read-only `memes-<env>_pgsocket` volume as the role `memes_<env>_mon`); Caddy's internal `:9180` metrics site (edge network only, never published). None of them has a public route.
+- **Services:** the `metrics` sidecar per environment (above); the `memes-obs` project: Prometheus (400 MB limit, retention 30 d / 2 GB, scrape 15 s), `prometheus-apps` for other applications (200 MB, 30 d / 1 GB), node-exporter (48 MB), one postgres-exporter per environment (48 MB each, over the read-only `memes-<env>_pgsocket` volume as the role `memes_<env>_mon`); Caddy's internal `:9180` metrics site (edge network only, never published); `alertmanager` (64 MB, `obs` network only, see "Alerting"). None of them has a public route.
 - **Log volumes:** `/srv/memes/<env>/logs/backend` (115 MiB), `/srv/memes/<env>/logs/postgres` (200 MiB, pruned hourly by `memes-prune-logs@<env>.timer`), `/srv/memes/edge/logs/caddy` (60 MiB); see the volume table. The Docker `json-file` logs stay.
 - **Memory budget:** about 400 MB resident for the whole addition (Prometheus about 150, node-exporter and the three postgres-exporters about 80, three sidecars up to 64 MB each); the compose limits sit above that. Measure with `docker stats` on the real VPS.
 - **First-start order (new host):** (1) `host/setup-host.sh <env> --admin-user NAME ...` for each environment, FIRST, with `--obs-key FILE` once: it creates the `memes-edge` network (`--subnet 172.30.0.0/24`) and the log directories. If a stack starts before it, Docker creates the missing `logs/postgres` itself as root 0755, Postgres (`logging_collector = on`) exits FATAL, `db` is unhealthy and the backend does not start; (2) the `memes-<env>` stacks (they create the `pgsocket` volumes; see "First provisioning"); (3) the edge project (`docker compose -p memes-edge --env-file ../env/edge.prod.env up -d`, from `edge/`); (4) the `memes-obs` project last (`cp env/obs.prod.env.example env/obs.prod.env`, list the environments in it, then `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d` from `obs/`): the exporter of a listed environment mounts its `pgsocket` volume as external and fails to start without it.
@@ -483,6 +483,63 @@ into the old single Prometheus stay there: queries still return them, with or wi
 2 GB) removes them, and they take up its space and memory until then. No application should have been registered before this
 upgrade, so normally there are none. The admin API is off, so they cannot be deleted one by one; deleting the volume
 `memes-obs_prometheus_data` would delete the memes metrics too.
+
+## Alerting
+
+What fires and what to do: `docs/observability.md`, "Alerts". Alertmanager is part of `memes-obs`; without its three secret
+files it restarts again and again and says which file is missing, while the metrics go on.
+
+### Set up (owner, once)
+
+1. **Telegram:** create a bot with `@BotFather`, send the bot a message from the chat that should get the alerts, and read the
+   chat id from `https://api.telegram.org/bot<token>/getUpdates`.
+2. **Heartbeat service** (any that expects a request on a URL, for example Healthchecks.io): one check for the Watchdog
+   (period 5 min, grace 10 min) and one per environment for the backup (period 1 day, grace 2 h; the script also requests
+   `<url>/fail` after a failed run). Its notifications must reach you directly, not through the VPS.
+3. **VPS, the tree and the folders:** copy the new `deploy/prod` tree as for an upgrade, then
+   `sudo bash host/setup-host.sh <env> --skip-sshd` (it makes `/etc/obs/alerting` and `/srv/obs/rules.d` and installs the new
+   `backup.sh`).
+4. **VPS, the secrets of Alertmanager** (`read -s` keeps them out of the shell history):
+   ```bash
+   for f in telegram_bot_token telegram_chat_id heartbeat_url; do
+     read -rsp "$f: " v; echo
+     printf '%s\n' "$v" | sudo install -m 0400 -o 65534 -g 65534 /dev/stdin "/etc/obs/alerting/$f"
+   done
+   unset v
+   ```
+5. **VPS, the backup checks**, per environment:
+   ```bash
+   read -rsp "backup check URL: " v; echo
+   printf '%s\n' "$v" | sudo install -m 0600 -o root -g root /dev/stdin /etc/memes/<env>/backup.heartbeat-url
+   sudo systemctl start memes-backup@<env>      # the check turns green
+   ```
+   This step and step 3 work without `memes-obs`.
+6. **VPS, from `obs/`:** `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d`, then `... ps`: `alertmanager` is
+   healthy. On a host that already ran `memes-obs`, both Prometheus are recreated with their rules.
+7. **Uptime service:** for every environment, a GET of `https://<its hostname>/api/diagnostics/health` every few minutes,
+   expecting 200, with certificate expiry warnings; the same for the sites of other applications.
+
+After changing a secret: `docker compose -p memes-obs --env-file ../env/obs.prod.env restart alertmanager`.
+
+### Test the whole path
+
+```bash
+docker exec memes-obs-alertmanager-1 amtool alert add TestAlert severity=warning app=infra \
+  --annotation=summary="test, ignore" --alertmanager.url=http://127.0.0.1:9093
+```
+
+The message arrives in Telegram within a minute and `RESOLVED` follows about 5 minutes later. The Watchdog check of the
+heartbeat service turns green within 5 minutes of the start.
+
+### Silence and look
+
+```bash
+am() { docker exec memes-obs-alertmanager-1 amtool "$@" --alertmanager.url=http://127.0.0.1:9093; }
+am alert query                                       # what is firing
+am silence add alertname=BackendDown env=it --duration=2h --author=owner --comment="release"
+am silence query
+am silence expire <id>
+```
 
 ## Files owned elsewhere
 

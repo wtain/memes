@@ -201,6 +201,54 @@ Remove with `sudo rm /srv/obs/apps.d/blog.yml`; do this too when you remove the 
 and that it does not listen on `127.0.0.1` only. A file Prometheus cannot read is reported by
 `docker logs memes-obs-prometheus-apps-1`; the other targets keep being scraped.
 
+## Alerts (optional)
+
+Problems go to the owner's Telegram through the monitoring stack. An application registered for metrics already gets
+`ApplicationDown` when its target is not scraped for 10 minutes; for that it needs nothing more.
+
+Rules of your own go into one file in your repository, for example `blog.rules.yml`:
+
+```yaml
+groups:
+  - name: blog
+    rules:
+      - alert: BlogErrors
+        expr: sum(rate(http_requests_total{job="apps", app="blog", status="500"}[10m])) > 0.1
+        for: 10m
+        labels: {app: blog, severity: warning}
+        annotations:
+          summary: "the blog answers with errors"
+          description: "More than one error every 10 seconds for 10 minutes."
+```
+
+- Every alert needs `app: <your application>` and `severity: critical` or `warning`. The name `Watchdog` is reserved.
+- Your series are in `prometheus-apps` with `job="apps"` and the labels of your target file; rules see only the series of
+  applications.
+- `summary` and `description` are sent to Telegram: no user names, addresses, ids or other private text.
+- Test your rules before you install them: `promtool test rules`, in the image
+  `docker run --rm -v "$PWD:/r:ro" --entrypoint promtool prom/prometheus:v3.5.0 test rules /r/blog.rules.test.yml`.
+
+Install it (the script checks the file, reloads, and puts the previous state back if the reload fails):
+
+```bash
+scp blog.rules.yml <admin>@<vps>:blog.rules.yml
+ssh -t <admin>@<vps> 'sudo bash ~/memes/deploy/prod/host/install-rules.sh blog blog.rules.yml'
+```
+
+Do not copy files into `/srv/obs/rules.d` by hand. Remove with `install-rules.sh blog --remove`.
+
+### A scheduled job
+
+A nightly job is watched by a heartbeat, not by a rule: create a check in the heartbeat service for it, request its URL after a
+successful run and `<url>/fail` after a failed one. Keep the URL in a file only root reads, and hand it to `curl` on standard
+input so that it does not show in the process list:
+
+```bash
+printf 'url = "%s"\n' "$(cat /etc/blog/heartbeat-url)" | curl -fsS -m 10 --retry 3 -o /dev/null -K -
+```
+
+A job that stops running is reported when the ping does not come. Scripts do not send alerts to Alertmanager.
+
 ## More than one component
 
 Separate hostnames are the simplest: one block each. To put a frontend and an API on one hostname, route by path:
@@ -240,8 +288,8 @@ Do not commit the hash to a public repository.
 
 - **New version of the application:** `docker compose up -d` in its folder. The site file stays as it is.
 - **Changed site file:** run the same install command again.
-- **Remove:** first `sudo bash ~/memes/deploy/prod/host/install-site.sh blog --remove`, then `docker compose down`, and `sudo rm /srv/obs/apps.d/blog.yml` if you registered metrics.
-- **List what is installed:** `ls /srv/edge/sites.d` and `ls /srv/obs/apps.d`.
+- **Remove:** first `sudo bash ~/memes/deploy/prod/host/install-site.sh blog --remove`, then `docker compose down`, `sudo rm /srv/obs/apps.d/blog.yml` if you registered metrics, and `install-rules.sh blog --remove` if you installed rules.
+- **List what is installed:** `ls /srv/edge/sites.d`, `ls /srv/obs/apps.d` and `ls /srv/obs/rules.d`.
 
 ## When something is wrong
 
