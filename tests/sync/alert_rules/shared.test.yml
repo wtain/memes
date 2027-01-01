@@ -246,3 +246,26 @@ tests:
       - expr: 'ALERTS{alertstate="firing", alertname="PrometheusReloadFailed"}'
         eval_time: 10m
         exp_samples: []
+  - name: 'the applications'' Prometheus cannot hand over its alerts'
+    interval: 1m
+    input_series:
+      - series: 'prometheus_notifications_errors_total{job="prometheus-apps", alertmanager="a"}'
+        values: '0 0 0 1x20'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusAlertsNotDelivered"}'
+        eval_time: 2m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusAlertsNotDelivered"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PrometheusAlertsNotDelivered", alertstate="firing", app="infra", severity="warning", job="prometheus-apps", alertmanager="a"}'
+            value: 1
+  - name: 'alerts are handed over'
+    interval: 1m
+    input_series:
+      - series: 'prometheus_notifications_errors_total{job="prometheus-apps", alertmanager="a"}'
+        values: '0x20'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusAlertsNotDelivered"}'
+        eval_time: 10m
+        exp_samples: []

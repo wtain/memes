@@ -35,11 +35,11 @@ echo "$*" >> "$FAKE_LOG"
 case "$1" in
   run)  case "$*" in *" -d "*) echo checkid ;; *) exit "${FAKE_CHECK:-0}" ;; esac ;;
   ps)   [ -n "${FAKE_NO_APPS:-}" ] || echo appsid ;;
-  kill) [ -n "${FAKE_RELOAD_FAILS:-}" ] || echo x >> "$FAKE_LOG.reloads" ;;
   exec) case "$*" in
+          *"kill -HUP 1") [ -n "${FAKE_RELOAD_FAILS:-}" ] || echo x >> "$FAKE_LOG.reloads" ;;
           *api/v1/rules*) cat "$FAKE_API" ;;
           *metrics*) n=$(cat "$FAKE_LOG.reloads" 2>/dev/null | wc -l); ok=1
-                     if [ -n "${FAKE_RELOAD_FAILS:-}" ] && grep -q '^kill' "$FAKE_LOG"; then ok=0; fi
+                     if [ -n "${FAKE_RELOAD_FAILS:-}" ] && grep -q 'kill -HUP 1' "$FAKE_LOG"; then ok=0; fi
                      echo "prometheus_config_last_reload_success_timestamp_seconds $((100 + n))"
                      echo "prometheus_config_last_reload_successful $ok" ;;
         esac ;;
@@ -93,7 +93,9 @@ def test_installs_under_the_app_name_and_reloads(box):
     out = run(box, "blog", write(box / "candidate", "groups: []\n"), **fake(box))
     assert out.returncode == 0, out.stderr
     assert installed(box) == {"blog.yml": "groups: []\n"}
-    assert "kill --signal HUP appsid" in docker_log(box) and "reloaded" in out.stdout
+    assert "exec appsid kill -HUP 1" in docker_log(box) and "reloaded" in out.stdout
+    # `docker kill` would make Docker take the container for stopped by hand and never restart it after a crash
+    assert not any(line.startswith("kill ") for line in docker_log(box).splitlines())
     assert "rm -f checkid" in docker_log(box)      # the checking Prometheus is not left behind
 
 
@@ -116,7 +118,7 @@ def test_remove(box):
     write(box / "rules.d" / "blog.yml", "old\n")
     out = run(box, "blog", "--remove", **fake(box))
     assert out.returncode == 0, out.stderr
-    assert installed(box) == {} and "kill --signal HUP appsid" in docker_log(box)
+    assert installed(box) == {} and "exec appsid kill -HUP 1" in docker_log(box)
 
 
 @pytest.mark.parametrize("previous", (None, "old\n"))
@@ -127,7 +129,7 @@ def test_a_failed_reload_puts_the_folder_back(box, previous):
     out = run(box, "blog", write(box / "candidate", "new\n"), **fake(box, FAKE_RELOAD_FAILS="1"))
     assert out.returncode == 1 and "did not reload" in out.stderr
     assert installed(box) == {"wiki.yml": "other\n", **({"blog.yml": previous} if previous else {})}
-    assert docker_log(box).count("kill --signal HUP appsid") == 2
+    assert docker_log(box).count("exec appsid kill -HUP 1") == 2
 
 
 def test_prometheus_not_running(box):

@@ -89,6 +89,8 @@ services:
       - --path.rootfs=/host
       - --web.listen-address=0.0.0.0:9100
     # Read-only view of the host's filesystems for disk figures; no host network, no host pid, nothing published.
+    # Not nobody (65534): that user owns /etc/obs/alerting, which this view holds too.
+    user: "65532:65532"
     volumes:
       - /:/host:ro,rslave
     mem_limit: 48m

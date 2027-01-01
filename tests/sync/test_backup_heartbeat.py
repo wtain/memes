@@ -28,7 +28,8 @@ case "$*" in
   ps*) echo dbid ;;
   *"current_database()"*) echo "memes_it it" ;;
   *"show server_version"*) echo 18.0 ;;
-  *pg_dump*) [ -z "${FAKE_DUMP_FAILS:-}" ] || exit 1; echo PGDMP ;;
+  *pg_dump*) [ -z "${FAKE_KILLED:-}" ] || { kill -TERM "$PPID"; exit 0; }
+             [ -z "${FAKE_DUMP_FAILS:-}" ] || exit 1; echo PGDMP ;;
   *"pg_restore --list"*) echo "1; 0 1 TABLE DATA public users owner" ;;
   *pg_restore*) printf 'COPY public.users (id) FROM stdin;\\n1\\n\\\\.\\n' ;;
 esac
@@ -84,6 +85,13 @@ def test_success_pings_the_url(box):
 def test_failed_dump_pings_fail(box):
     out = run(box, FAKE_DUMP_FAILS="1")
     assert out.returncode != 0
+    assert pings(box) == [f'url = "{URL}/fail"']
+
+
+def test_a_killed_backup_pings_fail(box):
+    # systemd stops a backup that hangs (TimeoutStartSec) with SIGTERM: that is no success
+    out = run(box, FAKE_KILLED="1")
+    assert out.returncode != 0, out.stdout
     assert pings(box) == [f'url = "{URL}/fail"']
 
 

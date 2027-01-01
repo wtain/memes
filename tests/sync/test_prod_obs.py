@@ -57,7 +57,9 @@ def test_services_follow_the_hardening_anchor_and_have_limits(stack):
         assert svc["mem_limit"] and svc["cpus"] and svc["pids_limit"], name
         assert "privileged" not in svc and svc.get("network_mode") is None and "pid" not in svc, name
         assert "cap_add" not in svc, name
-        assert svc.get("user") == ("65534:65534" if name.startswith("postgres-exporter-") else None), name
+        # node-exporter sees the whole host filesystem: it must not be the user that owns the alerting secrets (65534)
+        wanted = {"node-exporter": "65532:65532"}.get(name, "65534:65534" if name.startswith("postgres-exporter-") else None)
+        assert svc.get("user") == wanted, name
 
 
 def test_prometheus_flags_and_budget(stack):

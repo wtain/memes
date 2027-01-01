@@ -36,4 +36,28 @@ printf '%s' "$heartbeat_url" > /tmp/secrets/heartbeat_url
 sed -e "s|__DIR__|$here|g" -e "s|__API_URL__|$api_url|g" -e "s|__CHAT_ID__|$chat_id|g" -e "s|__WATCHDOG_ORIGIN__|$origin|g" \
   "$here/alertmanager.yml.template" > /tmp/alertmanager.yml
 
-exec /bin/alertmanager "$@"
+# Alertmanager writes the URL of a failed Telegram call, token included, into its log. Its output therefore passes through this shell,
+# which replaces the token; the shell stays as the first process and hands the stop signal on.
+mkfifo /tmp/log
+redact() {
+  while IFS= read -r line || [ -n "$line" ]; do
+    while :; do
+      case $line in
+        *"$token"*) line="${line%%"$token"*}<redacted>${line#*"$token"}" ;;
+        *) break ;;
+      esac
+    done
+    printf '%s\n' "$line" >&2
+  done
+}
+redact < /tmp/log &
+filter=$!
+/bin/alertmanager "$@" > /tmp/log 2>&1 &
+am=$!
+trap 'kill -TERM "$am" 2>/dev/null' TERM INT
+rc=0
+wait "$am" || rc=$?
+# a signal ends the first wait early: wait again for Alertmanager itself
+if kill -0 "$am" 2>/dev/null; then rc=0; wait "$am" || rc=$?; fi
+wait "$filter" || true
+exit "$rc"

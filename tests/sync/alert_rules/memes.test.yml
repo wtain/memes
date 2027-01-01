@@ -15,14 +15,78 @@ tests:
         exp_samples:
           - labels: 'ALERTS{alertname="BackendDown", alertstate="firing", app="memes", severity="critical", job="backend", env="it"}'
             value: 1
-  - name: 'backend up'
+  - name: 'backend up and answering its health check'
     interval: 1m
     input_series:
       - series: 'up{job="backend", env="it"}'
-        values: '1x10'
+        values: '1x15'
+      - series: 'http_requests_total{job="backend", env="it", route="/health", method="GET", status_class="2xx"}'
+        values: '0+2x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="BackendDown"}'
+        eval_time: 12m
+        exp_samples: []
+  - name: 'the sidecar answers but the backend does not'
+    interval: 1m
+    input_series:
+      - series: 'up{job="backend", env="it"}'
+        values: '1x15'
+      - series: 'http_requests_total{job="backend", env="it", route="/health", method="GET", status_class="2xx"}'
+        values: '5x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="BackendDown"}'
+        eval_time: 4m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="BackendDown"}'
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="BackendDown", alertstate="firing", app="memes", severity="critical", job="backend", env="it"}'
+            value: 1
+  - name: 'the backend never answered since it started'
+    interval: 1m
+    input_series:
+      - series: 'up{job="backend", env="it"}'
+        values: '1x15'
     promql_expr_test:
       - expr: 'ALERTS{alertstate="firing", alertname="BackendDown"}'
         eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="BackendDown", alertstate="firing", app="memes", severity="critical", job="backend", env="it"}'
+            value: 1
+  - name: 'a second environment that answers does not hide a silent one'
+    interval: 1m
+    input_series:
+      - series: 'up{job="backend", env="it"}'
+        values: '1x15'
+      - series: 'up{job="backend", env="metal"}'
+        values: '1x15'
+      - series: 'http_requests_total{job="backend", env="metal", route="/health", method="GET", status_class="2xx"}'
+        values: '0+2x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="BackendDown"}'
+        eval_time: 9m
+        exp_samples:
+          - labels: 'ALERTS{alertname="BackendDown", alertstate="firing", app="memes", severity="critical", job="backend", env="it"}'
+            value: 1
+  - name: 'the health checks do not count as requests'
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="backend", env="it", route="/health", method="GET", status_class="2xx"}'
+        values: '0+2x30'
+      - series: 'http_requests_total{job="backend", env="it", route="/x", method="GET", status_class="5xx"}'
+        values: '0+0.2x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="BackendErrors"}'
+        eval_time: 15m
+        exp_samples: []
+  - name: 'a database outage is not also a wave of errors'
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="backend", env="it", route="/health", method="GET", status_class="5xx"}'
+        values: '0+2x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="BackendErrors"}'
+        eval_time: 15m
         exp_samples: []
   - name: 'database down'
     interval: 1m

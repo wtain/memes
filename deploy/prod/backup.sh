@@ -43,17 +43,21 @@ ping_heartbeat() {   # "" after a good run, "/fail" after a bad one
 }
 
 # One EXIT trap from here on, so that a run that dies early is reported too. It removes only what this run has made.
-W=""; LOCK_HELD=""; PARTS=()
+# Success is what DONE says, not the exit status: when a signal ends the script (systemd's timeout) the trap can see the status 0 of the
+# command before.
+W=""; LOCK_HELD=""; PARTS=(); DONE=""
 on_exit() {
   local rc=$?
   trap - EXIT
   [ "${#PARTS[@]}" -eq 0 ] || rm -f "${PARTS[@]}"
   [ -z "$W" ] || rm -rf "$W"
   [ -z "$LOCK_HELD" ] || rm -rf "$LOCK_HELD"
-  if [ "$rc" = 0 ]; then ping_heartbeat ""; else ping_heartbeat "/fail"; fi
+  if [ -n "$DONE" ] && [ "$rc" = 0 ]; then ping_heartbeat ""; else ping_heartbeat "/fail"; fi
   exit "$rc"
 }
 trap on_exit EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 DB="memes_$ENV_NAME"
 ROLE="memes_${ENV_NAME}_sync_r"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -193,3 +197,4 @@ say "wrote $DUMP ($dump_size bytes, sha256 ${dump_sha:0:12}...)"
 find "$BK" -maxdepth 1 -type f \( -name "memes-$ENV_NAME-classp-*" -o -name "memes-$ENV_NAME-bugreports-*" \) -mtime "+$RETENTION_DAYS" -delete
 find "$BK" -maxdepth 1 -type f -name "memes-$ENV_NAME-*.part" -mtime +1 -delete
 say "done"
+DONE=1

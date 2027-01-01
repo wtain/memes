@@ -4,6 +4,8 @@ import json
 import os
 import shutil
 import subprocess
+import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -119,6 +121,39 @@ def test_the_message_shows_what_the_alert_says(stack, tmp_path):
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == ("FIRING [critical] shop / it\nBackendDown: the backend <api> is down\nno scrape for 5 minutes\n\n"
                                   "RESOLVED [warning] infra\nHostDiskLow: disk\nfree again")
+
+
+@needs_docker
+def test_the_bot_token_stays_out_of_the_log(stack, tmp_path):
+    folder = secrets_dir(tmp_path, telegram_bot_token="12345:VerySecretToken")
+    name = "alert-log-" + uuid.uuid4().hex[:8]
+    out = docker("run", "-d", "--name", name, "--network", "none", "--read-only", "--tmpfs", "/tmp",
+                 "-e", "ALERT_WATCHDOG_ORIGIN=main", "-e", "ALERT_TELEGRAM_API_URL=http://127.0.0.1:1",
+                 "-v", f"{AM}:/etc/obs-alertmanager:ro", "-v", f"{folder}:/etc/alerting:ro", "--entrypoint", "/bin/sh",
+                 stack["services"]["alertmanager"]["image"], "/etc/obs-alertmanager/entrypoint.sh",
+                 "--config.file=/tmp/alertmanager.yml", "--storage.path=/tmp/data", "--cluster.listen-address=")
+    assert out.returncode == 0, out.stderr
+    try:
+        deadline = time.time() + 30
+        while docker("exec", name, "amtool", "alert", "add", "Probe", "severity=warning", "app=test",
+                     "--alertmanager.url=http://127.0.0.1:9093").returncode != 0:
+            assert time.time() < deadline, docker("logs", name).stderr
+            time.sleep(1)
+        deadline = time.time() + 90
+        while True:     # the first notification leaves after group_wait (30 s) and fails: nothing listens on port 1
+            logs = docker("logs", name)
+            text = logs.stdout + logs.stderr
+            if "sendMessage" in text:
+                break
+            assert time.time() < deadline, text
+            time.sleep(2)
+        assert "VerySecretToken" not in text and "/bot<redacted>/sendMessage" in text, text
+        stopped = time.time()
+        assert docker("stop", name).returncode == 0
+        assert time.time() - stopped < 8     # the signal still reaches Alertmanager
+        assert docker("inspect", "-f", "{{.State.ExitCode}}", name).stdout.strip() == "0"
+    finally:
+        docker("rm", "-f", "-v", name)
 
 
 # ---------------------------------------------------------------------------------------------------------------- rules and wiring

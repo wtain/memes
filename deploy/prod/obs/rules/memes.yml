@@ -2,13 +2,17 @@
 groups:
   - name: memes
     rules:
+      # The target is the metrics sidecar, which answers whether the backend runs or not. The backend is alive when its health check,
+      # which the container asks every 30 s, shows in the counters.
       - alert: BackendDown
-        expr: up{job="backend"} == 0
+        expr: >
+          up{job="backend"} == 0
+          or (up{job="backend"} == 1 unless on (env) sum by (env) (increase(http_requests_total{job="backend", route="/health"}[2m])) > 0)
         for: 5m
         labels: {app: memes, severity: critical}
         annotations:
           summary: "the backend is down"
-          description: "No metrics from the backend of {{ $labels.env }} for 5 minutes."
+          description: "The backend of {{ $labels.env }} has not answered, or its metrics cannot be read, for 5 minutes."
       - alert: DatabaseDown
         expr: pg_up{job="postgres"} == 0 or up{job="postgres"} == 0
         for: 5m
@@ -19,10 +23,10 @@ groups:
       - alert: BackendErrors
         expr: >
           (
-            sum by (env) (rate(http_requests_total{job="backend", status_class="5xx"}[10m]))
-            / sum by (env) (rate(http_requests_total{job="backend"}[10m])) > 0.05
+            sum by (env) (rate(http_requests_total{job="backend", route!~"/health|/api/diagnostics/health", status_class="5xx"}[10m]))
+            / sum by (env) (rate(http_requests_total{job="backend", route!~"/health|/api/diagnostics/health"}[10m])) > 0.05
           )
-          and round(sum by (env) (increase(http_requests_total{job="backend"}[10m]))) >= 20
+          and round(sum by (env) (increase(http_requests_total{job="backend", route!~"/health|/api/diagnostics/health"}[10m]))) >= 20
         labels: {app: memes, severity: warning}
         annotations:
           summary: "more than 5% of requests fail"

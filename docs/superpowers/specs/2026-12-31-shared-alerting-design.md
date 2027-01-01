@@ -1,6 +1,6 @@
 # Shared alerting: Telegram, heartbeats and outside checks for every application
 
-Status: planned
+Status: implementation
 
 Plan: `../plans/2027-01-01-shared-alerting.md`
 

@@ -125,7 +125,8 @@ metric() {   # <name> from the running prometheus-apps
 reload() {   # true once a reload after this HUP has succeeded
   local before i=0
   before=$(metric prometheus_config_last_reload_success_timestamp_seconds)
-  "$DOCKER" kill --signal HUP "$apps" >/dev/null || return 1
+  # not `docker kill`: Docker would take the container for stopped by hand and not restart it after a crash or a reboot
+  "$DOCKER" exec "$apps" kill -HUP 1 >/dev/null || return 1
   while [ "$i" -lt "$WAIT" ]; do
     if [ "$(metric prometheus_config_last_reload_success_timestamp_seconds)" != "$before" ] &&
        [ "$(metric prometheus_config_last_reload_successful)" = 1 ]; then

@@ -27,6 +27,13 @@ groups:
         annotations:
           summary: "rules fail to evaluate in {{ $labels.job }}"
           description: "Rule group {{ $labels.rule_group }}: alerts of it may be missing."
+      # The Watchdog only proves that the memes Prometheus reaches Alertmanager; this covers the other one.
+      - alert: PrometheusAlertsNotDelivered
+        expr: increase(prometheus_notifications_errors_total{job="prometheus-apps"}[10m]) > 0
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "alerts of {{ $labels.job }} do not reach Alertmanager"
+          description: "Alerts of applications may be lost."
       - alert: PrometheusReloadFailed
         expr: prometheus_config_last_reload_successful{job=~"prometheus|prometheus-apps"} == 0
         for: 5m

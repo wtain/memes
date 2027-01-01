@@ -20,7 +20,7 @@ applications of other repositories (network edge-apps) <- relay caddy:9181 <- pr
 
 - **Environments:** `COMPOSE_PROFILES` in `deploy/prod/env/obs.prod.env` (`metal,general,it`, no spaces) selects the
   `postgres-exporter-<env>` services and, through `obs/entrypoint.sh`, the targets of the `backend` and `postgres` jobs. List only
-  environments whose stack was brought up once. A listed environment that is down shows as `up == 0` for its backend and `pg_up == 0` for its database (the exporter still answers); an unlisted one is absent.
+  environments whose stack was brought up once. A listed environment whose database is down shows `pg_up == 0` (the exporter still answers). The `backend` target is the metrics sidecar, which answers whether the backend runs or not: `up == 0` means the sidecar is gone, and a dead backend shows as `/health` counts that stop growing (the `BackendDown` rule). An unlisted environment is absent.
   After a change: `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d` from `obs/`; an exporter
   of an environment taken out of the list keeps running until removed with `docker rm -f memes-obs-postgres-exporter-<env>-1`.
 - **Other applications:** one file per application in `/srv/obs/apps.d/`, scraped through the edge Caddy
@@ -83,11 +83,12 @@ every 4 hours. Every alert has the labels `app` and `severity`; `origin` (`memes
 | `Watchdog` | always, except while Telegram refuses messages | Nothing: it goes to the heartbeat service only. A heartbeat reported missing means the VPS, `memes-obs` or Telegram delivery is broken: `docker compose -p memes-obs ... ps` and `logs alertmanager` |
 | `MonitoringTargetDown` (critical) | Caddy, node-exporter, `prometheus-apps` or Alertmanager not scraped for 5 min | `docker ps`, `docker logs` of that service |
 | `PrometheusRuleFailures`, `PrometheusReloadFailed` | a rule fails to evaluate; a reload failed | the log of the server named in the alert; a rule file in `/srv/obs/rules.d` may be broken |
+| `PrometheusAlertsNotDelivered` | `prometheus-apps` cannot hand its alerts to Alertmanager | `docker logs` of both |
 | `HostDiskLow` (warning), `HostDiskCritical` | under 15% / 5% of a disk free for 5 min | `df -h`; old images (`docker system df`), backups, logs. A full disk stops the databases |
 | `HostMemoryLow` | under 10% of memory available for 10 min | `docker stats` |
-| `BackendDown` (critical) | no metrics from a backend for 5 min | `docker logs` of the `memes-<env>` backend and metrics sidecar |
+| `BackendDown` (critical) | no health check answered by a backend, or its metrics unreadable, for about 5 min | `docker ps`, `docker logs` of the `memes-<env>` backend and metrics sidecar |
 | `DatabaseDown` (critical) | `pg_up` 0, or its exporter down, for 5 min | `docker logs` of the `db` service and of the exporter |
-| `BackendErrors` | over 5% of requests answered 5xx in 10 min, at least 20 requests | the backend log files (below), by request id |
+| `BackendErrors` | over 5% of requests answered 5xx in 10 min, at least 20 requests (health checks not counted) | the backend log files (below), by request id |
 | `ApplicationDown` (critical) | a target of `/srv/obs/apps.d` not scraped for 10 min | that application's container, or remove its target file |
 
 Applications of other repositories add rules of their own (`deploy/prod/edge/APPS.md`, "Alerts"). The nightly backup is not an
