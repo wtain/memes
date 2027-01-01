@@ -1,0 +1,31 @@
+# Alertmanager configuration, rendered by entrypoint.sh (__NAME__ placeholders). Every alert goes to one Telegram chat; only the Watchdog
+# of one Prometheus (the label origin, ALERT_WATCHDOG_ORIGIN of compose.yaml) goes to the heartbeat service instead.
+templates: ["__DIR__/telegram.tmpl"]
+
+route:
+  receiver: telegram
+  group_by: [alertname, app, env]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # An alert that always fires: as long as the heartbeat service receives it, Prometheus, its rules and Alertmanager work.
+    - receiver: heartbeat
+      matchers: ['alertname="Watchdog"', 'origin="__WATCHDOG_ORIGIN__"']
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 5m
+
+receivers:
+  - name: telegram
+    telegram_configs:
+      - api_url: "__API_URL__"
+        bot_token_file: /tmp/secrets/telegram_bot_token
+        chat_id: __CHAT_ID__
+        parse_mode: ''
+        send_resolved: true
+        message: '{{ template "obs.telegram" . }}'
+  - name: heartbeat
+    webhook_configs:
+      - url_file: /tmp/secrets/heartbeat_url
+        send_resolved: false

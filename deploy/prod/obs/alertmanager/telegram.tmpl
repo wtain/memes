@@ -1,0 +1,6 @@
+{{/* Plain text: the summaries and descriptions come from rule files, and no markup in them may break a message. */}}
+{{ define "obs.telegram" }}{{ range .Alerts }}{{ if eq .Status "firing" }}FIRING{{ else }}RESOLVED{{ end }} [{{ .Labels.severity }}] {{ .Labels.app }}{{ with .Labels.env }} / {{ . }}{{ end }}
+{{ .Labels.alertname }}: {{ .Annotations.summary }}
+{{ .Annotations.description }}
+
+{{ end }}{{ end }}
