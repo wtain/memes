@@ -1,6 +1,6 @@
 # One-row header on phones
 
-Status: implementation
+Status: done
 
 GitHub: #352. Related: `2026-11-18-ui-ux-audit.md` (header search and simpler navigation stay open).
 

@@ -87,7 +87,19 @@ describe("header on a narrow screen", () => {
     expect(linksIn("Find")).toEqual(["Search", "Reply", "Recommendations", "Explore", "Trends", "Trending memes"])
     expect(linksIn("Library")).toEqual(["Upload", "Concepts", "Statistics"])
     expect(linksIn("Cleanup")).toEqual(["Untagged", "No OCR", "Flagged", "Duplicates", "Ingestion"])
-    expect(linksIn("Admin")).toHaveLength(8)
+  })
+
+  it("lists in each group what the wide header's menu of that group lists", () => {
+    resize(false)
+    renderDev()
+    const wide = ["Find", "Library", "Cleanup", "Admin"].map(group => {
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${group}`) }))
+      const entries = within(screen.getByRole("menu", { name: group })).getAllByRole("menuitem").map(a => a.textContent)
+      return [group, entries] as const
+    })
+    resize(true)
+    openMenu()
+    for (const [group, entries] of wide) expect(linksIn(group)).toEqual(entries)
   })
 
   it("lists only what the role may open on prod", () => {
