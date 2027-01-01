@@ -11,7 +11,7 @@ import ResultState from "./ResultState"
 
 const SORTS: readonly MissSort[] = ["times", "explicit", "last"]
 
-export default function MissesTab({ memesApi }: { memesApi: MemesApi }) {
+export default function MissesTab({ memesApi, includeGuests }: { memesApi: MemesApi; includeGuests: boolean }) {
   const [gapMinutes, setGapMinutes] = useState<number | undefined>(5)
   const [kind, setKind] = useState<Kind>("search")
   const [sinceDays, setSinceDays] = useState<number | undefined>(undefined)
@@ -22,6 +22,7 @@ export default function MissesTab({ memesApi }: { memesApi: MemesApi }) {
 
   const params: MissesParams = {
     gapMinutes, kind, sinceDays, minTimes, explicitOnly: explicitOnly || undefined, sort, limit,
+    includeGuests: includeGuests || undefined,
   }
   const { data, error, loading, retry } = useDiscoveryData<DiscoveryMisses>(memesApi, "misses", params)
 

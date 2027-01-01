@@ -272,10 +272,10 @@ def test_prod_share_pages_are_private_and_vary_on_the_credentials(prod, as_calle
         assert r.headers["vary"] == "Cookie, Authorization"
 
 
-def test_browse_mode_redirects_anonymous_visitors_too(prod, as_caller, monkeypatch):
+def test_guest_mode_redirects_anonymous_visitors_too(prod, as_caller, monkeypatch):
     from Backend.app import stage_policy
     as_caller(ANONYMOUS_CALLER)
-    monkeypatch.setattr(stage_policy, "settings", MagicMock(get=MagicMock(return_value="browse")))
+    monkeypatch.setattr(stage_policy, "settings", MagicMock(get=MagicMock(return_value="guest")))
     assert prod.get(f"/api/share/{FIXED_ID}").text == _redirect_page(f"/memes/{FIXED_ID}")
 
 

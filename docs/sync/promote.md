@@ -11,8 +11,9 @@ X table, never deletes an image row, and never deletes a global-set member. The 
    completeness floor settings, a valid `files-promoted.json`.
 2. **Plan.** Per image and digest group (`core, ocr, clip, tags, desc, profile, note`) a digest is computed on both sides in sessions pinned to UTC, ISO dates and explicit alphabetical
    column lists (columns of rolling bookkeeping such as rebuild timestamps and surrogate ids are excluded by the registry's `digest_exclude`). Sets: `new` (reported `added`), `changed`
-   (reported `overwritten`, with the changed groups), `unchanged`, and `left_behind` (on prod, not promotable on dev, informational). A new image without an `embeddings` and an `ocr_texts`
-   row is held back (`sync.promote.required_tables`).
+   (reported `overwritten`, with the changed groups), `unchanged`, and `left_behind` (on prod, not promotable on dev, informational). A new image without an `embeddings`
+   row is held back (`sync.promote.required_tables`). `ocr_texts` is not required: an image with no readable text never gets one, so an image OCR has not
+   reached yet ships too, and a later promote sends its text.
 3. **Guards** (exit 3 before any write): dev emptied or zero images (no lift); mass change over 25 % (`--allow-mass-change N`); model change (`--allow-model-change`); row-count and coverage regression per table
    (`--allow-shrink TABLE`). Not applied: mass change in a first seed.
 4. **Report** in `Storage/sync-state/<env>/runs/<run id>/`; the dry run stops here.

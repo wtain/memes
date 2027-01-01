@@ -94,9 +94,16 @@ def test_migrate_has_no_network_and_is_an_ops_profile_job(stack):
     assert migrate["restart"] == "no"
 
 
-def test_caddy_joins_only_the_edge_network(edge):
-    assert edge["services"]["caddy"]["networks"] == ["edge"]
+def test_caddy_joins_the_memes_edge_and_the_network_of_other_apps(edge):
+    assert edge["services"]["caddy"]["networks"] == ["edge", "apps"]
     assert edge["networks"]["edge"] == {"name": "memes-edge", "external": True}
+    assert edge["networks"]["apps"] == {"name": "edge-apps", "external": True}
+
+
+def test_caddy_loads_one_site_file_per_app_from_a_read_only_folder(edge):
+    assert "/srv/edge/sites.d:/etc/caddy/sites.d:ro" in edge["services"]["caddy"]["volumes"]
+    lines = (PROD / "edge" / "Caddyfile").read_text(encoding="utf-8").strip().splitlines()
+    assert lines[-1] == "import sites.d/*.caddy", "last, so that a site file cannot open a global options block"
 
 
 def test_readme_validation_command_mounts_the_shared_snippet():
@@ -195,7 +202,14 @@ def test_backend_environment_is_prod_and_holds_no_literal_secret(stack):
     for key in ("DATABASE_URL", "APP_ENV"):
         assert env[key].startswith("${")  # always taken from the env file
     assert set(env) == {"APP_ENV", "APP_STAGE", "DATABASE_URL", "BASE_PATH", "BUG_REPORTS_PATH", "CONTRIBUTIONS_INBOX_PATH",
-                        "PROMETHEUS_MULTIPROC_DIR", *AUTH_REQUIRED, *AUTH_OPTIONAL}
+                        "PROMETHEUS_MULTIPROC_DIR", "AUTH__ANONYMOUS_ACCESS", *AUTH_REQUIRED, *AUTH_OPTIONAL}
+
+
+def test_guest_access_is_opened_by_the_env_file_only_and_is_closed_without_it(stack):
+    """Releasing an image never opens an environment (#342): the variable defaults to closed, also when left empty."""
+    assert stack["services"]["backend"]["environment"]["AUTH__ANONYMOUS_ACCESS"] == "${AUTH_ANONYMOUS_ACCESS:-closed}"
+    for name in ("metrics", "migrate"):
+        assert "AUTH__ANONYMOUS_ACCESS" not in stack["services"][name].get("environment", {})
 
 
 AUTH_REQUIRED = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "AUTH_STATE_SECRET")
@@ -513,10 +527,21 @@ def test_provision_script_matches_the_environment_table_and_never_puts_a_passwor
     assert "\\\\set pw" in script and ":'\"'\"'pw'" in script  # the password travels on stdin as a psql variable
     assert "docker exec -i -u postgres" in script
     assert "memes.state" in script and "seeding" in script
-    code = chr(10).join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
-    assert "memes.state = '\"'\"'serving" not in code and "'serving'" not in code, "provisioning never flips the state to serving"
+    for name in ("cmd_apply", "cmd_grants"):
+        body = script[script.index(name + "() {"):]
+        body = body[:body.index("\n}\n")]
+        assert "'serving'" not in body and "serving'\"'\"'" not in body, "provisioning never flips the state to serving"
     order = [script.index(m) for m in ("1/5 database", "2/5 extensions", "3/5 roles and grants", "4/5 passwords", "5/5 markers")]
     assert order == sorted(order)
+
+
+def test_provision_serving_requires_exactly_the_indexes_the_first_seed_runs_without():
+    from sync.promote.preconditions import rebuildable_indexes
+
+    script = (PROD / "postgres" / "provision.sh").read_text(encoding="utf-8")
+    listed = re.search(r"^REQUIRED_INDEXES=\(([^)]*)\)", script, re.M)
+    assert listed, "provision.sh has no REQUIRED_INDEXES list"
+    assert sorted(listed.group(1).split()) == sorted(n for names in rebuildable_indexes().values() for n in names)
 
 
 @pytest.mark.skipif(shutil.which("bash") is None or sys.platform == "win32", reason="needs a POSIX bash (on Windows the bash on PATH may be WSL's)")

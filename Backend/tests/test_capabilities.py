@@ -87,3 +87,8 @@ def test_uploads_is_on_for_the_dev_caller(monkeypatch):
 def test_capabilities_not_cacheable(prod):
     _, response = _call(CALLERS["user"])
     assert response.headers["cache-control"] == "private, no-store"
+
+
+def test_hidden_memes_is_for_admins_on_prod(prod):
+    assert {role: _call(CALLERS[role])[0].features.hiddenMemes for role in CALLERS} == {
+        role: role == "admin" for role in CALLERS}

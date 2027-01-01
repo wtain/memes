@@ -3,7 +3,7 @@ import type { MemesApi } from "../api/MemesApi"
 import type { Meme } from "../types/generated/all"
 
 export type FeedStatus = "loading" | "ready" | "error"
-export type Feed = { status: FeedStatus; items: Meme[] }
+export type Feed = { status: FeedStatus; items: Meme[]; /** What a failed load threw. */ error?: unknown }
 
 export const RAIL_SIZE = 12
 export const MIN_TRENDING = 3
@@ -24,8 +24,8 @@ function useFeedRequest(load: () => Promise<Meme[]>, deps: unknown[]) {
       items => {
         if (!stale) setFeed({ status: "ready", items })
       },
-      () => {
-        if (!stale) setFeed({ status: "error", items: [] })
+      (error: unknown) => {
+        if (!stale) setFeed({ status: "error", items: [], error })
       },
     )
     return () => {

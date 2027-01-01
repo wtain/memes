@@ -242,7 +242,7 @@ def test_first_pull_into_an_empty_dev_mirror_makes_dev_equal_prod_and_writes_bot
     doc = report_of(folder)
     assert doc["dry"] is False and not (folder / "dry").exists()
     assert doc["result"]["pull"]["meme_saves"]["added"] == 4
-    assert "applied: 16 rows written to dev in 8 tables" in out  # the eight class P tables, users and contributions included (empty here)
+    assert "applied: 16 rows written to dev in 9 tables" in out  # the eight class P tables, users and contributions included (empty here)
 
 
 def test_a_repeated_pull_is_idempotent(world, command, tmp_path):
@@ -717,3 +717,18 @@ def test_a_pull_mirrors_contributions_and_users_and_leaves_decisions_alone(world
     assert table_state(d, "users") == table_state(p, "users") and d.scalar("select count(*) from users") == 1
     assert decisions() == before  # the mirror replace of contributions does not reach the decisions
     assert "contribution_decisions" not in pl.EXPECTED_TABLES
+
+
+def hidden(side: Side, n: int, image_n: int, unhidden_at=None):
+    side.x("insert into hidden_images (id, image_id, hidden_at, hidden_by, note, unhidden_at, unhidden_by) values (%s,%s,%s,%s,'note',%s,%s)",
+           (U(6, n), uid(image_n), TS, U(7, 1), unhidden_at, U(7, 1) if unhidden_at else None))
+
+
+def test_pull_mirrors_hidden_images(world, command, tmp_path):
+    seed_prod(world)
+    hidden(world.prod_side, 1, image_n=1)
+    hidden(world.prod_side, 2, image_n=99, unhidden_at=TS)  # closed row, and an image dev does not have
+    code, out, err, folder = dry_then_apply(command)
+    assert code == 0, (out, err)
+    assert table_state(world.dev_side, "hidden_images") == table_state(world.prod_side, "hidden_images")
+    assert table_state(world.dev_side, "hidden_images")[0] == 2

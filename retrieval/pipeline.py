@@ -1,13 +1,14 @@
 """The meme-from-text retrieval pipeline (P4 spec, decisions 2, 6 and 7). Pure: stdlib, parse, taxonomy.
 
 Services are injected: a parser with `async parse(text, hint)`, an embedder with
-`async aembed(model, texts, timeout)`, and, per call, a repository with `async generate_candidates(**kwargs)`.
+`async aembed(model, texts, timeout)`, and, per call, a repository with `async generate_candidates(**kwargs)` and
+`async withdrawn_ids(ids)` (which of the ids must no longer be served).
 The user's text is never logged; only the structured line below and exception type names are."""
 import hashlib
 import logging
 import time
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Mapping
 
 from parse.language import guess_language
@@ -125,6 +126,8 @@ class MemeFromTextPipeline:
             # candidate generation plus scoring, fusion, collapse and facets (everything after the embedding)
             computed_retrieval_ms = prepared.retrieval_ms + int((self._clock() - ranking_started) * 1000)
             self._cache_put(fp, entry)
+        else:
+            entry = await self._without_withdrawn(fp, entry, repository)
         page, next_cursor, has_next = paginate(entry.items, request.cursor, fp, limit)
         prepared = entry.prepared
         meta = {
@@ -265,6 +268,19 @@ class MemeFromTextPipeline:
         while len(self._vectors) > VECTOR_CACHE_ENTRIES:
             self._vectors.popitem(last=False)
         return vector, False
+
+    async def _without_withdrawn(self, fp: str, entry: _Entry, repository) -> _Entry:
+        """A cached answer without the memes withdrawn since it was computed, ranked again so that its facets, cluster
+        sizes and pages do not count them. The entry keeps its expiry."""
+        candidates = entry.prepared.candidates
+        withdrawn = await repository.withdrawn_ids([candidate.image_id for candidate in candidates])
+        if not withdrawn:
+            return entry
+        kept = [candidate for candidate in candidates if candidate.image_id not in withdrawn]
+        entry = self.rank(replace(entry.prepared, candidates=kept))
+        if fp in self._cache:
+            self._cache[fp] = (self._cache[fp][0], entry)
+        return entry
 
     def _fingerprint(self, request: SearchRequest, text: str) -> str:
         restriction = None

@@ -56,6 +56,7 @@ async def test_the_migration_matches_the_model_and_downgrades(db_engine):
 
             await connection.execute(text("DROP TABLE meme_impressions"))
             await connection.run_sync(lambda sync: _run(sync, module.upgrade))
+            del model_shape[0]["guest"]     # added later, by b3e8d1a6c927 (test_guest_mark_migration.py)
             assert await connection.run_sync(_shape) == model_shape
 
             await connection.run_sync(lambda sync: _run(sync, module.downgrade))
