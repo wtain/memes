@@ -1,6 +1,6 @@
 # Android: default to the production servers (#354)
 
-Status: draft
+Status: implementation
 
 ## Intent
 
@@ -37,8 +37,8 @@ An existing release install keeps the server it is on.
 - It runs once, recorded by a marker, so a deleted entry does not come back. Sessions and album-sync history are keyed
   by environment id and are untouched.
 
-**Unreachable screen.** It stays hidden only for the dev ids. Prod entries show it, and so do the old dev entries on an
-upgraded release install, which are now ordinary entries.
+**Unreachable screen.** It stays hidden only for the dev ids in the debug app. Prod entries show it, and so do the old dev
+entries on an upgraded release install, which are now ordinary entries.
 
 **Tests and docs.** Unit tests for both lists, the upgrade cases and the unreachable screen; update
 `EnvironmentRepositoryTest`, `EnvironmentManagerScreenTest` and `AndroidClient/README.md`.

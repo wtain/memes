@@ -90,6 +90,8 @@ Coverage:
 | `SearchViewModelTest` | Initial load, pagination, facet toggle, 400 ms debounce, error state, health status |
 | `MemeDetailViewModelTest` | Load meme, optimistic flagged toggle, rollback on API failure, error clear |
 | `EnvironmentViewModelTest` | CRUD delegation to repository, per-URL health check result |
+| `DefaultEnvironmentsTest` | Release and debug built-in server lists, initial base URL |
+| `EnvironmentDefaultsMigrationTest` | Upgrade to the production defaults: fresh install, updated install, stored list and selection |
 
 ### Instrumented tests (Compose — requires emulator or device)
 
@@ -170,10 +172,15 @@ The version code of both is derived from the tag (`scripts/version_code.py`: `ma
 
 ## Default environments
 
-| Name | Default URL |
-|---|---|
-| General | `http://192.168.1.118:8082` |
-| IT | `http://192.168.1.118:8083` |
-| Metal | `http://192.168.1.118:8081` |
+| Name | Release app | Debug app |
+|---|---|---|
+| General (selected at first) | `https://general.ramiz.fyi` | `http://192.168.1.118:8082` |
+| IT | `https://it.ramiz.fyi` | `http://192.168.1.118:8083` |
+| Metal | `https://metal.ramiz.fyi` | `http://192.168.1.118:8081` |
+
+Production sign-in is invite-only, and each environment has its own accounts.
+
+A release install from before the production defaults keeps its servers and its selection: the production entries are added
+in front, and the old dev entries (renamed `... (dev)`) can be deleted (`EnvironmentDefaultsMigration`).
 
 These can be edited in the app's Environment Manager screen (gear icon in the search toolbar). Custom environments can also be added and deleted.
