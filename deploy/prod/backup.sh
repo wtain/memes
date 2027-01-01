@@ -12,11 +12,15 @@
 # could plant there is ever followed or trusted by this script). Within backups/ the files appear as *.part and are renamed (the .dump
 # last, so fetch-backup never sees half a set); sets older than 14 days are removed. The lock lives in the work base, outside backups/.
 #
+# Heartbeat: /etc/memes/<env>/backup.heartbeat-url (0600, root, optional) holds one URL of a heartbeat service. A good run requests it, a
+# failed one requests <url>/fail; the URL goes to curl on standard input, never on a command line or into the output. No file, no ping;
+# a ping that fails never fails the backup. It is not in backup.env, which is handed to the database container.
+#
 # The password is NOT on a command line: /etc/memes/<env>/backup.env (0600, root, put there by hand) holds `PGPASSWORD=...` and is handed to
 # `docker exec --env-file`. Run as root (docker); the timer memes-backup@<env> does.
 #
 # Overrides, all for tests or an unusual stack: DOCKER (binary or a wrapper), DB_CONTAINER (default: the compose service `db` of project
-# memes-<env>), MEMES_ROOT (default /srv/memes), BACKUP_ENV_FILE, BACKUP_TABLES, PYTHON (python3), RETENTION_DAYS (14), PG_SOCKET_DIR, MEMES_VARLIB (default /var/lib/memes).
+# memes-<env>), CURL (curl), BACKUP_HEARTBEAT_URL_FILE, MEMES_ROOT (default /srv/memes), BACKUP_ENV_FILE, BACKUP_TABLES, PYTHON (python3), RETENTION_DAYS (14), PG_SOCKET_DIR, MEMES_VARLIB (default /var/lib/memes).
 set -euo pipefail
 umask 077
 export MSYS_NO_PATHCONV=1   # Git Bash on Windows rewrites /paths in arguments; harmless elsewhere
@@ -27,6 +31,29 @@ say() { echo "backup: $*"; }
 [ $# -eq 1 ] || die "usage: backup.sh <metal|general|it>"
 ENV_NAME=$1
 case "$ENV_NAME" in metal|general|it) ;; *) die "unknown environment '$ENV_NAME'" ;; esac
+HEARTBEAT_FILE=${BACKUP_HEARTBEAT_URL_FILE:-/etc/memes/$ENV_NAME/backup.heartbeat-url}
+
+ping_heartbeat() {   # "" after a good run, "/fail" after a bad one
+  local url="" re='^https?://[^"\\[:space:]]+$'
+  if [ -f "$HEARTBEAT_FILE" ]; then url=$(tr -d '\r' < "$HEARTBEAT_FILE") || url=""; fi
+  url=${url%/}
+  [[ "$url" =~ $re ]] || { say "no heartbeat: $HEARTBEAT_FILE is absent or does not hold one http(s) URL"; return 0; }
+  printf 'url = "%s%s"\n' "$url" "$1" | "${CURL:-curl}" -fsS -m 10 --retry 3 -o /dev/null -K - >/dev/null 2>&1 ||
+    echo "backup: heartbeat ping failed (the backup itself is not affected)" >&2
+}
+
+# One EXIT trap from here on, so that a run that dies early is reported too. It removes only what this run has made.
+W=""; LOCK_HELD=""; PARTS=()
+on_exit() {
+  local rc=$?
+  trap - EXIT
+  [ "${#PARTS[@]}" -eq 0 ] || rm -f "${PARTS[@]}"
+  [ -z "$W" ] || rm -rf "$W"
+  [ -z "$LOCK_HELD" ] || rm -rf "$LOCK_HELD"
+  if [ "$rc" = 0 ]; then ping_heartbeat ""; else ping_heartbeat "/fail"; fi
+  exit "$rc"
+}
+trap on_exit EXIT
 DB="memes_$ENV_NAME"
 ROLE="memes_${ENV_NAME}_sync_r"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -82,14 +109,14 @@ if ! mkdir "$LOCK" 2>/dev/null; then
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then die "another backup is running (pid $pid)"; fi
   rm -rf "$LOCK"; mkdir "$LOCK"
 fi
+LOCK_HELD=$LOCK
 echo $$ > "$LOCK/pid"
 
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 BASE="memes-$ENV_NAME-classp-$STAMP"
 DUMP="$BASE.dump"; META="$BASE.meta.json"; BUG="memes-$ENV_NAME-bugreports-$STAMP.tar.gz"
 W=$(mktemp -d "$WORKBASE/backup.XXXXXX")   # mode 0700, root only
-cleanup() { rm -f "$BK/$DUMP.part" "$BK/$META.part" "$BK/$BUG.part"; rm -rf "$W" "$LOCK"; }
-trap cleanup EXIT
+PARTS=("$BK/$DUMP.part" "$BK/$META.part" "$BK/$BUG.part")
 
 targs=()
 for t in "${TABLES[@]}"; do targs+=(-t "public.$t"); done
