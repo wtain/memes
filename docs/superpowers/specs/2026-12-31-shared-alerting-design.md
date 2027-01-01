@@ -1,6 +1,8 @@
 # Shared alerting: Telegram, heartbeats and outside checks for every application
 
-Status: draft
+Status: planned
+
+Plan: `../plans/2027-01-01-shared-alerting.md`
 
 Originates from: `2026-12-28-obs-stack-environments-and-app-metrics-design.md`, issue #363 (also covers the alerting part of #146).
 
