@@ -15,7 +15,8 @@
     "history": { "type": "boolean" },
     "admin": { "type": "boolean" },
     "contribute": { "type": "boolean", "description": "The caller may submit contributions (POST /api/contributions/notes); false until that route exists" },
-    "managePeople": { "type": "boolean", "description": "The caller may manage users (GET and POST /api/people/*, admins only)" }
+    "managePeople": { "type": "boolean", "description": "The caller may manage users (GET and POST /api/people/*, admins only)" },
+    "hiddenMemes": { "type": "boolean", "description": "The caller may list hidden memes (GET /api/hidden-images, admins only)" }
   },
   "required": ["memeFromText", "concepts", "trends", "comics", "ratings", "statistics", "uploads", "history", "admin"]
 }

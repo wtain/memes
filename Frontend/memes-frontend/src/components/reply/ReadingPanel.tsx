@@ -1,9 +1,15 @@
 import { useRef } from "react"
+import { useI18n } from "../../i18n/useI18n"
+import type { TextKey } from "../../i18n/translate"
 import { labelFor, maxValuesFor, optionsFor } from "../../reply/taxonomy"
 import type { AxisName, QueryProfile, TaxonomyResponse } from "../../reply/types"
-import { AXES, AXIS_LABELS, SITUATION_LIMIT } from "../../reply/types"
+import { AXES, SITUATION_LIMIT } from "../../reply/types"
 import { hasAnyValue } from "../../reply/profile"
 import ChipGroup from "./ChipGroup"
+
+const MESSAGE_LANGUAGES: Record<string, TextKey> = {
+  en: "reply.messageLanguage.en", ru: "reply.messageLanguage.ru", es: "reply.messageLanguage.es", other: "reply.messageLanguage.other",
+}
 
 type Props = {
   profile: QueryProfile
@@ -16,15 +22,18 @@ type Props = {
 }
 
 export default function ReadingPanel({ profile, edited, taxonomy, onSituation, onAdd, onRemove, onReset }: Props) {
+  const { t, lang } = useI18n()
   const situationRef = useRef<HTMLInputElement>(null)
   const unreadable = profile.degraded && !hasAnyValue(profile)
 
   return (
     <section aria-labelledby="reading-heading" className="rounded-xl bg-white p-4 shadow-sm">
       <div className="mb-2 flex flex-wrap items-center gap-3">
-        <h2 id="reading-heading" className="text-lg font-semibold">How I read your message</h2>
-        <span className="text-sm text-gray-500">Language: {profile.language}</span>
-        {edited && <span className="rounded bg-yellow-100 px-2 py-0.5 text-sm">Edited</span>}
+        <h2 id="reading-heading" className="text-lg font-semibold">{t("reply.reading.title")}</h2>
+        <span className="text-sm text-gray-500">{t("reply.reading.language", {
+          language: Object.hasOwn(MESSAGE_LANGUAGES, profile.language) ? t(MESSAGE_LANGUAGES[profile.language]) : profile.language,
+        })}</span>
+        {edited && <span className="rounded bg-yellow-100 px-2 py-0.5 text-sm">{t("reply.reading.edited")}</span>}
         {edited && (
           <button
             type="button"
@@ -34,18 +43,18 @@ export default function ReadingPanel({ profile, edited, taxonomy, onSituation, o
               onReset()
             }}
             className="min-h-11 text-sm text-blue-600 hover:underline">
-            Reset to original reading
+            {t("reply.reading.reset")}
           </button>
         )}
       </div>
 
       {unreadable && (
         <p className="mb-3 text-sm text-gray-600">
-          We couldn't read your message structurally. Describe the situation below and add values yourself to refine the search.
+          {t("reply.reading.unreadable")}
         </p>
       )}
 
-      <label htmlFor="reading-situation" className="mb-1 block text-sm font-medium text-gray-700">Situation</label>
+      <label htmlFor="reading-situation" className="mb-1 block text-sm font-medium text-gray-700">{t("reply.axis.situation")}</label>
       <input
         ref={situationRef}
         id="reading-situation"
@@ -59,10 +68,10 @@ export default function ReadingPanel({ profile, edited, taxonomy, onSituation, o
         <ChipGroup
           key={axis}
           axis={axis}
-          label={AXIS_LABELS[axis]}
+          label={t(`reply.axis.${axis}`)}
           values={profile[axis]}
-          labelOf={(key) => labelFor(taxonomy, axis, key)}
-          options={optionsFor(taxonomy, axis)}
+          labelOf={(key) => labelFor(taxonomy, axis, key, lang)}
+          options={optionsFor(taxonomy, axis, lang)}
           maxValues={maxValuesFor(taxonomy, axis)}
           pickerDisabled={taxonomy === null}
           onAdd={(key) => onAdd(axis, key)}

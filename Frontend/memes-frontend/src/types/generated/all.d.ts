@@ -1072,6 +1072,10 @@ export interface SearchHistoryItem {
   query?: string;
   client: string;
   resultCount: number;
+  /**
+   * The search came from a signed-out visitor
+   */
+  guest?: boolean;
   tags: SearchHistoryTag[];
   [k: string]: unknown;
 }
@@ -1257,7 +1261,8 @@ export interface StatisticsResponse {
  * via the `definition` "HealthResponse".
  */
 export interface HealthResponse {
-  status: string;
+  backend: boolean;
+  database: boolean;
   [k: string]: unknown;
 }
 /**
@@ -1861,6 +1866,10 @@ export interface CapabilitiesFeatures {
    * The caller may manage users (GET and POST /api/people/*, admins only)
    */
   managePeople?: boolean;
+  /**
+   * The caller may list hidden memes (GET /api/hidden-images, admins only)
+   */
+  hiddenMemes?: boolean;
   [k: string]: unknown;
 }
 /**
@@ -1884,7 +1893,7 @@ export interface CapabilitiesResponse {
   [k: string]: unknown;
 }
 /**
- * How a client signs in to this backend. On dev both values are fixed (null, browse): dev enforces nothing.
+ * How a client signs in to this backend. On dev the values are fixed (null, browse, false): dev enforces nothing.
  *
  * This interface was referenced by `AllSchema`'s JSON-Schema
  * via the `definition` "CapabilitiesAuth".
@@ -1895,9 +1904,13 @@ export interface CapabilitiesAuth {
    */
   googleWebClientId: string | null;
   /**
-   * auth.anonymous_access: closed = a signed-out visitor gets only the sign-in screen; browse = a signed-out visitor can browse
+   * closed = a signed-out visitor gets only the sign-in screen (always so on prod, see guestAccess); browse = a signed-out visitor can browse (dev)
    */
   anonymousAccess: "closed" | "browse";
+  /**
+   * True on prod with auth.anonymous_access: guest: a signed-out visitor may view and search. False on dev
+   */
+  guestAccess?: boolean;
 }
 /**
  * Body of POST /api/telemetry/pageview: one page visit. A page outside the server's allowlist, or an unknown client, is counted as other
@@ -2049,6 +2062,44 @@ export interface ChangeRoleRequest {
  */
 export interface PeopleRevokedResponse {
   revoked: number;
+}
+/**
+ * One hidden meme as the admin list shows it
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "HiddenImage".
+ */
+export interface HiddenImage {
+  imageId: string;
+  /**
+   * The admin-only picture; null when this database has no such image
+   */
+  imageUrl: string | null;
+  note: string | null;
+  hiddenAt: string;
+  /**
+   * Display name; null when the account is not in this database
+   */
+  hiddenBy: string | null;
+}
+/**
+ * GET /api/hidden-images: the hidden memes, newest first
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "HiddenImagePage".
+ */
+export interface HiddenImagePage {
+  items: HiddenImage[];
+  nextCursor: string | null;
+}
+/**
+ * POST /api/images/meme/{id}/hide: why, for the admin list (optional)
+ *
+ * This interface was referenced by `AllSchema`'s JSON-Schema
+ * via the `definition` "HideImageRequest".
+ */
+export interface HideImageRequest {
+  note?: string | null;
 }
 /**
  * One suggestion of the signed-in contributor (a note replacement, a flag suggestion or an uploaded file); never another person's. `decision` is null until the owner has decided this exact payload (A5)

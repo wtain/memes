@@ -67,7 +67,9 @@ fun EnvironmentManagerScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var editingEnv by remember { mutableStateOf<BackendEnvironment?>(null) }
 
-    LaunchedEffect(Unit) { viewModel.checkAllHealth() }
+    // Keyed by the addresses: the list is still empty on the first composition.
+    val addresses = environments.map { it.environment.id to it.environment.baseUrl }
+    LaunchedEffect(addresses) { viewModel.checkAllHealth() }
 
     LaunchedEffect(uiState.error) {
         if (uiState.error != null) {

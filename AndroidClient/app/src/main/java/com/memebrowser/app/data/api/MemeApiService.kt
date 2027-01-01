@@ -2,7 +2,6 @@ package com.memebrowser.app.data.api
 
 import com.memebrowser.app.data.model.CapabilitiesResponse
 import com.memebrowser.app.data.model.DescriptionFeedbackResponse
-import com.memebrowser.app.data.model.HealthResponse
 import com.memebrowser.app.data.model.ImageDescription
 import com.memebrowser.app.data.model.Meme
 import com.memebrowser.app.data.model.MemeSearchResponse
@@ -40,9 +39,6 @@ interface MemeApiService {
 
     @PUT("api/images/meme/{id}/unmark_flagged")
     suspend fun unmarkFlagged(@Path("id") id: String): Response<Unit>
-
-    @GET("health")
-    suspend fun health(): HealthResponse
 
     @GET("api/images/flagged")
     suspend fun getFlagged(

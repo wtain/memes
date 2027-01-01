@@ -2,11 +2,13 @@
 Integration tests for HistoryRepository (search_history kind column, delete by query hash).
 Requires a live PostgreSQL instance -- see tests/integration/conftest.py.
 """
+import uuid
+
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from Backend.app.repositories.history_repository import HistoryRepository
-from Storage.models import SearchHistoryTag
+from Storage.models import SearchHistory, SearchHistoryTag
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -78,3 +80,18 @@ async def test_add_returns_the_id_of_the_stored_row(db_session):
     new_id = await repository.add(query="cats", client="web", result_count=1, tags=[])
     await db_session.flush()
     assert [row.id for row in await _list(repository)] == [new_id]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_the_guest_mark_is_stored_and_defaults_to_false(db_session):
+    repository = HistoryRepository(db_session)
+    marked = await repository.add(query="a", client="web", result_count=0, tags=[], guest=True)
+    unmarked = await repository.add(query="b", client="web", result_count=0, tags=[])
+    await db_session.flush()
+    # a row written without the column (an older backend) takes the server default
+    raw = uuid.uuid4()
+    await db_session.execute(text("INSERT INTO search_history (id, client, result_count, kind) VALUES (:id, 'web', 0, 'search')"),
+                             {"id": raw})
+    stored = dict((await db_session.execute(
+        select(SearchHistory.id, SearchHistory.guest).where(SearchHistory.id.in_([marked, unmarked, raw])))).all())
+    assert stored == {marked: True, unmarked: False, raw: False}

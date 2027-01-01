@@ -63,7 +63,7 @@ ssh config (agent), not in this file. Dev database access comes from `environmen
 | `sync.prod.local_port` | local end of the tunnel | 16432 metal, 16434 general, 16436 it |
 | `sync.prod.pg_host`, `sync.prod.pg_port` | Postgres as seen from the VPS (host loopback publish) | `127.0.0.1`, 6432 metal, 6434 general, 6436 it |
 | `sync.prod.api_url` | public base URL for the capabilities call and the HTTPS checks | hostname, owner item |
-| `sync.promote.required_tables` | completeness floor for new images | `[embeddings, ocr_texts]` |
+| `sync.promote.required_tables` | completeness floor for new images | `[embeddings]` |
 | `sync.promote.batch_size`, `sync.promote.digest_workers` | images per prod transaction; digest workers | 500, 2 |
 | `sync.files.batch_mb` | tar batch target (150 to 500) | 300 |
 | `sync.pull.ratings_mode` | `skip` or `mirror` | `skip` |
@@ -134,7 +134,7 @@ steps is in the last column of the table (P = promote, F = files, L = pull, V = 
 | H7 | Not the same server: dev and prod differ in at least one of `(inet_server_addr, port)`, `pg_postmaster_start_time()`, database oid, `pg_control_system().system_identifier` | both | P, V, R |
 | H8 | Id overlap (not liftable): if prod has images, at least half of prod's image ids exist in dev's `images`; a pairing with another environment has overlap 0 | both | P, V, R |
 | H9 | `current_setting('memes.state')` is `serving` (normal) or `seeding` (`--first-seed`) | mode | P, R |
-| H10 | Release: `alembic_version` equal on both sides and `current_setting('memes.revision')` equals the dev working tree's git SHA (a mismatch is a precondition failure; this replaces `--ack-revision`); capabilities are not consulted | both | P, V, R |
+| H10 | Release: `alembic_version` equal on both sides and no prod-relevant path differs between the `current_setting('memes.revision')` commit and the dev working tree, which is clean in those paths ([2026-12-28 spec](../2026-12-28-sync-h10-relevant-paths-design.md); a difference is a precondition failure; this replaces `--ack-revision`); capabilities are not consulted | both | P, V, R |
 
 Database settings (set on the prod database by the roles: `memes.environment` and `memes.state` by the owner role in `provision.sh`, P5d; `memes.revision` at every release,
 release runbook step 3): `memes.environment` = `<env>`; `memes.state` = `seeding` while the database is being first-seeded without HNSW/GIN indexes, `serving` once the owner

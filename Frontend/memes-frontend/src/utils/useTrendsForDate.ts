@@ -6,7 +6,7 @@ type State =
   | { status: "loading" }
   | { status: "no-data" }
   | { status: "done"; entries: TrendEntry[]; runDate: string }
-  | { status: "error"; message: string }
+  | { status: "error" }
 
 export function useTrendsForDate(date: string | null, memesApi: MemesApi): State {
   const [state, setState] = useState<State>({ status: "loading" })
@@ -28,7 +28,7 @@ export function useTrendsForDate(date: string | null, memesApi: MemesApi): State
       } catch (err) {
         if (lastDateRef.current !== currentDate) return
         const msg: string = err instanceof Error ? err.message : String(err)
-        setState(msg.includes("404") ? { status: "no-data" } : { status: "error", message: msg })
+        setState({ status: msg.includes("404") ? "no-data" : "error" })
       }
     })()
   }, [date, memesApi])

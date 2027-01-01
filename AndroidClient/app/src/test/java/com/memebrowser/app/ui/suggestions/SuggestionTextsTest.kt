@@ -21,7 +21,10 @@ class SuggestionTextsTest {
         payload: Map<String, String> = emptyMap(),
         decision: Decision? = null,
         imageId: String? = image,
-    ) = ContributionView("c-1", kind, imageId, status, "2026-12-01T00:00:00Z", "2026-12-01T00:00:00Z", payload, decision)
+        hasPicture: Boolean = imageId != null,
+    ) = ContributionView(
+        "c-1", kind, imageId, status, "2026-12-01T00:00:00Z", "2026-12-01T00:00:00Z", payload, decision, hasPicture,
+    )
 
     private fun decided(result: DecisionResult, comment: String? = null) = Decision(result, comment, "2026-12-02T00:00:00Z")
 
@@ -160,6 +163,12 @@ class SuggestionTextsTest {
     fun `an image id that is not a uuid shows no image`() {
         assertNull(suggestionRow(view(ContributionKind.NOTE, imageId = "../admin?x=1")).imageId)
         assertNull(suggestionRow(view(ContributionKind.NOTE, imageId = null)).imageId)
+    }
+
+    @Test
+    fun `a meme without a picture link shows no image`() {
+        assertNull(suggestionRow(view(ContributionKind.NOTE, hasPicture = false)).imageId)
+        assertNull(suggestionRow(view(ContributionKind.FLAG, hasPicture = false)).imageId)
     }
 
     // --- sheets ---

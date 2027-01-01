@@ -7,13 +7,16 @@ file, no test exercised ImageService.get_similar's actual branching logic
 404s) - test_images_endpoints.py mocks ImageService wholesale, and the
 integration tests call ImageRepository directly, never through the service.
 """
+import base64
 import uuid
 import pytest
-from datetime import datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from fastapi import HTTPException
 
+from Backend.app.services.abuse import current_guest
+from Backend.app.services import image_service as image_service_module
 from Backend.app.services.image_service import ImageService
 
 
@@ -498,6 +501,19 @@ class TestDescriptionNoteService:
         result = await service.get_meme("image-1")
 
         assert result.descriptionNote == "a cat wearing a hat"
+
+    async def test_get_meme_leaves_the_note_and_file_name_out_for_a_guest(self, service, mock_repo):
+        mock_repo.get_meme_data.return_value = ("file.jpg", ["text"], [("topic", "work")])
+        mock_repo.get_is_flagged.return_value = False
+        mock_repo.get_description_note.return_value = "a cat wearing a hat"
+        token = current_guest.set(True)
+        try:
+            result = await service.get_meme("image-1")
+        finally:
+            current_guest.reset(token)
+
+        assert result.descriptionNote is None
+        assert (result.originalFileName, result.text, result.tags[0].name) == (None, ["text"], "work")
 
     async def test_get_meme_with_no_note_leaves_field_none(self, service, mock_repo):
         mock_repo.get_meme_data.return_value = ("file.jpg", [], [])
@@ -1077,6 +1093,15 @@ class TestTrendingCursor:
         for bad in ("not base64 at all!", valid[:-6], valid[:10], relevance, recency, "e30="):
             assert ImageService._decode_trending_cursor(bad) == (None, None, None), bad
 
+    def test_a_trending_cursor_the_database_would_refuse_restarts_at_page_one(self):
+        created_at = datetime(2026, 1, 1)
+        for bad in (
+            ImageService._encode_trending_cursor(2 ** 31, created_at, uuid.uuid4()),
+            ImageService._encode_trending_cursor(7, created_at.replace(tzinfo=timezone.utc), uuid.uuid4()),
+            base64.urlsafe_b64encode(b"[" * 100_000).decode(),
+        ):
+            assert ImageService._decode_trending_cursor(bad) == (None, None, None), bad[:60]
+
 
 class TestTrendingWindowCursor:
     def test_window_cursor_round_trips_and_is_rejected_by_the_all_time_decoder(self):
@@ -1306,3 +1331,26 @@ class TestRowsWithoutInlineText:
         ]
         assert response.hasNext is True
         assert response.nextCursor == ImageService._encode_cursor(rows[1])
+
+
+class TestGuestActivityTimes:
+    """A guest gets the counts, never when something was last saved or shown (with few users that dates a person's action)."""
+
+    @pytest.mark.parametrize("guest", [True, False])
+    async def test_last_saved_and_last_shown(self, service, mock_repo, monkeypatch, guest):
+        when = datetime(2026, 11, 1, 12, 0, 0, tzinfo=timezone.utc)
+        saves, impressions = AsyncMock(), AsyncMock()
+        saves.summary.return_value = (2, when)
+        impressions.summary.return_value = (5, 3, when)
+        monkeypatch.setattr(image_service_module, "MemeSaveRepository", lambda session: saves)
+        monkeypatch.setattr(image_service_module, "MemeImpressionRepository", lambda session: impressions)
+        image_id = str(uuid.uuid4())
+        token = current_guest.set(guest)
+        try:
+            saved = await service.get_saves(image_id)
+            shown = await service.get_impressions(image_id)
+        finally:
+            current_guest.reset(token)
+
+        assert (saved.count, shown.count, shown.countWindow) == (2, 5, 3)
+        assert (saved.lastSavedAt is None, shown.lastShownAt is None) == (guest, guest)

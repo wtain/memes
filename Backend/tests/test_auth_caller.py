@@ -10,18 +10,26 @@ import hashlib
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import Depends, FastAPI, Response
 from fastapi.testclient import TestClient
 
 import config.stage
-from Backend.app import stage_policy
+from Backend.app import observability, stage_policy
+from Backend.app.api import images as images_api
 from Backend.app.auth import caller as caller_module
 from Backend.app.auth import sessions as sessions_module
 from Backend.app.auth.roles import Caller
 from Backend.app.auth.sessions import SESSION_COOKIE, clear_session_cookie
-from Backend.app.stage_policy import ANON, ROUTE_POLICY, USER, clear_policy_cache, current_caller, make_router
+from Backend.app.middleware import ClientContextMiddleware
+from Backend.app.observability import metrics
+from Backend.app.services import abuse, history_recorder, impression_recorder
+from Backend.app.services import image_service as image_service_module
+from Backend.app.services.image_service import ImageService
+from Backend.app.stage_policy import ANON, GUEST, ROUTE_POLICY, USER, clear_policy_cache, current_caller, make_router
 
 OWN_ORIGIN = "https://general.example.invalid"
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
@@ -390,3 +398,314 @@ def test_real_origins_setting_empty_refuses_every_cookie_write(client, store, mo
     response = client.post("/api/auth-test/user", headers={"Origin": OWN_ORIGIN})
     assert response.status_code == (200 if own_passes else 403)
     assert client.get("/api/auth-test/user").status_code == 200   # reads are never refused
+
+
+# guest access (#342): a GUEST route always resolves the caller; an anonymous one is served under the guest limit in guest mode
+
+GUEST_URL = "/api/guest-test/read"
+
+
+@pytest.fixture
+def guest_app(monkeypatch, store):
+    """Client factory: `guest_app(mode)` is a prod app with one GUEST route (GET and POST) and prod's 90 guest reads a minute."""
+    class Values:
+        def __init__(self, values):
+            self.values = values
+
+        def get(self, key, default=None):
+            return self.values.get(key, default)
+
+    def build(mode):
+        monkeypatch.setattr(config.stage, "STAGE", "prod")
+        monkeypatch.setattr(stage_policy, "settings", Values({"auth.anonymous_access": mode}))
+        monkeypatch.setattr(abuse, "settings", Values({"abuse.guest_reads_per_min": 90}))
+        for method in ("GET", "POST"):
+            monkeypatch.setitem(ROUTE_POLICY, (method, GUEST_URL), GUEST)
+        clear_policy_cache()
+        router = make_router(prefix="/guest-test")
+
+        def read(caller: Caller = Depends(current_caller)):   # a sync handler: runs in a worker thread with a copied context
+            return {"role": caller.role.name, "via": caller.via, "guest": abuse.current_guest.get()}
+
+        router.get("/read")(read)
+        router.post("/read")(read)
+        app = FastAPI()
+        app.add_middleware(ClientContextMiddleware)
+        app.include_router(router, prefix="/api")
+        return TestClient(app, base_url="https://testserver")
+
+    # a frozen clock, so that the bucket does not refill while a test counts to 90
+    monkeypatch.setattr(abuse.limiter("guest_read"), "_clock", lambda: 1000.0)
+    abuse.reset_limiters()
+    yield build
+    abuse.reset_limiters()
+    clear_policy_cache()
+
+
+def test_the_91st_guest_read_is_429_and_signed_in_callers_are_unaffected(guest_app, store):
+    client = guest_app("guest")
+    store.add("tok")
+    # signed-in reads first: they spend nothing of the address's guest budget
+    for _ in range(100):
+        assert client.get(GUEST_URL, headers={"Authorization": "Bearer tok"}).status_code == 200
+    assert len(abuse.limiter("guest_read")) == 0
+    guests = [client.get(GUEST_URL) for _ in range(91)]
+    assert [r.status_code for r in guests] == [200] * 90 + [429]
+    assert guests[0].json() == {"role": "ANONYMOUS", "via": "none", "guest": True}
+    assert guests[-1].headers["retry-after"] == "60"
+    # and the same address still reads when signed in, by bearer and by cookie, unmarked
+    assert client.get(GUEST_URL, headers={"Authorization": "Bearer tok"}).json() == {"role": "USER", "via": "bearer", "guest": False}
+    client.cookies.set(SESSION_COOKIE, "tok")
+    assert client.get(GUEST_URL).json() == {"role": "USER", "via": "cookie", "guest": False}
+
+
+@pytest.mark.parametrize("kwargs", [
+    None, {"expires_at": NOW - timedelta(seconds=1)}, {"revoked_at": NOW}, {"user": FakeUser(status="disabled")},
+], ids=["forged", "expired", "revoked", "disabled"])
+@pytest.mark.parametrize("via", ["cookie", "bearer"])
+def test_a_token_without_a_session_is_served_and_charged_as_a_guest(guest_app, store, via, kwargs):
+    client = guest_app("guest")
+    if kwargs is not None:
+        store.add("stale", **kwargs)
+    headers = {"Authorization": "Bearer stale"} if via == "bearer" else {"Cookie": f"{SESSION_COOKIE}=stale"}
+    responses = [client.get(GUEST_URL, headers=headers) for _ in range(91)]
+    assert [r.status_code for r in responses] == [200] * 90 + [429]
+    assert responses[0].json() == {"role": "ANONYMOUS", "via": "none", "guest": True}
+    assert len(store.lookups) == 91
+
+
+def test_a_guest_without_a_token_costs_no_lookup(guest_app, store):
+    assert guest_app("guest").get(GUEST_URL).status_code == 200
+    assert store.lookups == []
+
+
+def test_closed_mode_refuses_anonymous_callers_and_charges_nobody(guest_app, store):
+    client = guest_app("closed")
+    store.add("tok")
+    for headers in ({}, {"Authorization": "Bearer forged"}):
+        response = client.get(GUEST_URL, headers=headers)
+        assert response.status_code == 401 and response.json() == {"detail": "Not authenticated"}
+    assert client.get(GUEST_URL, headers={"Authorization": "Bearer tok"}).json()["guest"] is False
+    assert len(abuse.limiter("guest_read")) == 0
+
+
+@pytest.mark.parametrize("mode", ["closed", "guest"])
+def test_a_failed_lookup_on_a_guest_route_is_503_not_a_guest(guest_app, store, mode):
+    client = guest_app(mode)
+    store.fail_with = RuntimeError("db down")
+    assert client.get(GUEST_URL, headers={"Authorization": "Bearer tok"}).status_code == 503
+    assert len(abuse.limiter("guest_read")) == 0
+
+
+def test_a_cross_site_cookie_write_is_still_403_in_guest_mode(guest_app, store):
+    client = guest_app("guest")
+    assert client.post(GUEST_URL).status_code == 200
+    response = client.post(GUEST_URL, headers={"Cookie": f"{SESSION_COOKIE}=stale", "Origin": "https://evil.example"})
+    assert response.status_code == 403 and response.json() == {"detail": "Bad origin"}
+
+
+def test_guest_mode_wrong_method_is_the_closed_answer_and_uncharged(guest_app, store):
+    client = guest_app("guest")
+    response = client.delete(GUEST_URL)
+    assert response.status_code == 401 and response.headers.get("allow") is None
+    assert len(abuse.limiter("guest_read")) == 0
+
+
+# the guest mark in the recorded rows (#342): the real GET /api/images and /similar handlers behind the real gate
+
+@pytest.fixture
+def recording_app(monkeypatch, store):
+    """A prod app with the two recording GUEST routes; returns (client, history rows, impression rows) as they would be inserted."""
+    history, impressions = [], []
+
+    class Values:
+        def __init__(self, values):
+            self.values = values
+
+        def get(self, key, default=None):
+            return self.values.get(key, default)
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        def begin(self):
+            return self
+
+        def begin_nested(self):
+            return self
+
+        def add(self, record):
+            history.append(record)
+
+        async def execute(self, statement, rows):
+            impressions.extend(rows)
+
+        async def flush(self):
+            pass
+
+        async def commit(self):
+            pass
+
+    monkeypatch.setattr(config.stage, "STAGE", "prod")
+    monkeypatch.setattr(stage_policy, "settings", Values({"auth.anonymous_access": "guest"}))
+    monkeypatch.setattr(abuse, "settings", Values({}))
+    monkeypatch.setattr(history_recorder, "AsyncSessionLocal", Session)
+    monkeypatch.setattr(impression_recorder, "impressions_enabled", lambda: True)
+    monkeypatch.setattr(image_service_module, "outcomes_enabled", lambda: False)
+    monkeypatch.setattr(ImageService, "_fill_texts_and_tags", AsyncMock())
+    image = SimpleNamespace(id=uuid.uuid4(), filename="a.jpg", flagged=False, created_at=datetime(2026, 1, 1), score=None)
+    repo = AsyncMock()
+    repo.session = Session()
+    repo.search.return_value = ([image], {})
+    repo.get_embedding.return_value = [0.0]
+    repo.get_similar.return_value = [(image.id, 0.1, image.filename, False)]
+    clear_policy_cache()
+    router = make_router(prefix="/images")
+    router.get("")(images_api.get_images)
+    router.get("/{image_id}/similar")(images_api.get_similar_images)
+    router.get("/meme/{image_id}")(images_api.get_meme)
+    app = FastAPI()
+    app.add_middleware(ClientContextMiddleware)
+    app.include_router(router, prefix="/api")
+    app.dependency_overrides[images_api.get_image_service] = lambda: ImageService(repo, AsyncMock(), AsyncMock())
+    abuse.reset_limiters()
+    yield TestClient(app, base_url="https://testserver"), history, impressions, repo
+    abuse.reset_limiters()
+    clear_policy_cache()
+
+
+def test_a_guest_search_and_similar_view_are_marked_and_signed_in_ones_are_not(recording_app, store):
+    client, history, impressions, _ = recording_app
+    store.add("tok")
+    signed_in = {"Authorization": "Bearer tok"}
+    for headers in ({}, signed_in, {}):     # the same app: the mark of one request does not reach the next
+        assert client.get("/api/images", params={"q": "cat"}, headers=headers).status_code == 200
+        assert client.get(f"/api/images/{uuid.uuid4()}/similar", headers=headers).status_code == 200
+    assert [row.guest for row in history] == [True, False, True]
+    assert [(row["surface"], row["guest"]) for row in impressions] == [
+        ("search", True), ("similar", True), ("search", False), ("similar", False), ("search", True), ("similar", True)]
+
+
+def test_a_guest_over_the_recording_budget_is_served_but_not_recorded(recording_app, store, monkeypatch):
+    client, history, impressions, _ = recording_app
+    store.add("tok")
+    monkeypatch.setattr(abuse.settings, "values", {"abuse.guest_recording_per_min": 2, "abuse.recording_per_min": 100})
+
+    def search(headers=None):
+        response = client.get("/api/images", params={"q": "cat"}, headers=headers or {})
+        assert response.status_code == 200 and len(response.json()["items"]) == 1
+
+    for _ in range(3):
+        search()
+    assert (len(history), len(impressions)) == (1, 1)     # one history row and one impression row spent the two tokens
+    for _ in range(3):
+        search({"Authorization": "Bearer tok"})
+    assert [row.guest for row in history] == [True, False, False, False]
+    assert [row["guest"] for row in impressions] == [True, False, False, False]
+
+
+# the guest request metric (#342): only guest requests that passed both limits count
+
+def guest_counts() -> tuple[float, float]:
+    """(read, search) of guest_requests_total."""
+    values = {s.labels["kind"]: s.value for f in metrics.GUEST_REQUESTS.collect() for s in f.samples
+              if s.name.endswith("_total")}
+    return values.get("read", 0.0), values.get("search", 0.0)
+
+
+def counted(action) -> tuple[float, float]:
+    before = guest_counts()
+    action()
+    after = guest_counts()
+    return after[0] - before[0], after[1] - before[1]
+
+
+@pytest.fixture
+def metrics_on(monkeypatch):
+    monkeypatch.setattr(observability, "enabled", lambda: True)
+
+
+def test_served_guest_reads_are_counted_refused_and_signed_in_ones_are_not(metrics_on, guest_app, store):
+    client = guest_app("guest")
+    store.add("tok")
+    assert counted(lambda: [client.get(GUEST_URL) for _ in range(91)]) == (90, 0)
+    assert counted(lambda: client.get(GUEST_URL, headers={"Authorization": "Bearer tok"})) == (0, 0)
+    assert counted(lambda: guest_app("closed").get(GUEST_URL)) == (0, 0)
+
+
+def test_a_served_guest_search_counts_as_read_and_search(metrics_on, recording_app, store, monkeypatch):
+    client = recording_app[0]
+    store.add("tok")
+    monkeypatch.setattr(abuse.settings, "values", {"abuse.guest_search_per_min": 1, "abuse.max_q_chars": 5})
+
+    def get(**kwargs):
+        return lambda: client.get("/api/images", **kwargs)
+
+    assert counted(get()) == (1, 0)                                          # the browse feed is no search
+    assert counted(get(params={"q": "cat"})) == (1, 1)
+    assert counted(get(params={"q": "cat"})) == (0, 0)                        # 429 by the search limit: neither
+    assert counted(get(params={"q": "too long"})) == (0, 0)                   # 422: not served
+    assert counted(get()) == (1, 0)                                          # no search mark left over
+    assert counted(get(params={"q": "cat"}, headers={"Authorization": "Bearer tok"})) == (0, 0)
+
+
+@pytest.mark.parametrize("source", ["description", "description_note", "description_all"])
+def test_a_guest_description_similar_view_draws_on_the_search_limit(recording_app, store, monkeypatch, source):
+    client = recording_app[0]
+    store.add("tok")
+    monkeypatch.setattr(abuse.settings, "values", {"abuse.guest_search_per_min": 1})
+    for name in ("get_similar_by_description", "get_similar_by_note", "get_similar_by_description_all"):
+        getattr(recording_app[3], name).return_value = []
+    url = f"/api/images/{uuid.uuid4()}/similar"
+    assert [client.get(url, params={"source": source}).status_code for _ in range(2)] == [200, 429]
+    assert [client.get(url).status_code for _ in range(3)] == [200] * 3     # the image source is an indexed cheap read
+    signed_in = {"Authorization": "Bearer tok"}
+    assert [client.get(url, params={"source": source}, headers=signed_in).status_code for _ in range(3)] == [200] * 3
+
+
+# the guest limits are per client address (#342)
+
+FIRST_ADDRESS, SECOND_ADDRESS = ("203.0.113.1", 50000), ("203.0.113.2", 50000)
+SPOOFED = {"X-Forwarded-For": "198.51.100.9"}
+
+
+def client_at(client, address):
+    return TestClient(client.app, base_url="https://testserver", client=address)
+
+
+def test_the_guest_read_limit_is_per_client_address(guest_app, store):
+    client = guest_app("guest")
+    first, second = client_at(client, FIRST_ADDRESS), client_at(client, SECOND_ADDRESS)
+    assert [first.get(GUEST_URL).status_code for _ in range(91)] == [200] * 90 + [429]
+    assert first.get(GUEST_URL, headers=SPOOFED).status_code == 429     # the header is not what names a client
+    assert second.get(GUEST_URL).status_code == 200
+
+
+def test_the_guest_search_limit_is_per_client_address(recording_app, store, monkeypatch):
+    client = recording_app[0]
+    monkeypatch.setattr(abuse.settings, "values", {"abuse.guest_search_per_min": 1})
+    first, second = client_at(client, FIRST_ADDRESS), client_at(client, SECOND_ADDRESS)
+    search = {"url": "/api/images", "params": {"q": "cat"}}
+    assert [first.get(**search).status_code for _ in range(2)] == [200, 429]
+    assert first.get(**search, headers=SPOOFED).status_code == 429
+    assert second.get(**search).status_code == 200
+
+
+def test_an_anonymous_visitor_opens_a_meme_through_the_gate_and_is_not_shown_its_note_or_file_name(recording_app, store):
+    client, repo = recording_app[0], recording_app[3]
+    repo.get_meme_data.return_value = ("a.jpg", ["text"], [])
+    repo.get_is_flagged.return_value = False
+    repo.get_description_note.return_value = "the owner's note"
+    store.add("tok")
+    url = f"/api/images/meme/{uuid.uuid4()}"
+
+    response = client.get(url)
+
+    assert response.status_code == 200
+    assert response.json()["originalFileName"] is None and response.json()["descriptionNote"] is None
+    signed_in = client.get(url, headers={"Authorization": "Bearer tok"}).json()
+    assert signed_in["originalFileName"] == "a.jpg" and signed_in["descriptionNote"] == "the owner's note"

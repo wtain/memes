@@ -9,11 +9,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.lifecycle.SavedStateHandle
+import com.memebrowser.app.data.model.BackendEnvironment
 import com.memebrowser.app.data.repository.EnvironmentRepository
+import com.memebrowser.app.data.repository.EnvironmentWithSelection
 import com.memebrowser.app.data.repository.MemeRepository
 import com.memebrowser.app.data.settings.AppSettingsStore
 import com.memebrowser.app.ui.theme.MemeBrowserTheme
-import com.memebrowser.app.util.androidFakeHealthy
 import com.memebrowser.app.util.androidFakeSearchResponse
 import io.mockk.coEvery
 import io.mockk.every
@@ -42,11 +43,14 @@ class SearchScreenTest {
         repo = mockk(relaxed = true)
         envRepo = mockk(relaxed = true)
         every { envRepo.selectedEnvironmentId } returns MutableStateFlow("env-1")
+        every { envRepo.environmentsWithSelection } returns flowOf(
+            listOf(EnvironmentWithSelection(BackendEnvironment("env-1", "Env", "http://env.example", false), true))
+        )
         settings = mockk(relaxed = true)
         every { settings.resultsPerPage } returns flowOf(20)
         every { settings.gridMinSizeDp } returns flowOf(160)
         coEvery { repo.search(any(), any(), any(), any()) } returns Result.success(androidFakeSearchResponse)
-        coEvery { repo.health() } returns Result.success(androidFakeHealthy)
+        coEvery { repo.healthCheck(any()) } returns Result.success(Unit)
         viewModel = SearchViewModel(SavedStateHandle(), repo, envRepo, settings)
     }
 

@@ -1,13 +1,13 @@
 """Pure-ASGI middlewares of the backend (no BaseHTTPMiddleware: they must see the raw `receive` stream).
 
-ClientContextMiddleware: puts the client address into a context variable (Backend/app/services/abuse.py).
+ClientContextMiddleware: puts the client address into a context variable and clears the guest mark (Backend/app/services/abuse.py).
 BodyLimitMiddleware: charges the per-client bug-report rate limit and bounds the request body of /api/bug-reports before any
 multipart parsing (P5a-5); the same bound (without the charge) for the telemetry beacon and for POST /api/contributions/uploads (A6).
 """
 import json
 
 from Backend.app.services.abuse import (count_refusal, BUG_REPORT_CHARGED, UNKNOWN_CLIENT, allow_client, bug_report_body_limit_bytes,
-                                        current_client, normalize_client)
+                                        current_client, current_guest, normalize_client)
 
 BUG_REPORT_PATH = "/api/bug-reports"
 CONTRIBUTION_UPLOAD_PATH = "/api/contributions/uploads"   # auth A6: bound by contributions.upload_max_body_mb (413 too_large)
@@ -25,9 +25,11 @@ class ClientContextMiddleware:
             return
         client = scope.get("client")
         token = current_client.set(normalize_client(client[0]) if client else UNKNOWN_CLIENT)
+        guest_token = current_guest.set(False)   # the route gate sets it for an anonymous caller on a GUEST route
         try:
             await self.app(scope, receive, send)
         finally:
+            current_guest.reset(guest_token)
             current_client.reset(token)
 
 
