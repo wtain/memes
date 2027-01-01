@@ -39,6 +39,7 @@ services:
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./entrypoint.sh:/etc/prometheus/entrypoint.sh:ro
+      - ./rules:/etc/prometheus/rules:ro
       - prometheus_data:/prometheus
     tmpfs:
       - /tmp:size=16m,noexec,nosuid
@@ -66,6 +67,9 @@ services:
       - ./prometheus-apps.yml:/etc/prometheus/prometheus.yml:ro
       # One target file per application of another repository (../edge/APPS.md).
       - ${APPS_TARGETS_DIR:-/srv/obs/apps.d}:/etc/prometheus/apps.d:ro
+      - ./rules/apps-default.yml:/etc/prometheus/rules/apps-default.yml:ro
+      # One rule file per application of another repository, written by host/install-rules.sh only.
+      - ${APPS_RULES_DIR:-/srv/obs/rules.d}:/etc/prometheus/rules.d:ro
       - prometheus_apps_data:/prometheus
     mem_limit: 200m
     cpus: 0.25

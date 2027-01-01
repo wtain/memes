@@ -1,0 +1,12 @@
+# What every application registered in /srv/obs/apps.d gets without writing a rule (../../edge/APPS.md). Evaluated by prometheus-apps.
+groups:
+  - name: applications
+    rules:
+      - alert: ApplicationDown
+        # app is the label of the target file; a file without one is still reported
+        expr: label_replace(up{job="apps"} == 0, "app", "unknown", "app", "^$")
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: "an application target is down"
+          description: "No metrics from {{ $labels.instance }} for 10 minutes."

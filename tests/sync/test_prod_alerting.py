@@ -119,3 +119,71 @@ def test_the_message_shows_what_the_alert_says(stack, tmp_path):
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == ("FIRING [critical] shop / it\nBackendDown: the backend <api> is down\nno scrape for 5 minutes\n\n"
                                   "RESOLVED [warning] infra\nHostDiskLow: disk\nfree again")
+
+
+# ---------------------------------------------------------------------------------------------------------------- rules and wiring
+
+RULES = OBS / "rules"
+RULE_TESTS = Path(__file__).resolve().parent / "alert_rules"
+SHIPPED = ("shared", "memes", "apps-default")
+
+
+def load(path):
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def rules_of(name):
+    return [rule for group in load(RULES / f"{name}.yml")["groups"] for rule in group["rules"]]
+
+
+@pytest.mark.parametrize("name,app", [("shared", "infra"), ("memes", "memes"), ("apps-default", None)])
+def test_every_shipped_alert_is_labelled_and_described(name, app):
+    for rule in rules_of(name):
+        assert rule["labels"]["severity"] in ("critical", "warning"), rule["alert"]
+        assert rule["labels"].get("app") == app, rule["alert"]      # apps-default takes it from the target
+        assert rule["annotations"]["summary"] and rule["annotations"]["description"], rule["alert"]
+
+
+@pytest.mark.parametrize("config,files,origin", [
+    ("prometheus.yml", ["/etc/prometheus/rules/shared.yml", "/etc/prometheus/rules/memes.yml"], "memes"),
+    ("prometheus-apps.yml", ["/etc/prometheus/rules/apps-default.yml", "/etc/prometheus/rules.d/*.yml"], "apps"),
+])
+def test_each_prometheus_evaluates_its_rules_and_sends_them_with_its_origin(config, files, origin):
+    cfg = load(OBS / config)
+    assert cfg["rule_files"] == files
+    assert cfg["alerting"]["alertmanagers"] == [{"static_configs": [{"targets": ["alertmanager:9093"]}]}]
+    assert cfg["alerting"]["alert_relabel_configs"] == [{"target_label": "origin", "replacement": origin}]
+    assert "external_labels" not in cfg["global"]      # it would change what remote_read returns
+
+
+def test_the_rule_files_are_mounted(stack):
+    assert "./rules:/etc/prometheus/rules:ro" in stack["services"]["prometheus"]["volumes"]
+    apps = stack["services"]["prometheus-apps"]["volumes"]
+    assert "./rules/apps-default.yml:/etc/prometheus/rules/apps-default.yml:ro" in apps
+    assert "${APPS_RULES_DIR:-/srv/obs/rules.d}:/etc/prometheus/rules.d:ro" in apps
+
+
+def promtool(stack, *args):
+    return docker("run", "--rm", "--network", "none", "-v", f"{RULES}:/rules:ro", "-v", f"{RULE_TESTS}:/tests:ro",
+                  "--entrypoint", "promtool", stack["services"]["prometheus"]["image"], *args)
+
+
+@needs_docker
+@pytest.mark.parametrize("name", SHIPPED)
+def test_promtool_checks_the_shipped_rules(stack, name):
+    out = promtool(stack, "check", "rules", f"/rules/{name}.yml")
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+@needs_docker
+@pytest.mark.parametrize("name", SHIPPED)
+def test_the_rules_fire_and_stay_quiet_as_described(stack, name):
+    out = promtool(stack, "test", "rules", f"/tests/{name}.test.yml")
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_every_shipped_alert_has_a_rule_test():
+    for name in SHIPPED:
+        text = (RULE_TESTS / f"{name}.test.yml").read_text(encoding="utf-8")
+        for rule in rules_of(name):
+            assert f'alertname="{rule["alert"]}"' in text, rule["alert"]

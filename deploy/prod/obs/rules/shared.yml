@@ -1,0 +1,64 @@
+# Alerts about the host and the monitoring itself, evaluated by the monitoring Prometheus. Every alert carries app and severity; the
+# summaries and descriptions go to Telegram, so they hold no private text (docs/observability.md).
+groups:
+  - name: watchdog
+    rules:
+      # Always firing; Alertmanager forwards it to the heartbeat service. It stops while Telegram refuses notifications, so that an alert
+      # nobody can receive is reported by that service as a missing heartbeat.
+      - alert: Watchdog
+        expr: vector(1) unless on() (increase(alertmanager_notifications_failed_total{integration="telegram"}[15m]) > 0)
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "the alerting chain works"
+          description: "Always firing. The heartbeat service expects it."
+
+  - name: monitoring
+    rules:
+      - alert: MonitoringTargetDown
+        expr: up{job=~"caddy|node|prometheus-apps|alertmanager"} == 0
+        for: 5m
+        labels: {app: infra, severity: critical}
+        annotations:
+          summary: "monitoring target {{ $labels.job }} is down"
+          description: "Prometheus has not reached {{ $labels.instance }} for 5 minutes."
+      - alert: PrometheusRuleFailures
+        expr: increase(prometheus_rule_evaluation_failures_total{job=~"prometheus|prometheus-apps"}[10m]) > 0
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "rules fail to evaluate in {{ $labels.job }}"
+          description: "Rule group {{ $labels.rule_group }}: alerts of it may be missing."
+      - alert: PrometheusReloadFailed
+        expr: prometheus_config_last_reload_successful{job=~"prometheus|prometheus-apps"} == 0
+        for: 5m
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} runs an old configuration"
+          description: "The last reload of configuration or rules failed; the next restart may not start."
+
+  - name: host
+    rules:
+      - alert: HostDiskLow
+        expr: >
+          node_filesystem_avail_bytes{job="node", fstype=~"ext4|xfs"}
+          / node_filesystem_size_bytes{job="node", fstype=~"ext4|xfs"} < 0.15 >= 0.05
+        for: 5m
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "less than 15% of {{ $labels.mountpoint }} is free"
+          description: "Free space: {{ $value | humanizePercentage }}."
+      - alert: HostDiskCritical
+        expr: >
+          node_filesystem_avail_bytes{job="node", fstype=~"ext4|xfs"}
+          / node_filesystem_size_bytes{job="node", fstype=~"ext4|xfs"} < 0.05
+        for: 5m
+        labels: {app: infra, severity: critical}
+        annotations:
+          summary: "less than 5% of {{ $labels.mountpoint }} is free"
+          description: "Free space: {{ $value | humanizePercentage }}. Databases stop writing on a full disk."
+      - alert: HostMemoryLow
+        expr: node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"} < 0.10
+        for: 10m
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "less than 10% of the host memory is available"
+          description: "Available: {{ $value | humanizePercentage }}."

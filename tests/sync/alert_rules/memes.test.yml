@@ -1,0 +1,97 @@
+rule_files: [/rules/memes.yml]
+evaluation_interval: 1m
+tests:
+  - name: 'backend down'
+    interval: 1m
+    input_series:
+      - series: 'up{job="backend", env="it"}'
+        values: '0x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="BackendDown"}'
+        eval_time: 4m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="BackendDown"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="BackendDown", alertstate="firing", app="memes", severity="critical", job="backend", env="it"}'
+            value: 1
+  - name: 'backend up'
+    interval: 1m
+    input_series:
+      - series: 'up{job="backend", env="it"}'
+        values: '1x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="BackendDown"}'
+        eval_time: 6m
+        exp_samples: []
+  - name: 'database down'
+    interval: 1m
+    input_series:
+      - series: 'pg_up{job="postgres", env="it", instance="p:9187"}'
+        values: '0x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="DatabaseDown"}'
+        eval_time: 4m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="DatabaseDown"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="DatabaseDown", alertstate="firing", app="memes", severity="critical", job="postgres", env="it", instance="p:9187"}'
+            value: 1
+  - name: 'exporter down'
+    interval: 1m
+    input_series:
+      - series: 'up{job="postgres", env="it", instance="p:9187"}'
+        values: '0x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="DatabaseDown"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="DatabaseDown", alertstate="firing", app="memes", severity="critical", job="postgres", env="it", instance="p:9187"}'
+            value: 1
+  - name: 'database up'
+    interval: 1m
+    input_series:
+      - series: 'pg_up{job="postgres", env="it"}'
+        values: '1x10'
+      - series: 'up{job="postgres", env="it"}'
+        values: '1x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="DatabaseDown"}'
+        eval_time: 6m
+        exp_samples: []
+  - name: '10 percent errors of 20 requests'
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="backend", env="it", route="/x", method="GET", status_class="5xx"}'
+        values: '0+0.2x30'
+      - series: 'http_requests_total{job="backend", env="it", route="/x", method="GET", status_class="2xx"}'
+        values: '0+1.8x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="BackendErrors"}'
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="BackendErrors", alertstate="firing", app="memes", severity="warning", env="it"}'
+            value: 1
+  - name: '19 requests are too few'
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="backend", env="it", route="/x", method="GET", status_class="5xx"}'
+        values: '0+0.2x30'
+      - series: 'http_requests_total{job="backend", env="it", route="/x", method="GET", status_class="2xx"}'
+        values: '0+1.7x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="BackendErrors"}'
+        eval_time: 15m
+        exp_samples: []
+  - name: '5 percent is not above 5 percent'
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="backend", env="it", route="/x", method="GET", status_class="5xx"}'
+        values: '0+1x30'
+      - series: 'http_requests_total{job="backend", env="it", route="/x", method="GET", status_class="2xx"}'
+        values: '0+19x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="BackendErrors"}'
+        eval_time: 15m
+        exp_samples: []

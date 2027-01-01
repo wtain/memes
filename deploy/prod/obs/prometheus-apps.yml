@@ -4,6 +4,19 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+# Alerts go to the Alertmanager of this project; origin tells the two Prometheus apart there. It is added to alerts only: as an
+# external label it would also change what remote_read returns.
+rule_files:
+  - /etc/prometheus/rules/apps-default.yml
+  - /etc/prometheus/rules.d/*.yml
+alerting:
+  alert_relabel_configs:
+    - target_label: origin
+      replacement: apps
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 scrape_configs:
   # Applications of other repositories (edge/APPS.md), one target file each in /srv/obs/apps.d, re-read while running. Prometheus
   # is not on their network: it asks the relay of the edge Caddy, http://caddy:9181/<service>:<port>/metrics. The `env` label

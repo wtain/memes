@@ -1,0 +1,37 @@
+rule_files: [/rules/apps-default.yml]
+evaluation_interval: 1m
+tests:
+  - name: 'an application down'
+    interval: 1m
+    input_series:
+      - series: 'up{job="apps", app="blog", instance="blog-web:8000"}'
+        values: '0x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationDown"}'
+        eval_time: 9m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationDown"}'
+        eval_time: 11m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ApplicationDown", alertstate="firing", app="blog", severity="critical", job="apps", instance="blog-web:8000"}'
+            value: 1
+  - name: 'a target file without an app label'
+    interval: 1m
+    input_series:
+      - series: 'up{job="apps", instance="x-web:8000"}'
+        values: '0x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationDown"}'
+        eval_time: 11m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ApplicationDown", alertstate="firing", app="unknown", severity="critical", job="apps", instance="x-web:8000"}'
+            value: 1
+  - name: 'an application up'
+    interval: 1m
+    input_series:
+      - series: 'up{job="apps", app="blog", instance="blog-web:8000"}'
+        values: '1x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationDown"}'
+        eval_time: 11m
+        exp_samples: []
