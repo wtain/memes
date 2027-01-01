@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 import coil.compose.AsyncImage
 import com.memebrowser.app.data.api.PLACEHOLDER_BASE_URL
 import com.memebrowser.app.data.model.Meme
@@ -41,9 +42,22 @@ fun MemeGrid(
     onMemeClick: (String) -> Unit,
     onLoadMore: () -> Unit,
     minCellSizeDp: Int = 160,
-    showFlaggedBadge: Boolean = false
+    showFlaggedBadge: Boolean = false,
+    /** The image last viewed from this list: scrolled to once, unless it is already visible. */
+    scrollToId: String? = null,
+    onScrolled: () -> Unit = {}
 ) {
     val gridState = rememberLazyGridState()
+
+    LaunchedEffect(scrollToId) {
+        if (scrollToId == null) return@LaunchedEffect
+        val index = items.indexOfFirst { it.id == scrollToId }
+        if (index >= 0) {
+            val layout = snapshotFlow { gridState.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
+            if (layout.visibleItemsInfo.none { it.index == index }) gridState.scrollToItem(index)
+        }
+        onScrolled()
+    }
 
     LaunchedEffect(gridState) {
         snapshotFlow { gridState.layoutInfo }

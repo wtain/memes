@@ -25,7 +25,7 @@ object PageviewDestinations {
     /** Every route pattern declared in NavGraph; keep in sync when adding a destination. */
     val NAV_ROUTES: List<String> = listOf(
         "search",
-        "detail/{memeId}?source={source}&searchId={searchId}",
+        "detail/{memeId}?searchId={searchId}",
         "flagged", "environments", "sync", "upload", "settings", "about", "trends", "statistics",
         "recommendations?q={query}"
     )

@@ -30,7 +30,7 @@ class UnreachableScreenTest {
     fun failedCustomEnvironmentShowsTheUnreachableScreen() {
         assertTrue(showUnreachable(CapabilitiesStatus.Failed, "custom-uuid", "search"))
         assertTrue(showUnreachable(CapabilitiesStatus.Failed, "custom-uuid", null))
-        assertTrue(showUnreachable(CapabilitiesStatus.Failed, "custom-uuid", "detail/{memeId}?source={source}&searchId={searchId}"))
+        assertTrue(showUnreachable(CapabilitiesStatus.Failed, "custom-uuid", "detail/{memeId}?searchId={searchId}"))
     }
 
     @Test

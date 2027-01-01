@@ -1,6 +1,8 @@
 # Android: swipe between adjacent results in the image view
 
-Status: draft
+Status: implementation
+
+Plan: docs/superpowers/plans/2027-01-02-android-swipe-between-results.md
 
 Issue: https://github.com/wtain/memes/issues/373
 

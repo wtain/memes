@@ -13,10 +13,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -34,13 +36,19 @@ import com.memebrowser.app.ui.capabilities.showUnreachable
 import com.memebrowser.app.ui.detail.MemeDetailScreen
 import com.memebrowser.app.ui.environment.EnvironmentManagerScreen
 import com.memebrowser.app.ui.flagged.FlaggedScreen
+import com.memebrowser.app.ui.flagged.FlaggedViewModel
 import com.memebrowser.app.ui.recommendations.RecommendationsScreen
+import com.memebrowser.app.ui.recommendations.RecommendationsViewModel
+import com.memebrowser.app.ui.results.ResultList
+import com.memebrowser.app.ui.results.asResultList
 import com.memebrowser.app.ui.search.SearchScreen
+import com.memebrowser.app.ui.search.SearchViewModel
 import com.memebrowser.app.ui.settings.SettingsScreen
 import com.memebrowser.app.ui.settings.accountRow
 import com.memebrowser.app.ui.update.StartupUpdateDialogHost
 import com.memebrowser.app.ui.statistics.StatisticsScreen
 import com.memebrowser.app.ui.suggestions.MySuggestionsScreen
+import com.memebrowser.app.ui.suggestions.MySuggestionsViewModel
 import com.memebrowser.app.ui.sync.SyncScreen
 import com.memebrowser.app.ui.trends.TrendsScreen
 import com.memebrowser.app.ui.upload.UploadScreen
@@ -50,6 +58,25 @@ import java.net.URLEncoder
 private const val NAV_FADE_MS = 120
 
 private val EXTERNAL_ROUTES = setOf("sync")
+
+private const val RECOMMENDATIONS_ROUTE = "recommendations?q={query}"
+
+/** Set on a list's back stack entry by the image screen: the list scrolls to this image when it is back on screen. */
+private const val LAST_VIEWED = "last_viewed"
+
+/** The result list of the screen [entry] shows, from its own view model; null for a screen without one. */
+@Composable
+private fun resultListOf(entry: NavBackStackEntry?): ResultList? = when (entry?.destination?.route) {
+    "search" -> hiltViewModel<SearchViewModel>(entry).let { remember(it) { it.asResultList() } }
+    "flagged" -> hiltViewModel<FlaggedViewModel>(entry).let { remember(it) { it.asResultList() } }
+    "suggestions" -> hiltViewModel<MySuggestionsViewModel>(entry).let { remember(it) { it.asResultList() } }
+    RECOMMENDATIONS_ROUTE -> hiltViewModel<RecommendationsViewModel>(entry).let { remember(it) { it.asResultList() } }
+    else -> null
+}
+
+@Composable
+private fun lastViewedOf(entry: NavBackStackEntry): String? =
+    entry.savedStateHandle.getStateFlow<String?>(LAST_VIEWED, null).collectAsState().value
 
 /**
  * @param requestedRoute a route asked for by the launching intent (the album-sync notification opens "sync"); opened
@@ -111,8 +138,10 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
             popEnterTransition = { fadeIn(tween(NAV_FADE_MS)) },
             popExitTransition = { fadeOut(tween(NAV_FADE_MS)) },
         ) {
-            composable("search") {
+            composable("search") { entry ->
                 SearchScreen(
+                    scrollToId = lastViewedOf(entry),
+                    onScrolled = { entry.savedStateHandle[LAST_VIEWED] = null },
                     onMemeClick = { memeId, searchId ->
                         navController.safeNavigate(
                             if (searchId != null) "detail/$memeId?searchId=$searchId" else "detail/$memeId"
@@ -134,31 +163,30 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
                 )
             }
             // Not in EXTERNAL_ROUTES: only the drawer opens it. The screen shows nothing once the entry is hidden.
-            composable("suggestions") {
+            composable("suggestions") { entry ->
                 MySuggestionsScreen(
+                    scrollToId = lastViewedOf(entry),
+                    onScrolled = { entry.savedStateHandle[LAST_VIEWED] = null },
                     available = visibility.showMySuggestions,
                     onBack = { navController.safePopBackStack() },
                     onMemeClick = { memeId -> navController.safeNavigate("detail/$memeId") },
                 )
             }
             composable(
-                route = "detail/{memeId}?source={source}&searchId={searchId}",
+                route = "detail/{memeId}?searchId={searchId}",
                 arguments = listOf(
                     navArgument("memeId") { type = NavType.StringType },
-                    navArgument("source") { type = NavType.StringType; defaultValue = "image" },
                     navArgument("searchId") { type = NavType.StringType; nullable = true; defaultValue = null }
                 )
             ) { backStack ->
                 val memeId = backStack.arguments!!.getString("memeId")!!
+                val listEntry = remember(backStack) { navController.previousBackStackEntry }
                 MemeDetailScreen(
                     memeId = memeId,
                     visibility = visibility,
                     onBack = { navController.safePopBackStack() },
-                    onNavigateToMeme = { id, source ->
-                        navController.safeNavigate("detail/$id?source=$source") {
-                            popUpTo("detail/{memeId}?source={source}&searchId={searchId}") { inclusive = true }
-                        }
-                    },
+                    resultList = resultListOf(listEntry),
+                    onViewed = { id -> listEntry?.savedStateHandle?.set(LAST_VIEWED, id) },
                     onTagClick = { category, value ->
                         navController.getBackStackEntry("search")
                             .savedStateHandle["pending_tag"] = "$category:$value"
@@ -166,8 +194,10 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
                     }
                 )
             }
-            composable("flagged") {
+            composable("flagged") { entry ->
                 FlaggedScreen(
+                    scrollToId = lastViewedOf(entry),
+                    onScrolled = { entry.savedStateHandle[LAST_VIEWED] = null },
                     onBack = { navController.safePopBackStack() },
                     onMemeClick = { memeId -> navController.safeNavigate("detail/$memeId") }
                 )
@@ -219,14 +249,16 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
                 StatisticsScreen(onBack = { navController.safePopBackStack() })
             }
             composable(
-                route = "recommendations?q={query}",
+                route = RECOMMENDATIONS_ROUTE,
                 arguments = listOf(navArgument("query") {
                     type = NavType.StringType
                     nullable = true
                     defaultValue = null
                 })
-            ) {
+            ) { entry ->
                 RecommendationsScreen(
+                    scrollToId = lastViewedOf(entry),
+                    onScrolled = { entry.savedStateHandle[LAST_VIEWED] = null },
                     onBack = { navController.safePopBackStack() },
                     onMemeClick = { memeId -> navController.safeNavigate("detail/$memeId") }
                 )

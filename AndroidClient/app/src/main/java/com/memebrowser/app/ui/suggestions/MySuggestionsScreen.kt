@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -29,7 +30,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.memebrowser.app.data.api.PLACEHOLDER_BASE_URL
 import com.memebrowser.app.ui.theme.MemeBrowserTheme
+import kotlinx.coroutines.flow.first
 
 /** What the list rows can do; stateless content reports through it. */
 data class MySuggestionsActions(
@@ -65,6 +69,8 @@ fun MySuggestionsScreen(
     available: Boolean,
     onBack: () -> Unit,
     onMemeClick: (String) -> Unit,
+    scrollToId: String? = null,
+    onScrolled: () -> Unit = {},
     viewModel: MySuggestionsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -78,12 +84,20 @@ fun MySuggestionsScreen(
             onShowMore = viewModel::showMore,
             onRetry = viewModel::retry,
         ),
+        scrollToId = scrollToId,
+        onScrolled = onScrolled,
     )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MySuggestionsContent(available: Boolean, state: MySuggestionsUiState, actions: MySuggestionsActions) {
+fun MySuggestionsContent(
+    available: Boolean,
+    state: MySuggestionsUiState,
+    actions: MySuggestionsActions,
+    scrollToId: String? = null,
+    onScrolled: () -> Unit = {},
+) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -116,7 +130,7 @@ fun MySuggestionsContent(available: Boolean, state: MySuggestionsUiState, action
                     Button(onClick = actions.onRetry) { Text(SuggestionTexts.TRY_AGAIN) }
                 }
                 state.rows.isEmpty() -> CenterText(SuggestionTexts.EMPTY, "suggestions_empty")
-                else -> SuggestionList(state, actions)
+                else -> SuggestionList(state, actions, scrollToId, onScrolled)
             }
         }
     }
@@ -135,8 +149,26 @@ private fun CenterText(text: String, tag: String) {
 }
 
 @Composable
-private fun SuggestionList(state: MySuggestionsUiState, actions: MySuggestionsActions) {
+private fun SuggestionList(
+    state: MySuggestionsUiState,
+    actions: MySuggestionsActions,
+    scrollToId: String?,
+    onScrolled: () -> Unit,
+) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToId) {
+        if (scrollToId == null) return@LaunchedEffect
+        val row = state.rows.indexOfFirst { it.imageId == scrollToId }
+        if (row >= 0) {
+            // The error text, when shown, is the first item.
+            val index = row + if (state.error != null) 1 else 0
+            val layout = snapshotFlow { listState.layoutInfo }.first { it.visibleItemsInfo.isNotEmpty() }
+            if (layout.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
+        }
+        onScrolled()
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .testTag("suggestions_list"),

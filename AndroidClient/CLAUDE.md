@@ -93,15 +93,23 @@ instrumented tests cover 29 again).
 ## Architecture notes
 
 ### Detail screen
-`MemeDetailViewModel` fires two parallel coroutines on init — `loadMeme()` and
-`loadSimilar()` — so the main image and similar-images strip load independently.
-A failure in `loadSimilar` is intentionally silent (no error shown to the user).
+`MemeDetailViewModel` shows one image at a time and follows the `HorizontalPager` (`show(id)`). `loadMeme()`,
+`loadSimilar()` and `loadDescriptions()` run in parallel per image, so the image details and similar strip load
+independently; answers for an image already left are dropped. A failure in `loadSimilar` is intentionally silent.
+Spec: `docs/superpowers/specs/2027-01-01-android-swipe-between-results-design.md`.
+
+### Swiping between results
+`NavGraph.resultListOf` adapts the view model of the screen UNDER the detail screen (previous back stack entry) to
+`ResultList` (`ui/results/`), so the list owns items and paging. A new list screen that opens `detail/{id}` needs an
+adapter there, else its images are shown without swiping. The last viewed id goes back through that entry's
+`savedStateHandle` (`last_viewed`) and the list scrolls to it if it is not visible. A swipe hands over from zoom/pan
+inside telephoto, which only a device or emulator can check.
 
 ### Similar images
 Endpoint: `GET /api/images/{id}/similar` → `MemeSearchResponse`.
 Rendered as a horizontal `LazyRow` of 80 dp thumbnails at the bottom of the
-detail bottom sheet. Tapping a thumbnail pushes a new `detail/{id}` destination
-onto the back stack.
+detail bottom sheet. Tapping a thumbnail does not navigate: the similar list becomes the
+swipe list (`openSimilar`), and Back still returns to the list screen.
 
 ### Album sync tracker (A1)
 Epic: `docs/superpowers/specs/2026-11-08-android-ingestion-sync/`; design in its `2026-11-08-a1-tracker-data-layer-design.md`.
