@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react"
 import type { PickerOption } from "../../reply/taxonomy"
 import type { AxisName, QueryProfile } from "../../reply/types"
+import { useI18n } from "../../i18n/useI18n"
 import ValuePicker from "./ValuePicker"
 
 type PendingFocus = { kind: "remove" | "add"; target: string; previousLength: number }
@@ -18,6 +19,7 @@ type Props = {
 }
 
 export default function ChipGroup({ axis, label, values, labelOf, options, maxValues, pickerDisabled = false, onAdd, onRemove }: Props) {
+  const { t } = useI18n()
   const groupRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const pendingFocus = useRef<PendingFocus | null>(null)
@@ -61,14 +63,14 @@ export default function ChipGroup({ axis, label, values, labelOf, options, maxVa
     <div ref={groupRef} className="mb-3" data-axis={axis}>
       <div className="mb-1 text-sm font-medium text-gray-700">{label}</div>
       <ul ref={listRef} tabIndex={-1} aria-label={label} className="flex flex-wrap items-center gap-2">
-        {values.length === 0 && <li className="text-sm text-gray-400">none</li>}
+        {values.length === 0 && <li className="text-sm text-gray-400">{t("reply.chip.none")}</li>}
         {values.map((value, index) => (
           <li key={value.key} className="flex items-center gap-1 rounded-full bg-blue-100 py-1 pl-3 pr-1 text-sm">
             <span>{labelOf(value.key)}</span>
             <button
               type="button"
               data-chip-remove={value.key}
-              aria-label={`Remove ${label.toLowerCase()}: ${labelOf(value.key)}`}
+              aria-label={t("reply.chip.remove", { axis: label.toLowerCase(), value: labelOf(value.key) })}
               onClick={() => remove(value.key, index)}
               className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-blue-200"
             >

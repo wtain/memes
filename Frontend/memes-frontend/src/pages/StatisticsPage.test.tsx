@@ -154,7 +154,8 @@ describe("StatisticsPage", () => {
     await act(async () => { snapshot.reject(new Error("snapshot boom")) })
     await act(async () => { live.reject(new Error("live boom")) })
 
-    expect(screen.getByText("snapshot boom")).toBeTruthy()
+    expect(screen.getByText("Failed to load statistics")).toBeTruthy()
+    expect(screen.queryByText("snapshot boom")).toBeNull()
     expect(screen.queryByText("Loading…")).toBeNull()
   })
 

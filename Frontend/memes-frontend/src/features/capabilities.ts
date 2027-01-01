@@ -4,7 +4,7 @@ export type Role = "anonymous" | "user" | "contributor" | "admin"
 
 export type CapabilitiesSnapshot = { features: CapabilitiesFeatures; role: Role; auth: CapabilitiesAuth }
 
-const DEFAULT_AUTH: CapabilitiesAuth = { googleWebClientId: null, anonymousAccess: "browse" }
+const DEFAULT_AUTH: CapabilitiesAuth = { googleWebClientId: null, anonymousAccess: "closed" }
 
 const ROLES: ReadonlySet<string> = new Set(["anonymous", "user", "contributor", "admin"])
 

@@ -591,3 +591,16 @@ def test_status_lists_both_projects_and_no_secret(tmp_path, capsys):
     assert "https://localhost:18443" in out
     for key in PASSWORD_KEYS + ("POSTGRES_PASSWORD",):
         assert cfg.values[key] not in out
+
+
+@pytest.mark.parametrize("git_at", ["cmd/git.exe", "bin/git.exe", "mingw64/bin/git.exe"])
+def test_git_bash_is_found_wherever_git_on_the_path_lives(tmp_path, monkeypatch, git_at):
+    """Started from Git Bash, `git` is mingw64/bin/git.exe; falling back to plain `bash` there picks up WSL's."""
+    from tools import staging
+
+    root = tmp_path / "Git"
+    for name in (git_at, "bin/bash.exe"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(b"")
+    monkeypatch.setattr(staging.shutil, "which", lambda cmd: str(root / git_at) if cmd == "git" else None)
+    assert staging.git_bash() == (root / "bin" / "bash.exe").as_posix()

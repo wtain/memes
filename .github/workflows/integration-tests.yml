@@ -24,10 +24,13 @@ on:
       - 'tools/staging*.py'
       - 'tools/dev_roles.py'
       - 'tests/tools/**'
+      - 'AndroidClient/scripts/version_code.py'
+      - '.github/workflows/android-release.yml'
       - 'deploy/staging/**'
       - 'deploy/prod/**'
       - 'docs/sync-registry.md'
       - 'docs/schema.md'
+      - 'requirements.txt'
       - '.github/workflows/integration-tests.yml'
   pull_request:
     branches: [ main, develop ]
@@ -52,10 +55,13 @@ on:
       - 'tools/staging*.py'
       - 'tools/dev_roles.py'
       - 'tests/tools/**'
+      - 'AndroidClient/scripts/version_code.py'
+      - '.github/workflows/android-release.yml'
       - 'deploy/staging/**'
       - 'deploy/prod/**'
       - 'docs/sync-registry.md'
       - 'docs/schema.md'
+      - 'requirements.txt'
       - '.github/workflows/integration-tests.yml'
 
 jobs:

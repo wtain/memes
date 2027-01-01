@@ -9,6 +9,7 @@ import { MemesList } from "../components/MemesList"
 import NotFoundButton from "../components/NotFoundButton"
 import { useDebounce } from "../utils/useDebounce"
 import { rememberSearch } from "../home/recentSearches"
+import { useI18n } from "../i18n/useI18n"
 
 type SearchPageProps = {
   memesApi: MemesApi
@@ -17,6 +18,7 @@ type SearchPageProps = {
 
 export default function SearchPage({ memesApi }: SearchPageProps) {
     const [params, setParams] = useSearchParams()
+    const { t } = useI18n()
 
     const { query, filters } = useMemo(
       () => parseSearchParams(params),
@@ -63,7 +65,7 @@ export default function SearchPage({ memesApi }: SearchPageProps) {
                   rememberSearch(query);
                 }
             }}
-            placeholder="Search memes..."
+            placeholder={t("search.placeholder")}
             className="w-full mb-4 rounded-md border px-3 py-2"
           />
 

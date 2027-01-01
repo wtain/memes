@@ -46,10 +46,12 @@ def _shape(connection):
     }
 
 
-def test_the_migration_is_the_single_head_on_top_of_contribution_decisions():
+def test_the_migration_is_in_the_chain_on_top_of_contribution_decisions():
     config = Config(str(ROOT / "Storage" / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "Storage" / "alembic"))
-    assert ScriptDirectory.from_config(config).get_heads() == [REVISION]
+    script = ScriptDirectory.from_config(config)
+    assert REVISION in {r.revision for r in script.walk_revisions()}
+    assert len(script.get_heads()) == 1  # the head itself is asserted by the newest migration's test
     assert _load().down_revision == "f5c8a2d9e316"
 
 

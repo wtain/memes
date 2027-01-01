@@ -3,8 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { createMemoryRouter, Link, MemoryRouter, Route, Routes, RouterProvider } from 'react-router-dom'
 import MemePage from './MemePage'
+import { MemeNotFoundError } from '../api/errors'
 import { makeMockApi, DEFAULT_MOCK_MEME } from '../test/mockApi'
 import { useFeature } from '../features/useFeature'
+import { expectNoLatin, renderRussian } from '../test/russian'
 
 vi.mock('../features/useFeature', async importOriginal => {
   const actual = await importOriginal<typeof import('../features/useFeature')>()
@@ -88,6 +90,14 @@ describe('MemePage', () => {
     expect(api.getMeme).toHaveBeenCalledTimes(3)
   })
 
+  it('says an unknown meme was not found, with no retry', async () => {
+    renderMemePage({ getMeme: vi.fn().mockRejectedValue(new MemeNotFoundError()) })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Meme not found')
+    expect(screen.getByRole('link', { name: 'Back to Explore' })).toHaveAttribute('href', '/explore')
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Could not load this meme')).not.toBeInTheDocument()
+  })
+
   it('a late response for the previous id is ignored', async () => {
     let resolveA: (m: typeof DEFAULT_MOCK_MEME) => void = () => {}
     const getMeme = vi.fn((id: string) =>
@@ -131,5 +141,38 @@ describe('MemePage', () => {
     expect(screen.queryByText('Meme a')).not.toBeInTheDocument()
     await act(async () => { resolveB({ ...DEFAULT_MOCK_MEME, id: 'b' }) })
     expect(await screen.findByText('Meme b')).toBeInTheDocument()
+  })
+})
+
+describe('MemePage in Russian', () => {
+  const meme = { ...DEFAULT_MOCK_MEME, id: 'мем-1' }
+  const router = (getMeme: () => Promise<typeof meme>) => createMemoryRouter(
+    [{ path: '/memes/:id', element: <MemePage memesApi={makeMockApi({ getMeme })} /> }],
+    { initialEntries: ['/memes/мем-1'] },
+  )
+
+  it('leaves no English on the loaded meme', async () => {
+    const { container } = renderRussian(<RouterProvider router={router(() => Promise.resolve(meme))} />)
+    expect(await screen.findByRole('heading', { name: 'Мем мем-1' })).toBeInTheDocument()
+    await act(async () => {})
+    expectNoLatin(container)
+  })
+
+  it('leaves no English on the loading placeholder', () => {
+    const { container } = renderRussian(<RouterProvider router={router(() => new Promise(() => {}))} />)
+    expect(screen.getByText('Загрузка...')).toBeInTheDocument()
+    expectNoLatin(container)
+  })
+
+  it('leaves no English on an unknown meme', async () => {
+    const { container } = renderRussian(<RouterProvider router={router(() => Promise.reject(new MemeNotFoundError()))} />)
+    expect(await screen.findByText('Мем не найден')).toBeInTheDocument()
+    expectNoLatin(container)
+  })
+
+  it('leaves no English on the load error', async () => {
+    const { container } = renderRussian(<RouterProvider router={router(() => Promise.reject(new Error('boom')))} />)
+    expect(await screen.findByRole('link', { name: 'К обзору' })).toBeInTheDocument()
+    expectNoLatin(container)
   })
 })

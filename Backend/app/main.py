@@ -15,6 +15,7 @@ from Storage.db import AsyncSessionLocal, get_async_db, log_pool_bounds
 
 from Backend.app.error_handlers import validation_error_handler
 from Backend.app.api.auth import router as auth_router
+from Backend.app.api.hidden_images import router as hidden_images_router
 from Backend.app.api.people import router as people_router
 from Backend.app.api.contributions import router as contributions_router
 from Backend.app.api.diagnostics import router as diagnostics_router
@@ -34,6 +35,7 @@ from Backend.app.middleware import (BodyLimitMiddleware, ClientContextMiddleware
 from Backend.app.contributions import constants as contribution_constants
 from Backend.app.services.contribution_upload_service import count_upload_body_refusal
 from Backend.app.auth.bootstrap import bootstrap_at_startup, require_auth_secrets
+from Backend.app.auth.web_flow import warn_malformed_android_client_ids
 from Backend.app.prod_startup import verify_environment_marker
 from Backend.app.scheduler import start_scheduler, stop_scheduler
 from Backend.app.services.meme_from_text_pipeline import get_pipeline
@@ -158,6 +160,7 @@ async def lifespan(_app: FastAPI):
     validate_search_settings()  # deliberately uncaught: a bad ranking setting must stop the app from starting
     validate_impression_settings()  # likewise for popularity.impressions.*
     validate_outcome_settings()  # and popularity.search_outcomes.*
+    warn_malformed_android_client_ids()   # a warning only: a typo in an optional setting must not stop the app
     if is_prod():
         log_pool_bounds()   # per process; the container runs several workers, so the database sees workers x this
         require_auth_secrets()   # sign-in cannot work without them; deliberately uncaught
@@ -262,6 +265,7 @@ uvicorn app.main:app --reload --reload-dir app --env-file ../Storage/.env.genera
 """
 app.include_router(auth_router, prefix="/api")
 app.include_router(people_router, prefix="/api")
+app.include_router(hidden_images_router, prefix="/api")
 app.include_router(contributions_router, prefix="/api")
 app.include_router(diagnostics_router, prefix="/api")
 app.include_router(history_router, prefix="/api")

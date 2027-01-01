@@ -1,6 +1,7 @@
 import base64
 import json
 import logging
+import math
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
@@ -13,7 +14,8 @@ from fastapi import HTTPException
 from Backend.app.repositories.duplicate_decisions_repository import DuplicateDecisionsRepository
 from Backend.app.repositories.image_repository import ImageRepository
 from repository.ocr_lemmas import OCRLemmasRepository
-from Backend.app.services.abuse import record_browse_enabled
+from Backend.app.services.abuse import current_guest, record_browse_enabled, visible_file_name
+from Backend.app.services.cursors import cursor_payload, invalid_cursor
 from Backend.app.services.history_recorder import record_history
 from Backend.app.services.impression_recorder import record_impressions
 from Backend.app.services.library_metrics import (
@@ -140,6 +142,9 @@ class ImageService:
         is_search = bool((q or "").strip() or tags)
         search_history_id = None
         if is_search or record_browse_enabled():     # history.record_browse: false on prod, the browse feed writes no row
+            # End the read transaction first: the history row is written on a second connection, and holding this one while
+            # waiting for it lets concurrent searches exhaust the pool. The impressions below take a connection again.
+            await self.repo.session.commit()
             search_history_id = await self._record_history(
                 q=q, client=client, result_count=len(result.items or []), tags=tag_pairs)
         # An unfiltered listing (no query, no facets) is the browse feed, not a search: it is not an impression (S1, M2).
@@ -169,7 +174,7 @@ class ImageService:
             imageUrl=f"/api/images/{row.id}",
             text=[],
             tags=[],
-            originalFileName=row.filename,
+            originalFileName=visible_file_name(row.filename),
             flagged=row.flagged if row.flagged is not None else False,
         )
 
@@ -182,15 +187,19 @@ class ImageService:
             index[str(image_id)].tags.append(MemeTag(name=value, category=key, score=1, source=source))
 
     async def get_meme(self, image_id: str) -> Meme:
+        if await self.repo.get_status(image_id) is None:
+            raise HTTPException(status_code=404, detail="Image not found")
         filename, texts, tags = await self.repo.get_meme_data(image_id)
         is_flagged = await self.repo.get_is_flagged(image_id)
-        note_text = await self.repo.get_description_note(image_id)
+        # The note is the owner's curation text: a visitor who is not signed in is not shown it. "Hidden" means its text only:
+        # search still matches the note's words, and note-derived tags and similar?source=description_note reflect it.
+        note_text = None if current_guest.get() else await self.repo.get_description_note(image_id)
         return Meme(
             id=image_id,
             imageUrl=f"/api/images/{image_id}",
             text=texts,
             tags=[MemeTag(name=value, category=key) for key, value in tags],
-            originalFileName=filename,
+            originalFileName=visible_file_name(filename),
             flagged=is_flagged,
             descriptionNote=note_text,
         )
@@ -276,7 +285,9 @@ class ImageService:
         """Read-only. Saves of the image and of the copies folded into it (S2)."""
         image_uuid = await self._existing_image_uuid(image_id)
         count, last_saved_at = await MemeSaveRepository(self.repo.session).summary(image_uuid)
-        return MemeSaves(imageId=str(image_uuid), count=count, lastSavedAt=last_saved_at)
+        # A guest gets the count only: with few users an exact time dates one person's action.
+        return MemeSaves(imageId=str(image_uuid), count=count,
+                         lastSavedAt=None if current_guest.get() else last_saved_at)
 
     async def get_impressions(self, image_id: str) -> MemeImpressions:
         """Read-only. Search impressions of the image and of the copies folded into it, all time and within the
@@ -286,17 +297,20 @@ class ImageService:
         count, count_window, last_shown_at = await MemeImpressionRepository(self.repo.session).summary(
             image_uuid, days)
         return MemeImpressions(imageId=str(image_uuid), count=count, countWindow=count_window, windowDays=days,
-                               lastShownAt=last_shown_at)
+                               lastShownAt=None if current_guest.get() else last_shown_at)   # as in get_saves
 
     async def get_descriptions(self, image_id: str) -> list[ImageDescription]:
-        rows = await self.repo.get_descriptions(image_id)
+        # A guest gets no curation data: no rejected description, no feedback and no model name (empty, as the field is
+        # required by the schema and by installed Android builds).
+        guest = current_guest.get()
+        rows = await self.repo.get_descriptions(image_id, public_only=guest)
         return [
             ImageDescription(
                 promptKey=prompt_key,
                 text=text,
-                modelUsed=model_used,
+                modelUsed="" if guest else model_used,
                 createdAt=created_at.isoformat(),
-                feedback=_feedback_label(approved),
+                feedback=None if guest else _feedback_label(approved),
             )
             for prompt_key, text, model_used, created_at, approved in rows
         ]
@@ -361,7 +375,7 @@ class ImageService:
                 imageUrl=f"/api/images/{iid}",
                 text=[],
                 tags=[],
-                originalFileName=fname,
+                originalFileName=visible_file_name(fname),
                 flagged=flagged if flagged is not None else False,
                 cosineDistance=float(dist),
             )
@@ -422,7 +436,7 @@ class ImageService:
                 imageUrl=f"/api/images/{r.id}",
                 text=[],
                 tags=[],
-                originalFileName=r.filename,
+                originalFileName=visible_file_name(r.filename),
                 flagged=r.flagged if r.flagged is not None else False,
             )
             for r in page
@@ -451,17 +465,18 @@ class ImageService:
     @staticmethod
     def _decode_trending_cursor(cursor: Optional[str], window: str = "all"):
         """(popularity or gain, created_at, id), or (None, None, None) for no cursor or any unusable one (invalid,
-        truncated, in another endpoint's format or from the other window), which restarts the list at page 1."""
+        truncated, with a value the database cannot compare, in another endpoint's format or from the other window), which restarts the list at page 1."""
         if not cursor:
             return None, None, None
         key = "gain" if window == "30d" else "popularity"
         try:
             obj = json.loads(base64.urlsafe_b64decode(cursor).decode())
             value = obj[key]
-            if isinstance(value, bool) or not isinstance(value, int):
+            created_at = datetime.fromisoformat(obj["created_at"])
+            if isinstance(value, bool) or not isinstance(value, int) or abs(value) >= 2 ** 31 or created_at.tzinfo is not None:
                 return None, None, None
-            return value, datetime.fromisoformat(obj["created_at"]), uuid.UUID(obj["id"])
-        except (ValueError, KeyError, TypeError, AttributeError):
+            return value, created_at, uuid.UUID(obj["id"])
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             return None, None, None
 
     async def get_no_ocr(
@@ -708,7 +723,9 @@ class ImageService:
         tags = defaultdict(set)
         if raw:
             for facet in raw.split(","):
-                category, value = facet.split(":", 1)
+                category, separator, value = facet.partition(":")
+                if not separator or "\x00" in facet:     # PostgreSQL text cannot hold NUL
+                    raise HTTPException(status_code=422, detail="facets must be comma-separated category:value pairs")
                 tags[category].add(value)
         return dict(tags)
 
@@ -721,16 +738,21 @@ class ImageService:
 
     @staticmethod
     def _decode_search_cursor(cursor: Optional[str]):
-        """(score, created_at, id) for the main search endpoint: score is None for a recency-format cursor."""
+        """(score, created_at, id) for the main search endpoint: score is None for a recency-format cursor.
+        422 for a malformed cursor."""
         if not cursor:
             return None, None, None
-        obj = json.loads(base64.urlsafe_b64decode(cursor).decode())
-        score = obj.get("score")
-        return (
-            float(score) if score is not None else None,
-            datetime.fromisoformat(obj["created_at"]),
-            uuid.UUID(obj["id"]),
-        )
+        obj = cursor_payload(cursor)
+        try:
+            score = float(obj["score"]) if obj.get("score") is not None else None
+            created_at = datetime.fromisoformat(obj["created_at"])
+            image_id = uuid.UUID(obj["id"])
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            raise invalid_cursor() from None
+        # images.created_at has no time zone, and a NaN score compares with nothing
+        if created_at.tzinfo is not None or (score is not None and not math.isfinite(score)):
+            raise invalid_cursor()
+        return score, created_at, image_id
 
     @staticmethod
     def _encode_cursor(last_row) -> str:

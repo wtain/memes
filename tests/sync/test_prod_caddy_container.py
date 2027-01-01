@@ -115,13 +115,13 @@ def test_file_log_carries_the_same_filter_as_the_stdout_log_and_is_bounded():
 
 def test_metrics_listener_is_internal_and_public_sites_refuse_metrics():
     text = _caddyfile()
-    assert re.search(r"^http://:9180 \{\s*metrics\s*\}", text, re.M)
+    assert re.search(r"^http://:9180 \{\s*@outside not remote_ip 172\.30\.0\.0/24 127\.0\.0\.1/32\s*respond @outside 404\s*metrics\s*\}", text, re.M)
     global_block = text[:text.index("(quiet_log)")]
     assert re.search(r"^\tmetrics$", global_block, re.M)  # the global option (spec 5.4), not the per-server one
     assert not re.search(r"^\tservers \{[^}]*\bmetrics\b", global_block, re.M)
     assert "/metrics*" in re.search(r"@unmounted path ([^\n]*)", text).group(1)
     compose = (PROD / "edge" / "compose.yaml").read_text(encoding="utf-8")
-    assert "9180" not in compose and "2019" not in compose  # never published, admin API not exposed
+    assert "9180" not in compose and "9181" not in compose and "2019" not in compose  # never published, admin API not exposed
     assert "/var/log/caddy" in compose
 
 
@@ -492,3 +492,40 @@ def test_contributor_uploads_pass_with_45mb_while_the_dev_upload_route_stays_ref
     finally:
         subprocess.run(["docker", "rm", "-f", edge, upstream], capture_output=True)
         subprocess.run(["docker", "network", "rm", network], capture_output=True)
+
+
+# ------------------------------------------------------------------------------------------------- site files of other applications
+
+_HOSTS = ["-e", "ACME_EMAIL=ops@example.test", "-e", "METAL_HOST=http://:8080", "-e", "GENERAL_HOST=http://:8081", "-e", "IT_HOST=http://:8082"]
+
+
+@pytest.mark.skipif(not (IMAGE and _docker_ok()), reason="needs docker and the pinned caddy image")
+def test_an_empty_sites_folder_is_a_valid_configuration(tmp_path):
+    run = subprocess.run(["docker", "run", "--rm", *_HOSTS, *caddy_mounts(tmp_path), IMAGE,
+                          "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"],
+                         capture_output=True, text=True, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
+    assert run.returncode == 0, run.stderr[-2000:]
+
+
+@pytest.mark.skipif(not (IMAGE and _docker_ok()), reason="needs docker and the pinned caddy image")
+def test_a_site_file_of_another_app_is_served(tmp_path):
+    (tmp_path / "other.caddy").write_text('http://:8090 {\n\trespond "hello-from-app"\n}\n', encoding="utf-8")
+    name = "edge-sites-" + uuid.uuid4().hex[:8]
+    try:
+        run = subprocess.run(["docker", "run", "-d", "--name", name, "-p", "127.0.0.1::8090", *_HOSTS, *caddy_mounts(tmp_path), IMAGE],
+                             capture_output=True, text=True, env={**os.environ, "MSYS_NO_PATHCONV": "1"})
+        if run.returncode != 0:
+            pytest.skip("cannot start the pinned caddy image here: " + run.stderr[-200:])
+        port = None
+        for _ in range(30):
+            out = subprocess.run(["docker", "port", name, "8090/tcp"], capture_output=True, text=True).stdout.strip()
+            if out:
+                port = out.splitlines()[0].rsplit(":", 1)[1]
+                break
+            time.sleep(0.3)
+        assert port
+        time.sleep(2)
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=30) as response:
+            assert response.read() == b"hello-from-app"
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True)

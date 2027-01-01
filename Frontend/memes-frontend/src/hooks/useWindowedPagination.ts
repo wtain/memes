@@ -33,6 +33,8 @@ export type UseWindowedPaginationResult = {
   loading: boolean
   /** True after a page fetch failed; stays set (no automatic refetch) until retry() or a resetKey change. */
   error: boolean
+  /** What the failed fetch threw; null without an error. */
+  failure: unknown
   hasMoreForward: boolean
   hasMoreBackward: boolean
   loadForward: () => Promise<void>
@@ -65,6 +67,7 @@ export function useWindowedPagination({
   const [firstItemIndex, setFirstItemIndex] = useState(FIRST_ITEM_INDEX_START)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(false)
+  const [failure, setFailure] = useState<unknown>(null)
   const [hasMoreForward, setHasMoreForward] = useState(true)
   const [hasMoreBackward, setHasMoreBackward] = useState(supportsColdBackward)
 
@@ -112,11 +115,12 @@ export function useWindowedPagination({
       }
       pagesRef.current = nextPages
       setPages(nextPages)
-    } catch {
+    } catch (e) {
       // A rejection from before a resetKey change must not poison the new key.
       if (generation === generationRef.current) {
         errorRef.current = true
         failedDirectionRef.current = "forward"
+        setFailure(e)
         setError(true)
       }
     } finally {
@@ -195,11 +199,12 @@ export function useWindowedPagination({
       pagesRef.current = nextPages
       setPages(nextPages)
       setHasMoreBackward(windowStartRef.current > 0 || (supportsColdBackward && !coldBackwardExhaustedRef.current))
-    } catch {
+    } catch (e) {
       // A rejection from before a resetKey change must not poison the new key.
       if (generation === generationRef.current) {
         errorRef.current = true
         failedDirectionRef.current = "backward"
+        setFailure(e)
         setError(true)
       }
     } finally {
@@ -222,6 +227,7 @@ export function useWindowedPagination({
     errorRef.current = false
     failedDirectionRef.current = null
     setError(false)
+    setFailure(null)
     if (direction === "backward") void loadBackwardRef.current()
     else void loadForwardRef.current()
   }, [])
@@ -249,6 +255,7 @@ export function useWindowedPagination({
       setFirstItemIndex(FIRST_ITEM_INDEX_START)
       setLoading(false)
       setError(false)
+      setFailure(null)
       setHasMoreForward(true)
       setHasMoreBackward(supportsColdBackward)
 
@@ -259,5 +266,5 @@ export function useWindowedPagination({
 
   const items = pages.flatMap(p => p.items)
 
-  return { pages, items, firstItemIndex, loading, error, hasMoreForward, hasMoreBackward, loadForward, loadBackward, retry }
+  return { pages, items, firstItemIndex, loading, error, failure, hasMoreForward, hasMoreBackward, loadForward, loadBackward, retry }
 }

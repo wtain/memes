@@ -42,7 +42,7 @@ async def get_memes(
         response: Response,
         windowDays: Optional[int] = Query(None, ge=1), sources: Optional[str] = None,
         minRedrops: int = Query(1, ge=0), maxImpressions: Optional[int] = Query(None, ge=0),
-        sort: MemeSort = "per_100", limit: int = _limit(),
+        sort: MemeSort = "per_100", limit: int = _limit(), includeGuests: bool = False,
         service: DiscoveryReportService = Depends(get_discovery_service)):
     response.headers.update(no_cache_headers())
     if sources is None:
@@ -54,7 +54,8 @@ async def get_memes(
     try:
         return await service.memes(
             window_days=windowDays if windowDays is not None else window_days(), sources=chosen,
-            min_redrops=minRedrops, max_impressions=maxImpressions, sort=sort, limit=limit)
+            min_redrops=minRedrops, max_impressions=maxImpressions, sort=sort, limit=limit,
+            include_guests=includeGuests)
     except ValueError as error:
         raise _unprocessable(error) from None
     except Exception as error:
@@ -67,13 +68,13 @@ async def get_queries(
         response: Response,
         kind: Kind = "search", maxResults: int = Query(3, ge=0), includeDegraded: bool = False,
         sinceDays: Optional[int] = Query(None, ge=1), minTimes: int = Query(1, ge=1),
-        sort: QuerySort = "times", limit: int = _limit(),
+        sort: QuerySort = "times", limit: int = _limit(), includeGuests: bool = False,
         service: DiscoveryReportService = Depends(get_discovery_service)):
     response.headers.update(no_cache_headers())
     try:
         return await service.queries(
             kind=kind, max_results=maxResults, include_degraded=includeDegraded, since_days=sinceDays,
-            min_times=minTimes, sort=sort, limit=limit)
+            min_times=minTimes, sort=sort, limit=limit, include_guests=includeGuests)
     except ValueError as error:
         raise _unprocessable(error) from None
     except Exception as error:
@@ -86,12 +87,13 @@ async def get_misses(
         response: Response,
         gapMinutes: int = Query(5, ge=1), kind: Kind = "search", sinceDays: Optional[int] = Query(None, ge=1),
         minTimes: int = Query(1, ge=1), explicitOnly: bool = False, sort: MissSort = "times", limit: int = _limit(),
+        includeGuests: bool = False,
         service: DiscoveryReportService = Depends(get_discovery_service)):
     response.headers.update(no_cache_headers())
     try:
         return await service.misses(
             gap_minutes=gapMinutes, kind=kind, since_days=sinceDays, min_times=minTimes, explicit_only=explicitOnly,
-            sort=sort, limit=limit)
+            sort=sort, limit=limit, include_guests=includeGuests)
     except ValueError as error:
         raise _unprocessable(error) from None
     except Exception as error:

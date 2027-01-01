@@ -133,7 +133,7 @@ async def test_a_failed_write_does_not_change_the_response(db_session, monkeypat
     expected = await _service(db_session, monkeypatch).search(q=_WORD, raw_facets=None, cursor=None, limit=20)
     service = _service(db_session, monkeypatch)
 
-    async def broken(self, surface, image_ids, search_history_id=None):
+    async def broken(self, surface, image_ids, search_history_id=None, guest=False):
         raise RuntimeError("write failed")
 
     monkeypatch.setattr(MemeImpressionRepository, "record_many", broken)

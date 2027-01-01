@@ -2,6 +2,10 @@
 
 Read only: nothing here writes or commits. Design:
 docs/superpowers/specs/2026-10-26-meme-popularity/2026-11-01-s4-discovery-report-design.md.
+
+Guest searches and guest impressions are left out unless include_guests is set
+(docs/superpowers/specs/2026-12-29-guest-access-design.md). A database without the `guest` column has no guest rows
+to tell apart and reports everything.
 """
 import uuid
 from dataclasses import dataclass
@@ -95,7 +99,7 @@ _MEMES_SQL = f"""
 _IMP_AVAILABLE = """
         SELECT t.root_id, count(*) AS n,
                count(*) FILTER (WHERE s.shown_at >= now() - make_interval(days => CAST(:days AS int))) AS nw
-        FROM meme_impressions s JOIN tree t ON s.image_id = t.id GROUP BY t.root_id
+        FROM meme_impressions s JOIN tree t ON s.image_id = t.id {guest_filter} GROUP BY t.root_id
 """
 _IMP_MISSING = "SELECT NULL::uuid AS root_id, NULL::bigint AS n, NULL::bigint AS nw WHERE false"
 _PER_100 = """CASE WHEN agg.redrops_window = 0 THEN 0::float8
@@ -107,9 +111,16 @@ async def _impressions_available(session: AsyncSession) -> bool:
     return (await session.execute(text("SELECT to_regclass('public.meme_impressions') IS NOT NULL"))).scalar_one()
 
 
+async def _guest_column(session: AsyncSession, table: str) -> bool:
+    return (await session.execute(text("""
+        SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public'
+                       AND table_name = :table AND column_name = 'guest')
+    """), {"table": table})).scalar_one()
+
+
 async def memes_report(session: AsyncSession, *, window_days: int, sources: tuple[str, ...] = DEFAULT_SOURCES,
                        min_redrops: int = 1, max_impressions: int | None = None, sort: str = "per_100",
-                       limit: int = 50) -> tuple[list[MemeRow], bool]:
+                       limit: int = 50, include_guests: bool = False) -> tuple[list[MemeRow], bool]:
     """Memes with at least one counted open edge in their duplicate tree, with saves and impressions over the whole
     tree. Returns the rows and whether impression data exists. Active, unflagged roots only."""
     unknown = [source for source in sources if source not in PopularitySource.ALL]
@@ -125,8 +136,10 @@ async def memes_report(session: AsyncSession, *, window_days: int, sources: tupl
     # Without impression data only the sorts that depend on it fall back; an explicit other sort is honoured.
     needs_impressions = sort in ("per_100", "impressions")
     order = _MEME_ORDER["redrops_window"] if needs_impressions and not available else _MEME_ORDER[sort]
+    hide_guests = not include_guests and available and await _guest_column(session, "meme_impressions")
+    imp_select = _IMP_AVAILABLE.format(guest_filter="WHERE NOT s.guest" if hide_guests else "")
     statement = _MEMES_SQL.format(
-        imp_select=_IMP_AVAILABLE if available else _IMP_MISSING,
+        imp_select=imp_select if available else _IMP_MISSING,
         impressions="coalesce(imp.n, 0)" if available else "NULL::bigint",
         impressions_window="coalesce(imp.nw, 0)" if available else "NULL::bigint",
         per_100=_PER_100 if available else "NULL::float8",
@@ -171,6 +184,13 @@ class QueryRow:
     fallbacks: str      # distinct fallback reasons joined by ","
 
 
+async def _search_guest_sql(session: AsyncSession, include_guests: bool) -> dict[str, str]:
+    """The `guest` value and row filter for a query over search_history (alias s)."""
+    if not await _guest_column(session, "search_history"):
+        return {"guest_value": "false", "guest_filter": ""}
+    return {"guest_value": "s.guest", "guest_filter": "" if include_guests else "AND NOT s.guest"}
+
+
 # Every page of a search writes its own row and the row does not say whether it came from a cursor, so a low count
 # right after a higher one (same normalised query, same client, within TAIL_PAGE_MINUTES) is the last page of a search
 # that worked, not a failure. recent_max includes the row itself, so `recent_max > result_count` means a higher
@@ -180,15 +200,16 @@ _QUERIES_SQL = f"""
         SELECT s.id, s.searched_at, s.kind, s.client, s.result_count, s.degraded, s.fallback,
                lower(regexp_replace(btrim(coalesce(s.query, '')), '\\s+', ' ', 'g')) AS qn,
                coalesce((SELECT string_agg(t.category || ':' || t.value, ',' ORDER BY t.category, t.value)
-                         FROM search_history_tags t WHERE t.search_id = s.id), '') AS tag_text
+                         FROM search_history_tags t WHERE t.search_id = s.id), '') AS tag_text,
+               {{guest_value}} AS guest
         FROM search_history s
-        WHERE (:kind = 'all' OR s.kind = :kind)
+        WHERE (:kind = 'all' OR s.kind = :kind) {{guest_filter}}
           AND (CAST(:since AS timestamptz) IS NULL
                OR s.searched_at >= CAST(:since AS timestamptz) - interval '{TAIL_PAGE_MINUTES} minutes')
     ),
     f AS (
         SELECT h.*, max(h.result_count) OVER (
-                   PARTITION BY h.kind, h.qn, h.tag_text, h.client ORDER BY h.searched_at
+                   PARTITION BY h.kind, h.qn, h.tag_text, h.client, h.guest ORDER BY h.searched_at
                    RANGE BETWEEN INTERVAL '{TAIL_PAGE_MINUTES} minutes' PRECEDING AND CURRENT ROW) AS recent_max
         FROM h
     )
@@ -213,7 +234,7 @@ _QUERIES_SQL = f"""
 
 async def queries_report(session: AsyncSession, *, kind: str = "search", max_results: int = 3,
                          include_degraded: bool = False, since_days: int | None = None, min_times: int = 1,
-                         sort: str = "times", limit: int = 50) -> list[QueryRow]:
+                         sort: str = "times", limit: int = 50, include_guests: bool = False) -> list[QueryRow]:
     """Searches that found nothing or little, grouped by normalised query and facet pairs (see the tail-page rule
     above). Reads search_history only."""
     if kind not in QUERY_KINDS:
@@ -223,7 +244,7 @@ async def queries_report(session: AsyncSession, *, kind: str = "search", max_res
     if max_results < 0 or min_times < 1 or limit < 1:
         raise ValueError("max_results must be >= 0, min_times and limit >= 1")
     since = None if since_days is None else datetime.now(timezone.utc) - timedelta(days=since_days)
-    statement = _QUERIES_SQL.format(order=_QUERY_ORDER[sort])
+    statement = _QUERIES_SQL.format(order=_QUERY_ORDER[sort], **await _search_guest_sql(session, include_guests))
     rows = (await session.execute(text(statement), {
         "kind": kind, "since": since, "max_results": max_results, "include_degraded": include_degraded,
         "min_times": min_times, "limit": limit})).all()
@@ -253,8 +274,8 @@ _CUTOFF_SQL = text("""
                  (SELECT min(created_at) FROM search_not_found))
 """)
 
-# Sessions: rows of one client and kind, a new session after a pause longer than :gap minutes. Rows with no query
-# text and no tags are the browse feed, not searches (S6 A1). A session is open (and not reported) while its last
+# Sessions: rows of one client, kind and guest mark, a new session after a pause longer than :gap minutes. Rows with no
+# query text and no tags are the browse feed, not searches (S6 A1). A session is open (and not reported) while its last
 # row is newer than the gap (A2). The web has no save action, so a web session is a miss only when the button was
 # pressed; an unpressed web session says nothing (A6).
 _MISSES_SQL = """
@@ -262,19 +283,20 @@ _MISSES_SQL = """
         SELECT s.id, s.searched_at, s.kind, s.client,
                lower(regexp_replace(btrim(coalesce(s.query, '')), '\\s+', ' ', 'g')) AS qn,
                coalesce((SELECT string_agg(t.category || ':' || t.value, ',' ORDER BY t.category, t.value)
-                         FROM search_history_tags t WHERE t.search_id = s.id), '') AS tag_text
+                         FROM search_history_tags t WHERE t.search_id = s.id), '') AS tag_text,
+               {guest_value} AS guest
         FROM search_history s
-        WHERE (:kind = 'all' OR s.kind = :kind) AND s.searched_at >= :from_at
+        WHERE (:kind = 'all' OR s.kind = :kind) AND s.searched_at >= :from_at {guest_filter}
     ),
     r AS (SELECT * FROM h WHERE qn <> '' OR tag_text <> ''),
     g AS (
         SELECT r.*, CASE WHEN lag(r.searched_at) OVER w IS NULL
                            OR r.searched_at - lag(r.searched_at) OVER w > make_interval(mins => :gap)
                          THEN 1 ELSE 0 END AS starts
-        FROM r WINDOW w AS (PARTITION BY r.client, r.kind ORDER BY r.searched_at, r.id)
+        FROM r WINDOW w AS (PARTITION BY r.client, r.kind, r.guest ORDER BY r.searched_at, r.id)
     ),
     sess AS (
-        SELECT g.*, sum(g.starts) OVER (PARTITION BY g.client, g.kind ORDER BY g.searched_at, g.id) AS sid,
+        SELECT g.*, sum(g.starts) OVER (PARTITION BY g.client, g.kind, g.guest ORDER BY g.searched_at, g.id) AS sid,
                EXISTS (SELECT 1 FROM meme_saves m WHERE m.search_history_id = g.id) AS has_save,
                EXISTS (SELECT 1 FROM search_not_found n WHERE n.search_history_id = g.id) AS has_press
         FROM g
@@ -284,7 +306,7 @@ _MISSES_SQL = """
                (array_agg(qn ORDER BY searched_at DESC, id DESC))[1] AS qn,
                (array_agg(tag_text ORDER BY searched_at DESC, id DESC))[1] AS tag_text,
                bool_or(has_save) AS saved, bool_or(has_press) AS pressed
-        FROM sess GROUP BY client, kind, sid
+        FROM sess GROUP BY client, kind, guest, sid
     )
     SELECT qn AS query, tag_text AS tags, kind, count(*) AS times, count(*) FILTER (WHERE pressed) AS explicit,
            avg(searches)::float8 AS searches, min(first_at) AS first_at, max(last_at) AS last_at,
@@ -323,7 +345,7 @@ class MissesReport:
 
 async def misses_report(session: AsyncSession, *, gap_minutes: int = 5, kind: str = "search",
                         since_days: int | None = None, min_times: int = 1, explicit_only: bool = False,
-                        sort: str = "times", limit: int = 50) -> MissesReport:
+                        sort: str = "times", limit: int = 50, include_guests: bool = False) -> MissesReport:
     """Search sessions that ended without a linked save, grouped by their last query and facet pairs. Reads
     search_history, meme_saves and search_not_found only."""
     if kind not in QUERY_KINDS:
@@ -340,7 +362,8 @@ async def misses_report(session: AsyncSession, *, gap_minutes: int = 5, kind: st
     from_at = cutoff
     if since_days is not None:
         from_at = max(cutoff, datetime.now(timezone.utc) - timedelta(days=since_days))
-    rows = (await session.execute(text(_MISSES_SQL.format(order=_MISS_ORDER[sort])), {
+    statement = _MISSES_SQL.format(order=_MISS_ORDER[sort], **await _search_guest_sql(session, include_guests))
+    rows = (await session.execute(text(statement), {
         "kind": kind, "from_at": from_at, "gap": gap_minutes, "explicit_only": explicit_only,
         "min_times": min_times, "limit": limit})).all()
     return MissesReport([MissRow(

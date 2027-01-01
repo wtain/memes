@@ -4,13 +4,13 @@ export type MissSort = "times" | "explicit" | "last"
 export type Kind = "search" | "meme_text" | "all"
 
 export type MemesParams = {
-  windowDays?: number; sources?: string[]; minRedrops?: number; maxImpressions?: number; sort?: MemeSort; limit?: number
+  windowDays?: number; sources?: string[]; minRedrops?: number; maxImpressions?: number; sort?: MemeSort; limit?: number; includeGuests?: boolean
 }
 export type QueriesParams = {
-  kind?: Kind; maxResults?: number; includeDegraded?: boolean; sinceDays?: number; minTimes?: number; sort?: QuerySort; limit?: number
+  kind?: Kind; maxResults?: number; includeDegraded?: boolean; sinceDays?: number; minTimes?: number; sort?: QuerySort; limit?: number; includeGuests?: boolean
 }
 export type MissesParams = {
-  gapMinutes?: number; kind?: Kind; sinceDays?: number; minTimes?: number; explicitOnly?: boolean; sort?: MissSort; limit?: number
+  gapMinutes?: number; kind?: Kind; sinceDays?: number; minTimes?: number; explicitOnly?: boolean; sort?: MissSort; limit?: number; includeGuests?: boolean
 }
 
 export class DiscoveryRequestError extends Error {
