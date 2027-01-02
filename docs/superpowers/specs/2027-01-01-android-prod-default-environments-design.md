@@ -27,21 +27,23 @@ An existing release install keeps the server it is on.
 
 **Upgrade (release only).** A one-time DataStore migration, so it runs before anything reads the environment list.
 
-- An install is *existing* if a list or a selection is stored, or the app was updated since it was first installed
-  (`firstInstallTime != lastUpdateTime`). The last check covers people who never edited or picked anything.
+- An install is *existing* if a list or a selection is stored, or the app was first installed before 2027-01-03 and has
+  been updated since (`firstInstallTime != lastUpdateTime`). The last check covers people who never edited or picked
+  anything; the cutoff is needed because "Clear storage" keeps both times. This departs from the issue's "installs that
+  never edited the list get the new defaults at once" (decision B).
 - Fresh install: nothing to do, it gets the release defaults.
 - Existing install: the stored list (or, if none was stored, the three old dev entries) is kept. The three prod entries
   are added in front. The selection stays; with none stored it is written as `builtin-general`.
-- The old dev entries become ordinary entries: editable and deletable. One still named `General`, `IT` or `Metal`
-  gets ` (dev)` appended, so it is not confused with the prod entry.
+- The old dev entries become ordinary entries: editable and deletable. They keep their names (the name is also the
+  gallery folder for saved memes); the list tells them from the prod entries by the address.
 - It runs once, recorded by a marker, so a deleted entry does not come back. Sessions and album-sync history are keyed
   by environment id and are untouched.
 
 **Unreachable screen.** It stays hidden only for the dev ids in the debug app. Prod entries show it, and so do the old dev
 entries on an upgraded release install, which are now ordinary entries.
 
-**Tests and docs.** Unit tests for both lists, the upgrade cases and the unreachable screen; update
-`EnvironmentRepositoryTest`, `EnvironmentManagerScreenTest` and `AndroidClient/README.md`.
+**Tests and docs.** Unit tests for both lists, the upgrade cases and the unreachable screen; `AndroidClient/README.md`.
+`EnvironmentRepositoryTest` and `EnvironmentManagerScreenTest` run on the debug list, which is unchanged.
 
 ## Not in scope
 

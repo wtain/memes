@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.mutablePreferencesOf
 import com.memebrowser.app.data.model.BackendEnvironment
 import com.memebrowser.app.data.model.DEBUG_ENVIRONMENTS
 import com.memebrowser.app.data.model.RELEASE_ENVIRONMENTS
+import com.memebrowser.app.data.repository.isValidCollectionName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,7 +33,7 @@ class EnvironmentDefaultsMigrationTest {
     private val custom = BackendEnvironment("uuid-1", "Mine", "https://mine.example")
 
     private fun migration(updated: Boolean = false, debug: Boolean = false) =
-        EnvironmentDefaultsMigration(debug = debug, wasUpdated = { updated })
+        EnvironmentDefaultsMigration(debug = debug, isUpgrade = { updated })
 
     private fun stored(envs: List<BackendEnvironment>, selected: String? = null) = mutablePreferencesOf().apply {
         this[ENVIRONMENTS_JSON] = Json.encodeToString(envs)
@@ -67,7 +68,9 @@ class EnvironmentDefaultsMigrationTest {
 
         val envs = result.environments()
         assertEquals(prodIds + listOf("builtin-general", "builtin-it", "builtin-metal"), envs.map { it.id })
-        assertEquals(listOf("General (dev)", "IT (dev)", "Metal (dev)"), envs.drop(3).map { it.name })
+        // Unchanged: the name is also the gallery folder saved memes go to.
+        assertEquals(listOf("General", "IT", "Metal"), envs.drop(3).map { it.name })
+        assertTrue(envs.all { isValidCollectionName(it.name) })
         assertEquals(DEBUG_ENVIRONMENTS.map { it.baseUrl }, envs.drop(3).map { it.baseUrl })
         assertTrue(envs.drop(3).none { it.isBuiltIn })
         assertEquals("builtin-general", result[SELECTED_ID])
@@ -99,6 +102,17 @@ class EnvironmentDefaultsMigrationTest {
         val result = migration().migrate(mutablePreferencesOf(ENVIRONMENTS_JSON to "not json"))
 
         assertEquals(RELEASE_ENVIRONMENTS.size + DEBUG_ENVIRONMENTS.size, result.environments().size)
+    }
+
+    @Test
+    fun `only an updated install made before the production defaults counts as an upgrade`() {
+        val before = PROD_DEFAULTS_CUTOFF - 1
+        val after = PROD_DEFAULTS_CUTOFF
+
+        assertTrue(isUpgradeFromDevDefaults(firstInstallTime = before, lastUpdateTime = after))
+        assertFalse(isUpgradeFromDevDefaults(firstInstallTime = before, lastUpdateTime = before))
+        // "Clear storage" keeps both times: a later install must not be taken for an upgrade.
+        assertFalse(isUpgradeFromDevDefaults(firstInstallTime = after, lastUpdateTime = after + 1))
     }
 
     @Test

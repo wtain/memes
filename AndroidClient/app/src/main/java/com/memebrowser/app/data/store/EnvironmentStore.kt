@@ -23,12 +23,12 @@ internal val ENVIRONMENTS_JSON = stringPreferencesKey("environments_json")
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
     name = "settings",
     produceMigrations = { context ->
-        listOf(EnvironmentDefaultsMigration(debug = BuildConfig.DEBUG, wasUpdated = { context.wasUpdated() }))
+        listOf(EnvironmentDefaultsMigration(debug = BuildConfig.DEBUG, isUpgrade = { context.isUpgradeFromDevDefaults() }))
     },
 )
 
-private fun Context.wasUpdated(): Boolean =
-    packageManager.getPackageInfo(packageName, 0).let { it.firstInstallTime != it.lastUpdateTime }
+private fun Context.isUpgradeFromDevDefaults(): Boolean =
+    packageManager.getPackageInfo(packageName, 0).let { isUpgradeFromDevDefaults(it.firstInstallTime, it.lastUpdateTime) }
 
 @Singleton
 class EnvironmentStore @Inject constructor(

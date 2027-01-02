@@ -7,8 +7,13 @@ Spec: `../specs/2027-01-01-android-prod-default-environments-design.md`. Self-re
 - Lists, ids, initial base URL and unreachable screen match the spec.
 - The migration is a DataStore `DataMigration`, so it precedes every read, including `restoreSelectedBaseUrl` at startup.
 - No main code outside `Environment.kt` and `UnreachableScreen.kt` depends on the `builtin-*` ids.
-- `testDebugUnitTest` (717 passed), `assembleDebug`, `assembleRelease`, `compileDebugAndroidTestKotlin`.
+- `testDebugUnitTest` (all passed), `assembleDebug`, `assembleRelease`, `compileDebugAndroidTestKotlin`.
 - The three prod hosts answer `/api/diagnostics/capabilities` with `stage: prod`.
+
+## Found by the PR review, fixed
+
+- The ` (dev)` suffix failed `isValidCollectionName` and moved saved memes to another folder: names are now kept.
+- "Clear storage" after an update selected a dev server: upgrades are limited to installs before 2027-01-03.
 
 ## Deviations
 

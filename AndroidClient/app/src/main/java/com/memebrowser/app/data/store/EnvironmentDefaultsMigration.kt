@@ -11,17 +11,27 @@ import kotlinx.serialization.json.Json
 
 private val PROD_DEFAULTS_APPLIED = booleanPreferencesKey("prod_defaults_applied")
 
+/** 2027-01-03T00:00:00Z: an app installed from then on never had the dev servers as its built-ins. */
+internal const val PROD_DEFAULTS_CUTOFF = 1_798_934_400_000L
+
+/**
+ * Whether the package's install times (epoch milliseconds) show an update of an install made before the production
+ * defaults. "Clear storage" keeps both times, so "updated" alone would send a later install to the dev servers.
+ */
+internal fun isUpgradeFromDevDefaults(firstInstallTime: Long, lastUpdateTime: Long): Boolean =
+    firstInstallTime < PROD_DEFAULTS_CUTOFF && firstInstallTime != lastUpdateTime
+
 /**
  * One-time step of the release app when its built-ins moved from the dev servers to production (#354). An existing
  * install keeps its servers and its selection: the production entries are added in front, and the former built-ins
  * become ordinary entries. A fresh install only gets the marker, so that its first update is not taken for an upgrade.
  *
- * An install is existing when it has a stored list or selection, or when the app was updated since it was installed
- * ([wasUpdated]): someone who never edited or picked a server has nothing stored.
+ * An install is existing when it has a stored list or selection, or when [isUpgrade] says so
+ * ([isUpgradeFromDevDefaults]): someone who never edited or picked a server has nothing stored.
  */
 class EnvironmentDefaultsMigration(
     private val debug: Boolean,
-    private val wasUpdated: () -> Boolean,
+    private val isUpgrade: () -> Boolean,
 ) : DataMigration<Preferences> {
 
     override suspend fun shouldMigrate(currentData: Preferences): Boolean =
@@ -32,7 +42,7 @@ class EnvironmentDefaultsMigration(
         result[PROD_DEFAULTS_APPLIED] = true
         val json = currentData[ENVIRONMENTS_JSON]
         val selected = currentData[SELECTED_ID]
-        if (json == null && selected == null && !wasUpdated()) return result
+        if (json == null && selected == null && !isUpgrade()) return result
 
         val kept = (json?.let(::decode) ?: DEBUG_ENVIRONMENTS).map(::asOrdinaryEntry)
         result[ENVIRONMENTS_JSON] = Json.encodeToString(RELEASE_ENVIRONMENTS + kept)
@@ -49,10 +59,9 @@ class EnvironmentDefaultsMigration(
             null
         }
 
-    /** A former built-in: deletable, and an unchanged name is told apart from the production entry of the same name. */
-    private fun asOrdinaryEntry(env: BackendEnvironment): BackendEnvironment {
-        if (!env.isBuiltIn) return env
-        val unchangedName = DEBUG_ENVIRONMENTS.any { it.id == env.id && it.name == env.name }
-        return env.copy(name = if (unchangedName) "${env.name} (dev)" else env.name, isBuiltIn = false)
-    }
+    /**
+     * A former built-in becomes deletable. Its name stays: it is also the gallery folder saved memes go to
+     * ([com.memebrowser.app.util.saveImageToGallery]); the list tells it from the production entry by the address.
+     */
+    private fun asOrdinaryEntry(env: BackendEnvironment): BackendEnvironment = env.copy(isBuiltIn = false)
 }

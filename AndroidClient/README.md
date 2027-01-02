@@ -181,6 +181,10 @@ The version code of both is derived from the tag (`scripts/version_code.py`: `ma
 Production sign-in is invite-only, and each environment has its own accounts.
 
 A release install from before the production defaults keeps its servers and its selection: the production entries are added
-in front, and the old dev entries (renamed `... (dev)`) can be deleted (`EnvironmentDefaultsMigration`).
+in front, and the old dev entries can be deleted (`EnvironmentDefaultsMigration`). The two kinds have the same names and are
+told apart by the address; saved memes of both go to the same gallery folder (`Pictures/MemesBrowser-<name>`).
+
+Nothing carries over from one server to another: sign-in, the sync album and the upload history are per environment, so after
+switching to a production entry you sign in, pick the album again, and sync sends its photos again.
 
 These can be edited in the app's Environment Manager screen (gear icon in the search toolbar). Custom environments can also be added and deleted.
