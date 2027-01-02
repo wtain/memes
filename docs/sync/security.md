@@ -84,7 +84,7 @@ can be assumed either way: the next pull sends the pairs again and the gate answ
 - **Never in the repo, the state directory, reports, logs, exceptions, the command line or shell history.** Database errors are reduced to SQLSTATE,
   constraint name and table name; ssh stderr goes to a temp file; reports hold ids, counts and reason codes only (a test feeds sentinel text through every
   source and asserts it is absent from `report.json`, `report.md` and stdout).
-- The repo carries only placeholders: `deploy/prod/env/*.example`, `https://<env>.example.invalid` hostnames, templates for keys. Real hostnames, passwords and keys
+- The repo carries only placeholders: `deploy/prod/env/*.example`, the public hostnames `<env>.ramiz.fyi` (public in DNS and certificate logs anyway), templates for keys. The server's address, passwords and keys
   go in the VPS env files and the workstation's secret file.
 
 ## Untrusted text pulled from prod
@@ -100,7 +100,8 @@ application that executes content.
 
 The same backend code runs on prod with `APP_STAGE=prod` (`config/stage.py`; any value other than `dev` or `prod` makes startup fail). On prod every route not marked `reader` in
 `Backend/app/stage_policy.py` (`ROUTE_POLICY`) answers `404 {"detail": "Not Found"}`, identical to a path that does not exist; admin, ingestion, comics, statistics, history list, uploads,
-curator and ratings routes are off. A route without a verdict makes the prod import fail (default deny). The prod settings overlay
+curator and ratings routes are off. A route without a verdict makes the prod import fail (default deny). An environment opened to guests (`AUTH_ANONYMOUS_ACCESS=guest`, default closed)
+also lets signed-out visitors view and search, under per-address limits; their searches are recorded and marked as guest, and the text is untrusted input like any pulled text. The prod settings overlay
 (`environments/settings.prod.yaml`, plus `settings.<env>.prod.yaml`) switches off the scheduler and the query parser, restricts CORS to the production origins,
 and sets abuse bounds (per-minute limits on saves, not-found reports, bug reports and search recording; caps on `q`, facets and bug-report bodies). `GET /api/diagnostics/capabilities`
 tells web and Android what is on; the web build flag `VITE_STAGE=prod` and the Android build use it to hide dev-only screens (a feature shows only if the build flag AND the capability agree).

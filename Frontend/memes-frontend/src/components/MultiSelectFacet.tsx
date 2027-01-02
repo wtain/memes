@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { useI18n } from "../i18n/useI18n"
 
 type Option = {
   value: string
@@ -18,6 +19,7 @@ export function MultiSelectFacet({
   onChange,
   loadOptions,
 }: Props) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const [options, setOptions] = useState<Option[]>([])
@@ -51,11 +53,11 @@ export function MultiSelectFacet({
   }
 
   function displayValue() {
-    if (selected.length === 0) return "(none)"
+    if (selected.length === 0) return t("filters.none")
     if (selected.length === 1) {
       return options.find(o => o.value === selected[0])?.label ?? selected[0]
     }
-    return "(many)"
+    return t("filters.many")
   }
 
   return (
@@ -74,7 +76,7 @@ export function MultiSelectFacet({
                     <button
                         onClick={e => { e.stopPropagation(); onChange([]) }}
                         className="text-gray-300 hover:text-gray-500 transition-colors"
-                        title="Clear selection"
+                        title={t("filters.clearSelection")}
                     >
                         <svg className="w-3.5 h-3.5" viewBox="0 0 20 20" fill="currentColor">
                             <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
@@ -101,7 +103,7 @@ export function MultiSelectFacet({
             {/* Search */}
             <input
                 className="w-full px-2 py-1 border-b outline-none"
-                placeholder="Filter..."
+                placeholder={t("filters.placeholder")}
                 value={query}
                 onChange={e => setQuery(e.target.value)}
             />
@@ -125,7 +127,7 @@ export function MultiSelectFacet({
 
                 {options.length === 0 && (
                 <div className="p-2 text-sm text-gray-500">
-                    No results
+                    {t("filters.noResults")}
                 </div>
                 )}
             </div>

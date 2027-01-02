@@ -14,7 +14,7 @@ const SOURCES = [
   "file_duplicates", "recut",
 ] as const
 
-export default function MemesTab({ memesApi }: { memesApi: MemesApi }) {
+export default function MemesTab({ memesApi, includeGuests }: { memesApi: MemesApi; includeGuests: boolean }) {
   const [windowDays, setWindowDays] = useState<number | undefined>(undefined)
   const [minRedrops, setMinRedrops] = useState<number | undefined>(undefined)
   const [maxImpressions, setMaxImpressions] = useState<number | undefined>(undefined)
@@ -25,7 +25,7 @@ export default function MemesTab({ memesApi }: { memesApi: MemesApi }) {
   const checked = SOURCES.filter((source) => !unchecked.includes(source))
   const params: MemesParams = {
     windowDays, minRedrops, maxImpressions, sort, limit,
-    sources: unchecked.length === 0 ? undefined : checked,
+    sources: unchecked.length === 0 ? undefined : checked, includeGuests: includeGuests || undefined,
   }
   const { data, error, loading, retry } = useDiscoveryData<DiscoveryMemes>(memesApi, "memes", params)
 

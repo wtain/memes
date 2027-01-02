@@ -49,4 +49,18 @@ def test_the_seed_steps_are_printed_only_for_a_first_seed():
     a = cli.build_parser().parse_args(["--env", "general", "--first-seed"])
     cli._print_seed_steps(a, s, [{"id": "rebuild_indexes:embeddings", "ok": True, "detail": "missing=1"}], out)
     text = out.getvalue()
-    assert "rebuild the HNSW and GIN indexes of embeddings" in text and "ALTER DATABASE memes_general SET memes.state = 'serving'" in text
+    assert "rebuild the HNSW and GIN indexes of embeddings" in text and "provision.sh serving general" in text
+
+
+def test_the_staging_profile_gets_the_staging_form_of_the_serving_step():
+    import io
+
+    from sync.config import SyncSettings
+
+    s = SyncSettings("it", {"prod": {"database": "memes_it"}}, root=None)
+    out = io.StringIO()
+    a = cli.build_parser().parse_args(["--env", "it", "--first-seed", "--profile", "staging"])
+    cli._print_seed_steps(a, s, [], out)
+    text = out.getvalue()
+    assert "MEMES_DB_CONTAINER=memes-staging-it-db-1" in text and "provision.sh serving it" in text
+    assert "on the host" not in text

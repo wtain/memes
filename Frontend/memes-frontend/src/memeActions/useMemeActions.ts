@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 import type { MemesApi } from "../api/MemesApi"
+import { useI18n } from "../i18n/useI18n"
 import type { Meme } from "../types/generated/all"
 import { useToast, type ToastTone } from "../ui"
+import type { TextKey } from "../i18n/translate"
 import { canCopyImage, copyText, writeImageToClipboard, type CopyResult } from "./clipboard"
 import { downloadBlob, openInNewTab } from "./download"
 import { buildFileName } from "./filename"
@@ -12,27 +14,11 @@ export type ActionKind = "copyImage" | "copyLink" | "download" | "share"
 
 const DONE_MS = 1500
 
-const TEXT = {
-  imageCopied: "Image copied",
-  linkCopied: "Link copied",
-  noImageCopy: "Image copy needs HTTPS or a newer browser. Link copied instead.",
-  animatedGif:
-    "Animated GIF cannot be copied as an image. Image link copied; use Download or Share to keep the animation.",
-  animatedGifFailed: "Animated GIFs cannot be copied as an image. Use Download or Copy link.",
-  blocked: "Copy was blocked by the browser. Try again or use Download.",
-  network: "Could not load the image to copy.",
-  convert: "Could not convert the image. Use Download.",
-  tooLarge: "Too large to copy. Use Download.",
-  unsupported: "Could not copy. Use Download, or copy the link from the address bar.",
-  downloadStarted: "Download started",
-  downloadFallback: "Could not download directly; opening the image in a new tab. If nothing opens, allow pop-ups.",
-  shareFailed: "Could not share.",
-} as const
-
 class AnimatedGifSignal extends Error {}
 
 export function useMemeActions(meme: Meme, memesApi: MemesApi) {
   const toast = useToast()
+  const { t } = useI18n()
   const [busy, setBusy] = useState<ActionKind | null>(null)
   const [done, setDone] = useState<ActionKind | null>(null)
   const inFlight = useRef(false)
@@ -43,22 +29,22 @@ export function useMemeActions(meme: Meme, memesApi: MemesApi) {
     return () => clearTimeout(timer)
   }, [done])
 
-  function report(text: string, tone: ToastTone) {
-    toast.show(text, tone)
+  function report(key: TextKey, tone: ToastTone) {
+    toast.show(t(key), tone)
   }
 
-  function reportCopy(kind: ActionKind, result: CopyResult, okText: string, okTone: ToastTone) {
+  function reportCopy(kind: ActionKind, result: CopyResult, okKey: TextKey, okTone: ToastTone) {
     if (result.kind === "copied") {
-      report(okText, okTone)
+      report(okKey, okTone)
       setDone(kind)
     } else {
-      report(result.reason === "blocked" ? TEXT.blocked : TEXT.unsupported, "error")
+      report(result.reason === "blocked" ? "actions.blocked" : "actions.unsupported", "error")
     }
   }
 
   async function copyImage() {
     if (!canCopyImage()) {
-      reportCopy("copyImage", await copyText(memesApi.getShareUrlById(meme.id)), TEXT.noImageCopy, "info")
+      reportCopy("copyImage", await copyText(memesApi.getShareUrlById(meme.id)), "actions.noImageCopy", "info")
       return
     }
     // Safari: build the item and call write() with no await before it.
@@ -69,22 +55,22 @@ export function useMemeActions(meme: Meme, memesApi: MemesApi) {
       return toPngBlob(blob)
     })
     try {
-      reportCopy("copyImage", await writeImageToClipboard(pngPromise), TEXT.imageCopied, "success")
+      reportCopy("copyImage", await writeImageToClipboard(pngPromise), "actions.imageCopied", "success")
     } catch (e) {
       if (e instanceof AnimatedGifSignal) {
         // This copy runs after awaited fetch work, so the click's user activation may have
         // lapsed; never report a generic failure or a success it cannot back up.
         const linkResult = await copyText(memesApi.getImageUrl(meme))
         if (linkResult.kind === "copied") {
-          report(TEXT.animatedGif, "info")
+          report("actions.animatedGif", "info")
           setDone("copyImage")
         } else {
-          report(TEXT.animatedGifFailed, "error")
+          report("actions.animatedGifFailed", "error")
         }
       } else if (e instanceof ImageActionError) {
-        report(e.reason === "network" ? TEXT.network : e.reason === "too_large" ? TEXT.tooLarge : TEXT.convert, "error")
+        report(e.reason === "network" ? "actions.network" : e.reason === "too_large" ? "actions.tooLarge" : "actions.convert", "error")
       } else {
-        report(TEXT.unsupported, "error")
+        report("actions.unsupported", "error")
       }
     }
   }
@@ -94,11 +80,11 @@ export function useMemeActions(meme: Meme, memesApi: MemesApi) {
     try {
       const blob = await warmImageBlob(meme.id, url)
       downloadBlob(blob, buildFileName(meme, blob.type))
-      report(TEXT.downloadStarted, "success")
+      report("actions.downloadStarted", "success")
       setDone("download")
     } catch {
       openInNewTab(url)
-      report(TEXT.downloadFallback, "info")
+      report("actions.downloadFallback", "info")
     }
   }
 
@@ -107,12 +93,12 @@ export function useMemeActions(meme: Meme, memesApi: MemesApi) {
     try {
       blob = await warmImageBlob(meme.id, memesApi.getImageUrl(meme))
     } catch {
-      report(TEXT.network, "error")
+      report("actions.network", "error")
       return
     }
     const result = await shareImage(blob, buildFileName(meme, blob.type))
     if (result.kind === "shared") setDone("share")
-    else if (result.kind === "error") report(TEXT.shareFailed, "error")
+    else if (result.kind === "error") report("actions.shareFailed", "error")
   }
 
   async function execute(kind: ActionKind) {
@@ -120,7 +106,7 @@ export function useMemeActions(meme: Meme, memesApi: MemesApi) {
       case "copyImage":
         return copyImage()
       case "copyLink":
-        return reportCopy("copyLink", await copyText(memesApi.getShareUrlById(meme.id)), TEXT.linkCopied, "success")
+        return reportCopy("copyLink", await copyText(memesApi.getShareUrlById(meme.id)), "actions.linkCopied", "success")
       case "download":
         return download()
       case "share":
@@ -133,7 +119,7 @@ export function useMemeActions(meme: Meme, memesApi: MemesApi) {
     inFlight.current = true
     setBusy(kind)
     execute(kind)
-      .catch(() => report(TEXT.unsupported, "error"))
+      .catch(() => report("actions.unsupported", "error"))
       .finally(() => {
         inFlight.current = false
         setBusy(null)

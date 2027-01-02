@@ -8,9 +8,9 @@
 # It creates (all idempotent): the Grafana tunnel account memesync-obs (--obs-key; one for all environments), the log directories under
 # /srv/memes/<env>/logs and /srv/memes/edge/logs/caddy; group memesync-<env>; users memesync-<env> (verb and tunnel keys) and memeup-<env> (upload only, chrooted);
 # /srv/memes/<env>/{images,bug-reports,contributions-inbox,work,retired,staging/incoming,pgdata,backups,web} with the owners and modes of interfaces.md d;
-# /opt/memes (gate, facts writer, backup, restore, install-web); /etc/memes/gate.conf (section of this environment, secrets: none) and /etc/memes/<env>/
+# /opt/memes (gate, facts writer, backup, restore, install-web, release) and /opt/memes/deploy; /etc/memes/gate.conf (section of this environment, secrets: none) and /etc/memes/<env>/
 # (0700, where the owner puts backup.env and restore.env by hand); /var/lib/memes/<env> (the facts files); the sshd drop-in and the key files;
-# the systemd units and timers; XFS project quotas when asked and possible; the docker network memes-edge when absent.
+# the systemd units and timers; XFS project quotas when asked and possible; the docker networks memes-edge and edge-apps and /srv/edge/sites.d when absent; /srv/obs/apps.d.
 # Nothing here holds a password or a private key. Public keys come from files given on the command line.
 #
 # Deviation from the design text, on purpose: memesync-<env> gets the shell /bin/sh, not nologin. sshd runs a forced command through the
@@ -88,11 +88,31 @@ if { [ -n "$VERB_KEY" ] && [ -z "$TUNNEL_KEY" ]; } || { [ -z "$VERB_KEY" ] && [ 
 fi
 
 # ---------------------------------------------------------------------------------------------------------------- groups and users
+# The db containers run postgres as uid PG_UID without a user namespace, and pgdata and the postgres logs are 0700 for that uid: a host
+# account with the same uid would own the database files of EVERY environment. No account made here gets it, and one that has it (an
+# earlier version of this script let useradd pick it) is moved. usermod refuses a uid with running processes, and postgres is one.
+for u in "$SYNC_USER" "$UP_USER" "$OBS_USER"; do
+  [ "$(id -u "$u" 2>/dev/null)" = "$PG_UID" ] || continue
+  ! pgrep -u "$PG_UID" >/dev/null || die "$u has uid $PG_UID, the uid of postgres in the db containers, and must be moved: stop the db containers of ALL environments on this host (and any session of $u), then run this again. Nothing was changed."
+done
+free_uid() {
+  local n
+  for ((n = PG_UID - 1; n > 100; n--)); do getent passwd "$n" >/dev/null || { echo "$n"; return; }; done
+  die "no free system uid below $PG_UID"
+}
+move_off_pg_uid() { # name
+  local new; new=$(free_uid)
+  # files first: an interrupted run leaves the account on PG_UID, so the next run finishes the job
+  find "$ENV_ROOT" "$VARLIB/$ENV_NAME" \( -path "$ENV_ROOT/pgdata" -o -path "$ENV_ROOT/logs/postgres" \) -prune -o -uid "$PG_UID" -exec chown -h "$new" {} +
+  usermod -u "$new" "$1"
+  say "moved $1 from uid $PG_UID (postgres in the db containers) to uid $new"
+}
 ensure_group() { getent group "$1" >/dev/null || groupadd --system "$1"; }
 ensure_user() { # name group home shell
   if ! getent passwd "$1" >/dev/null; then
-    useradd --system --gid "$2" --home-dir "$3" --no-create-home --shell "$4" --comment "memes sync $1" "$1"
+    useradd --system --uid "$(free_uid)" --gid "$2" --home-dir "$3" --no-create-home --shell "$4" --comment "memes sync $1" "$1"
   else
+    if [ "$(id -u "$1")" = "$PG_UID" ]; then move_off_pg_uid "$1"; fi
     usermod --gid "$2" --home "$3" --shell "$4" "$1"
   fi
   usermod -p '*' "$1"   # not locked (sshd refuses '!' accounts), no password login possible
@@ -154,6 +174,10 @@ install -m 0755 -o root -g root "$DEPLOY/postgres/prune_logs.py" "$OPT/prune_log
 install -m 0755 -o root -g root "$DEPLOY/backup.sh" "$OPT/backup.sh"
 install -m 0755 -o root -g root "$DEPLOY/restore.sh" "$OPT/restore.sh"
 install -m 0755 -o root -g root "$HERE/install-web.sh" "$OPT/install-web.sh"
+install -m 0755 -o root -g root "$HERE/release.sh" "$OPT/release.sh"
+# release.sh runs as root and reads compose.yaml and the env files from here only; the operator puts them there by hand
+install -d -m 0755 -o root -g root "$OPT/deploy"
+install -d -m 0700 -o root -g root "$OPT/deploy/env"
 install -m 0644 -o root -g root "$DEPLOY/backup.tables" "$OPT/backup.tables"
 
 install -d -m 0700 -o root -g root "$ETC/$ENV_NAME"   # backup.env / restore.env (passwords) are put here by hand
@@ -288,12 +312,21 @@ if [ "$SKIP_SSHD" = 0 ]; then
   rm -f "$new"
 fi
 
+# ---------------------------------------------------------------------------------------------------------------- shared edge
+# Site files of other applications, read by the edge Caddy; written by install-site.sh only.
+install -d -m 0755 -o root -g root /srv/edge /srv/edge/sites.d
+# Scrape target files of other applications, read by the Prometheus of memes-obs (APPS.md); written by the admin.
+install -d -m 0755 -o root -g root /srv/obs /srv/obs/apps.d
+
 # ---------------------------------------------------------------------------------------------------------------- docker network
 if command -v docker >/dev/null; then
   docker network inspect memes-edge >/dev/null 2>&1 || docker network create --subnet 172.30.0.0/24 memes-edge >/dev/null
   say "docker network memes-edge present"
+  docker network inspect edge-apps >/dev/null 2>&1 || docker network create --subnet 172.30.1.0/24 edge-apps >/dev/null
+  say "docker network edge-apps present"
 else
   say "NOTE docker is not installed: memes-edge not created (docker network create --subnet 172.30.0.0/24 memes-edge)"
+  say "NOTE edge-apps not created either (docker network create --subnet 172.30.1.0/24 edge-apps)"
 fi
 
 # ---------------------------------------------------------------------------------------------------------------- systemd

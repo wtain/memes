@@ -2,6 +2,7 @@ import { createBrowserRouter } from "react-router-dom"
 import AppLayout from "./AppLayout"
 import { AuthGate } from "../auth/AuthGate"
 import SignInPage from "../pages/SignInPage"
+import AboutPage from "../pages/AboutPage"
 import HomePage from "../pages/HomePage"
 import ExplorePage from "../pages/ExplorePage"
 import SearchPage from "../pages/SearchPage"
@@ -28,6 +29,7 @@ import ProfileCoveragePage from "../pages/ProfileCoveragePage";
 import RecutReviewPage from "../pages/RecutReviewPage";
 import DiscoveryPage from "../pages/DiscoveryPage";
 import AdminPeoplePage from "../pages/AdminPeoplePage";
+import HiddenMemesPage from "../pages/HiddenMemesPage";
 import AdminContributionsPage from "../pages/AdminContributionsPage";
 import MySuggestionsPage from "../pages/MySuggestionsPage";
 import ComicsListPage from "../pages/ComicsListPage";
@@ -35,6 +37,7 @@ import ComicsEditorPage from "../pages/ComicsEditorPage";
 import ComicsCandidatesPage from "../pages/ComicsCandidatesPage";
 import LookConceptsPage from "../pages/LookConceptsPage";
 import LookReviewPage from "../pages/LookReviewPage";
+import NotFoundPage from "../pages/NotFoundPage";
 
 
 // const baseUrl = "http://127.0.0.1:8081";
@@ -44,6 +47,7 @@ const memesApi: MemesApi = new HttpMemesApi(baseUrl)
 
 export const router = createBrowserRouter([
   { path: "/signin", element: <SignInPage /> },
+  { path: "/about", element: <AboutPage /> },
   {
     element: <AuthGate><AppLayout /></AuthGate>,
     children: [
@@ -69,6 +73,7 @@ export const router = createBrowserRouter([
       { path: "/admin/recut", element: <RecutReviewPage memesApi={memesApi} /> },
       { path: "/admin/discovery", element: <DiscoveryPage memesApi={memesApi} /> },
       { path: "/admin/people", element: <AdminPeoplePage memesApi={memesApi} /> },
+      { path: "/admin/hidden", element: <HiddenMemesPage memesApi={memesApi} /> },
       { path: "/admin/contributions", element: <AdminContributionsPage memesApi={memesApi} /> },
       { path: "/admin/concepts", element: <LookConceptsPage memesApi={memesApi} /> },
       { path: "/admin/concepts/:id", element: <LookReviewPage memesApi={memesApi} /> },
@@ -84,6 +89,7 @@ export const router = createBrowserRouter([
         path: "/concepts/:id",
         element: <ConceptPage memesApi={memesApi} />
       },
+      { path: "*", element: <NotFoundPage /> },
     ],
   },
 ])

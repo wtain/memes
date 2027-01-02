@@ -101,6 +101,15 @@ async def test_the_misses_view_says_so_before_the_migration(db_session, capsys):
     assert code == 0 and "migration has not run" in out
 
 
+@pytest.mark.parametrize("command", ["memes", "queries", "misses"])
+async def test_the_title_says_whether_guests_are_counted(db_session, capsys, command):
+    await become_readonly(db_session)
+    for options, words in (([], "guests excluded"), (["--include-guests"], "guests included")):
+        assert await cli._run_session(db_session, parse(command, "--env", "general", *options)) == 0
+        title = capsys.readouterr().out.splitlines()[0]
+        assert title.startswith(f"Discovery report: {command} (") and words in title
+
+
 async def test_no_csv_is_written_and_no_reminder_printed_without_the_option(db_session, capsys, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     await become_readonly(db_session)

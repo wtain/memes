@@ -1,6 +1,6 @@
 # Dev/prod data sync: project tracker
 
-Status: done (merged; never run against a real VPS)
+Status: done (merged; all three environments were seeded on the VPS in December 2026; a restore test is still open, #346. The statements below that nothing has met a real VPS are older than that rollout.)
 Originates from: docs/superpowers/specs/2026-11-12-environment-data-sync/README.md
 
 Created 2026-11-12. Each project has its own design spec (written when the project is picked up, named

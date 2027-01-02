@@ -27,7 +27,7 @@ from typing import Any, Callable, Iterator, Protocol
 
 import psycopg2
 
-from sync import registry
+from sync import code_match, registry
 from sync.config import REPO_ROOT, ConfigError, PreconditionError, SyncError, SyncSettings, load_secrets, secrets_file_name
 from sync.model import Klass
 
@@ -310,8 +310,10 @@ def fetch_capabilities(api_url: str, *, timeout: float = 10.0, opener: Callable[
             body = response.read(_MAX_BODY + 1)
     except urllib.error.HTTPError as exc:
         raise CapabilitiesError(f"http_{exc.code}") from None
-    except (urllib.error.URLError, OSError, TimeoutError):
-        raise CapabilitiesError("unreachable") from None
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
+        # only the class name of the cause: its text can name hosts
+        cause = exc.reason if isinstance(getattr(exc, "reason", None), BaseException) else exc
+        raise CapabilitiesError(f"unreachable:{type(cause).__name__}") from None
     if status != 200:
         raise CapabilitiesError(f"http_{status}")
     if len(body) > _MAX_BODY:
@@ -469,6 +471,8 @@ def handshake(env: str, tool: str, mode: str = "normal", *, settings: SyncSettin
               git_sha: str | None = None, fail_fast: bool = True, steps: tuple[str, ...] | None = None) -> list[dict]:
     """Run the steps of interfaces.md e for `tool` (P, F, L, V, R or D). Returns the `{step, ok, detail}` list.
 
+    A failed step may add `note`, a console-only text (the repository paths H10 refused); sync/report.py drops it.
+
     With fail_fast (default) the first failure raises HandshakeError (a PreconditionError, exit 2, one-line reason, `.results`
     holding the steps so far); with fail_fast=False every step runs (doctor). `mode` is `normal` or `first-seed` (H9).
     `capabilities` is a callable api_url -> payload (default fetch_capabilities with sync.prod.ca_file); `transport` supplies the gate step H6.
@@ -480,23 +484,24 @@ def handshake(env: str, tool: str, mode: str = "normal", *, settings: SyncSettin
         raise ValueError(f"unknown mode {mode!r}")
     results: list[dict] = []
 
-    def record(step: str, ok: bool, detail: str) -> None:
-        results.append({"step": step, "ok": ok, "detail": detail})
+    def record(step: str, ok: bool, detail: str, note: str = "") -> None:
+        results.append({"step": step, "ok": ok, "detail": detail, **({"note": note} if note else {})})
         if not ok and fail_fast:
-            raise HandshakeError(f"handshake {step} failed: {detail}", list(results))
+            raise HandshakeError(f"handshake {step} failed: {detail}" + (f"\n{note}" if note else ""), list(results))
 
-    def run(step: str, fn: Callable[[], tuple[bool, str]]) -> None:
+    def run(step: str, fn: Callable[[], tuple]) -> None:
         if tool not in STEP_TOOLS[step] or (steps is not None and step not in steps):
             return
+        note: tuple = ()
         try:
-            ok, detail = fn()
+            ok, detail, *note = fn()
         except DbError as exc:
             ok, detail = False, exc.code
         except CapabilitiesError as exc:
             ok, detail = False, f"capabilities:{exc.code}"
         except (ConfigError, KeyError) as exc:
             ok, detail = False, "config_missing" if isinstance(exc, ConfigError) else "internal_missing_key"
-        record(step, ok, detail)
+        record(step, ok, detail, *note)
 
     def codes(problems: list[str]) -> tuple[bool, str]:
         return (not problems, ",".join(problems) if problems else "ok")
@@ -589,11 +594,19 @@ def handshake(env: str, tool: str, mode: str = "normal", *, settings: SyncSettin
             problems.append("alembic_version_differs")
         sha = git_sha if git_sha is not None else _git_sha()
         revision = _setting(prod_conn(), "memes.revision")
+        match = None
         if not sha:
             problems.append("dev_git_sha_unknown")
-        elif (revision or "").strip().lower() != sha.strip().lower():
-            problems.append("revision_unset" if revision is None else "revision_mismatch")
-        return codes(problems)
+        elif revision is None:
+            problems.append("revision_unset")
+        else:
+            match = code_match.compare(revision, sha)
+            if not match.ok:
+                problems.append(match.code)
+        if problems:
+            # cut at the 80 characters sync/report.py accepts: a cut code beats a `[redacted]` that hides all of them
+            return False, ",".join(problems)[:80], "\n".join(f"  {p}" for p in match.paths) if match else ""
+        return True, match.code
 
     for step, fn in (("H1", h1), ("H2", h2), ("H3", h3), ("H4", h4), ("H5", h5), ("H6", h6), ("H7", h7), ("H8", h8),
                      ("H9", h9), ("H10", h10)):

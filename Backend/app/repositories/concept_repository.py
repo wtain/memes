@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from Storage.models import Concept, Embedding, ConceptImageSet, ConceptImage
 from repository.concepts import ConceptRepositoryBase
+from repository.hidden_images import not_hidden
 
 
 class ConceptRepository(ConceptRepositoryBase):
@@ -23,7 +24,7 @@ class ConceptRepository(ConceptRepositoryBase):
 
     async def get_image_embedding(self, image_id: str):
         result = await self.session.execute(
-            select(Embedding.embedding).filter(Embedding.image_id == image_id)
+            select(Embedding.embedding).filter(Embedding.image_id == image_id, not_hidden(Embedding.image_id))
         )
         return result.scalars().first()
 

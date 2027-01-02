@@ -29,6 +29,7 @@ import javax.inject.Inject
 object SignInMessages {
     const val NOT_SET_UP = "Sign-in is not set up for this server."
     const val NOT_INVITED = "This account is not invited."
+    const val REFUSED = "Sign-in was refused."
     const val RATE_LIMITED = "Too many attempts, try again in a minute."
     const val UNAVAILABLE = "Could not reach the server."
     const val NO_ACCOUNT = "Add a Google account to this phone to sign in."
@@ -157,6 +158,7 @@ class SignInViewModel @Inject constructor(
                     null
                 }
                 SignInResult.NotInvited -> SignInMessages.NOT_INVITED
+                SignInResult.Refused -> SignInMessages.REFUSED
                 SignInResult.RateLimited -> SignInMessages.RATE_LIMITED
                 SignInResult.Unavailable -> SignInMessages.UNAVAILABLE
                 SignInResult.InsecureServer -> SignInMessages.INSECURE_SERVER

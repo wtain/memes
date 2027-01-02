@@ -41,10 +41,10 @@ describe("discovery requests", () => {
 
   it("sends the queries filters", async () => {
     const fetchMock = stubOk(makeDiscoveryQueries())
-    await api.getDiscoveryQueries({ includeDegraded: true, sinceDays: 3 })
+    await api.getDiscoveryQueries({ includeDegraded: true, sinceDays: 3, includeGuests: true })
     const parsed = new URL(fetchMock.mock.calls[0][0])
     expect(parsed.pathname).toBe("/api/admin/discovery/queries")
-    expect(Object.fromEntries(parsed.searchParams)).toEqual({ includeDegraded: "true", sinceDays: "3" })
+    expect(Object.fromEntries(parsed.searchParams)).toEqual({ includeDegraded: "true", sinceDays: "3", includeGuests: "true" })
   })
 
   it("sends the misses filters", async () => {

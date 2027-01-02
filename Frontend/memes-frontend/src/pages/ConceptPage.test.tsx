@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import ConceptPage from './ConceptPage'
 import { makeMockApi } from '../test/mockApi'
 import type { Concept } from '../types/generated/all'
+import { expectNoLatin, renderRussian } from '../test/russian'
 
 const mockConcept: Concept = { id: 42, name: 'test-concept' }
 
@@ -50,5 +51,32 @@ describe('ConceptPage', () => {
     )
     await waitFor(() => expect(screen.getByText('Concept: test-concept')).toBeInTheDocument())
     expect(screen.getAllByText('Concept: test-concept')).toHaveLength(1)
+  })
+})
+
+describe('ConceptPage in Russian', () => {
+  const renderPage = (overrides: Parameters<typeof makeMockApi>[0]) => renderRussian(
+    <MemoryRouter initialEntries={['/concepts/42']}>
+      <Routes>
+        <Route path="/concepts/:id" element={<ConceptPage memesApi={makeMockApi(overrides)} />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+
+  it('leaves no English on the loaded concept with its memes', async () => {
+    const meme = { id: 'мем-1', imageUrl: '/img.jpg', text: [], tags: [], flagged: false }
+    const { container } = renderPage({
+      getConcept: vi.fn().mockResolvedValue({ id: 42, name: 'коты' }),
+      getTopImagesForConcept: vi.fn().mockResolvedValue({ items: [meme], hasNext: false }),
+    })
+    expect(await screen.findByRole('heading', { name: 'Концепт: коты' })).toBeInTheDocument()
+    expect(await screen.findByRole('img', { name: 'Мем' })).toBeInTheDocument()
+    expectNoLatin(container)
+  })
+
+  it('leaves no English while the concept loads', () => {
+    const { container } = renderPage({ getConcept: vi.fn(() => new Promise<Concept>(() => {})) })
+    expect(screen.getByText('Загрузка...')).toBeInTheDocument()
+    expectNoLatin(container)
   })
 })

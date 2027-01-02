@@ -25,8 +25,8 @@ On the clone: migrate it with `alembic upgrade head` using `environments/.env.it
 part (A5 document, "Dev side of the staging pair": scheduler off, a free port, no `--reload`, stop it when done).
 
 **First seed (before row 7, the corpus is empty).** In order, each a dry run then the printed apply: `python -m sync.files promote --env it --profile staging`,
-then `python -m sync.promote --env it --profile staging --first-seed` (from a worktree add `--live-env-dir`). Then open the database for serving by hand:
-`ALTER DATABASE memes_it SET memes.state = 'serving'` (as `postgres` in the `db` container). A data promote needs a files report less than 2 hours old.
+then `python -m sync.promote --env it --profile staging --first-seed` (from a worktree add `--live-env-dir`). Then open the database for serving
+(`deploy/staging/README.md`, "The sync profile": `provision.sh serving it` against the `db` container). A data promote needs a files report less than 2 hours old.
 
 ## Results
 
@@ -55,18 +55,19 @@ then `python -m sync.promote --env it --profile staging --first-seed` (from a wo
 Anything that fails goes here with the exact message, and from there into the runbook or a fix wave.
 
 1. **People page locked every row with the admin's display name** (row 5): the page matched "you" by name, so a second account with the same name could not be changed or disabled from the UI. **Fixed:** the server marks the caller's row (`isSelf`); re-check row 5 after `tools.staging up`.
-2. **The debug app offers updates it cannot install** (row 4): a CI build artifact has `versionName` `dev-debug` (so any release looks newer) and `versionCode` = run number, while `android-release.yml` never sets `ANDROID_VERSION_CODE` (release APKs are `versionCode` 1), so Android refuses the downgrade with "App not installed". **Open:** set the version code in the release workflow after Task 5.
+2. **The debug app offers updates it cannot install** (row 4): a CI build artifact has `versionName` `dev-debug` (so any release looks newer) and `versionCode` = run number, while `android-release.yml` never sets `ANDROID_VERSION_CODE` (release APKs are `versionCode` 1), so Android refuses the downgrade with "App not installed". **Fixed:** the release workflow derives the version code from the tag (`AndroidClient/scripts/version_code.py`).
 3. **Setup notes:** a fresh worktree needs `pnpm install --frozen-lockfile` before `tools.staging up`; `reset` creates a new Caddy root CA, so the phone must get it again (`export-ca`); never run `docker compose` in a shell that has an env file loaded (the shell values win over `--env-file`, here the backend got the clone's database URL).
 4. **Upload page ignored a second selection until a reload** (row 8): `onFileInput` reset the input, which empties its live `FileList`, before React read it (any pending state, such as the last results, delayed the read). **Fixed** with a regression test.
 5. **A WebP saved as `.jpg` is refused as "Not a supported image"** (row 8): refusing a content and extension mismatch is deliberate, but the text does not say why and such files are common. **Fixed** (owner's choice: accept under the real extension, with a note on the row). The same change fixes two-frame camera JPEGs (`MPO`), which were refused too.
 6. **The tab title on the prod build read `Memes — %VITE_ENV_NAME%`**: neither the staging build nor `tools.prod_web` set the variable (dev gets it from the local env files). **Fixed:** the shared build step sets it.
-7. **The checklist had no first-seed step**, so staging had no memes to work with at row 7. **Fixed** in section 0 above. **Open:** a `provision.sh serving <env>`
-   step instead of the hand-typed `ALTER DATABASE` (refuse unless the database is seeding, has images and has its indexes).
+7. **The checklist had no first-seed step**, so staging had no memes to work with at row 7. **Fixed** in section 0 above. **Fixed:** `provision.sh serving <env>` replaces the hand-typed
+   `ALTER DATABASE` (it refuses without active images or with a missing index).
 8. **After `tools.staging reset` the ssh tunnel fails with `No ED25519 host key is known`**: removing the old key is not enough, the new one must be added from the
-   `host` container's `/etc/ssh/ssh_host_ed25519_key.pub`. **Open:** staging README.
+   `host` container's `/etc/ssh/ssh_host_ed25519_key.pub`. **Fixed:** staging README.
 9. **One `H5 capabilities:unreachable`** on a promote apply and on the doctor run after it, with the stack healthy; the next doctor run passed with nothing changed.
-   Cause unknown (the tool drops the underlying error). **Open:** keep the error text in the handshake report.
-10. **`precondition failed: files_report` does not say why** (the report was older than 2 hours). **Open:** print the status and the remedy.
+   Cause unknown (the tool dropped the underlying error). **Fixed, cause still open:** the
+   report now names the kind of failure (`capabilities:unreachable:<error class>`), so a repeat can be diagnosed.
+10. **`precondition failed: files_report` does not say why** (the report was older than 2 hours). **Fixed:** the message gives the reason and the command to run.
 11. **A tab opened under `anonymous_access: browse` shows "Could not load this meme"** after the switch back to `closed`, until reloaded. Minor, accepted.
 12. **`main` moved during the rehearsal** (dependency upgrades including SQLAlchemy and Alembic, sync tool refactors). **Open:** before the VPS rollout, rebuild staging from
     the current `main` and repeat a short pass: sign in, one upload, pull, review, promote, backup and restore.
