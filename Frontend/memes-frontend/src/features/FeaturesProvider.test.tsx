@@ -47,7 +47,9 @@ function renderApp(path: string, stage: Stage, load?: () => Promise<Capabilities
 }
 
 function groupButtons() {
-  return within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("button").map(b => b.textContent?.replace("▾", "").trim())
+  const buttons = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("button")
+  // The nav also holds the language switch; only the group buttons open a menu.
+  return buttons.filter(b => b.getAttribute("aria-haspopup") === "menu").map(b => b.textContent?.replace("▾", "").trim())
 }
 
 function open(group: string) {
@@ -210,5 +212,16 @@ describe("fetchCapabilities", () => {
     await expect(fetchCapabilities("http://x")).resolves.toBeNull()
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: () => Promise.reject(new Error("bad json")) }))
     await expect(fetchCapabilities("http://x")).resolves.toBeNull()
+  })
+})
+
+describe("fetchCapabilities without an auth block", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("fails closed: no anonymous browsing and no guest access", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ features: {}, role: "anonymous" }))))
+    const snapshot = await fetchCapabilities("http://x")
+    expect(snapshot?.auth).toEqual({ googleWebClientId: null, anonymousAccess: "closed" })
+    expect(snapshot?.auth.guestAccess).toBeUndefined()
   })
 })

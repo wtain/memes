@@ -1,5 +1,6 @@
 package com.memebrowser.app.ui.environment
 
+import app.cash.turbine.ReceiveTurbine
 import app.cash.turbine.test
 import com.memebrowser.app.data.api.MemeApiService
 import com.memebrowser.app.data.model.BackendEnvironment
@@ -13,6 +14,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
+import kotlin.time.Duration.Companion.seconds
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -99,15 +101,12 @@ class EnvironmentViewModelTest {
 
     @Test
     fun `checkHealth sets Online on success`() = runTest {
-        server.enqueue(MockResponse().setResponseCode(200))
+        server.enqueue(MockResponse().setBody("""{"backend":true,"database":true}"""))
         viewModel = EnvironmentViewModel(envRepo, memeRepo, mockk(relaxed = true), mockk(relaxed = true))
-        viewModel.uiState.test {
+        viewModel.uiState.test(timeout = 10.seconds) {
             awaitItem() // initial state, before checkHealth is called
             viewModel.checkHealth("test-general", testEnvs[0].environment.baseUrl)
-            assertEquals(EnvHealthStatus.Checking, awaitItem().healthMap["test-general"])
-            // healthCheck() now runs its network call on Dispatchers.IO (see MemeRepository),
-            // so Online arrives as a separate emission after a real thread hop, not synchronously.
-            assertEquals(EnvHealthStatus.Online, awaitItem().healthMap["test-general"])
+            assertEquals(EnvHealthStatus.Online, awaitHealth("test-general"))
         }
     }
 
@@ -115,11 +114,20 @@ class EnvironmentViewModelTest {
     fun `checkHealth sets Offline on failure`() = runTest {
         server.enqueue(MockResponse().setResponseCode(500))
         viewModel = EnvironmentViewModel(envRepo, memeRepo, mockk(relaxed = true), mockk(relaxed = true))
-        viewModel.uiState.test {
+        viewModel.uiState.test(timeout = 10.seconds) {
             awaitItem() // initial state, before checkHealth is called
             viewModel.checkHealth("test-general", testEnvs[0].environment.baseUrl)
-            assertEquals(EnvHealthStatus.Checking, awaitItem().healthMap["test-general"])
-            assertEquals(EnvHealthStatus.Offline, awaitItem().healthMap["test-general"])
+            assertEquals(EnvHealthStatus.Offline, awaitHealth("test-general"))
+        }
+    }
+
+    // healthCheck() runs its network call on Dispatchers.IO (see MemeRepository), so the result arrives after a real
+    // thread hop. A StateFlow conflates: a fast answer can replace Checking before the collector sees it, so the test
+    // waits for the first status that is not Checking instead of asserting the intermediate one.
+    private suspend fun ReceiveTurbine<EnvironmentUiState>.awaitHealth(id: String): EnvHealthStatus? {
+        while (true) {
+            val status = awaitItem().healthMap[id]
+            if (status != EnvHealthStatus.Checking) return status
         }
     }
 }

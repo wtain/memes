@@ -12,7 +12,7 @@ from Backend.app.api.telemetry import router as telemetry_router
 from Backend.app.middleware import BodyLimitMiddleware, ClientContextMiddleware
 from Backend.app.observability import metrics
 from Backend.app.services import abuse
-from Backend.app.stage_policy import ROUTE_POLICY, USER
+from Backend.app.stage_policy import GUEST, ROUTE_POLICY
 
 URL = "/api/telemetry/pageview"
 SECRET = "SECRET-PAGE-42"
@@ -180,8 +180,8 @@ def test_nothing_logged(client, on, caplog):
     assert SECRET not in caplog.text
 
 
-def test_policy_line_is_user():
-    assert ROUTE_POLICY[("POST", URL)] == USER
+def test_policy_line_is_guest():
+    assert ROUTE_POLICY[("POST", URL)] == GUEST
 
 
 def test_allowlist_contents():

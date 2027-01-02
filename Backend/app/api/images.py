@@ -1,5 +1,6 @@
 import logging
 import mimetypes
+import os
 import time
 import uuid
 from datetime import datetime
@@ -17,11 +18,13 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from Storage.db import get_async_db, AsyncSessionLocal
+from config.stage import is_prod
 from Backend.app.repositories.duplicate_decisions_repository import DuplicateDecisionsRepository
 from Backend.app.repositories.image_repository import ImageRepository
 from repository.ocr_lemmas import OCRLemmasRepository
-from Backend.app.services.abuse import check_search_inputs, enforce
-from Backend.app.services.cache import image_cache_headers, no_cache_headers
+from Backend.app.services.abuse import check_search_inputs, current_guest, enforce, guest_page_limit
+from Backend.app.services.cache import image_cache_headers, image_etag, no_cache_headers, not_modified
+from Backend.app.services.image_ids import malformed_id_is_422
 from Backend.app.services.image_service import ImageService
 from Backend.app.services.image_store import get_image_path, image_exists
 from Backend.app.types.generated.meme import Schema as Meme
@@ -148,19 +151,23 @@ async def get_images(
     service: ImageService = Depends(get_image_service),
 ):
     check_search_inputs(q, facets)     # abuse.max_q_chars / max_facets / max_facet_value_chars (422), off on dev
+    is_search = bool((q or "").strip() or facets)     # the unfiltered browse feed is not a search
+    if is_search and current_guest.get():
+        enforce("guest_search", request)     # abuse.guest_search_per_min, on top of the gate's guest read
     response.headers.update(no_cache_headers())
     ua = request.headers.get("user-agent", "")
     started = time.perf_counter()
     try:
         return await service.search(
-            q=q, raw_facets=facets, cursor=cursor, limit=limit, user_agent=ua, record=record)
+            q=q, raw_facets=facets, cursor=cursor, limit=guest_page_limit(limit), user_agent=ua, record=record)
     finally:
-        if (q or "").strip() or facets:     # the unfiltered browse feed is not a search
+        if is_search:
             _record_search_total("smart", started)
 
 
 @router.get("/{image_id}/similar", response_model=MemeSearchResponse)
 async def get_similar_images(
+    request: Request,
     image_id: str,
     response: Response,
     limit: int = Query(10, ge=1, le=100),
@@ -168,10 +175,15 @@ async def get_similar_images(
     record: bool = True,
     service: ImageService = Depends(get_image_service),
 ):
+    # The description sources compare against the whole library without an index (the image source uses one), so for a
+    # guest each costs as much as a search: abuse.guest_search_per_min, on top of the gate's guest read.
+    if source != "image" and current_guest.get():
+        enforce("guest_search", request)
     response.headers.update(no_cache_headers())
     started = time.perf_counter()
     try:
-        return await service.get_similar(image_id, limit=limit, source=source, record=record)
+        with malformed_id_is_422(image_id):
+            return await service.get_similar(image_id, limit=guest_page_limit(limit), source=source, record=record)
     finally:
         if source == "image":      # the CLIP image-embedding similarity; the description sources are not CLIP
             _record_search_total("clip", started)
@@ -184,7 +196,8 @@ async def get_image_descriptions(
     service: ImageService = Depends(get_image_service),
 ):
     response.headers.update(no_cache_headers())
-    return await service.get_descriptions(image_id)
+    with malformed_id_is_422(image_id):
+        return await service.get_descriptions(image_id)
 
 
 @router.put("/{image_id}/descriptions/{prompt_key}/approve", response_model=DescriptionFeedbackResponse)
@@ -239,7 +252,8 @@ async def get_meme(
     service: ImageService = Depends(get_image_service),
 ):
     response.headers.update(no_cache_headers())
-    return await service.get_meme(image_id)
+    with malformed_id_is_422(image_id):
+        return await service.get_meme(image_id)
 
 
 @router.get("/meme/{image_id}/popularity", response_model=MemePopularity)
@@ -358,7 +372,7 @@ async def get_trending_images(
     service: ImageService = Depends(get_image_service),
 ):
     response.headers.update(no_cache_headers())
-    return await service.get_trending(cursor=cursor, limit=limit, window=window)
+    return await service.get_trending(cursor=cursor, limit=guest_page_limit(limit), window=window)
 
 
 # Must be before /{image_id} endpoint
@@ -470,19 +484,38 @@ def content_disposition(filename: str) -> str:
     return f"inline; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
 
 
+def download_name(image_id: str, filename: str) -> str:
+    """`<image id><extension>`, the id in its canonical form; "image" for one that is not a UUID. Nothing of the file name
+    but its extension."""
+    try:
+        stem = str(uuid.UUID(image_id))
+    except ValueError:
+        stem = "image"
+    return stem + os.path.splitext(filename)[1].lower()
+
+
 def _record_image_miss() -> None:
+    _record_image_status(404)
+
+
+def _record_image_status(code: int) -> None:
+    """Count an image answer that sends no file."""
     if metrics_enabled():
         try:
             from Backend.app.observability.metrics import record_image
-            record_image(404)
+            record_image(code)
         except Exception:
             pass
 
 
 @router.get("/{image_id}")
-async def get_image(image_id: str, response: Response, db: AsyncSession = Depends(get_async_db)):
+async def get_image(image_id: str, request: Request, response: Response,
+                    # scope="function": the session is closed, and its connection back in the pool, when this returns
+                    # rather than after the whole file has been sent to a possibly slow client.
+                    db: AsyncSession = Depends(get_async_db, scope="function")):
     repo = ImageRepository(db)
-    filename = await repo.get_filename(image_id)
+    with malformed_id_is_422(image_id):
+        filename = await repo.get_filename(image_id)
 
     if not filename:
         log_sampled(logger, "get_image_404:not_in_db", "get_image 404: image not in DB")
@@ -497,7 +530,20 @@ async def get_image(image_id: str, response: Response, db: AsyncSession = Depend
     mime_type, _ = mimetypes.guess_type(filename)
 
     headers = image_cache_headers()
-    cd = content_disposition(filename)
+    # Prod caches expire, so give them something to revalidate with. The hidden and missing checks above come first: a
+    # revalidation of a meme that was hidden since is 404, never 304.
+    if is_prod():
+        try:
+            headers["ETag"] = image_etag(os.stat(get_image_path(filename)))
+        except OSError:
+            pass
+        else:
+            if not_modified(request.headers.get("if-none-match"), headers["ETag"]):
+                _record_image_status(304)
+                return Response(status_code=304, headers={**headers, "Access-Control-Allow-Origin": "*"})
+    # On prod the download is named by the id: this route is open and cannot tell who asks, and a file name can hold
+    # personal details. A signed-in client still gets originalFileName in the meme's JSON.
+    cd = content_disposition(download_name(image_id, filename) if is_prod() else filename)
     headers['Content-Disposition'] = cd
     headers['Access-Control-Allow-Origin'] = '*'
     if metrics_enabled():

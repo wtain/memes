@@ -145,6 +145,7 @@ insert into contributions (id, user_id, kind, image_id, status, payload, payload
   select gen_random_uuid(), (select id from users order by email limit 1), 'note', i.id, case when g = 1 then 'pending' else 'withdrawn' end,
          '{"text": "x"}'::jsonb, repeat('0', 64)
   from generate_series(1, 2) g, (select id from images order by filename limit 1) i;
+insert into hidden_images (id, image_id, hidden_by) select gen_random_uuid(), id, gen_random_uuid() from images order by filename limit 1;
 """
 # Not backed up (class Q, backup=False): restore --truncate must empty it with the restored tables.
 SESSIONS = """
@@ -194,8 +195,8 @@ def sh(bash, script, args, env, stdin=""):
 
 def test_backup_restore_roundtrip(pg, env, bash):
     before = counts_and_digests(pg)
-    # contributions, meme_impressions, meme_saves, ratings, history, tags, not_found, users, auth_audit (empty), invites, user_identities
-    assert [before[t][0] for t in _tables()] == [2, 5, 3, 2, 4, 6, 2, 2, 0, 3, 2]
+    # contributions, hidden_images, meme_impressions, meme_saves, ratings, history, tags, not_found, users, auth_audit (empty), invites, user_identities
+    assert [before[t][0] for t in _tables()] == [2, 1, 5, 3, 2, 4, 6, 2, 2, 0, 3, 2]
 
     # --- backup as the SELECT-only role, password only through --env-file
     b = sh(bash, "backup.sh", [ENV], env["env"])

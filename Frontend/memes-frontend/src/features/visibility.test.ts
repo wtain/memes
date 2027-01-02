@@ -20,7 +20,7 @@ describe("isFeatureVisible", () => {
   })
 
   it("hides the whole write/admin surface on a prod build, even when the capabilities are all on", () => {
-    const hidden = ALL_FEATURES.filter(f => !["concepts", "contribute", "people", "upload"].includes(f))
+    const hidden = ALL_FEATURES.filter(f => !["concepts", "contribute", "people", "upload", "hiddenMemes"].includes(f))
     expect(hidden).toEqual(expect.arrayContaining([
       "cleanup", "admin", "statistics", "trends", "reply", "history", "curator", "comics",
     ]))

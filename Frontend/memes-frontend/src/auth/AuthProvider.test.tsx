@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react"
 import { StrictMode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { FeaturesContext } from "../features/useFeature"
+import { FeaturesContext, type FeaturesValue } from "../features/useFeature"
 import type { Stage } from "../features/visibility"
 import { UNAUTHORIZED_EVENT } from "./authFetch"
 import { AuthProvider } from "./AuthProvider"
@@ -51,6 +51,55 @@ describe("AuthProvider", () => {
     await act(async () => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)) })
     await waitFor(() => expect(screen.getByTestId("s").textContent).toBe("anonymous:-"))
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  describe("a session that ended while the app is open", () => {
+    async function endSession(features: Partial<FeaturesValue>, me: unknown = null) {
+      const reload = vi.fn()
+      fetchMock.mockResolvedValueOnce(json(200, { user: { displayName: "Ann", role: "contributor" } }))
+      const value: FeaturesValue = {
+        stage: "prod", capabilities: null, role: "contributor", status: "ready", reload,
+        auth: { googleWebClientId: null, anonymousAccess: "closed", guestAccess: true }, ...features,
+      }
+      render(<FeaturesContext.Provider value={value}><AuthProvider><Probe /></AuthProvider></FeaturesContext.Provider>)
+      await waitFor(() => expect(screen.getByTestId("s").textContent).toContain("signedIn"))
+      fetchMock.mockResolvedValueOnce(json(200, { user: me }))
+      await act(async () => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)) })
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+      return reload
+    }
+
+    it("reloads the capabilities with guest access, so the old role's controls go away", async () => {
+      expect(await endSession({})).toHaveBeenCalledTimes(1)
+    })
+
+    it.each<[string, Partial<FeaturesValue>, unknown]>([
+      ["the capabilities already belong to a guest", { role: "anonymous" }, null],
+      ["guest access is off (the gate redirects)", { auth: { googleWebClientId: null, anonymousAccess: "closed" } }, null],
+      ["the caller is still signed in", {}, { displayName: "Ann", role: "contributor" }],
+    ])("does not reload them when %s", async (_, features, me) => {
+      expect(await endSession(features, me)).not.toHaveBeenCalled()
+    })
+  })
+
+  it("reloads the capabilities when they arrived after the provider mounted", async () => {
+    const reload = vi.fn()
+    const value: FeaturesValue = {
+      stage: "prod", capabilities: null, role: null, auth: null, status: "loading", reload,
+    }
+    const tree = (features: FeaturesValue) => (
+      <FeaturesContext.Provider value={features}><AuthProvider><Probe /></AuthProvider></FeaturesContext.Provider>
+    )
+    fetchMock.mockResolvedValueOnce(json(200, { user: { displayName: "Ann", role: "contributor" } }))
+    const { rerender } = render(tree(value))
+    await waitFor(() => expect(screen.getByTestId("s").textContent).toContain("signedIn"))
+    rerender(tree({
+      ...value, role: "contributor", status: "ready",
+      auth: { googleWebClientId: null, anonymousAccess: "closed", guestAccess: true },
+    }))
+    fetchMock.mockResolvedValueOnce(json(200, { user: null }))
+    await act(async () => { window.dispatchEvent(new Event(UNAUTHORIZED_EVENT)) })
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
   })
 
   it("me 500 is unavailable", async () => {

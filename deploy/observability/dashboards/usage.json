@@ -344,6 +344,48 @@
           "legendFormat": "{{client}} {{page}}"
         }
       ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Guest requests by kind",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "memes-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "memes-prometheus"
+          },
+          "expr": "sum by (kind) (increase(guest_requests_total{env=\"$env\"}[1h]))",
+          "legendFormat": "{{kind}}"
+        }
+      ]
     }
   ]
 }

@@ -14,7 +14,7 @@ def _row():
     return SimpleNamespace(
         id=uuid.uuid4(), searched_at=datetime(2026, 10, 11, 10, 0, tzinfo=timezone.utc), query="q", client="web",
         result_count=3, tags=[SimpleNamespace(category="topic", value="work")], kind="meme_text", language="en",
-        query_hash="a" * 64, situation="s", degraded=False, fallback=None, parse_ms=5, retrieval_ms=7)
+        query_hash="a" * 64, situation="s", degraded=False, fallback=None, parse_ms=5, retrieval_ms=7, guest=True)
 
 
 @pytest.fixture
@@ -61,3 +61,11 @@ def test_not_found_press_answers_204_and_records(client_and_repo, monkeypatch):
     response = client.post("/api/history/abc/not-found")
     assert response.status_code == 204 and response.content == b""
     recorder.assert_awaited_once_with("session", "abc")
+
+
+def test_guest_searches_are_left_out_unless_asked_for_and_each_row_says_which_it_is(client_and_repo):
+    client, repo = client_and_repo
+    assert client.get("/api/history").json()["items"][0]["guest"] is True      # the stored value, whatever the filter
+    assert repo.list.await_args.kwargs["include_guests"] is False
+    client.get("/api/history?includeGuests=true")
+    assert repo.list.await_args.kwargs["include_guests"] is True

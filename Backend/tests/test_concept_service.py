@@ -8,6 +8,7 @@ handling of the same condition), not an unhandled NoResultFound.
 import pytest
 from unittest.mock import AsyncMock
 from fastapi import HTTPException
+from sqlalchemy.exc import NoResultFound
 
 from Backend.app.services.concept_service import ConceptService
 
@@ -20,6 +21,34 @@ def mock_repo():
 @pytest.fixture
 def service(mock_repo):
     return ConceptService(mock_repo)
+
+
+class TestUnknownConcept:
+    @pytest.mark.parametrize("method", ["get_by_id", "get_top_images"])
+    async def test_a_missing_concept_is_404(self, service, mock_repo, method):
+        mock_repo.get_by_id.side_effect = NoResultFound()
+
+        with pytest.raises(HTTPException) as exc_info:
+            await getattr(service, method)(5)
+
+        assert exc_info.value.status_code == 404
+        mock_repo.top_images_for_concept.assert_not_awaited()
+
+    @pytest.mark.parametrize("method", ["get_by_id", "get_top_images"])
+    @pytest.mark.parametrize("concept_id", [2 ** 31, -2 ** 31 - 1, 10 ** 30])
+    async def test_an_id_no_integer_column_can_hold_is_404_without_a_query(self, service, mock_repo, method, concept_id):
+        with pytest.raises(HTTPException) as exc_info:
+            await getattr(service, method)(concept_id)
+
+        assert exc_info.value.status_code == 404
+        mock_repo.get_by_id.assert_not_awaited()
+
+    async def test_a_concept_without_images_is_an_empty_list(self, service, mock_repo):
+        mock_repo.get_by_id.return_value = (5, "Metal Music")
+        mock_repo.top_images_for_concept.return_value = []
+
+        assert (await service.get_top_images(5)).items == []
+        assert (await service.get_by_id(5)).name == "Metal Music"
 
 
 class TestGetForImage:

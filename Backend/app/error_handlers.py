@@ -20,7 +20,9 @@ def sanitised_errors(errors) -> list[dict]:
 async def validation_error_handler(request: Request, exc: RequestValidationError):
     """422 without the rejected input for the meme-from-text and auth routes; FastAPI's default everywhere else."""
     path = request.url.path
-    if any(path == prefix or path.startswith(prefix + "/") for prefix in PRIVATE_PREFIXES):
+    # The hide route (#343) takes a private note, but it sits among the public image routes: matched by its ends.
+    takedown = path.startswith("/api/images/meme/") and path.endswith("/hide")
+    if takedown or any(path == prefix or path.startswith(prefix + "/") for prefix in PRIVATE_PREFIXES):
         no_store = any(path == prefix or path.startswith(prefix + "/") for prefix in NO_STORE_PREFIXES)
         headers = {"Cache-Control": "no-store"} if no_store else None
         return JSONResponse(status_code=422, content={"detail": sanitised_errors(exc.errors())}, headers=headers)
