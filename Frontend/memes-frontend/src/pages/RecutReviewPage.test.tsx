@@ -30,9 +30,10 @@ function setup(overrides: Parameters<typeof makeMockApi>[0] = {}, entry = "/admi
 }
 
 // The position text ("1 of 3") can show before the effect that re-subscribes the key listener has run, so a key pressed
-// right then is ignored. act() runs the pending effects.
+// right then is ignored. act() runs the pending effects. The wait is longer than the default second: a loaded CI runner
+// can take more than that to render the next proposal.
 async function findPosition(text: string) {
-  const element = await screen.findByText(text)
+  const element = await screen.findByText(text, {}, { timeout: 5000 })
   await act(async () => {})
   return element
 }
@@ -88,6 +89,8 @@ describe("RecutReviewPage", () => {
     fireEvent.keyDown(window, { key: "ArrowRight", metaKey: true })
     fireEvent.keyDown(window, { key: "ArrowRight", shiftKey: true })
 
+    // let a wrongly handled key show its effect before saying that nothing moved
+    await act(async () => {})
     expect(screen.getByText("1 of 3")).toBeInTheDocument()
     fireEvent.keyDown(window, { key: "ArrowRight" })
     expect(await findPosition("2 of 3")).toBeInTheDocument()

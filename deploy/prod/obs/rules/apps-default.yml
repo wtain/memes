@@ -1,0 +1,20 @@
+# What every application registered in /srv/obs/apps.d gets without writing a rule (../../edge/APPS.md). Evaluated by prometheus-apps.
+groups:
+  - name: applications
+    rules:
+      - alert: ApplicationDown
+        # app is the label of the target file; a file without one is still reported
+        expr: label_replace(avg_over_time(up{job="apps"}[10m]) < 0.5, "app", "unknown", "app", "^$")
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "an application target is down"
+          description: "No metrics from {{ $labels.instance }} for most of the last 10 minutes."
+      # Only for an application that exposes process_start_time_seconds. The highest value of 2 minutes, so that workers which answer
+      # in turn, each with its own start time, do not look like restarts.
+      - alert: ApplicationRestarting
+        expr: label_replace(changes(max_over_time(process_start_time_seconds{job="apps"}[2m])[15m:1m]) >= 3, "app", "unknown", "app", "^$")
+        labels: {severity: warning}
+        annotations:
+          summary: "an application keeps restarting"
+          description: "{{ $labels.instance }} started {{ $value }} times again within 15 minutes."

@@ -8,7 +8,7 @@ New host? Start with `docs/sync/vps-first-rollout.md` (the whole path in order).
 |---|---|---|
 | `memes-edge` | `edge/compose.yaml`, `edge/Caddyfile` (which also loads `/srv/edge/sites.d/*.caddy`, the sites of other applications on network `edge-apps`, `172.30.1.0/24`), `edge/snippets.caddy` (the site snippets the Caddyfile imports; the staging Caddyfile imports them too), `env/edge.prod.env` | `caddy` (the only public ports, 80 and 443) |
 | `memes-metal`, `memes-general`, `memes-it` | `compose.yaml`, `env/<env>.prod.env` | `db` (pgvector Postgres 18), `backend`, `metrics` (sidecar, port 9102, alias `metrics-<env>` on `memes-edge`), `migrate` (profile `ops`, a job) |
-| `memes-obs` | `obs/compose.yaml`, `obs/prometheus.yml`, `obs/prometheus-apps.yml`, `obs/entrypoint.sh`, `env/obs.prod.env` | `prometheus` (published on the host loopback `127.0.0.1:9090` only), `prometheus-apps` (other applications, not published), `node-exporter`, `postgres-exporter-metal`, `postgres-exporter-general`, `postgres-exporter-it` |
+| `memes-obs` | `obs/compose.yaml`, `obs/prometheus.yml`, `obs/prometheus-apps.yml`, `obs/entrypoint.sh`, `obs/rules/`, `obs/alertmanager/`, `env/obs.prod.env` | `prometheus` (published on the host loopback `127.0.0.1:9090` only), `prometheus-apps` (other applications, not published), `node-exporter`, `postgres-exporter-metal`, `postgres-exporter-general`, `postgres-exporter-it`, `alertmanager` (see "Alerting") |
 
 ```
 internet -> caddy (memes-edge network 172.30.0.0/24) -> backend alias api-<env>:8000 -> db (project network 172.31.<n>.0/24)
@@ -411,10 +411,10 @@ If `grants` itself fails with `permission denied for table X`, a table of `publi
 
 Operator guide (metrics, dashboards, log bounds, privacy rules, verify list): `docs/observability.md`.
 
-- **Services:** the `metrics` sidecar per environment (above); the `memes-obs` project: Prometheus (400 MB limit, retention 30 d / 2 GB, scrape 15 s), `prometheus-apps` for other applications (200 MB, 30 d / 1 GB), node-exporter (48 MB), one postgres-exporter per environment (48 MB each, over the read-only `memes-<env>_pgsocket` volume as the role `memes_<env>_mon`); Caddy's internal `:9180` metrics site (edge network only, never published). None of them has a public route.
+- **Services:** the `metrics` sidecar per environment (above); the `memes-obs` project: Prometheus (400 MB limit, retention 30 d / 2 GB, scrape 15 s), `prometheus-apps` for other applications (200 MB, 30 d / 1 GB), node-exporter (48 MB), one postgres-exporter per environment (48 MB each, over the read-only `memes-<env>_pgsocket` volume as the role `memes_<env>_mon`); Caddy's internal `:9180` metrics site (edge network only, never published); `alertmanager` (64 MB, `obs` network only, see "Alerting"). None of them has a public route.
 - **Log volumes:** `/srv/memes/<env>/logs/backend` (115 MiB), `/srv/memes/<env>/logs/postgres` (200 MiB, pruned hourly by `memes-prune-logs@<env>.timer`), `/srv/memes/edge/logs/caddy` (60 MiB); see the volume table. The Docker `json-file` logs stay.
 - **Memory budget:** about 400 MB resident for the whole addition (Prometheus about 150, node-exporter and the three postgres-exporters about 80, three sidecars up to 64 MB each); the compose limits sit above that. Measure with `docker stats` on the real VPS.
-- **First-start order (new host):** (1) `host/setup-host.sh <env> --admin-user NAME ...` for each environment, FIRST, with `--obs-key FILE` once: it creates the `memes-edge` network (`--subnet 172.30.0.0/24`) and the log directories. If a stack starts before it, Docker creates the missing `logs/postgres` itself as root 0755, Postgres (`logging_collector = on`) exits FATAL, `db` is unhealthy and the backend does not start; (2) the `memes-<env>` stacks (they create the `pgsocket` volumes; see "First provisioning"); (3) the edge project (`docker compose -p memes-edge --env-file ../env/edge.prod.env up -d`, from `edge/`); (4) the `memes-obs` project last (`cp env/obs.prod.env.example env/obs.prod.env`, list the environments in it, then `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d` from `obs/`): the exporter of a listed environment mounts its `pgsocket` volume as external and fails to start without it.
+- **First-start order (new host):** (1) `host/setup-host.sh <env> --admin-user NAME ...` for each environment, FIRST, with `--obs-key FILE` once: it creates the `memes-edge` network (`--subnet 172.30.0.0/24`) and the log directories. If a stack starts before it, Docker creates the missing `logs/postgres` itself as root 0755, Postgres (`logging_collector = on`) exits FATAL, `db` is unhealthy and the backend does not start; (2) the `memes-<env>` stacks (they create the `pgsocket` volumes; see "First provisioning"); (3) the edge project (`docker compose -p memes-edge --env-file ../env/edge.prod.env up -d`, from `edge/`); (4) the `memes-obs` project last, after steps 1 to 5 of "Alerting" (without its secret files Alertmanager restarts again and again) (`cp env/obs.prod.env.example env/obs.prod.env`, list the environments in it, then `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d` from `obs/`): the exporter of a listed environment mounts its `pgsocket` volume as external and fails to start without it.
 - **Prometheus is reachable inside `memes-edge`:** it listens on `0.0.0.0:9090` in its container and joins `memes-edge` (to scrape the sidecars and Caddy; `prometheus-apps` joins it for the relay, with the same consequence), so every backend, sidecar and Caddy container of all three environments can query it without authentication. Its admin and lifecycle APIs are off (no `--web.enable-admin-api`, no `--web.enable-lifecycle`), so such a container can read metrics but not delete series or reload the config. Only the VPS loopback `127.0.0.1:9090` is published.
 - **Restart, never HUP, the backend:** change the backend with `docker compose ... up -d backend` or `restart backend`. A `SIGHUP` to gunicorn replaces the workers while the old ones are still being reaped, so the new ones take the next free log slots (`w2`, `w3`) and the per-environment log bound no longer holds.
 - **Ad hoc Python in the backend container:** `docker compose ... exec backend sh -c 'unset PROMETHEUS_MULTIPROC_DIR; python ...'`. With the variable set, any process that imports the metrics module writes its own files into the shared `metrics_mp` volume, and the sidecar keeps summing them until the next backend restart.
@@ -457,7 +457,8 @@ For a host whose environments and edge already run with observability (the sidec
    then `docker compose -p memes-edge --env-file ../env/edge.prod.env up -d --force-recreate caddy`. `curl -I` every environment and
    application. **Rollback** if a site is down: copy `deploy/prod.bak/edge/Caddyfile` and `edge/compose.yaml` back over the new ones
    and run the same `up -d --force-recreate caddy`.
-5. VPS: `cp env/obs.prod.env.example env/obs.prod.env` and check `COMPOSE_PROFILES`; from `obs/`:
+5. VPS: first steps 1 to 5 of "Alerting" (Telegram bot, heartbeat checks, secret files; without them Alertmanager restarts
+   again and again). Then `cp env/obs.prod.env.example env/obs.prod.env` and check `COMPOSE_PROFILES`; from `obs/`:
    `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d`.
 6. VPS: `docker compose -p memes-obs --env-file ../env/obs.prod.env ps` and, after a minute,
    `curl -s 'http://127.0.0.1:9090/api/v1/query?query=up'` (every value `"1"`). A `postgres` target that answers but shows no
@@ -483,6 +484,68 @@ into the old single Prometheus stay there: queries still return them, with or wi
 2 GB) removes them, and they take up its space and memory until then. No application should have been registered before this
 upgrade, so normally there are none. The admin API is off, so they cannot be deleted one by one; deleting the volume
 `memes-obs_prometheus_data` would delete the memes metrics too.
+
+## Alerting
+
+What fires and what to do: `docs/observability.md`, "Alerts". Alertmanager is part of `memes-obs`; without its three secret
+files it restarts again and again and says which file is missing, while the metrics go on.
+
+### Set up (owner, once)
+
+1. **Telegram:** create a bot with `@BotFather`, send the bot a message from the chat that should get the alerts, and read the
+   chat id from `https://api.telegram.org/bot<token>/getUpdates`.
+2. **Heartbeat service** (any that expects a request on a URL, for example Healthchecks.io): one check for the Watchdog
+   (period 5 min, grace 10 min) and one per environment for the backup (period 1 day, grace 2 h; the script also requests
+   `<url>/fail` after a failed run). Its notifications must reach you directly, not through the VPS.
+3. **VPS, the tree and the folders:** copy the new `deploy/prod` tree as for an upgrade, then
+   `sudo bash host/setup-host.sh <env> --skip-sshd` (it makes `/etc/obs/alerting` and `/srv/obs/rules.d` and installs the new
+   `backup.sh`).
+4. **VPS, the secrets of Alertmanager** (`read -s` keeps them out of the shell history):
+   ```bash
+   for f in telegram_bot_token telegram_chat_id heartbeat_url; do
+     read -rsp "$f: " v; echo
+     printf '%s\n' "$v" | sudo install -m 0400 -o 65534 -g 65534 /dev/stdin "/etc/obs/alerting/$f"
+   done
+   unset v
+   ```
+5. **VPS, the backup checks**, per environment:
+   ```bash
+   read -rsp "backup check URL: " v; echo
+   printf '%s\n' "$v" | sudo install -m 0600 -o root -g root /dev/stdin /etc/memes/<env>/backup.heartbeat-url
+   sudo systemctl start memes-backup@<env>      # the check turns green
+   ```
+   This step and step 3 work without `memes-obs`.
+6. **VPS, from `obs/`:** `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d`, then `... ps`: `alertmanager` is
+   healthy. On a host that already ran `memes-obs`, both Prometheus are recreated with their rules.
+7. **Uptime service:** for every environment, a GET of `https://<its hostname>/api/diagnostics/health` every few minutes,
+   expecting 200 **and `"database":true` in the body** (the route answers 200 without a database too), with certificate expiry
+   warnings; the same for the sites of other applications.
+
+After changing a secret: `docker compose -p memes-obs --env-file ../env/obs.prod.env restart alertmanager`.
+
+After copying a newer `deploy/prod` tree: rules and configuration files are read at start, and `up -d` alone does not notice that
+they changed. From `obs/`:
+`docker compose -p memes-obs --env-file ../env/obs.prod.env up -d --force-recreate prometheus prometheus-apps alertmanager`.
+
+### Test the whole path
+
+```bash
+docker exec memes-obs-alertmanager-1 amtool alert add TestAlert severity=warning app=infra \
+  --annotation=summary="test, ignore" --alertmanager.url=http://127.0.0.1:9093
+```
+
+The message arrives in Telegram within a minute and `RESOLVED` follows about 5 minutes later. The Watchdog check of the
+heartbeat service turns green within 5 minutes of the start.
+
+### Silence and look
+
+```bash
+am() { docker exec memes-obs-alertmanager-1 amtool "$@" --alertmanager.url=http://127.0.0.1:9093; }
+am alert query                                       # what is firing
+am silence add alertname=BackendDown env=it --duration=2h --author=owner --comment="release"
+am silence query
+am silence expire <id>
+```
 
 ## Files owned elsewhere
 

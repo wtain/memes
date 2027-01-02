@@ -1,0 +1,96 @@
+rule_files: [/rules/apps-default.yml]
+evaluation_interval: 1m
+tests:
+  - name: 'an application down'
+    interval: 1m
+    input_series:
+      - series: 'up{job="apps", app="blog", instance="blog-web:8000"}'
+        values: '0x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationDown"}'
+        eval_time: 4m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationDown"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ApplicationDown", alertstate="firing", app="blog", severity="critical", job="apps", instance="blog-web:8000"}'
+            value: 1
+  - name: 'a target file without an app label'
+    interval: 1m
+    input_series:
+      - series: 'up{job="apps", instance="x-web:8000"}'
+        values: '0x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationDown"}'
+        eval_time: 11m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ApplicationDown", alertstate="firing", app="unknown", severity="critical", job="apps", instance="x-web:8000"}'
+            value: 1
+  - name: 'an application up'
+    interval: 1m
+    input_series:
+      - series: 'up{job="apps", app="blog", instance="blog-web:8000"}'
+        values: '1x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationDown"}'
+        eval_time: 11m
+        exp_samples: []
+  - name: 'an application that answers one scrape in four minutes'
+    interval: 1m
+    input_series:
+      - series: 'up{job="apps", app="blog", instance="blog-web:8000"}'
+        values: '1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationDown"}'
+        eval_time: 18m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ApplicationDown", alertstate="firing", app="blog", severity="critical", job="apps", instance="blog-web:8000"}'
+            value: 1
+  - name: 'an application that keeps restarting'
+    interval: 1m
+    input_series:
+      - series: 'process_start_time_seconds{job="apps", app="blog", instance="blog-web:8000"}'
+        values: '100 100 100 100 300 300 300 500 500 500 700 700 700 900 900 900 900'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationRestarting"}'
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ApplicationRestarting", alertstate="firing", app="blog", severity="warning", job="apps", instance="blog-web:8000"}'
+            value: 1
+  - name: 'two workers that answer in turn are no restarts'
+    interval: 1m
+    input_series:
+      - series: 'process_start_time_seconds{job="apps", app="blog", instance="blog-web:8000"}'
+        values: '100 101 100 101 100 101 100 101 100 101 100 101 100 101 100 101 100'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationRestarting"}'
+        eval_time: 15m
+        exp_samples: []
+  - name: 'another job is not an application'
+    interval: 1m
+    input_series:
+      - series: 'up{job="node", instance="x:1"}'
+        values: '0x20'
+      - series: 'process_start_time_seconds{job="node", app="blog", instance="blog-web:8000"}'
+        values: '100 200 300 400 500 600 700 800 900 1000 1100 1200 1300 1400 1500 1600'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationDown"}'
+        eval_time: 15m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationRestarting"}'
+        eval_time: 15m
+        exp_samples: []
+  - name: 'a healthy application that dies is reported after about 10 minutes'
+    interval: 1m
+    input_series:
+      - series: 'up{job="apps", app="blog", instance="blog-web:8000"}'
+        values: '1x10 0x20'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationDown"}'
+        eval_time: 18m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="ApplicationDown"}'
+        eval_time: 22m
+        exp_samples:
+          - labels: 'ALERTS{alertname="ApplicationDown", alertstate="firing", app="blog", severity="critical", job="apps", instance="blog-web:8000"}'
+            value: 1
