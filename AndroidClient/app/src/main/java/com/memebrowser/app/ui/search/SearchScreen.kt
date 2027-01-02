@@ -84,6 +84,8 @@ fun SearchScreen(
     onSignIn: () -> Unit = {},
     onSignOut: () -> Unit = {},
     onMySuggestionsClick: () -> Unit = {},
+    scrollToId: String? = null,
+    onScrolled: () -> Unit = {},
     viewModel: SearchViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -225,6 +227,8 @@ fun SearchScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     else -> MemeGrid(
+                        scrollToId = scrollToId,
+                        onScrolled = onScrolled,
                         items = state.items,
                         hasNext = state.hasNext,
                         isLoadingMore = state.isLoadingMore,

@@ -35,6 +35,8 @@ import com.memebrowser.app.ui.components.MemeGrid
 fun RecommendationsScreen(
     onBack: () -> Unit,
     onMemeClick: (String) -> Unit,
+    scrollToId: String? = null,
+    onScrolled: () -> Unit = {},
     viewModel: RecommendationsViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -91,6 +93,8 @@ fun RecommendationsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 else -> MemeGrid(
+                    scrollToId = scrollToId,
+                    onScrolled = onScrolled,
                     items = state.items,
                     hasNext = state.hasNext,
                     isLoadingMore = state.isLoadingMore,

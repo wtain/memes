@@ -30,6 +30,8 @@ import com.memebrowser.app.ui.components.MemeGrid
 fun FlaggedScreen(
     onBack: () -> Unit,
     onMemeClick: (String) -> Unit,
+    scrollToId: String? = null,
+    onScrolled: () -> Unit = {},
     viewModel: FlaggedViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -64,6 +66,8 @@ fun FlaggedScreen(
                     style = MaterialTheme.typography.bodyLarge
                 )
                 else -> MemeGrid(
+                    scrollToId = scrollToId,
+                    onScrolled = onScrolled,
                     items = state.items,
                     hasNext = state.hasNext,
                     isLoadingMore = state.isLoadingMore,

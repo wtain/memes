@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.SuggestionChip
@@ -45,9 +47,13 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,15 +69,21 @@ import com.memebrowser.app.data.api.PLACEHOLDER_BASE_URL
 import com.memebrowser.app.data.capabilities.FeatureVisibility
 import com.memebrowser.app.data.model.Meme
 import com.memebrowser.app.data.model.MemeTag
+import com.memebrowser.app.ui.results.ResultItem
+import com.memebrowser.app.ui.results.ResultList
 import com.memebrowser.app.ui.suggestions.SuggestionTexts
 import me.saket.telephoto.zoomable.coil.ZoomableAsyncImage
+import me.saket.telephoto.zoomable.rememberZoomableImageState
+import me.saket.telephoto.zoomable.rememberZoomableState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MemeDetailScreen(
     memeId: String,
     onBack: () -> Unit,
-    onNavigateToMeme: (id: String, source: String) -> Unit,
+    resultList: ResultList? = null,
+    /** An image of [resultList] is on screen. */
+    onViewed: (id: String) -> Unit = {},
     onTagClick: (category: String, value: String) -> Unit = { _, _ -> },
     visibility: FeatureVisibility = FeatureVisibility.ALL,
     viewModel: MemeDetailViewModel = hiltViewModel()
@@ -82,6 +94,17 @@ fun MemeDetailScreen(
     var toolbarVisible by remember { mutableStateOf(true) }
     var showDescriptions by remember { mutableStateOf(false) }
 
+    LaunchedEffect(resultList) {
+        resultList?.let(viewModel::attach)
+    }
+    // The list is told only after a swipe: a list that was never left keeps its place, and new results (a tag) start at
+    // the top.
+    var swiped by rememberSaveable { mutableStateOf(false) }
+    var tagPicked by remember { mutableStateOf(false) }
+    LaunchedEffect(state.currentId, state.fromList) {
+        if (state.currentId != memeId) swiped = true
+        if (state.fromList && swiped && !tagPicked) onViewed(state.currentId)
+    }
     LaunchedEffect(state.error) {
         if (state.error != null) {
             snackbarHostState.showSnackbar(state.error!!)
@@ -109,14 +132,17 @@ fun MemeDetailScreen(
             .fillMaxSize()
             .background(Color.Black)
     ) {
-        when {
-            state.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-            state.meme != null -> ZoomableAsyncImage(
-                model = "$PLACEHOLDER_BASE_URL${state.meme!!.imageUrl}",
-                contentDescription = state.meme!!.originalFileName,
-                modifier = Modifier.fillMaxSize(),
+        key(state.listVersion) {
+            ImagePager(
+                pages = state.pages,
+                currentId = state.currentId,
+                meme = state.meme,
+                onSettled = viewModel::show,
                 onClick = { toolbarVisible = !toolbarVisible }
             )
+        }
+        if (state.isLoading) {
+            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         }
 
         AnimatedVisibility(
@@ -137,30 +163,36 @@ fun MemeDetailScreen(
         }
 
         AnimatedVisibility(
-            visible = toolbarVisible && state.meme != null,
+            visible = toolbarVisible,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut()
         ) {
             state.meme?.let { meme ->
-                BottomActionBar(
-                    meme = meme,
-                    isSaving = state.isSaving,
-                    onSave = { viewModel.saveToGallery(context) },
-                    onShare = { viewModel.share(context) },
-                    showFlagToggle = visibility.showFlagToggle,
-                    onToggleFlagged = { viewModel.toggleFlagged() },
-                    similarMemes = state.similarMemes,
-                    isLoadingSimilar = state.isLoadingSimilar,
-                    similarSource = state.similarSource,
-                    onSimilarSourceChange = { viewModel.setSimilarSource(it) },
-                    onSimilarMemeClick = onNavigateToMeme,
-                    onTagClick = onTagClick,
-                    onInfoClick = { showDescriptions = true },
-                    contribute = state.contribute,
-                    onSuggestNote = viewModel::openNoteSheet,
-                    onSuggestFlag = viewModel::openFlagSheet,
-                )
+                // A new image starts its similar and tag strips from the beginning.
+                key(meme.id) {
+                    BottomActionBar(
+                        meme = meme,
+                        isSaving = state.isSaving,
+                        onSave = { viewModel.saveToGallery(context) },
+                        onShare = { viewModel.share(context) },
+                        showFlagToggle = visibility.showFlagToggle,
+                        onToggleFlagged = { viewModel.toggleFlagged() },
+                        similarMemes = state.similarMemes,
+                        isLoadingSimilar = state.isLoadingSimilar,
+                        similarSource = state.similarSource,
+                        onSimilarSourceChange = { viewModel.setSimilarSource(it) },
+                        onSimilarMemeClick = viewModel::openSimilar,
+                        onTagClick = { category, value ->
+                            tagPicked = true
+                            onTagClick(category, value)
+                        },
+                        onInfoClick = { showDescriptions = true },
+                        contribute = state.contribute,
+                        onSuggestNote = viewModel::openNoteSheet,
+                        onSuggestFlag = viewModel::openFlagSheet,
+                    )
+                }
             }
         }
 
@@ -200,6 +232,49 @@ fun MemeDetailScreen(
     }
 }
 
+/**
+ * The images, one neighbour each side preloaded. A swipe moves on only when the image cannot pan further (telephoto),
+ * and an image left behind is unzoomed again. The pager starts at [currentId]; [pages] may grow while it is shown.
+ */
+@Composable
+private fun ImagePager(
+    pages: List<ResultItem>,
+    currentId: String,
+    meme: Meme?,
+    onSettled: (id: String) -> Unit,
+    onClick: () -> Unit,
+) {
+    val latestPages by rememberUpdatedState(pages)
+    val pagerState = remember {
+        PagerState(currentPage = pages.indexOfFirst { it.id == currentId }.coerceAtLeast(0)) { latestPages.size }
+    }
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }.collect { page -> latestPages.getOrNull(page)?.let { onSettled(it.id) } }
+    }
+    HorizontalPager(
+        state = pagerState,
+        beyondViewportPageCount = 1,
+        key = { latestPages[it].id },
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("detail_pager")
+    ) { page ->
+        val item = latestPages[page]
+        val zoomableState = rememberZoomableState()
+        val shown = pagerState.settledPage == page
+        LaunchedEffect(shown) {
+            if (!shown) zoomableState.resetZoom()
+        }
+        ZoomableAsyncImage(
+            model = "$PLACEHOLDER_BASE_URL${item.imageUrl}",
+            contentDescription = meme?.takeIf { it.id == item.id }?.originalFileName,
+            state = rememberZoomableImageState(zoomableState),
+            modifier = Modifier.fillMaxSize(),
+            onClick = { onClick() }
+        )
+    }
+}
+
 @Composable
 private fun BottomActionBar(
     meme: Meme,
@@ -212,7 +287,7 @@ private fun BottomActionBar(
     isLoadingSimilar: Boolean,
     similarSource: String,
     onSimilarSourceChange: (String) -> Unit,
-    onSimilarMemeClick: (id: String, source: String) -> Unit,
+    onSimilarMemeClick: (id: String) -> Unit,
     onTagClick: (category: String, value: String) -> Unit,
     onInfoClick: () -> Unit,
     contribute: ContributeState = ContributeState(),
@@ -267,7 +342,7 @@ private fun BottomActionBar(
                         modifier = Modifier
                             .size(80.dp)
                             .clip(RoundedCornerShape(4.dp))
-                            .clickable { onSimilarMemeClick(similar.id, similarSource) }
+                            .clickable { onSimilarMemeClick(similar.id) }
                     )
                 }
             }
