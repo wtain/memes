@@ -227,8 +227,13 @@ describe("ProfileEditor", () => {
     act(() => { confirm.click(); confirm.click() })
     situation().focus()
     await act(async () => { resolve(makeCuratedProfile({ humanVerified: true })) })
-    // the first click's own request moves focus to the heading (its button unmounted); nothing else queued
-    expect(screen.getByRole("heading", { name: "Profile" })).toHaveFocus()
+    // the first click's own request moves focus to the heading (its button unmounted); nothing else queued.
+    // The focus effect runs after the request settles, which can be a tick after act() returns, so wait for it
+    // and then check that a later flush does not move it again.
+    const heading = screen.getByRole("heading", { name: "Profile" })
+    await waitFor(() => expect(heading).toHaveFocus())
+    await act(async () => {})
+    expect(heading).toHaveFocus()
     void user
   })
 

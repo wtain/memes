@@ -7,4 +7,4 @@ httpx>=0.28.1
 flake8>=7.5.0
 # Backend/tests/test_meme_profile_service.py compares a constant with ai/meme_profile_extractor.py,
 # which imports the ollama HTTP client at module level. Test-only: the backend image has none.
-ollama==0.6.2
+ollama==0.6.5
