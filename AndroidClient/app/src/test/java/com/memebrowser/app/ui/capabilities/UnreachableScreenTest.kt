@@ -41,6 +41,14 @@ class UnreachableScreenTest {
     }
 
     @Test
+    fun releaseBuildShowsItForEveryServerIncludingTheOldDevOnes() {
+        for (id in listOf("prod-general", "prod-it", "prod-metal", "builtin-general", "builtin-it", "builtin-metal")) {
+            assertTrue(showUnreachable(CapabilitiesStatus.Failed, id, "search", debug = false))
+        }
+        assertFalse(showUnreachable(CapabilitiesStatus.Failed, null, "search", debug = false))
+    }
+
+    @Test
     fun loadingAndReadyNeverShowIt() {
         assertFalse(showUnreachable(CapabilitiesStatus.Loading, "custom-uuid", "search"))
         assertFalse(showUnreachable(CapabilitiesStatus.Ready, "custom-uuid", "search"))

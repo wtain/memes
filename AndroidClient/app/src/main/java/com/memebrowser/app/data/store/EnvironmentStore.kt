@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.memebrowser.app.BuildConfig
 import com.memebrowser.app.data.model.BackendEnvironment
 import com.memebrowser.app.data.model.DEFAULT_ENVIRONMENTS
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -16,15 +17,23 @@ import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+internal val SELECTED_ID = stringPreferencesKey("selected_environment_id")
+internal val ENVIRONMENTS_JSON = stringPreferencesKey("environments_json")
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "settings",
+    produceMigrations = { context ->
+        listOf(EnvironmentDefaultsMigration(debug = BuildConfig.DEBUG, isUpgrade = { context.isUpgradeFromDevDefaults() }))
+    },
+)
+
+private fun Context.isUpgradeFromDevDefaults(): Boolean =
+    packageManager.getPackageInfo(packageName, 0).let { isUpgradeFromDevDefaults(it.firstInstallTime, it.lastUpdateTime) }
 
 @Singleton
 class EnvironmentStore @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
-    private val SELECTED_ID = stringPreferencesKey("selected_environment_id")
-    private val ENVIRONMENTS_JSON = stringPreferencesKey("environments_json")
-
     val selectedEnvironmentId: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[SELECTED_ID] ?: DEFAULT_ENVIRONMENTS.first().id
     }

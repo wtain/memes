@@ -1,5 +1,6 @@
 package com.memebrowser.app.data.api
 
+import com.memebrowser.app.data.model.DEFAULT_ENVIRONMENTS
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import javax.inject.Inject
@@ -7,7 +8,7 @@ import javax.inject.Singleton
 
 @Singleton
 class UrlProvider @Inject constructor() {
-    private val _baseUrl = MutableStateFlow("http://192.168.1.118:8082/")
+    private val _baseUrl = MutableStateFlow(DEFAULT_ENVIRONMENTS.first().baseUrl.trimEnd('/') + "/")
     val baseUrl: StateFlow<String> = _baseUrl
 
     /**

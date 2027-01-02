@@ -16,21 +16,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.memebrowser.app.BuildConfig
 import com.memebrowser.app.data.capabilities.CapabilitiesStatus
-import com.memebrowser.app.data.model.DEFAULT_ENVIRONMENTS
+import com.memebrowser.app.data.model.DEBUG_ENVIRONMENTS
 
 /** Routes that stay usable while the server cannot be reached, so the person can always switch servers. */
 internal val UNREACHABLE_EXEMPT_ROUTES = setOf("environments", "settings", "about")
 
 /**
  * A7b D3 (Review Focus 1): the app is replaced by [UnreachableScreen] only when the capabilities failed to load, the
- * selected environment is not a built-in dev one (those keep showing every dev entry, as before), and the current route
- * is not one of [UNREACHABLE_EXEMPT_ROUTES]. A null environment id (not restored yet) is the built-in default.
+ * selected environment is not a built-in dev one of the debug app (those keep showing every dev entry, as before), and
+ * the current route is not one of [UNREACHABLE_EXEMPT_ROUTES]. A null environment id means not restored yet.
  */
-internal fun showUnreachable(status: CapabilitiesStatus, environmentId: String?, route: String?): Boolean =
+internal fun showUnreachable(
+    status: CapabilitiesStatus,
+    environmentId: String?,
+    route: String?,
+    debug: Boolean = BuildConfig.DEBUG,
+): Boolean =
     status == CapabilitiesStatus.Failed &&
         environmentId != null &&
-        DEFAULT_ENVIRONMENTS.none { it.id == environmentId } &&
+        !(debug && DEBUG_ENVIRONMENTS.any { it.id == environmentId }) &&
         route !in UNREACHABLE_EXEMPT_ROUTES
 
 object UnreachableTexts {
