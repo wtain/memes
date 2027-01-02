@@ -4,7 +4,8 @@
   "title": "HealthResponse",
   "type": "object",
   "properties": {
-    "status": { "type": "string" }
+    "backend": { "type": "boolean" },
+    "database": { "type": "boolean" }
   },
-  "required": ["status"]
+  "required": ["backend", "database"]
 }

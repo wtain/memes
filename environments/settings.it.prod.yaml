@@ -2,15 +2,19 @@
 # process runs with APP_STAGE=prod (config/settings.py). No secrets: DATABASE_URL, BASE_PATH, BUG_REPORTS_PATH, APP_ENV and
 # APP_STAGE come from the VPS env file.
 #
-# HOSTNAME: it.example.invalid is a placeholder in the reserved, never-resolvable `.invalid` TLD (RFC 2606). Replace it with
-# the real public hostname of this environment in the same change that sets the hostname in the edge env file (deploy/prod/README.md).
-# Until then every browser origin is refused by CORS, which is the safe default.
+# HOSTNAME: the public host of this environment, also set as IT_HOST in env/edge.prod.env on the server and as
+# sync.prod.api_url in settings.it.yaml (deploy/prod/README.md, "Public hostnames"). The first origin builds the sign-in redirect URI.
 # Design: docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-p5-prod-provisioning-and-hardening-design.md (P5d, "Configuration").
 
 cors:
   origins:
-    - https://it.example.invalid
+    - https://it.ramiz.fyi
   allow_credentials: false
+
+# Closed here on purpose: guest access (#342) is opened per environment in its env file on the VPS (AUTH_ANONYMOUS_ACCESS=guest,
+# deploy/prod/compose.yaml), never by releasing an image (deploy/prod/README.md, "Guest access").
+auth:
+  anonymous_access: closed
 
 # Reader behaviour that has to stay on in production (the developer overlays may differ).
 popularity:

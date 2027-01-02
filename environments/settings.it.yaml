@@ -6,6 +6,8 @@ scheduler:
   enabled: true
 
 sync:
+  dev:
+    database: ocrdb              # current_database() of this environment's dev database on the workstation
   prod:
     database: memes_it
     writer_role: memes_it_sync_w
@@ -13,5 +15,6 @@ sync:
     ssh_alias: memes-prod-it
     gate_alias: memes-prod-it-sync
     upload_alias: memes-prod-it-up
+    api_url: https://it.ramiz.fyi
     local_port: 16436
     pg_port: 6436

@@ -11,7 +11,7 @@ import ResultState from "./ResultState"
 
 const SORTS: readonly QuerySort[] = ["times", "last", "min_results"]
 
-export default function QueriesTab({ memesApi }: { memesApi: MemesApi }) {
+export default function QueriesTab({ memesApi, includeGuests }: { memesApi: MemesApi; includeGuests: boolean }) {
   const [kind, setKind] = useState<Kind>("search")
   const [maxResults, setMaxResults] = useState<number | undefined>(3)
   const [includeDegraded, setIncludeDegraded] = useState(false)
@@ -20,7 +20,10 @@ export default function QueriesTab({ memesApi }: { memesApi: MemesApi }) {
   const [sort, setSort] = useState<QuerySort>("times")
   const [limit, setLimit] = useState<number>(50)
 
-  const params: QueriesParams = { kind, maxResults, includeDegraded: includeDegraded || undefined, sinceDays, minTimes, sort, limit }
+  const params: QueriesParams = {
+    kind, maxResults, includeDegraded: includeDegraded || undefined, sinceDays, minTimes, sort, limit,
+    includeGuests: includeGuests || undefined,
+  }
   const { data, error, loading, retry } = useDiscoveryData<DiscoveryQueries>(memesApi, "queries", params)
 
   return (

@@ -98,3 +98,18 @@ async def test_list_cursor_pagination_excludes_current_and_later(db_session):
 
     assert cursor_row.id not in {r.id for r in page}
     assert len(page) == 2
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_list_leaves_guest_rows_out_unless_included(db_session):
+    repo = HistoryRepository(db_session)
+    await repo.add(query="member-q", client="web", result_count=1, tags=[])
+    await repo.add(query="guest-q", client="web", result_count=1, tags=[], guest=True)
+    await db_session.flush()
+
+    async def queries(**kwargs):
+        rows = await repo.list(limit=100, cursor_searched_at=None, cursor_id=None, client=None, **kwargs)
+        return {r.query for r in rows} & {"member-q", "guest-q"}
+
+    assert await queries() == {"member-q"}
+    assert await queries(include_guests=True) == {"member-q", "guest-q"}

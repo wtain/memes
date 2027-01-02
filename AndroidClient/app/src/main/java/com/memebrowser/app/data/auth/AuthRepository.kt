@@ -12,8 +12,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.ResponseBody
 import java.io.IOException
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -32,8 +36,10 @@ data class AuthSnapshot(val state: AuthState, val auth: CapabilitiesAuth?)
 
 sealed interface SignInResult {
     object Ok : SignInResult
-    /** HTTP 401: the Google account is not invited (or the ID token was refused). */
+    /** HTTP 401 with the code `not_invited`: a verified Google account that is not invited, or is disabled. */
     object NotInvited : SignInResult
+    /** Any other HTTP 401: the ID token was refused, or the app or the server is misconfigured. */
+    object Refused : SignInResult
     /** HTTP 429. */
     object RateLimited : SignInResult
     /**
@@ -128,7 +134,7 @@ class AuthRepository @Inject constructor(
         }
         if (!response.isSuccessful) {
             return when (response.code()) {
-                401 -> SignInResult.NotInvited
+                401 -> if (refusalCode(response.errorBody()) == NOT_INVITED) SignInResult.NotInvited else SignInResult.Refused
                 429 -> SignInResult.RateLimited
                 else -> SignInResult.Unavailable
             }
@@ -200,6 +206,18 @@ class AuthRepository @Inject constructor(
         }
     }
 
+    /** The string `code` of a 401 answer, or null (no body, not a JSON object, not a string). */
+    private fun refusalCode(body: ResponseBody?): String? = try {
+        body?.source()?.let { source ->
+            source.request(MAX_ERROR_BYTES)
+            val text = source.buffer.readUtf8(minOf(source.buffer.size, MAX_ERROR_BYTES))
+            val code = (Json.parseToJsonElement(text) as? JsonObject)?.get("code") as? JsonPrimitive
+            code?.takeIf { it.isString }?.content
+        }
+    } catch (_: Exception) {
+        null
+    }
+
     /** The selected environment and its https origin, or null when none is selected or the base URL is not https. */
     private fun expectedOrigin(): ExpectedOrigin? {
         val environmentId = urlProvider.environmentId.value ?: return null
@@ -214,6 +232,8 @@ class AuthRepository @Inject constructor(
 
     companion object {
         private const val PROD = "prod"
+        private const val NOT_INVITED = "not_invited"
+        private const val MAX_ERROR_BYTES = 4096L
         private val SIGNED_IN_ROLES = setOf("user", "contributor", "admin")
 
         /** `scheme://host:port` of [baseUrl] (port always explicit), or null for an invalid URL. */

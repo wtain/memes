@@ -89,9 +89,11 @@ def git_bash() -> str:
     """Git Bash (provision.sh is a bash script). The `bash` of System32 or WindowsApps would be WSL's, which cannot run docker.exe."""
     git = shutil.which("git")
     if git:
-        for candidate in (Path(git).parents[1] / "bin" / "bash.exe", Path(git).parents[1] / "usr" / "bin" / "bash.exe"):
-            if candidate.is_file():
-                return candidate.as_posix()
+        # git on the PATH is Git/cmd or Git/bin (from PowerShell), or Git/mingw64/bin (from Git Bash)
+        for base in list(Path(git).parents)[1:3]:
+            for candidate in (base / "bin" / "bash.exe", base / "usr" / "bin" / "bash.exe"):
+                if candidate.is_file():
+                    return candidate.as_posix()
     return "bash"
 
 

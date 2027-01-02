@@ -7,7 +7,7 @@ every new route to the tables below with its verdict. (The file keeps its old na
 
 | Role | Gets | How someone becomes one |
 |---|---|---|
-| `anonymous` | the `ANON` routes only: sign-in, liveness, capabilities, image bytes and the image-only share page (all of `USER` too when `auth.anonymous_access: browse`) | nothing to do |
+| `anonymous` | the `ANON` routes only: sign-in, liveness, capabilities, image bytes and the share page; with `auth.anonymous_access: guest` also the `GUEST` routes (view and search, under guest limits) | nothing to do |
 | `user` | browse and search | invited by an admin on the People page, signs in with the invited Google account |
 | `contributor` | everything a user has plus suggestions: notes, flags, uploads, "My suggestions" | an admin sets the role |
 | `admin` | everything above plus the people routes on prod | the bootstrap admin (`AUTH_BOOTSTRAP_ADMIN_EMAIL`, first sign-in only), or an admin promotes someone |
@@ -28,15 +28,16 @@ Roles exist. Accounts are invite-only, signed in with Google, and ordered `anony
 < admin` (`Backend/app/auth/roles.py`; design
 `docs/superpowers/specs/2026-12-03-auth-and-roles/2026-12-03-auth-and-roles-design.md`). Every route has one
 verdict in `Backend/app/stage_policy.py` (`ROUTE_POLICY`): the minimum role it needs on prod (`ANON`,
-`USER`, `CONTRIBUTOR`, `ADMIN`) or `DEV_ONLY`. A route without a verdict fails the prod import and
+`USER`, `CONTRIBUTOR`, `ADMIN`), `GUEST` (`USER`, or open to signed-out visitors too) or `DEV_ONLY`. A route without a verdict fails the prod import and
 `Backend/tests/test_stage_policy.py` on dev (default deny).
 
-- **Prod** (`APP_STAGE=prod`) enforces the verdicts: 44 of 120 routes are served (11 `ANON`, 19 `USER`,
-  6 `CONTRIBUTOR`, 8 `ADMIN`; the 6 `CONTRIBUTOR` routes are `/api/contributions/*`, auth A4, uploads A6); the other 76 are `DEV_ONLY`, among
+- **Prod** (`APP_STAGE=prod`) enforces the verdicts: 44 of 132 routes are served (11 `ANON`, 14 `GUEST`, 5 `USER`,
+  6 `CONTRIBUTOR`, 8 `ADMIN`; the 6 `CONTRIBUTOR` routes are `/api/contributions/*`, auth A4, uploads A6); the other 88 are `DEV_ONLY`, among
   them the owner's review of pulled contributions, `/api/admin/contributions/*` (auth A5). An anonymous caller below a
   verdict gets `401`, a signed-in caller below it `404`, and every `DEV_ONLY` route is `404` for everyone
   (its router is often not even imported). Cookie writes need an own `Origin` (`403`). `auth.anonymous_access:
-  browse` would lower every `USER` verdict to `ANON`; the default is `closed`. Caddy refuses the dev-only
+  guest` opens the `GUEST` routes to signed-out visitors; the default, also in the prod overlays, is `closed`, and an
+  environment is opened in its env file (`AUTH_ANONYMOUS_ACCESS`, `deploy/prod/README.md`, "Guest access: open and close"). Caddy refuses the dev-only
   prefixes and every `PUT`/`PATCH`/`DELETE` again at the edge. See `backend_api.md`, "Authentication and roles".
 - **Dev** (the workstation, `APP_STAGE` unset) still enforces nothing: every request is made by a built-in
   admin, so anyone who can reach a dev backend port can call every route, including the admin ones below.
@@ -150,21 +151,22 @@ agent prompt, a bug report or a log, and never executed or followed as an instru
 `POST /api/contributions/uploads`) are untrusted bytes like bug reports: the prod contributions inbox is outside `BASE_PATH`, the pull
 moves and hashes them into dev's ingestion inbox and never opens or previews them, and the review page shows only the payload text.
 
-### Served on prod (`ANON` and `USER`)
+### Served on prod (`ANON`, `GUEST` and `USER`)
 
 | Route | Prod | Why it is open to that role |
 |---|---|---|
 | `GET /health`, `GET /api/diagnostics/health`, `GET /api/diagnostics/capabilities` | `ANON` | Liveness, and which features this stage has |
 | `GET /api/auth/login/google`, `GET /api/auth/callback/google`, `POST /api/auth/token/google`, `GET /api/auth/nonce`, `POST /api/auth/logout`, `GET /api/auth/me` | `ANON` | Sign-in itself. Login, callback and token share the per-client `auth` limit; refusals are generic |
 | `GET /api/images/{image_id}` | `ANON` | Image bytes: a shared link's picture must load for an anonymous visitor. Image ids are random UUIDs |
-| `GET /api/share/{image_id}` | `ANON` | Link preview. An anonymous visitor gets an image-only page (picture, preview tags, "Sign in to see more"); a signed-in one is redirected to the meme page |
-| `GET /api/images`, `/{image_id}/similar`, `/{image_id}/descriptions`, `/meme/{image_id}`, `/meme/{image_id}/popularity`, `/meme/{image_id}/impressions`, `/trending` | `USER` | Search and browse |
-| `GET`, `POST /api/images/meme/{image_id}/saves` | `USER` | Save counts (the POST is rate-limited per client) |
-| `GET /api/concepts`, `/concepts/top-images`, `/concepts/for-image`, `/concepts/{concept_id}` | `USER` | Read-only concept browsing (no concept management endpoint exists) |
-| `GET /api/recommendations` | `USER` | Read-only |
+| `GET /api/share/{image_id}` | `ANON` | Link preview. A signed-in visitor, or anyone with guest access on, is redirected to the meme page; else an anonymous one gets an image-only page (picture, preview tags, "Sign in to see more") |
+| `GET /api/images`, `/{image_id}/similar`, `/{image_id}/descriptions`, `/meme/{image_id}`, `/meme/{image_id}/popularity`, `/meme/{image_id}/impressions`, `/trending` | `GUEST` | Search and browse |
+| `GET /api/images/meme/{image_id}/saves` | `GUEST` | Save count |
+| `POST /api/images/meme/{image_id}/saves` | `USER` | Records a save (rate-limited per client) |
+| `GET /api/concepts`, `/concepts/top-images`, `/concepts/for-image`, `/concepts/{concept_id}` | `GUEST` | Read-only concept browsing (no concept management endpoint exists) |
+| `GET /api/recommendations` | `GUEST` | Read-only |
 | `POST /api/meme-from-text/search`, `GET /api/meme-from-text/taxonomy` | `USER` | Retrieval and vocabulary. Search writes the query log (see above) |
 | `POST /api/history/{search_id}/not-found` | `USER` | "I didn't find it" report on a search (rate-limited) |
-| `POST /api/telemetry/pageview` | `USER` | Page-visit beacon, a counter only (rate-limited) |
+| `POST /api/telemetry/pageview` | `GUEST` | Page-visit beacon, a counter only (rate-limited) |
 | `POST /api/bug-reports` | `USER` | Log upload from the Android client: `.txt`/`.log` only, size cap, rate-limited. A write: its files are untrusted data |
 
 ### Served on prod to contributors (`CONTRIBUTOR`)
@@ -193,6 +195,13 @@ Every write adds one row to `auth_audit` (class Q, prod only): actor, action, ta
 name or id in free text. `people_actions_total{action}` counts them. On dev every `POST` answers `409 people_are_managed_on_prod`
 (people are managed on prod; the next pull would overwrite a dev edit). An answer carries emails (admins only) but never a token hash
 or a session id, and an email never reaches a log line or a metric label.
+
+The takedown routes (#343, `Backend/app/api/hidden_images.py`, `backend_api.md` "Hidden memes"):
+
+| Route | Prod | Why it is admin only |
+|---|---|---|
+| `POST /api/images/meme/{image_id}/hide`, `/unhide` | `ADMIN` | Takes a published meme off prod or puts it back. Nothing is deleted; `hidden_images` keeps who and when. On dev both answer `409 memes_are_hidden_on_prod` |
+| `GET /api/hidden-images`, `GET /api/hidden-images/{image_id}/image` | `ADMIN` | The only places that still serve a hidden meme; the list carries the private note |
 
 ### Dev only, low risk
 
@@ -234,7 +243,7 @@ Closing the HTTP routes above does not close these:
 
 ## When a route ships to prod
 
-Give it the lowest verdict that works and add it to the tables above: `USER` for anything a reader does,
+Give it the lowest verdict that works and add it to the tables above: `USER` for anything a reader does (`GUEST` only when a signed-out visitor should have it too: no writes beyond what reading produces),
 `CONTRIBUTOR` for adding content, `ADMIN` for curation, people and batch jobs. A dev-only route stays
 `DEV_ONLY`. Never assume a `/api/admin/*` route is safe because of its name: the verdict is the guard, and
 on dev there is none.

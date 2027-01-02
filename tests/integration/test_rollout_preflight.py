@@ -218,3 +218,16 @@ async def test_ingestion_run_next_to_a_real_job_still_fails(db_session):
     await db_session.flush()
     status, detail = await rp.active_jobs(db_session)
     assert status == rp.FAIL and "rp_test_kind" in detail
+
+
+async def test_guest_mark_columns_pending_is_a_warning(db_session):
+    ids = [r.revision for r in rp.chain()]
+    await set_version(db_session, ids[ids.index("b3e8d1a6c927") - 1])
+    await db_session.execute(text("ALTER TABLE search_history DROP COLUMN guest"))
+    await db_session.execute(text("ALTER TABLE meme_impressions DROP COLUMN guest"))
+    status, detail = await rp.schema_matches_models(db_session)
+    assert status == rp.WARN
+    assert "search_history.guest: missing, created by b3e8d1a6c927" in detail
+    assert "meme_impressions.guest: missing, created by b3e8d1a6c927" in detail
+    _, pending = await rp.revision_vs_head(db_session)
+    assert "guest mark on search history and impressions" in pending

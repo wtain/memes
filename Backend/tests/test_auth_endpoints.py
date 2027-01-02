@@ -45,7 +45,9 @@ OWN_ORIGIN = "https://general.example.invalid"
 STATE_SECRET = "test-state-secret-" + "s" * 32
 CLIENT_SECRET = "test-client-secret"
 REFUSAL = "/signin?error=not_invited"
-NOT_INVITED = {"detail": "This account is not invited."}
+REFUSED_REDIRECT = "/signin?error=refused"
+NOT_INVITED = {"detail": "This account is not invited.", "code": "not_invited"}
+REFUSED = {"detail": "Sign-in was refused.", "code": "refused"}
 SCHEMAS = Path(__file__).resolve().parents[2] / "shared" / "schemas"
 AUTH_ROUTES = {
     ("GET", "/api/auth/login/google"), ("GET", "/api/auth/callback/google"), ("POST", "/api/auth/token/google"),
@@ -252,7 +254,7 @@ def test_tampered_state_cookie_is_refused(client, monkeypatch, idp, store, on):
     patch_exchange(monkeypatch, idp, _nonce=flow.nonce)
     before = signin_count("invalid_token")
     response = client.get("/api/auth/callback/google", params={"code": "c", "state": flow.state})
-    assert response.status_code == 302 and response.headers["location"] == REFUSAL
+    assert response.status_code == 302 and response.headers["location"] == REFUSED_REDIRECT
     assert SESSION_COOKIE not in set_cookies(response) and store.sessions == []
     assert "max-age=0" in set_cookies(response)[web_flow.FLOW_COOKIE].lower()
     assert signin_count("invalid_token") == before + 1
@@ -263,16 +265,16 @@ def test_state_parameter_must_match_the_cookie(client, monkeypatch, idp, store):
     _response, flow, _value = start_login(client)
     patch_exchange(monkeypatch, idp, _nonce=flow.nonce)
     response = client.get("/api/auth/callback/google", params={"code": "c", "state": "other-state"})
-    assert response.headers["location"] == REFUSAL and store.sessions == []
+    assert response.headers["location"] == REFUSED_REDIRECT and store.sessions == []
 
 
 def test_missing_flow_cookie_or_code_is_refused(client, monkeypatch, idp, store):
     store.add_invite("friend@gmail.com")
     response = client.get("/api/auth/callback/google", params={"code": "c", "state": "s"})
-    assert response.status_code == 302 and response.headers["location"] == REFUSAL
+    assert response.status_code == 302 and response.headers["location"] == REFUSED_REDIRECT
     _response, flow, _value = start_login(client)
     response = client.get("/api/auth/callback/google", params={"error": "access_denied", "state": flow.state})
-    assert response.headers["location"] == REFUSAL and store.sessions == []
+    assert response.headers["location"] == REFUSED_REDIRECT and store.sessions == []
 
 
 def test_state_older_than_600_seconds_is_refused(client, monkeypatch, idp, store):
@@ -283,7 +285,7 @@ def test_state_older_than_600_seconds_is_refused(client, monkeypatch, idp, store
     patch_exchange(monkeypatch, idp, _nonce=flow.nonce)
     clock["now"] += 601
     response = client.get("/api/auth/callback/google", params={"code": "c", "state": flow.state})
-    assert response.headers["location"] == REFUSAL and store.sessions == []
+    assert response.headers["location"] == REFUSED_REDIRECT and store.sessions == []
 
 
 def test_unpack_state_checks_mac_and_age(monkeypatch):
@@ -321,7 +323,7 @@ def test_login_with_hostile_next_redirects_home_after_sign_in(client, monkeypatc
     assert response.headers["location"] == "/"
 
 
-def test_web_refusals_are_generic_and_carry_their_outcome(client, monkeypatch, idp, store, on):
+def test_web_refusals_tell_only_the_account_cases_apart(client, monkeypatch, idp, store, on):
     # not invited
     before = signin_count("not_invited")
     response, _flow, _seen = web_sign_in(client, monkeypatch, idp)
@@ -330,7 +332,7 @@ def test_web_refusals_are_generic_and_carry_their_outcome(client, monkeypatch, i
     store.add_invite("friend@gmail.com")
     before = signin_count("unverified_email")
     response, _flow, _seen = web_sign_in(client, monkeypatch, idp, email_verified=False)
-    assert response.headers["location"] == REFUSAL and signin_count("unverified_email") == before + 1
+    assert response.headers["location"] == REFUSED_REDIRECT and signin_count("unverified_email") == before + 1
     # disabled
     user = store.add_user("friend@gmail.com", status="disabled")
     store.identities[("google", "1000000000000000001")] = user.id
@@ -348,13 +350,13 @@ def test_failed_code_exchange_is_refused(client, monkeypatch, idp, store):
 
     monkeypatch.setattr(web_flow, "exchange_code", failing)
     response = client.get("/api/auth/callback/google", params={"code": "c", "state": flow.state})
-    assert response.headers["location"] == REFUSAL
+    assert response.headers["location"] == REFUSED_REDIRECT
 
 
 def test_login_without_configuration_is_refused(client, monkeypatch, store):
     monkeypatch.setattr(web_flow, "own_origin", lambda: None)
     response = client.get("/api/auth/login/google")
-    assert response.status_code == 302 and response.headers["location"] == REFUSAL
+    assert response.status_code == 302 and response.headers["location"] == REFUSED_REDIRECT
     assert "max-age=0" in set_cookies(response)[web_flow.FLOW_COOKIE].lower()   # only cleared, never set
 
 
@@ -453,7 +455,7 @@ def test_token_route_returns_a_bearer_session(client, idp, store, on):
     ("not_invited", "not_invited"), ("bad_signature", "invalid_token"), ("wrong_audience", "invalid_token"),
     ("unverified", "unverified_email"), ("disabled", "disabled"),
 ])
-def test_token_route_refusal_is_401_with_the_generic_text(client, idp, store, on, case, outcome):
+def test_token_route_refusal_is_401_with_a_coarse_code(client, idp, store, on, case, outcome):
     claims = {}
     token = None
     if case == "bad_signature":
@@ -469,7 +471,8 @@ def test_token_route_refusal_is_401_with_the_generic_text(client, idp, store, on
         store.identities[("google", "1000000000000000001")] = user.id
     before = signin_count(outcome)
     response = client.post("/api/auth/token/google", json={"idToken": token or android_token(idp, **claims)})
-    assert response.status_code == 401 and response.json() == NOT_INVITED
+    assert response.status_code == 401
+    assert response.json() == (NOT_INVITED if case in ("not_invited", "disabled") else REFUSED)
     assert store.sessions == []
     assert signin_count(outcome) == before + 1
 
@@ -479,7 +482,7 @@ def test_integrity_error_during_sign_in_is_a_refusal_not_a_500(client, idp, stor
     store.fail_create_user = IntegrityError("INSERT", {}, Exception("uq_users_email"))
     before = signin_count("other")
     response = client.post("/api/auth/token/google", json={"idToken": android_token(idp)})
-    assert response.status_code == 401 and response.json() == NOT_INVITED
+    assert response.status_code == 401 and response.json() == REFUSED
     assert store.db.rollbacks >= 1 and store.sessions == []
     assert signin_count("other") == before + 1
 
@@ -500,6 +503,56 @@ def test_token_route_rejects_a_missing_or_oversized_token_without_echoing_it(cli
     assert client.post("/api/auth/token/google", json={}).status_code == 422
     response = client.post("/api/auth/token/google", json={"idToken": "zq-echo-" + "x" * 9000})
     assert response.status_code == 422 and "zq-echo-" not in response.text
+
+
+# --- the refusal reason in the log ------------------------------------------------------------------------------------------------
+
+def _refusal_lines(caplog):
+    return [record.getMessage() for record in caplog.records if record.getMessage().startswith("sign-in refused")]
+
+
+def test_token_refusal_logs_its_fixed_reason_and_no_claim(client, monkeypatch, idp, store, on, caplog):
+    caplog.set_level(logging.INFO)
+    monkeypatch.setenv("GOOGLE_OAUTH_ANDROID_CLIENT_IDS", "1-release.apps.googleusercontent.com")
+    token = android_token(idp, azp="zq-private-azp", email="zq-private-mail@example.com")
+    client.post("/api/auth/token/google", json={"idToken": token})
+    assert _refusal_lines(caplog) == ["sign-in refused client=android outcome=invalid_token reason=unknown azp"]
+    assert "zq-private" not in caplog.text and token not in caplog.text
+
+
+def test_account_refusal_logs_its_outcome(client, monkeypatch, idp, store, on, caplog):
+    caplog.set_level(logging.INFO)
+    client.post("/api/auth/token/google", json={"idToken": android_token(idp)})
+    web_sign_in(client, monkeypatch, idp)
+    assert _refusal_lines(caplog) == ["sign-in refused client=android outcome=not_invited reason=not_invited",
+                                      "sign-in refused client=web outcome=not_invited reason=not_invited"]
+
+
+# --- GOOGLE_OAUTH_ANDROID_CLIENT_IDS shape ------------------------------------------------------------------------------------
+
+GOOD_ID = "123456789012-abc123def.apps.googleusercontent.com"
+
+
+@pytest.mark.parametrize("value, positions", [
+    (None, []), ("", []), (" , ", []), (web_flow.GOOGLE_PLACEHOLDER, []),
+    (GOOD_ID, []), (f" {GOOD_ID} , {GOOD_ID}", []),
+    ("=" + GOOD_ID, [1]), (f'{GOOD_ID},"{GOOD_ID}"', [2]), (f"{GOOD_ID};{GOOD_ID}", [1]),
+    ("abc.apps.googleusercontent.com", [1]), (f"{GOOD_ID},zq-nonsense", [2]),
+])
+def test_malformed_android_client_ids_are_reported_by_position(monkeypatch, value, positions):
+    if value is None:
+        monkeypatch.delenv("GOOGLE_OAUTH_ANDROID_CLIENT_IDS", raising=False)
+    else:
+        monkeypatch.setenv("GOOGLE_OAUTH_ANDROID_CLIENT_IDS", value)
+    assert web_flow.malformed_android_client_ids() == positions
+
+
+def test_a_malformed_client_id_warns_without_its_value_and_keeps_azp_checked(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setenv("GOOGLE_OAUTH_ANDROID_CLIENT_IDS", "=zq-typo")
+    web_flow.warn_malformed_android_client_ids()
+    assert "GOOGLE_OAUTH_ANDROID_CLIENT_IDS" in caplog.text and "zq-typo" not in caplog.text
+    assert web_flow.android_client_ids() == frozenset({"=zq-typo"})   # never an empty list: that would skip the check
 
 
 # --- Android server nonce and azp (auth A7a) ------------------------------------------------------------------------------------
@@ -524,7 +577,7 @@ def test_token_route_refuses_missing_nonce(client, idp, store, on):
     store.add_invite("friend@gmail.com")
     before = signin_count("invalid_token")
     response = client.post("/api/auth/token/google", json={"idToken": idp.mint()})
-    assert response.status_code == 401 and response.json() == NOT_INVITED
+    assert response.status_code == 401 and response.json() == REFUSED
     assert store.sessions == [] and signin_count("invalid_token") == before + 1
 
 
@@ -535,7 +588,7 @@ def test_token_route_refuses_a_nonce_it_did_not_issue(client, idp, store, on, no
         nonce = issue_nonce("another-secret-" + "z" * 32, time.time())
     before = signin_count("invalid_token")
     response = client.post("/api/auth/token/google", json={"idToken": android_token(idp, nonce=nonce)})
-    assert response.status_code == 401 and response.json() == NOT_INVITED
+    assert response.status_code == 401 and response.json() == REFUSED
     assert store.sessions == [] and signin_count("invalid_token") == before + 1
 
 
@@ -544,7 +597,7 @@ def test_token_route_refuses_expired_nonce(client, idp, store, on):
     before = signin_count("invalid_token")
     stale = issue_nonce(STATE_SECRET, time.time() - 601)
     response = client.post("/api/auth/token/google", json={"idToken": android_token(idp, nonce=stale)})
-    assert response.status_code == 401 and response.json() == NOT_INVITED
+    assert response.status_code == 401 and response.json() == REFUSED
     assert store.sessions == [] and signin_count("invalid_token") == before + 1
 
 
@@ -563,7 +616,7 @@ def test_token_route_refuses_unknown_azp_when_list_set(client, monkeypatch, idp,
     before = signin_count("invalid_token")
     for azp in ("someone-else.apps.example", None):
         response = client.post("/api/auth/token/google", json={"idToken": android_token(idp, azp=azp)})
-        assert response.status_code == 401 and response.json() == NOT_INVITED
+        assert response.status_code == 401 and response.json() == REFUSED
     assert store.sessions == [] and signin_count("invalid_token") == before + 2
     response = client.post("/api/auth/token/google",
                            json={"idToken": android_token(idp, azp="release-android.apps.example")})
@@ -762,7 +815,7 @@ def test_incomplete_read_at_the_callback_is_a_refusal_counted_as_other(client, m
     monkeypatch.setattr(web_flow.urllib.request, "urlopen", lambda request, timeout: _TruncatedResponse())
     other = signin_count("other")
     response = client.get("/api/auth/callback/google", params={"code": "c", "state": flow.state})
-    assert response.status_code == 302 and response.headers["location"] == REFUSAL
+    assert response.status_code == 302 and response.headers["location"] == REFUSED_REDIRECT
     assert signin_count("other") == other + 1
 
 
@@ -822,7 +875,7 @@ def test_staging_placeholder_login_is_the_clean_refusal_not_a_google_error(clien
     monkeypatch.setenv(key, web_flow.GOOGLE_PLACEHOLDER)
     other = signin_count("other")
     response = client.get("/api/auth/login/google")
-    assert response.status_code == 302 and response.headers["location"] == REFUSAL   # never to accounts.google.com
+    assert response.status_code == 302 and response.headers["location"] == REFUSED_REDIRECT   # never to accounts.google.com
     assert "max-age=0" in set_cookies(response)[web_flow.FLOW_COOKIE].lower()   # only cleared, never set
     assert signin_count("other") == other + 1
 
@@ -840,7 +893,7 @@ def test_staging_placeholder_client_id_token_route_is_401(client, monkeypatch, i
     monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", web_flow.GOOGLE_PLACEHOLDER)
     other = signin_count("other")
     response = client.post("/api/auth/token/google", json={"idToken": idp.mint(aud=web_flow.GOOGLE_PLACEHOLDER)})
-    assert response.status_code == 401 and response.json() == NOT_INVITED
+    assert response.status_code == 401 and response.json() == REFUSED
     assert store.sessions == [] and signin_count("other") == other + 1
 
 

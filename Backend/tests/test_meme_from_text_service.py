@@ -266,3 +266,20 @@ async def test_the_unavailable_answer_records_no_impressions():
     service.impression_recorder = AsyncMock()
     await service.search(Request.model_validate({"text": "x"}))
     service.impression_recorder.assert_not_awaited()
+
+
+@pytest.mark.parametrize("stage", ["prod", "dev"])
+async def test_only_prod_drops_an_item_without_a_row_from_the_answer_and_the_impressions(monkeypatch, stage):
+    """An image hidden between the pipeline's answer and the read (#343) must not collect impressions."""
+    monkeypatch.setattr("config.stage.STAGE", stage)
+    shown, gone = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+    pipeline = MagicMock()
+    pipeline.search = AsyncMock(return_value=_result([_item(shown), _item(gone)]))
+    service, _ = _service(pipeline, {shown: ("a.jpg", False)})
+    service.impression_recorder = AsyncMock()
+
+    response = await service.search(Request(text="hello"))
+
+    expected = [shown] if stage == "prod" else [shown, gone]
+    assert [item.meme.id for item in response.items] == expected
+    service.impression_recorder.assert_awaited_once_with("reply", expected, None)

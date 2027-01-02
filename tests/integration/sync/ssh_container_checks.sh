@@ -197,6 +197,36 @@ check admin2_logs_in_after_union S -i "$K/admin" admin2@127.0.0.1 true
 check admin_logs_in_after_reload S -i "$K/admin" admin@127.0.0.1 true
 echo "LOG quota/notes:"; grep NOTE /tmp/setup1.log | sed 's/^/LOG /'
 
+# ------------------------------------------------------------------------------------------------------------------ the postgres uid
+# pgdata and the postgres logs belong to uid 999 (postgres inside the db containers, no user namespace): no memes account may have it
+no_pg_uid() { ! getent passwd | awk -F: '$1 ~ /^meme/ && $3 == 999' | grep .; }
+check accounts_avoid_postgres_uid no_pg_uid
+# a host set up by the earlier script: memesync-it IS uid 999 and owns its files with it
+pkill -u memesync-it; sleep 1
+had=$(id -u memesync-it)
+usermod -u 999 memesync-it
+find $R/it /var/lib/memes/it -uid "$had" -exec chown -h 999 {} +
+for f in images/a.jpg work/w.tmp; do echo x > "$R/it/$f"; chown 999 "$R/it/$f"; done
+for f in pgdata/PG_VERSION logs/postgres/p.log; do echo x > "$R/it/$f"; chown 999:999 "$R/it/$f"; done
+setpriv --reuid=999 --regid=999 --clear-groups sleep 60 & busy=$!; sleep 1
+bash "$DEPLOY/host/setup-host.sh" it --skip-sshd --skip-systemd > /tmp/setup7.log 2>&1; rc=$?
+check pg_uid_repair_refused_while_in_use bash -c "[ $rc -ne 0 ] && grep -q 'stop the db containers' /tmp/setup7.log"
+check pg_uid_refusal_changes_nothing test "$(id -u memesync-it) $(stat -c %u $R/it/images/a.jpg)" = "999 999"
+kill "$busy" 2>/dev/null; wait "$busy" 2>/dev/null
+bash "$DEPLOY/host/setup-host.sh" it --skip-sshd --skip-systemd > /tmp/setup8.log 2>&1
+check pg_uid_repair_run test $? -eq 0
+cat /tmp/setup8.log | sed 's/^/LOG /'
+check pg_uid_repair_moved_account no_pg_uid
+check pg_uid_repair_moved_files test "$(stat -c %U $R/it/images/a.jpg $R/it/work/w.tmp $R/it/images $R/it/work | sort -u)" = memesync-it
+check pg_uid_repair_kept_postgres_files test "$(stat -c %u:%g $R/it/pgdata $R/it/pgdata/PG_VERSION $R/it/logs/postgres $R/it/logs/postgres/p.log | sort -u)" = 999:999
+out=$(S -i "$K/verb" memesync-it@127.0.0.1 handshake 2>&1); rc=$?
+check pg_uid_repair_verb_still_works bash -c "[ $rc -eq 0 ] && echo '$out' | grep -q '\"environment\": \"it\"'"
+
+# new accounts: take the uid useradd would hand out next, call it the postgres uid, and set up a third environment
+useradd --system uidprobe; next=$(id -u uidprobe); userdel uidprobe
+PG_UID=$next bash "$DEPLOY/host/setup-host.sh" metal --skip-sshd --skip-systemd > /tmp/setup9.log 2>&1
+check new_accounts_skip_postgres_uid bash -c "id -u memesync-metal && id -u memeup-metal && ! getent passwd $next"
+
 kill "$LISTENER" 2>/dev/null
 echo DONE
 exit 0

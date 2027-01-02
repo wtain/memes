@@ -109,7 +109,8 @@ fun uploadSizeText(size: String?): String {
 data class SuggestionRow(
     val id: String,
     val kindLabel: String,
-    /** The meme to show, only for a note or flag whose id is a UUID (it goes into a route and an image URL). */
+    /** The meme to show, only for a note or flag whose id is a UUID (it goes into a route and an image URL) and that
+     * has a picture (a meme hidden on prod has none). */
     val imageId: String?,
     /** What was proposed: the note text; "Flag: <reason>", the comment, the other meme; or the file name and size. */
     val lines: List<String>,
@@ -154,7 +155,7 @@ fun suggestionRow(view: ContributionView): SuggestionRow {
             ContributionKind.FLAG -> "Flag"
             ContributionKind.UPLOAD -> "Upload"
         },
-        imageId = view.imageId?.takeIf { view.kind != ContributionKind.UPLOAD && UUID.matches(it) },
+        imageId = view.imageId?.takeIf { view.hasPicture && view.kind != ContributionKind.UPLOAD && UUID.matches(it) },
         lines = lines,
         stateLabel = stateLabel,
         reviewerComment = decision?.comment?.takeIf { it.isNotEmpty() },

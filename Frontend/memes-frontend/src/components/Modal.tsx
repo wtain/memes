@@ -1,5 +1,6 @@
 import { useEffect, type ReactNode } from "react"
 import { createPortal } from "react-dom"
+import { useI18n } from "../i18n/useI18n"
 
 type Props = {
   children: ReactNode
@@ -12,6 +13,8 @@ type Props = {
 }
 
 export function Modal({ children, onClose, title, size = "default", titleHidden = false }: Props) {
+  const { t } = useI18n()
+
   // ESC close
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -43,9 +46,9 @@ export function Modal({ children, onClose, title, size = "default", titleHidden 
       >
         <div className={titleHidden ? "flex justify-end mb-2" : "flex justify-between mb-4"}>
           <h2 className={titleHidden ? "sr-only" : "text-xl font-bold"}>
-            {title ?? "Details"}
+            {title ?? t("modal.details")}
           </h2>
-          <button onClick={onClose} aria-label={titleHidden ? "Close" : undefined} className="cursor-pointer">✕</button>
+          <button onClick={onClose} aria-label={titleHidden ? t("modal.close") : undefined} className="cursor-pointer">✕</button>
         </div>
 
         {children}

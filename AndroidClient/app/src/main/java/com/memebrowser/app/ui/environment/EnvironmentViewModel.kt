@@ -11,6 +11,8 @@ import com.memebrowser.app.data.repository.MemeRepository
 import com.memebrowser.app.data.repository.isValidCollectionName
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +44,8 @@ class EnvironmentViewModel @Inject constructor(
             SharingStarted.WhileSubscribed(5000),
             emptyList()
         )
+
+    private val healthJobs = mutableMapOf<String, Job>()
 
     private val _uiState = MutableStateFlow(EnvironmentUiState())
     val uiState: StateFlow<EnvironmentUiState> = _uiState.asStateFlow()
@@ -86,8 +90,11 @@ class EnvironmentViewModel @Inject constructor(
 
     fun checkHealth(envId: String, baseUrl: String) {
         _uiState.update { it.copy(healthMap = it.healthMap + (envId to EnvHealthStatus.Checking)) }
-        viewModelScope.launch {
-            memeRepo.healthCheck(baseUrl)
+        healthJobs[envId]?.cancel()
+        healthJobs[envId] = viewModelScope.launch {
+            val result = memeRepo.healthCheck(baseUrl)
+            ensureActive() // a cancelled check must not overwrite the newer one
+            result
                 .onSuccess {
                     _uiState.update { s -> s.copy(healthMap = s.healthMap + (envId to EnvHealthStatus.Online)) }
                 }

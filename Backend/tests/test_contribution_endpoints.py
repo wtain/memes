@@ -68,6 +68,7 @@ def check_schema(value, file):
 
 
 def make_client(monkeypatch, repo, images, caller, stage="prod"):
+    monkeypatch.setattr(contributions_api, "HiddenImagesRepository", lambda _db: _Hidden())
     monkeypatch.setattr(config.stage, "STAGE", stage)
 
     async def resolver(_request):
@@ -84,6 +85,14 @@ def make_client(monkeypatch, repo, images, caller, stage="prod"):
     db = FakeDb()
     app.dependency_overrides[get_async_db] = lambda: db
     return TestClient(app, base_url="https://testserver")
+
+
+class _Hidden:
+    def __init__(self, ids=()):
+        self.ids = set(ids)
+
+    async def hidden_among(self, ids):
+        return self.ids & set(ids)
 
 
 @pytest.fixture(autouse=True)
@@ -419,3 +428,16 @@ def test_contribution_text_never_in_logs_or_metrics(world, monkeypatch, caplog):
         assert secret not in logs, secret
         assert secret not in exposition, secret
     assert 'contributions_total{kind="note",outcome="created"}' in exposition
+
+
+def test_mine_and_withdraw_give_no_picture_of_a_hidden_image(world, monkeypatch):
+    repo, images, who, client = world
+    shown, gone = images.add(), images.add()
+    made = {}
+    for img in (shown, gone):
+        made[img] = client.post("/api/contributions/notes", json={"imageId": str(img), "text": "x"}).json()
+    monkeypatch.setattr(contributions_api, "HiddenImagesRepository", lambda _db: _Hidden({gone}))
+    rows = {i["imageId"]: i["imageUrl"] for i in client.get("/api/contributions/mine").json()["items"]}
+    assert rows == {str(shown): f"/api/images/{shown}", str(gone): None}
+    done = client.post(f"/api/contributions/{made[gone]['id']}/withdraw").json()
+    assert done["imageId"] == str(gone) and done["imageUrl"] is None

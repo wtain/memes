@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react"
+import { useI18n } from "../../i18n/useI18n"
 import type { PickerOption } from "../../reply/taxonomy"
 
 type Props = {
@@ -9,6 +10,7 @@ type Props = {
 }
 
 export default function ValuePicker({ axisLabel, options, disabled = false, onPick }: Props) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -69,7 +71,7 @@ export default function ValuePicker({ axisLabel, options, disabled = false, onPi
         }}
         className="min-h-11 rounded-full border border-dashed px-3 text-sm text-blue-700 disabled:opacity-40"
       >
-        + Add <span className="sr-only">{axisLabel.toLowerCase()}</span>
+        {t("reply.picker.add")} <span className="sr-only">{t("reply.picker.axis", { axis: axisLabel.toLowerCase() })}</span>
       </button>
       {open && (
         <ul
@@ -77,7 +79,7 @@ export default function ValuePicker({ axisLabel, options, disabled = false, onPi
           ref={listRef}
           role="listbox"
           tabIndex={0}
-          aria-label={`Add ${axisLabel.toLowerCase()}`}
+          aria-label={t("reply.picker.listLabel", { axis: axisLabel.toLowerCase() })}
           aria-activedescendant={options[active] ? `${listId}-${options[active].key}` : undefined}
           onKeyDown={onKeyDown}
           onBlur={(e) => {
@@ -85,7 +87,7 @@ export default function ValuePicker({ axisLabel, options, disabled = false, onPi
           }}
           className="absolute z-10 mt-1 max-h-64 min-w-48 overflow-auto rounded-md border bg-white py-1 shadow-lg"
         >
-          {options.length === 0 && <li className="px-3 py-2 text-sm text-gray-500">No more values</li>}
+          {options.length === 0 && <li className="px-3 py-2 text-sm text-gray-500">{t("reply.picker.empty")}</li>}
           {options.map((option, index) => (
             <li
               key={option.key}

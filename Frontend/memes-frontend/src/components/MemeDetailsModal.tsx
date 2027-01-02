@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react"
 import type { MemesApi } from "../api/MemesApi"
+import { useI18n } from "../i18n/useI18n"
 import { Modal } from "./Modal"
 import { MemeDetails } from "./MemeDetails"
 import type { Meme } from "../types/generated/all"
@@ -47,6 +48,7 @@ export function MemeDetailsModal({ meme, memesApi, onClose, neighbors }: Props) 
   const onPrev = neighbors?.onPrev
   const onNext = neighbors?.onNext
   const hasNeighbors = neighbors !== undefined
+  const { t } = useI18n()
 
   useEffect(() => {
     if (!hasNeighbors) return
@@ -92,19 +94,19 @@ export function MemeDetailsModal({ meme, memesApi, onClose, neighbors }: Props) 
   }, [nextMeme, prevMeme, memesApi])
 
   return (
-    <Modal onClose={onClose} title="Meme Details" size="wide" titleHidden>
+    <Modal onClose={onClose} title={t("details.modalTitle")} size="wide" titleHidden>
       <MemeDetails
         meme={meme}
         memesApi={memesApi}
         layout="modal"
         imageOverlay={hasNeighbors ? (
           <>
-            <button type="button" ref={prevButton} aria-label="Previous meme" disabled={!onPrev} onClick={onPrev}
+            <button type="button" ref={prevButton} aria-label={t("details.previous")} disabled={!onPrev} onClick={onPrev}
               onFocus={() => { lastFocused.current = "prev" }} onBlur={e => { if (e.relatedTarget) lastFocused.current = null }}
               className={`${ARROW_BUTTON} left-2`}>
               <Chevron direction="left" />
             </button>
-            <button type="button" ref={nextButton} aria-label="Next meme" disabled={!onNext} onClick={onNext}
+            <button type="button" ref={nextButton} aria-label={t("details.next")} disabled={!onNext} onClick={onNext}
               onFocus={() => { lastFocused.current = "next" }} onBlur={e => { if (e.relatedTarget) lastFocused.current = null }}
               className={`${ARROW_BUTTON} right-2`}>
               <Chevron direction="right" />
