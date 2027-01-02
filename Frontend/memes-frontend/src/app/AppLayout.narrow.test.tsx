@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { AuthContext, type AuthValue } from "../auth/useAuth"
 import { FeaturesContext, type FeaturesValue } from "../features/useFeature"
 import { I18nProvider } from "../i18n/I18nProvider"
+import { chooseLanguage } from "../test/chooseLanguage"
 import { expectNoLatin, renderRussian } from "../test/russian"
 import { stubViewport } from "../test/viewport"
 import AppLayout from "./AppLayout"
@@ -158,11 +159,23 @@ describe("header on a narrow screen", () => {
   it("holds the language switch and stays open when it is used", () => {
     renderDev()
     openMenu()
-    const ru = screen.getByRole("button", { name: "RU" })
-    fireEvent.mouseDown(ru)
-    fireEvent.click(ru)
+    fireEvent.mouseDown(screen.getByRole("button", { name: "English" }))
+    chooseLanguage("Русский")
     expect(screen.getByRole("button", { name: "Меню" })).toHaveAttribute("aria-expanded", "true")
     expect(screen.getByRole("list", { name: "Найти" })).toBeInTheDocument()
+  })
+
+  it("closes only the language menu on Escape", () => {
+    renderDev()
+    openMenu()
+    const flag = screen.getByRole("button", { name: "English" })
+    fireEvent.click(flag)
+
+    fireEvent.keyDown(document.body, { key: "Escape" })
+
+    expect(screen.queryByRole("menu", { name: "Language" })).not.toBeInTheDocument()
+    expect(flag).toHaveFocus()
+    expect(menuButton()).toHaveAttribute("aria-expanded", "true")
   })
 
   it("keeps Sign in in the header for a guest and puts About in the menu", () => {

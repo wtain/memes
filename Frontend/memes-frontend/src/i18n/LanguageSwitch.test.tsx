@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom"
 import AppLayout from "../app/AppLayout"
 import type { AuthValue } from "../auth/useAuth"
 import type { FeaturesValue } from "../features/useFeature"
+import { chooseLanguage } from "../test/chooseLanguage"
 import { expectNoLatin, renderRussian } from "../test/russian"
 import { I18nProvider } from "./I18nProvider"
 import { LANGUAGE_STORAGE_KEY } from "./language"
@@ -28,6 +29,7 @@ const app = (): ReactElement => (
     <Routes>
       <Route element={<AppLayout />}>
         <Route path="/" element={<Page />} />
+        <Route path="/search" element={<Page />} />
       </Route>
     </Routes>
   </MemoryRouter>
@@ -42,20 +44,47 @@ const open = (group: string) => fireEvent.click(screen.getByRole("button", { nam
 const entries = (group: string) =>
   within(screen.getByRole("menu", { name: group })).getAllByRole("menuitem").map(a => a.textContent)
 
+const flag = (name: "English" | "Русский") => button(name)
+
+const languageMenu = () => screen.queryByRole("menu", { name: /^(Language|Язык)$/ })
+
+const item = (name: string) => screen.getByRole("menuitemradio", { name })
+
 describe("language switch", () => {
-  it("switches the header in place, saves the choice and marks the current language", () => {
+  it("shows one flag for the current language, with its name as text and tooltip", () => {
     renderApp()
-    expect(button("EN")).toHaveAttribute("aria-pressed", "true")
-    expect(button("RU")).toHaveAttribute("aria-pressed", "false")
+    expect(flag("English")).toHaveTextContent("🇬🇧")
+    expect(flag("English")).toHaveAttribute("title", "English")
+    expect(flag("English")).toHaveAttribute("aria-haspopup", "menu")
+    expect(flag("English")).toHaveAttribute("aria-expanded", "false")
+    expect(screen.getByText("🇬🇧")).toHaveAttribute("aria-hidden", "true")
+    expect(languageMenu()).not.toBeInTheDocument()
+  })
+
+  it("lists both languages with their flags and marks the current one", () => {
+    renderApp()
+    fireEvent.click(flag("English"))
+    expect(flag("English")).toHaveAttribute("aria-expanded", "true")
+    expect(item("English")).toHaveTextContent("🇬🇧English")
+    expect(item("English")).toHaveAttribute("aria-checked", "true")
+    expect(item("Русский")).toHaveTextContent("🇷🇺Русский")
+    expect(item("Русский")).toHaveAttribute("aria-checked", "false")
+    // Each name is read in its own language, whatever the page's is.
+    expect(within(item("Русский")).getByText("Русский")).toHaveAttribute("lang", "ru")
+  })
+
+  it("switches the header in place and saves the choice", () => {
+    renderApp()
     const draft = screen.getByRole("textbox")
     fireEvent.change(draft, { target: { value: "typed" } })
 
-    fireEvent.click(button("RU"))
+    chooseLanguage("Русский")
 
     expect(screen.getByRole("link", { name: "Главная" })).toBeInTheDocument()
     expect(screen.getByRole("group", { name: "Язык" })).toBeInTheDocument()
-    expect(button("RU")).toHaveAttribute("aria-pressed", "true")
-    expect(button("EN")).toHaveAttribute("aria-pressed", "false")
+    expect(flag("Русский")).toHaveTextContent("🇷🇺")
+    expect(flag("Русский")).toHaveFocus()
+    expect(languageMenu()).not.toBeInTheDocument()
     expect(localStorage.getItem(LANGUAGE_STORAGE_KEY)).toBe("ru")
     expect(screen.getByRole("textbox")).toBe(draft)
     expect(draft).toHaveValue("typed")
@@ -63,19 +92,44 @@ describe("language switch", () => {
 
   it("stays Russian on a fresh render", () => {
     const first = renderApp()
-    fireEvent.click(button("RU"))
+    chooseLanguage("Русский")
     first.unmount()
 
     renderApp()
     expect(screen.getByRole("link", { name: "Главная" })).toBeInTheDocument()
-    expect(button("RU")).toHaveAttribute("aria-pressed", "true")
+    expect(flag("Русский")).toBeInTheDocument()
   })
 
-  it("keeps an open menu open and translates it", () => {
+  it("closes on the flag, on Escape and on an outside click", () => {
+    renderApp()
+    fireEvent.click(flag("English"))
+    fireEvent.click(flag("English"))
+    expect(languageMenu()).not.toBeInTheDocument()
+
+    fireEvent.click(flag("English"))
+    item("Русский").focus()
+    fireEvent.keyDown(item("Русский"), { key: "Escape" })
+    expect(languageMenu()).not.toBeInTheDocument()
+    expect(flag("English")).toHaveFocus()
+
+    fireEvent.click(flag("English"))
+    fireEvent.mouseDown(screen.getByRole("textbox"))
+    expect(languageMenu()).not.toBeInTheDocument()
+  })
+
+  it("closes on navigation", () => {
     renderApp()
     open("Find")
-    fireEvent.mouseDown(button("RU"))
-    fireEvent.click(button("RU"))
+    fireEvent.click(flag("English"))
+    fireEvent.click(screen.getByRole("menuitem", { name: "Search" }))
+    expect(languageMenu()).not.toBeInTheDocument()
+  })
+
+  it("keeps an open header menu open and translates it", () => {
+    renderApp()
+    open("Find")
+    fireEvent.mouseDown(flag("English"))
+    chooseLanguage("Русский")
     expect(screen.getByRole("menu", { name: "Найти" })).toBeInTheDocument()
   })
 

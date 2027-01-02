@@ -87,6 +87,8 @@ The reasons and the conditions for switching to `react-i18next` are in the decis
 
 ### Switch
 
+> Changed by [#356](https://github.com/wtain/memes/issues/356): the control is now one flag (the current language) that opens a dropdown.
+
 A two-option control, `EN | RU`, at the right end of the header, left of the account menu, on every page that has the
 header. The current one is marked (`aria-pressed`). The sign-in and unreachable screens have no header, so they show the
 same control in a corner. Switching re-renders in place.

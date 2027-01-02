@@ -1,9 +1,9 @@
-import { act, screen } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
+import { screen } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import type { MemesApi } from "../api/MemesApi"
 import { LanguageSwitch } from "../i18n/LanguageSwitch"
+import { chooseLanguage } from "../test/chooseLanguage"
 import { expectNoLatin, renderRussian } from "../test/russian"
 import TrendHistoryPage from "./TrendHistoryPage"
 import TrendsDatePage from "./TrendsDatePage"
@@ -74,7 +74,7 @@ describe("Trends in Russian", () => {
     const memesApi = api()
     show(<TrendsPage memesApi={memesApi} />)
     await screen.findByText("котики")
-    await userEvent.click(screen.getByRole("button", { name: "EN" }))
+    chooseLanguage("English")
     expect(screen.getByText("March 2026")).toBeInTheDocument()
     expect(screen.getByText("Su")).toBeInTheDocument()
     expect(screen.getByRole("cell", { name: "12345" })).toBeInTheDocument()
@@ -116,7 +116,7 @@ describe("Trends in Russian", () => {
     expect(screen.getByTestId("tooltip").textContent).toBe(grouped(30000))
     expect(screen.getByRole("cell", { name: grouped(12345) })).toBeInTheDocument()
     expectNoLatin(container)
-    await act(async () => { screen.getByRole("button", { name: "EN" }).click() })
+    chooseLanguage("English")
     expect(screen.getByTestId("series").textContent).toBe("value")
     expect(screen.getByTestId("tooltip").textContent).toBe("30000")
   })
