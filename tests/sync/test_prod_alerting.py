@@ -114,8 +114,10 @@ def test_the_message_shows_what_the_alert_says(stack, tmp_path):
          "annotations": {"summary": "the backend <api> is down", "description": "no scrape for 5 minutes"}},
         {"status": "resolved", "labels": {"alertname": "HostDiskLow", "severity": "warning", "app": "infra"},
          "annotations": {"summary": "disk", "description": "free again"}}]}
-    (tmp_path / "data.json").write_text(json.dumps(data), encoding="utf-8")
-    out = docker("run", "--rm", "--network", "none", "-v", f"{AM}:/t:ro", "-v", f"{tmp_path}:/d:ro", "--entrypoint", "amtool",
+    folder = tmp_path / "data"      # pytest makes tmp_path 0700, and the image does not run as the test's user
+    folder.mkdir()
+    (folder / "data.json").write_text(json.dumps(data), encoding="utf-8")
+    out = docker("run", "--rm", "--network", "none", "-v", f"{AM}:/t:ro", "-v", f"{folder}:/d:ro", "--entrypoint", "amtool",
                  stack["services"]["alertmanager"]["image"], "template", "render", "--template.glob=/t/*.tmpl",
                  '--template.text={{ template "obs.telegram" . }}', "--template.data=/d/data.json")
     assert out.returncode == 0, out.stderr
@@ -154,6 +156,29 @@ def test_the_bot_token_stays_out_of_the_log(stack, tmp_path):
         assert docker("inspect", "-f", "{{.State.ExitCode}}", name).stdout.strip() == "0"
     finally:
         docker("rm", "-f", "-v", name)
+
+
+# Stands in for Alertmanager: what it writes is what the entrypoint lets into the log.
+FAKE_ALERTMANAGER = """#!/bin/sh
+t=$(cat /etc/alerting/telegram_bot_token)
+echo "first $t second $t"
+printf 'unterminated %s' "$t"
+exit 7
+"""
+
+
+@needs_docker
+def test_the_output_is_redacted_whole_and_the_exit_status_kept(stack, tmp_path):
+    folder = secrets_dir(tmp_path, telegram_bot_token="12345:VerySecretToken", heartbeat_url="https://hb.example/VerySecretPath")
+    fake = tmp_path / "alertmanager"
+    fake.write_bytes(FAKE_ALERTMANAGER.encode())
+    fake.chmod(0o755)
+    out = docker("run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp", "-e", "ALERT_WATCHDOG_ORIGIN=main",
+                 "-v", f"{AM}:/etc/obs-alertmanager:ro", "-v", f"{folder}:/etc/alerting:ro", "-v", f"{fake}:/bin/alertmanager:ro",
+                 "--entrypoint", "/bin/sh", stack["services"]["alertmanager"]["image"], "/etc/obs-alertmanager/entrypoint.sh")
+    assert out.returncode == 7, out.stderr
+    assert "first <redacted> second <redacted>\nunterminated <redacted>" in out.stderr
+    assert "VerySecret" not in out.stdout + out.stderr
 
 
 # ---------------------------------------------------------------------------------------------------------------- rules and wiring

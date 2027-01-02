@@ -14,13 +14,21 @@ groups:
 
   - name: monitoring
     rules:
+      # The share of good scrapes, not up == 0: one good scrape of a crash loop would start the wait again.
       - alert: MonitoringTargetDown
-        expr: up{job=~"caddy|node|prometheus-apps|alertmanager"} == 0
-        for: 5m
+        expr: avg_over_time(up{job=~"caddy|node|prometheus-apps|alertmanager"}[5m]) < 0.5
+        for: 3m
         labels: {app: infra, severity: critical}
         annotations:
           summary: "monitoring target {{ $labels.job }} is down"
-          description: "Prometheus has not reached {{ $labels.instance }} for 5 minutes."
+          description: "Prometheus has not reached {{ $labels.instance }} for most of the last 5 minutes."
+      # Restarts too short to be missed by the scrapes. Only what is scraped itself can be seen this way.
+      - alert: MonitoringTargetRestarting
+        expr: changes(process_start_time_seconds{job=~"prometheus|prometheus-apps|caddy|node|alertmanager|postgres"}[15m]) >= 3
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} keeps restarting"
+          description: "{{ $labels.instance }} started {{ $value }} times again within 15 minutes."
       - alert: PrometheusRuleFailures
         expr: increase(prometheus_rule_evaluation_failures_total{job=~"prometheus|prometheus-apps"}[10m]) > 0
         labels: {app: infra, severity: warning}
@@ -41,6 +49,22 @@ groups:
         annotations:
           summary: "{{ $labels.job }} runs an old configuration"
           description: "The last reload of configuration or rules failed; the next restart may not start."
+
+  # Every site of the edge Caddy, the applications' included; its metrics do not say which site. The relay of prometheus-apps is left
+  # out: its 502 is an application that is down, which has its own alert.
+  - name: edge
+    rules:
+      - alert: EdgeErrors
+        expr: >
+          (
+            sum by (server) (rate(caddy_http_request_duration_seconds_count{job="caddy", server!="relay", code=~"5.."}[10m]))
+            / sum by (server) (rate(caddy_http_request_duration_seconds_count{job="caddy", server!="relay"}[10m])) > 0.05
+          )
+          and round(sum by (server) (increase(caddy_http_request_duration_seconds_count{job="caddy", server!="relay"}[10m]))) >= 20
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "more than 5% of the requests to the public sites fail"
+          description: "5xx share at the edge over 10 minutes: {{ $value | humanizePercentage }}. The access log of Caddy says which site."
 
   - name: host
     rules:

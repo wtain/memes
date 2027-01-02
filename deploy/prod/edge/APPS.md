@@ -204,7 +204,9 @@ and that it does not listen on `127.0.0.1` only. A file Prometheus cannot read i
 ## Alerts (optional)
 
 Problems go to the owner's Telegram through the monitoring stack. An application registered for metrics already gets
-`ApplicationDown` when its target is not scraped for 10 minutes; for that it needs nothing more.
+`ApplicationDown` when most scrapes of its target fail over 10 minutes, and `ApplicationRestarting` when it exposes
+`process_start_time_seconds` and starts again 3 times in 15 minutes; for that it needs nothing more. An application that has such
+alerts of its own drops them when it moves here, or every outage is reported twice.
 
 Rules of your own go into one file in your repository, for example `blog.rules.yml`:
 

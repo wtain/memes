@@ -79,14 +79,18 @@ Required labels of every alert: `app` and `severity` (`critical` or `warning`), 
 
 | File | Evaluated by | Content |
 |---|---|---|
-| `obs/rules/shared.yml` | memes Prometheus | `Watchdog`; a monitoring target down (Caddy, node, `prometheus-apps`, Alertmanager); disk and memory of the host; rule or reload failures of either Prometheus |
+| `obs/rules/shared.yml` | memes Prometheus | `Watchdog`; a monitoring target down or restarting (Caddy, node, `prometheus-apps`, Alertmanager); 5xx share at the edge; disk and memory of the host; rule or reload failures of either Prometheus |
 | `obs/rules/memes.yml` | memes Prometheus | per environment: backend down, database down, high 5xx share |
-| `obs/rules/apps-default.yml` | `prometheus-apps` | `ApplicationDown`: any registered target with `up == 0`. Every application gets this with no work |
+| `obs/rules/apps-default.yml` | `prometheus-apps` | `ApplicationDown`: any registered target whose scrapes mostly fail; `ApplicationRestarting`. Every application gets these with no work |
 | `/srv/obs/rules.d/<app>.yml` | `prometheus-apps` | the application's own rules |
 
 Starting thresholds (builder may tune, tests pin them): down for 5 min (application targets 10 min) is critical; disk
 free under 15% is a warning and under 5% critical; memory available under 10% for 10 min is a warning; 5xx above 5% of
 requests for 10 min, with at least 20 requests in that time, is a warning.
+
+Down is judged by the share of good scrapes or health checks over a window, not by `up == 0` held for a time: one good answer
+of a crash loop would start that wait again. The backend is judged by successful health checks only, as `/health` answers 503
+without a database.
 
 `Watchdog` stops firing while Telegram notifications are failing, so an alert that cannot be delivered shows up as a
 missing heartbeat instead of silence. A revoked bot token is noticed only when an alert tries to use it. For this, and for
@@ -122,7 +126,7 @@ alert (asked for in #363): they do not call Alertmanager.
 
 No code. `deploy/prod/README.md` gets the steps for an external uptime service: for each public site, request its
 address every few minutes and expect 200, with certificate expiry warnings. For memes the address is
-`/api/diagnostics/health` of each environment. The service's notifications go to the owner directly, not through the VPS.
+`/api/diagnostics/health` of each environment, and the body must hold `"database":true`, as the route answers 200 either way. The service's notifications go to the owner directly, not through the VPS.
 
 ### Documentation
 
@@ -130,6 +134,16 @@ address every few minutes and expect 200, with certificate expiry warnings. For 
 setup, silencing, a test of the whole path), `APPS.md` (rules contract), `docs/shared-infra.md` (what is shared now, and
 the new ties: `obs/compose.yaml` and `prometheus.yml` mix shared and memes parts; `obs/rules/memes.yml` stays in memes;
 new things applications depend on: `/srv/obs/rules.d/`, the labels `app` and `severity`, `install-rules.sh`).
+
+## Not covered
+
+- Restarts of the backend, the database and applications without `process_start_time_seconds`, when they recover too quickly to
+  fail health checks or scrapes. Seeing every container restart needs a collector with access to Docker (cAdvisor or the like),
+  which costs memory and privileges.
+- A failed release raises no alert: the owner runs it and reads its output.
+- The edge 5xx alert does not name the site; per-host metrics of Caddy would be a change to the edge.
+- For the move of `metalarchive` (#341): the `apps` scrape limit of 1000 samples (its middleware emits 17 per route, method and
+  status), and its own `BackendDown` duplicating `ApplicationDown`.
 
 ## Constraints
 

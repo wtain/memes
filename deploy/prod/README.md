@@ -518,9 +518,14 @@ files it restarts again and again and says which file is missing, while the metr
 6. **VPS, from `obs/`:** `docker compose -p memes-obs --env-file ../env/obs.prod.env up -d`, then `... ps`: `alertmanager` is
    healthy. On a host that already ran `memes-obs`, both Prometheus are recreated with their rules.
 7. **Uptime service:** for every environment, a GET of `https://<its hostname>/api/diagnostics/health` every few minutes,
-   expecting 200, with certificate expiry warnings; the same for the sites of other applications.
+   expecting 200 **and `"database":true` in the body** (the route answers 200 without a database too), with certificate expiry
+   warnings; the same for the sites of other applications.
 
 After changing a secret: `docker compose -p memes-obs --env-file ../env/obs.prod.env restart alertmanager`.
+
+After copying a newer `deploy/prod` tree: rules and configuration files are read at start, and `up -d` alone does not notice that
+they changed. From `obs/`:
+`docker compose -p memes-obs --env-file ../env/obs.prod.env up -d --force-recreate prometheus prometheus-apps alertmanager`.
 
 ### Test the whole path
 

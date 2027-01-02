@@ -33,13 +33,16 @@ needs_docker = pytest.mark.skipif(not DOCKER_OK, reason="needs docker and the pi
 FAKE_DOCKER = """#!/usr/bin/env bash
 echo "$*" >> "$FAKE_LOG"
 case "$1" in
-  run)  case "$*" in *" -d "*) echo checkid ;; *) exit "${FAKE_CHECK:-0}" ;; esac ;;
+  run)  case "$*" in *" -d "*) echo checkid ;;
+          *) [ -z "${FAKE_EDITS:-}" ] || echo "edited during the check" >> "$FAKE_EDITS"; exit "${FAKE_CHECK:-0}" ;; esac ;;
   ps)   [ -n "${FAKE_NO_APPS:-}" ] || echo appsid ;;
   exec) case "$*" in
           *"kill -HUP 1") [ -n "${FAKE_RELOAD_FAILS:-}" ] || echo x >> "$FAKE_LOG.reloads" ;;
           *api/v1/rules*) cat "$FAKE_API" ;;
           *metrics*) n=$(cat "$FAKE_LOG.reloads" 2>/dev/null | wc -l); ok=1
                      if [ -n "${FAKE_RELOAD_FAILS:-}" ] && grep -q 'kill -HUP 1' "$FAKE_LOG"; then ok=0; fi
+                     if [ -n "${FAKE_NEW_TIME_BUT_FAILED:-}" ] && grep -q 'kill -HUP 1' "$FAKE_LOG"; then ok=0; n=$((n + 1)); fi
+                     [ -z "${FAKE_TIME_STANDS:-}" ] || n=0
                      echo "prometheus_config_last_reload_success_timestamp_seconds $((100 + n))"
                      echo "prometheus_config_last_reload_successful $ok" ;;
         esac ;;
@@ -183,3 +186,70 @@ def test_the_real_check_refuses_and_changes_nothing(box, text, why):
     out = run(box, "blog", write(box / "candidate", text), DOCKER="docker", INSTALL_RULES_WAIT="60")
     assert out.returncode == 1 and why in out.stderr, out.stdout + out.stderr
     assert installed(box) == {"blog.yml": "old\n"}
+
+
+def test_the_labels_of_every_group_are_checked(box):
+    groups = [{"name": "a", "rules": [alert()]}, {"name": "b", "rules": [alert(app=None, name="Later")]}]
+    write(box / "api.json", json.dumps({"status": "success", "data": {"groups": groups}}))
+    out = run(box, "blog", write(box / "candidate", "x\n"), **fake(box))
+    assert out.returncode == 1 and "Later: needs the label app" in out.stderr, out.stderr
+    assert installed(box) == {}
+
+
+@pytest.mark.parametrize("fault", ("FAKE_TIME_STANDS", "FAKE_NEW_TIME_BUT_FAILED"))
+def test_a_reload_counts_only_when_it_is_new_and_successful(box, fault):
+    out = run(box, "blog", write(box / "candidate", "new\n"), **fake(box, **{fault: "1"}))
+    assert out.returncode == 1 and "did not reload" in out.stderr, out.stdout
+    assert installed(box) == {}
+
+
+def test_what_was_checked_is_what_is_installed(box):
+    candidate = write(box / "candidate", "checked\n")
+    out = run(box, "blog", candidate, **fake(box, FAKE_EDITS=candidate.as_posix()))
+    assert out.returncode == 0, out.stderr
+    assert "edited" in candidate.read_text() and installed(box) == {"blog.yml": "checked\n"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="file modes")
+def test_prometheus_can_read_the_installed_file(box):
+    assert run(box, "blog", write(box / "candidate", "x\n", 0o600), **fake(box)).returncode == 0
+    assert (box / "rules.d" / "blog.yml").stat().st_mode & 0o777 == 0o644
+
+
+def test_the_checks_run_without_network_and_the_reload_finds_the_service_of_this_project(box):
+    assert run(box, "blog", write(box / "candidate", "x\n"), **fake(box)).returncode == 0
+    lines = docker_log(box).splitlines()
+    runs = [line for line in lines if line.startswith("run ")]
+    assert len(runs) == 2 and all("--network none" in line for line in runs), runs
+    (ps,) = [line for line in lines if line.startswith("ps ")]
+    assert "label=com.docker.compose.project=memes-obs" in ps and "label=com.docker.compose.service=prometheus-apps" in ps
+
+
+def test_a_checker_that_never_answers_is_given_up(box):
+    (box / "api.json").unlink()
+    out = run(box, "blog", write(box / "candidate", "x\n"), **fake(box))
+    assert out.returncode == 1 and "did not answer" in out.stderr, out.stderr
+    assert installed(box) == {} and "rm -f checkid" in docker_log(box)
+
+
+def test_a_missing_rule_file_is_named(box):
+    out = run(box, "blog", box / "nothing", **fake(box))
+    assert out.returncode == 1 and "not found" in out.stderr and not (box / "docker.log").exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid") or os.getuid() == 0, reason="needs a user that is not root")
+def test_only_root_writes_the_real_folder(box):
+    out = run(box, "blog", write(box / "candidate", "x\n"), **fake(box, APPS_RULES_DIR=""))
+    assert out.returncode == 1 and "run as root" in out.stderr
+
+
+@pytest.mark.skipif(not shutil.which("flock"), reason="needs flock")
+def test_a_second_install_waits_its_turn(box):
+    import fcntl
+    held = os.open(box / "rules.d", os.O_RDONLY)
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        out = run(box, "blog", write(box / "candidate", "x\n"), **fake(box))
+    finally:
+        os.close(held)
+    assert out.returncode == 1 and "another install-rules is running" in out.stderr and installed(box) == {}

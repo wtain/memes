@@ -28,7 +28,7 @@ case "$*" in
   ps*) echo dbid ;;
   *"current_database()"*) echo "memes_it it" ;;
   *"show server_version"*) echo 18.0 ;;
-  *pg_dump*) [ -z "${FAKE_KILLED:-}" ] || { kill -TERM "$PPID"; exit 0; }
+  *pg_dump*) [ -z "${FAKE_KILLED:-}" ] || { kill -"$FAKE_KILLED" "$PPID"; echo PGDMP; exit 0; }
              [ -z "${FAKE_DUMP_FAILS:-}" ] || exit 1; echo PGDMP ;;
   *"pg_restore --list"*) echo "1; 0 1 TABLE DATA public users owner" ;;
   *pg_restore*) printf 'COPY public.users (id) FROM stdin;\\n1\\n\\\\.\\n' ;;
@@ -88,9 +88,10 @@ def test_failed_dump_pings_fail(box):
     assert pings(box) == [f'url = "{URL}/fail"']
 
 
-def test_a_killed_backup_pings_fail(box):
+@pytest.mark.parametrize("signal", ("TERM", "INT"))
+def test_a_killed_backup_pings_fail(box, signal):
     # systemd stops a backup that hangs (TimeoutStartSec) with SIGTERM: that is no success
-    out = run(box, FAKE_KILLED="1")
+    out = run(box, FAKE_KILLED=signal)
     assert out.returncode != 0, out.stdout
     assert pings(box) == [f'url = "{URL}/fail"']
 
@@ -146,3 +147,31 @@ def test_a_held_lock_is_left_to_its_owner(box):
         assert (lock / "pid").exists()
     finally:
         holder.kill()
+
+
+def test_curl_fails_on_an_http_error_and_gives_up_in_time(box):
+    run(box)
+    args = (box / "args").read_text().split()
+    assert "-fsS" in args and args[args.index("-m") + 1] == "10" and args[args.index("--retry") + 1] == "3"
+
+
+def test_the_url_file_of_the_environment_is_the_default(box):
+    out = run(box, url=None, BACKUP_HEARTBEAT_URL_FILE="")
+    assert "no heartbeat: /etc/memes/it/backup.heartbeat-url" in out.stdout
+
+
+def test_a_url_file_with_windows_line_ends(box):
+    (box / "url").write_bytes((URL + "\r\n").encode())
+    run(box, url=None)
+    assert pings(box) == [f'url = "{URL}"']
+
+
+def test_a_failed_run_leaves_nothing_behind(box):
+    # the last rename of the dump fails: the set is half published
+    tools = box / "tools"
+    tools.mkdir()
+    write(tools / "mv", '#!/bin/sh\ncase "$*" in *.dump.part*) exit 1 ;; esac\nfor p in /bin/mv /usr/bin/mv; do [ -x $p ] && exec $p "$@"; done\n', 0o755)
+    out = run(box, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}")
+    assert out.returncode != 0, out.stdout
+    assert not list((box / "srv" / "it" / "backups").glob("*.part"))
+    assert not list((box / "var" / "it").iterdir())      # neither the work folder nor the lock

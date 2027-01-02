@@ -81,19 +81,25 @@ every 4 hours. Every alert has the labels `app` and `severity`; `origin` (`memes
 | Alert | Fires when | What to do |
 |---|---|---|
 | `Watchdog` | always, except while Telegram refuses messages | Nothing: it goes to the heartbeat service only. A heartbeat reported missing means the VPS, `memes-obs` or Telegram delivery is broken: `docker compose -p memes-obs ... ps` and `logs alertmanager` |
-| `MonitoringTargetDown` (critical) | Caddy, node-exporter, `prometheus-apps` or Alertmanager not scraped for 5 min | `docker ps`, `docker logs` of that service |
+| `MonitoringTargetDown` (critical) | Caddy, node-exporter, `prometheus-apps` or Alertmanager: most scrapes of the last 5 min failed | `docker ps`, `docker logs` of that service |
+| `MonitoringTargetRestarting` | a Prometheus, Caddy, node-exporter, Alertmanager or a Postgres exporter started again 3 times in 15 min | `docker ps`, `docker logs` of that service |
+| `EdgeErrors` | over 5% of the requests to the public sites answered 5xx in 10 min, at least 20 requests | the Caddy access log says which site (`docker logs` of `caddy`) |
 | `PrometheusRuleFailures`, `PrometheusReloadFailed` | a rule fails to evaluate; a reload failed | the log of the server named in the alert; a rule file in `/srv/obs/rules.d` may be broken |
 | `PrometheusAlertsNotDelivered` | `prometheus-apps` cannot hand its alerts to Alertmanager | `docker logs` of both |
 | `HostDiskLow` (warning), `HostDiskCritical` | under 15% / 5% of a disk free for 5 min | `df -h`; old images (`docker system df`), backups, logs. A full disk stops the databases |
 | `HostMemoryLow` | under 10% of memory available for 10 min | `docker stats` |
-| `BackendDown` (critical) | no health check answered by a backend, or its metrics unreadable, for about 5 min | `docker ps`, `docker logs` of the `memes-<env>` backend and metrics sidecar |
-| `DatabaseDown` (critical) | `pg_up` 0, or its exporter down, for 5 min | `docker logs` of the `db` service and of the exporter |
+| `BackendDown` (critical) | fewer than half of a backend's health checks succeed (it is gone, crash-looping or cannot reach its database), or its metrics are unreadable, for about 5 min | `docker ps`, `docker logs` of the `memes-<env>` backend, metrics sidecar and `db` |
+| `DatabaseDown` (critical) | `pg_up` 0, or its exporter down, for most of 5 min | `docker logs` of the `db` service and of the exporter |
 | `BackendErrors` | over 5% of requests answered 5xx in 10 min, at least 20 requests (health checks not counted) | the backend log files (below), by request id |
-| `ApplicationDown` (critical) | a target of `/srv/obs/apps.d` not scraped for 10 min | that application's container, or remove its target file |
+| `ApplicationDown` (critical) | most scrapes of a target of `/srv/obs/apps.d` failed over 10 min | that application's container, or remove its target file |
+| `ApplicationRestarting` | a target that exposes `process_start_time_seconds` started again 3 times in 15 min | that application's log |
 
 Applications of other repositories add rules of their own (`deploy/prod/edge/APPS.md`, "Alerts"). The nightly backup is not an
 alert: it pings a heartbeat URL itself, so it is noticed even with monitoring down. Whether a public site answers from outside
 is watched by an external uptime service.
+
+Not covered: restarts of the backend, the database or an application that does not expose `process_start_time_seconds` are seen only
+when they are long or frequent enough to fail their health checks or scrapes (there is no container-level collector).
 
 Alert text goes to a third party, so the privacy rules below apply to every label and annotation of a rule.
 
