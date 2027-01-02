@@ -139,8 +139,8 @@ new things applications depend on: `/srv/obs/rules.d/`, the labels `app` and `se
 
 - Restarts of the backend, the database and applications without `process_start_time_seconds`, when they recover too quickly to
   fail health checks or scrapes. Seeing every container restart needs a collector with access to Docker (cAdvisor or the like),
-  which costs memory and privileges.
-- A failed release raises no alert: the owner runs it and reads its output.
+  which costs memory and privileges. Issue #382.
+- A failed release raises no alert: the owner runs it and reads its output. Issue #383.
 - The edge 5xx alert does not name the site; per-host metrics of Caddy would be a change to the edge.
 - For the move of `metalarchive` (#341): the `apps` scrape limit of 1000 samples (its middleware emits 17 per route, method and
   status), and its own `BackendDown` duplicating `ApplicationDown`.
