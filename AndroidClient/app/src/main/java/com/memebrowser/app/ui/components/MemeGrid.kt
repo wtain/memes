@@ -28,10 +28,10 @@ import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.flow.first
 import coil.compose.AsyncImage
 import com.memebrowser.app.data.api.PLACEHOLDER_BASE_URL
 import com.memebrowser.app.data.model.Meme
+import kotlinx.coroutines.flow.first
 
 /** The square thumbnail grid of the meme lists; asks for the next page when the end comes near. */
 @Composable

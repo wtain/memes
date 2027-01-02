@@ -26,7 +26,8 @@ the grid.
 - **Loading more:** within 4 images of the end of the loaded results, the next page is requested, as the grid does. This
   applies to My suggestions too, although its list uses a "Show more" button.
 - **Back** returns to the list, scrolled to the last image viewed from that list if it is not already visible. Images seen
-  in a similar list do not move it.
+  in a similar list do not move it. The list keeps its place until the image was swiped, and new results picked with a
+  tag start at the top.
 - **Search attribution:** saves from images reached by swiping send the list's `searchId`. After a similar image is tapped
   no `searchId` is sent, as today.
 
@@ -58,6 +59,10 @@ Swiping on the website; thumbnails or changes to list prefetching (#353); any ba
 
 - The opened image is not in the list (for example, Android killed the app and the reloaded first page does not contain
   it): it is shown alone, without swiping.
+- Android killed the app on a screen opened from a search (it had a `searchId`): the query is lost and the list
+  underneath is another one, so the image is shown alone and saves keep the `searchId` it was opened with. Page ids differ
+  from page to page, so the reloaded list cannot be recognised by id.
+- Android killed the app in a similar list: that list is not kept, the image is shown alone and no `searchId` is sent.
 - Loading the next page fails: swiping stops at the last loaded image; the next swipe near the end tries again. The list
   screen shows its usual error.
 - An image fails to load: the usual error message; swiping still works.

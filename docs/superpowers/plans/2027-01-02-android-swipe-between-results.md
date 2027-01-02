@@ -36,6 +36,6 @@
 - [ ] **3. `MemeDetailScreen`**: pager (tag `detail_pager`), params `resultList` and `onViewed` replace
   `onNavigateToMeme`. Swipe test in `androidTest/.../MemeDetailScreenTest.kt`.
 - [ ] **4. `NavGraph`, `MemeGrid`, four list screens**: wire `resultList`; `last_viewed` in the list entry's
-  `savedStateHandle`; scroll to it only if not fully visible. Remove the unused `source` route argument.
+  `savedStateHandle`; scroll to it only if not visible. Remove the unused `source` route argument.
 - [ ] **5. Docs, verification, PR**: `AndroidClient/CLAUDE.md`, spec status;
   `gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:assembleDebug`.

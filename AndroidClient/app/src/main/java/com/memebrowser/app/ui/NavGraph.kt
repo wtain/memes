@@ -59,6 +59,9 @@ private const val NAV_FADE_MS = 120
 
 private val EXTERNAL_ROUTES = setOf("sync")
 
+private const val SEARCH_ROUTE = "search"
+private const val FLAGGED_ROUTE = "flagged"
+private const val SUGGESTIONS_ROUTE = "suggestions"
 private const val RECOMMENDATIONS_ROUTE = "recommendations?q={query}"
 
 /** Set on a list's back stack entry by the image screen: the list scrolls to this image when it is back on screen. */
@@ -67,9 +70,9 @@ private const val LAST_VIEWED = "last_viewed"
 /** The result list of the screen [entry] shows, from its own view model; null for a screen without one. */
 @Composable
 private fun resultListOf(entry: NavBackStackEntry?): ResultList? = when (entry?.destination?.route) {
-    "search" -> hiltViewModel<SearchViewModel>(entry).let { remember(it) { it.asResultList() } }
-    "flagged" -> hiltViewModel<FlaggedViewModel>(entry).let { remember(it) { it.asResultList() } }
-    "suggestions" -> hiltViewModel<MySuggestionsViewModel>(entry).let { remember(it) { it.asResultList() } }
+    SEARCH_ROUTE -> hiltViewModel<SearchViewModel>(entry).let { remember(it) { it.asResultList() } }
+    FLAGGED_ROUTE -> hiltViewModel<FlaggedViewModel>(entry).let { remember(it) { it.asResultList() } }
+    SUGGESTIONS_ROUTE -> hiltViewModel<MySuggestionsViewModel>(entry).let { remember(it) { it.asResultList() } }
     RECOMMENDATIONS_ROUTE -> hiltViewModel<RecommendationsViewModel>(entry).let { remember(it) { it.asResultList() } }
     else -> null
 }
@@ -138,7 +141,7 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
             popEnterTransition = { fadeIn(tween(NAV_FADE_MS)) },
             popExitTransition = { fadeOut(tween(NAV_FADE_MS)) },
         ) {
-            composable("search") { entry ->
+            composable(SEARCH_ROUTE) { entry ->
                 SearchScreen(
                     scrollToId = lastViewedOf(entry),
                     onScrolled = { entry.savedStateHandle[LAST_VIEWED] = null },
@@ -163,7 +166,7 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
                 )
             }
             // Not in EXTERNAL_ROUTES: only the drawer opens it. The screen shows nothing once the entry is hidden.
-            composable("suggestions") { entry ->
+            composable(SUGGESTIONS_ROUTE) { entry ->
                 MySuggestionsScreen(
                     scrollToId = lastViewedOf(entry),
                     onScrolled = { entry.savedStateHandle[LAST_VIEWED] = null },
@@ -188,13 +191,14 @@ fun NavGraph(requestedRoute: String? = null, onRequestedRouteHandled: () -> Unit
                     resultList = resultListOf(listEntry),
                     onViewed = { id -> listEntry?.savedStateHandle?.set(LAST_VIEWED, id) },
                     onTagClick = { category, value ->
-                        navController.getBackStackEntry("search")
-                            .savedStateHandle["pending_tag"] = "$category:$value"
+                        val search = navController.getBackStackEntry(SEARCH_ROUTE).savedStateHandle
+                        search["pending_tag"] = "$category:$value"
+                        search[LAST_VIEWED] = null // new results start at the top
                         navController.safePopBackStack()
                     }
                 )
             }
-            composable("flagged") { entry ->
+            composable(FLAGGED_ROUTE) { entry ->
                 FlaggedScreen(
                     scrollToId = lastViewedOf(entry),
                     onScrolled = { entry.savedStateHandle[LAST_VIEWED] = null },

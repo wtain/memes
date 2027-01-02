@@ -51,6 +51,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -96,8 +97,13 @@ fun MemeDetailScreen(
     LaunchedEffect(resultList) {
         resultList?.let(viewModel::attach)
     }
+    // The list is told only after a swipe: a list that was never left keeps its place, and new results (a tag) start at
+    // the top.
+    var swiped by rememberSaveable { mutableStateOf(false) }
+    var tagPicked by remember { mutableStateOf(false) }
     LaunchedEffect(state.currentId, state.fromList) {
-        if (state.fromList) onViewed(state.currentId)
+        if (state.currentId != memeId) swiped = true
+        if (state.fromList && swiped && !tagPicked) onViewed(state.currentId)
     }
     LaunchedEffect(state.error) {
         if (state.error != null) {
@@ -164,24 +170,29 @@ fun MemeDetailScreen(
         ) {
             state.meme?.let { meme ->
                 // A new image starts its similar and tag strips from the beginning.
-                key(meme.id) { BottomActionBar(
-                    meme = meme,
-                    isSaving = state.isSaving,
-                    onSave = { viewModel.saveToGallery(context) },
-                    onShare = { viewModel.share(context) },
-                    showFlagToggle = visibility.showFlagToggle,
-                    onToggleFlagged = { viewModel.toggleFlagged() },
-                    similarMemes = state.similarMemes,
-                    isLoadingSimilar = state.isLoadingSimilar,
-                    similarSource = state.similarSource,
-                    onSimilarSourceChange = { viewModel.setSimilarSource(it) },
-                    onSimilarMemeClick = viewModel::openSimilar,
-                    onTagClick = onTagClick,
-                    onInfoClick = { showDescriptions = true },
-                    contribute = state.contribute,
-                    onSuggestNote = viewModel::openNoteSheet,
-                    onSuggestFlag = viewModel::openFlagSheet,
-                ) }
+                key(meme.id) {
+                    BottomActionBar(
+                        meme = meme,
+                        isSaving = state.isSaving,
+                        onSave = { viewModel.saveToGallery(context) },
+                        onShare = { viewModel.share(context) },
+                        showFlagToggle = visibility.showFlagToggle,
+                        onToggleFlagged = { viewModel.toggleFlagged() },
+                        similarMemes = state.similarMemes,
+                        isLoadingSimilar = state.isLoadingSimilar,
+                        similarSource = state.similarSource,
+                        onSimilarSourceChange = { viewModel.setSimilarSource(it) },
+                        onSimilarMemeClick = viewModel::openSimilar,
+                        onTagClick = { category, value ->
+                            tagPicked = true
+                            onTagClick(category, value)
+                        },
+                        onInfoClick = { showDescriptions = true },
+                        contribute = state.contribute,
+                        onSuggestNote = viewModel::openNoteSheet,
+                        onSuggestFlag = viewModel::openFlagSheet,
+                    )
+                }
             }
         }
 

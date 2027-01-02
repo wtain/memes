@@ -14,8 +14,8 @@ data class ResultListState(
     val hasNext: Boolean = false,
     /** Id of the search this list came from, sent with a save; null for every other list. */
     val searchId: String? = null,
-    /** Rows loaded so far: a page that adds no new image still changes the state, so the next one can be asked for. */
-    val loaded: Int = items.size,
+    /** Where the next page starts: a page that adds no new image still changes the state, so the next one can be asked for. */
+    val cursor: String? = null,
 )
 
 /** The list the image screen was opened from, as it swipes through it. The list's own view model does the paging. */

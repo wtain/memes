@@ -16,13 +16,13 @@ private fun resultList(results: Flow<ResultListState>, more: () -> Unit): Result
 private fun List<Meme>.toResultItems() = map { ResultItem(it.id, it.imageUrl) }.distinctBy { it.id }
 
 fun SearchViewModel.asResultList(): ResultList =
-    resultList(state.map { ResultListState(it.items.toResultItems(), it.hasNext, it.searchId) }, ::loadMore)
+    resultList(state.map { ResultListState(it.items.toResultItems(), it.hasNext, it.searchId, it.nextCursor) }, ::loadMore)
 
 fun RecommendationsViewModel.asResultList(): ResultList =
-    resultList(state.map { ResultListState(it.items.toResultItems(), it.hasNext) }, ::loadMore)
+    resultList(state.map { ResultListState(it.items.toResultItems(), it.hasNext, cursor = it.nextCursor) }, ::loadMore)
 
 fun FlaggedViewModel.asResultList(): ResultList =
-    resultList(state.map { ResultListState(it.items.toResultItems(), it.hasNext) }, ::loadMore)
+    resultList(state.map { ResultListState(it.items.toResultItems(), it.hasNext, cursor = it.nextCursor) }, ::loadMore)
 
 /** Each image once, at its first row; rows without an image are skipped. */
 fun MySuggestionsViewModel.asResultList(): ResultList =
@@ -31,7 +31,7 @@ fun MySuggestionsViewModel.asResultList(): ResultList =
             ResultListState(
                 items = s.rows.mapNotNull { it.imageId }.distinct().map(ResultItem::of),
                 hasNext = s.hasMore,
-                loaded = s.rows.size,
+                cursor = s.nextCursor,
             )
         },
         ::showMore,

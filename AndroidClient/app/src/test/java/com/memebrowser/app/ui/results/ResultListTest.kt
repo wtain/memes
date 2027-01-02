@@ -29,7 +29,7 @@ class ResultListTest {
     @Test
     fun `search keeps the order, shows each image once and carries the search id`() = runTest {
         val vm = mockk<SearchViewModel>(relaxed = true)
-        every { vm.state } returns MutableStateFlow(SearchUiState(items = memes, hasNext = true, searchId = "s1"))
+        every { vm.state } returns MutableStateFlow(SearchUiState(items = memes, hasNext = true, searchId = "s1", nextCursor = "n"))
 
         val results = vm.asResultList().results.first()
 
@@ -37,17 +37,24 @@ class ResultListTest {
         assertEquals(fakeMeme.imageUrl, results.items.first().imageUrl)
         assertEquals(true, results.hasNext)
         assertEquals("s1", results.searchId)
+        assertEquals("n", results.cursor)
+        vm.asResultList().loadMore()
+        verify { vm.loadMore() }
     }
 
     @Test
     fun `recommendations and flagged load more through their view model`() = runTest {
         val recommendations = mockk<RecommendationsViewModel>(relaxed = true)
-        every { recommendations.state } returns MutableStateFlow(RecommendationsUiState(items = memes))
+        every { recommendations.state } returns
+            MutableStateFlow(RecommendationsUiState(items = memes, hasNext = true, nextCursor = "r"))
         val flagged = mockk<FlaggedViewModel>(relaxed = true)
-        every { flagged.state } returns MutableStateFlow(FlaggedUiState(items = memes, hasNext = true))
+        every { flagged.state } returns MutableStateFlow(FlaggedUiState(items = memes, hasNext = true, nextCursor = "f"))
 
         assertEquals(listOf("a", "b"), recommendations.asResultList().results.first().items.map { it.id })
+        assertEquals(true, recommendations.asResultList().results.first().hasNext)
+        assertEquals("r", recommendations.asResultList().results.first().cursor)
         assertEquals(true, flagged.asResultList().results.first().hasNext)
+        assertEquals("f", flagged.asResultList().results.first().cursor)
         recommendations.asResultList().loadMore()
         flagged.asResultList().loadMore()
 
@@ -67,7 +74,7 @@ class ResultListTest {
 
         assertEquals(listOf(ResultItem("a", "/api/images/a"), ResultItem("b", "/api/images/b")), results.items)
         assertEquals(true, results.hasNext)
-        assertEquals(4, results.loaded)
+        assertEquals("c", results.cursor)
         verify { vm.showMore() }
     }
 }

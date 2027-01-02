@@ -102,7 +102,9 @@ Spec: `docs/superpowers/specs/2027-01-01-android-swipe-between-results-design.md
 `NavGraph.resultListOf` adapts the view model of the screen UNDER the detail screen (previous back stack entry) to
 `ResultList` (`ui/results/`), so the list owns items and paging. A new list screen that opens `detail/{id}` needs an
 adapter there, else its images are shown without swiping. The last viewed id goes back through that entry's
-`savedStateHandle` (`last_viewed`) and the list scrolls to it if it is not visible. A swipe hands over from zoom/pan
+`savedStateHandle` (`last_viewed`, only after a swipe) and the list scrolls to it if it is not visible. A per-image
+field of `DetailUiState` must be reset in `show(id)`, a pending message carried over. After process death a screen opened
+from a search does not attach to the list. A swipe hands over from zoom/pan
 inside telephoto, which only a device or emulator can check.
 
 ### Similar images

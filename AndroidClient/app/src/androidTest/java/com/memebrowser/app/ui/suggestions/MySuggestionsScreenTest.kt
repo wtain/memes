@@ -62,6 +62,27 @@ class MySuggestionsScreenTest {
     }
 
     @Test
+    fun scrollsToTheImageLastViewed() {
+        val rows = (1..30).map {
+            SuggestionRow("n$it", "Note", "image$it", listOf("line $it"), "Waiting", null, false, false)
+        }
+        var scrolled = false
+        compose.setContent {
+            MemeBrowserTheme {
+                MySuggestionsContent(
+                    available = true,
+                    state = MySuggestionsUiState(signedIn = true, rows = rows),
+                    actions = MySuggestionsActions(),
+                    scrollToId = "image30",
+                    onScrolled = { scrolled = true },
+                )
+            }
+        }
+        compose.waitUntil(5_000) { scrolled }
+        compose.onNodeWithText("line 30").assertIsDisplayed()
+    }
+
+    @Test
     fun hiddenEntryShowsNoList() {
         compose.setContent {
             MemeBrowserTheme {

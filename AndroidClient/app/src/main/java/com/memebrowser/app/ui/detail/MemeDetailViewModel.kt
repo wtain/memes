@@ -102,6 +102,9 @@ class MemeDetailViewModel @Inject constructor(
 ) : ViewModel() {
     companion object {
         private const val TAG = "MemeDetailViewModel"
+        /** Saved state: this screen already existed, and whether it swipes a similar list. */
+        private const val OPENED = "opened"
+        private const val SIMILAR_LIST = "similarList"
     }
 
     private var memeId: String = checkNotNull(savedStateHandle["memeId"])
@@ -120,7 +123,12 @@ class MemeDetailViewModel @Inject constructor(
     private var resultList: ResultList? = null
     private var listResults: ResultListState? = null
     private var listJob: Job? = null
-    private var similarListOpened = false
+    private var similarListOpened: Boolean = savedStateHandle[SIMILAR_LIST] ?: false
+    /**
+     * Restored after Android killed the app, on a screen opened from a search: the query is gone, so the list underneath
+     * is not that search any more. Its page ids differ even when it is, so it cannot be recognised.
+     */
+    private val searchListLost = savedStateHandle.get<Boolean>(OPENED) == true && searchId != null
 
     /** Bumped on every image change; an answer for an earlier image is ignored. */
     private var pageGeneration = 0
@@ -131,12 +139,13 @@ class MemeDetailViewModel @Inject constructor(
     private val savingIds = mutableSetOf<String>()
 
     init {
+        savedStateHandle[OPENED] = true
         loadPage()
     }
 
     /** Follows [list]: its images become the pages, as long as it contains the image shown. */
     fun attach(list: ResultList) {
-        if (similarListOpened || list === resultList) return
+        if (similarListOpened || searchListLost || list === resultList) return
         resultList = list
         listJob?.cancel()
         listJob = viewModelScope.launch {
@@ -176,7 +185,7 @@ class MemeDetailViewModel @Inject constructor(
         pageJobs.cancel()
         pageJobs = SupervisorJob(viewModelScope.coroutineContext[Job])
         val contributeActive = _state.value.contribute.active
-        resetContribute(contributeActive)
+        resetContribute(contributeActive, message = _state.value.contribute.message)
         _state.update {
             DetailUiState(
                 similarSource = it.similarSource,
@@ -201,6 +210,7 @@ class MemeDetailViewModel @Inject constructor(
         val similar = _state.value.similarMemes.map { ResultItem(it.id, it.imageUrl) }
         if (similar.none { it.id == id }) return
         similarListOpened = true
+        savedStateHandle[SIMILAR_LIST] = true
         listJob?.cancel()
         resultList = null
         listResults = null
@@ -226,7 +236,7 @@ class MemeDetailViewModel @Inject constructor(
 
     private fun loadMeme() {
         launchPage { id, isCurrent ->
-            _state.update { it.copy(isLoading = true, error = null) }
+            _state.update { it.copy(isLoading = true) }
             val result = repo.getMeme(id)
             if (!isCurrent()) return@launchPage
             result
@@ -237,12 +247,11 @@ class MemeDetailViewModel @Inject constructor(
 
     private fun loadSimilar() {
         similarJob?.cancel()
-        similarJob = launchPage { id, isCurrent ->
+        similarJob = launchPage { id, _ ->
             val source = _state.value.similarSource
             _state.update { it.copy(isLoadingSimilar = true) }
             val result = repo.getSimilarMemes(id, source)
-            currentCoroutineContext().ensureActive() // replaced by a newer request for another source
-            if (!isCurrent()) return@launchPage
+            currentCoroutineContext().ensureActive() // replaced: another image or another source
             result
                 .onSuccess { memes ->
                     val deduped = memes.filter { it.id != id }.distinctBy { it.id }
@@ -382,11 +391,11 @@ class MemeDetailViewModel @Inject constructor(
         if (visible) loadContributionContext()
     }
 
-    private fun resetContribute(active: Boolean) {
+    private fun resetContribute(active: Boolean, message: String? = null) {
         contributeGeneration++
         contributeJobs.cancel()
         contributeJobs = SupervisorJob(viewModelScope.coroutineContext[Job])
-        _state.update { it.copy(contribute = ContributeState(active = active)) }
+        _state.update { it.copy(contribute = ContributeState(active = active, message = message)) }
     }
 
     private fun loadContributionContext() {
