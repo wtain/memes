@@ -1,0 +1,39 @@
+# Alerts of the memes environments, evaluated by the monitoring Prometheus. env comes from the targets (entrypoint.sh).
+groups:
+  - name: memes
+    rules:
+      # The target is the metrics sidecar, which answers whether the backend runs or not. The backend is well when its health check,
+      # which the container asks every 30 s and which answers 503 without a database, succeeds: fewer than half of the successes of
+      # 5 minutes is down. A share and not a count of zero, so that a crash loop with one good answer in between is reported too.
+      - alert: BackendDown
+        expr: >
+          avg_over_time(up{job="backend"}[5m]) < 0.5
+          or on (env) (
+            up{job="backend"} == 1
+            unless on (env) sum by (env) (increase(http_requests_total{job="backend", route="/health", status_class="2xx"}[5m])) >= 5
+          )
+        for: 3m
+        labels: {app: memes, severity: critical}
+        annotations:
+          summary: "the backend is down"
+          description: "The health check of the backend of {{ $labels.env }} mostly fails, or its metrics cannot be read. Is the database reachable?"
+      - alert: DatabaseDown
+        expr: >
+          avg_over_time(pg_up{job="postgres"}[5m]) < 0.5
+          or on (env, instance, job) avg_over_time(up{job="postgres"}[5m]) < 0.5
+        for: 3m
+        labels: {app: memes, severity: critical}
+        annotations:
+          summary: "the database cannot be reached"
+          description: "The database of {{ $labels.env }}, or its exporter, has not answered for most of the last 5 minutes."
+      - alert: BackendErrors
+        expr: >
+          (
+            sum by (env) (rate(http_requests_total{job="backend", route!~"/health|/api/diagnostics/health", status_class="5xx"}[10m]))
+            / sum by (env) (rate(http_requests_total{job="backend", route!~"/health|/api/diagnostics/health"}[10m])) > 0.05
+          )
+          and round(sum by (env) (increase(http_requests_total{job="backend", route!~"/health|/api/diagnostics/health"}[10m]))) >= 20
+        labels: {app: memes, severity: warning}
+        annotations:
+          summary: "more than 5% of requests fail"
+          description: "5xx share of {{ $labels.env }} over 10 minutes: {{ $value | humanizePercentage }}."

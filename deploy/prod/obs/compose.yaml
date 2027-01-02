@@ -39,6 +39,7 @@ services:
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./entrypoint.sh:/etc/prometheus/entrypoint.sh:ro
+      - ./rules:/etc/prometheus/rules:ro
       - prometheus_data:/prometheus
     tmpfs:
       - /tmp:size=16m,noexec,nosuid
@@ -66,6 +67,9 @@ services:
       - ./prometheus-apps.yml:/etc/prometheus/prometheus.yml:ro
       # One target file per application of another repository (../edge/APPS.md).
       - ${APPS_TARGETS_DIR:-/srv/obs/apps.d}:/etc/prometheus/apps.d:ro
+      - ./rules/apps-default.yml:/etc/prometheus/rules/apps-default.yml:ro
+      # One rule file per application of another repository, written by host/install-rules.sh only.
+      - ${APPS_RULES_DIR:-/srv/obs/rules.d}:/etc/prometheus/rules.d:ro
       - prometheus_apps_data:/prometheus
     mem_limit: 200m
     cpus: 0.25
@@ -85,11 +89,44 @@ services:
       - --path.rootfs=/host
       - --web.listen-address=0.0.0.0:9100
     # Read-only view of the host's filesystems for disk figures; no host network, no host pid, nothing published.
+    # Not nobody (65534): that user owns /etc/obs/alerting, which this view holds too.
+    user: "65532:65532"
     volumes:
       - /:/host:ro,rslave
     mem_limit: 48m
     cpus: 0.25
     pids_limit: 50
+    networks: [obs]
+
+  # Sends the alerts of both Prometheus to Telegram and the Watchdog to a heartbeat service (alertmanager/, ../README.md). On `obs` only:
+  # no application container can forge or silence an alert. Nothing is published; silences are set with amtool through `docker exec`.
+  alertmanager:
+    <<: *hardening
+    image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
+    entrypoint: ["/bin/sh", "/etc/obs-alertmanager/entrypoint.sh"]
+    environment:
+      ALERT_TELEGRAM_API_URL: ${ALERT_TELEGRAM_API_URL:-https://api.telegram.org}
+      ALERT_WATCHDOG_ORIGIN: memes
+    command:
+      - --config.file=/tmp/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.listen-address=0.0.0.0:9093
+      - --cluster.listen-address=
+    volumes:
+      - ./alertmanager:/etc/obs-alertmanager:ro
+      # telegram_bot_token, telegram_chat_id, heartbeat_url: put there by the owner, readable by the user of this container only
+      - ${ALERTING_SECRETS_DIR:-/etc/obs/alerting}:/etc/alerting:ro
+      - alertmanager_data:/alertmanager
+    tmpfs:
+      - /tmp:size=1m,noexec,nosuid,uid=65534,gid=65534,mode=0700
+    mem_limit: 64m
+    cpus: 0.1
+    pids_limit: 50
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9093/-/healthy"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
     networks: [obs]
 
   # One exporter per environment (the `postgres` job of prometheus.yml scrapes postgres-exporter-<env>:9187 on the obs network).
@@ -164,6 +201,7 @@ services:
 volumes:
   prometheus_data: {}
   prometheus_apps_data: {}
+  alertmanager_data: {}
   pgsocket_metal:
     name: memes-metal_pgsocket
     external: true

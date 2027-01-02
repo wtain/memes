@@ -1,0 +1,95 @@
+# Alerts about the host and the monitoring itself, evaluated by the monitoring Prometheus. Every alert carries app and severity; the
+# summaries and descriptions go to Telegram, so they hold no private text (docs/observability.md).
+groups:
+  - name: watchdog
+    rules:
+      # Always firing; Alertmanager forwards it to the heartbeat service. It stops while Telegram refuses notifications, so that an alert
+      # nobody can receive is reported by that service as a missing heartbeat.
+      - alert: Watchdog
+        expr: vector(1) unless on() (increase(alertmanager_notifications_failed_total{integration="telegram"}[15m]) > 0)
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "the alerting chain works"
+          description: "Always firing. The heartbeat service expects it."
+
+  - name: monitoring
+    rules:
+      # The share of good scrapes, not up == 0: one good scrape of a crash loop would start the wait again.
+      - alert: MonitoringTargetDown
+        expr: avg_over_time(up{job=~"caddy|node|prometheus-apps|alertmanager"}[5m]) < 0.5
+        for: 3m
+        labels: {app: infra, severity: critical}
+        annotations:
+          summary: "monitoring target {{ $labels.job }} is down"
+          description: "Prometheus has not reached {{ $labels.instance }} for most of the last 5 minutes."
+      # Restarts too short to be missed by the scrapes. Only what is scraped itself can be seen this way.
+      - alert: MonitoringTargetRestarting
+        expr: changes(process_start_time_seconds{job=~"prometheus|prometheus-apps|caddy|node|alertmanager|postgres"}[15m]) >= 3
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} keeps restarting"
+          description: "{{ $labels.instance }} started {{ $value }} times again within 15 minutes."
+      - alert: PrometheusRuleFailures
+        expr: increase(prometheus_rule_evaluation_failures_total{job=~"prometheus|prometheus-apps"}[10m]) > 0
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "rules fail to evaluate in {{ $labels.job }}"
+          description: "Rule group {{ $labels.rule_group }}: alerts of it may be missing."
+      # The Watchdog only proves that the memes Prometheus reaches Alertmanager; this covers the other one.
+      - alert: PrometheusAlertsNotDelivered
+        expr: increase(prometheus_notifications_errors_total{job="prometheus-apps"}[10m]) > 0
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "alerts of {{ $labels.job }} do not reach Alertmanager"
+          description: "Alerts of applications may be lost."
+      - alert: PrometheusReloadFailed
+        expr: prometheus_config_last_reload_successful{job=~"prometheus|prometheus-apps"} == 0
+        for: 5m
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "{{ $labels.job }} runs an old configuration"
+          description: "The last reload of configuration or rules failed; the next restart may not start."
+
+  # Every site of the edge Caddy, the applications' included; its metrics do not say which site. The relay of prometheus-apps is left
+  # out: its 502 is an application that is down, which has its own alert.
+  - name: edge
+    rules:
+      - alert: EdgeErrors
+        expr: >
+          (
+            sum by (server) (rate(caddy_http_request_duration_seconds_count{job="caddy", server!="relay", code=~"5.."}[10m]))
+            / sum by (server) (rate(caddy_http_request_duration_seconds_count{job="caddy", server!="relay"}[10m])) > 0.05
+          )
+          and round(sum by (server) (increase(caddy_http_request_duration_seconds_count{job="caddy", server!="relay"}[10m]))) >= 20
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "more than 5% of the requests to the public sites fail"
+          description: "5xx share at the edge over 10 minutes: {{ $value | humanizePercentage }}. The access log of Caddy says which site."
+
+  - name: host
+    rules:
+      - alert: HostDiskLow
+        expr: >
+          node_filesystem_avail_bytes{job="node", fstype=~"ext4|xfs"}
+          / node_filesystem_size_bytes{job="node", fstype=~"ext4|xfs"} < 0.15 >= 0.05
+        for: 5m
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "less than 15% of {{ $labels.mountpoint }} is free"
+          description: "Free space: {{ $value | humanizePercentage }}."
+      - alert: HostDiskCritical
+        expr: >
+          node_filesystem_avail_bytes{job="node", fstype=~"ext4|xfs"}
+          / node_filesystem_size_bytes{job="node", fstype=~"ext4|xfs"} < 0.05
+        for: 5m
+        labels: {app: infra, severity: critical}
+        annotations:
+          summary: "less than 5% of {{ $labels.mountpoint }} is free"
+          description: "Free space: {{ $value | humanizePercentage }}. Databases stop writing on a full disk."
+      - alert: HostMemoryLow
+        expr: node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"} < 0.10
+        for: 10m
+        labels: {app: infra, severity: warning}
+        annotations:
+          summary: "less than 10% of the host memory is available"
+          description: "Available: {{ $value | humanizePercentage }}."

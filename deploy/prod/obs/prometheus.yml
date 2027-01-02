@@ -4,6 +4,19 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+# Alerts go to the Alertmanager of this project; origin tells the two Prometheus apart there. It is added to alerts only: as an
+# external label it would also change what remote_read returns.
+rule_files:
+  - /etc/prometheus/rules/shared.yml
+  - /etc/prometheus/rules/memes.yml
+alerting:
+  alert_relabel_configs:
+    - target_label: origin
+      replacement: memes
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 scrape_configs:
   # The backend metrics sidecars (alias metrics-<env> on the shared memes-edge network, published by memes-<env>'s compose).
   # entrypoint.sh writes one target file per environment listed in env/obs.prod.env.
@@ -30,6 +43,14 @@ scrape_configs:
   - job_name: prometheus-apps
     static_configs:
       - targets: ["prometheus-apps:9090"]
+
+  # Itself (rule and reload failures) and the Alertmanager (failed notifications): what the alerts about alerting are made of.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
 
 # The series of other applications (job apps) are collected by prometheus-apps (prometheus-apps.yml) and read from it only for a
 # query that selects job="apps": what an application exposes cannot fill this Prometheus. read_recent, or the last hours, which

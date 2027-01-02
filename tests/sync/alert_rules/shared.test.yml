@@ -1,0 +1,455 @@
+rule_files: [/rules/shared.yml]
+evaluation_interval: 1m
+tests:
+  - name: 'the Watchdog always fires'
+    interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{integration="telegram", job="alertmanager"}'
+        values: '0x30'
+      - series: 'alertmanager_notifications_failed_total{integration="webhook", job="alertmanager"}'
+        values: '0 1x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="Watchdog"}'
+        eval_time: 10m
+        exp_samples:
+          - labels: 'ALERTS{alertname="Watchdog", alertstate="firing", app="infra", severity="warning"}'
+            value: 1
+  - name: 'the Watchdog stops while Telegram notifications fail'
+    interval: 1m
+    input_series:
+      - series: 'alertmanager_notifications_failed_total{integration="telegram", job="alertmanager"}'
+        values: '0 0 0 0 0 1x40'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="Watchdog"}'
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="Watchdog", alertstate="firing", app="infra", severity="warning"}'
+            value: 1
+      - expr: 'ALERTS{alertstate="firing", alertname="Watchdog"}'
+        eval_time: 10m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="Watchdog"}'
+        eval_time: 25m
+        exp_samples:
+          - labels: 'ALERTS{alertname="Watchdog", alertstate="firing", app="infra", severity="warning"}'
+            value: 1
+  - name: 'caddy down'
+    interval: 1m
+    input_series:
+      - series: 'up{job="caddy", instance="x:1"}'
+        values: '0x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 2m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="MonitoringTargetDown", alertstate="firing", app="infra", severity="critical", job="caddy", instance="x:1"}'
+            value: 1
+  - name: 'node down'
+    interval: 1m
+    input_series:
+      - series: 'up{job="node", instance="x:1"}'
+        values: '0x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 2m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="MonitoringTargetDown", alertstate="firing", app="infra", severity="critical", job="node", instance="x:1"}'
+            value: 1
+  - name: 'prometheus-apps down'
+    interval: 1m
+    input_series:
+      - series: 'up{job="prometheus-apps", instance="x:1"}'
+        values: '0x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 2m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="MonitoringTargetDown", alertstate="firing", app="infra", severity="critical", job="prometheus-apps", instance="x:1"}'
+            value: 1
+  - name: 'alertmanager down'
+    interval: 1m
+    input_series:
+      - series: 'up{job="alertmanager", instance="x:1"}'
+        values: '0x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 2m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="MonitoringTargetDown", alertstate="firing", app="infra", severity="critical", job="alertmanager", instance="x:1"}'
+            value: 1
+  - name: 'targets up, and a backend down is not a monitoring target'
+    interval: 1m
+    input_series:
+      - series: 'up{job="node", instance="x:1"}'
+        values: '1x10'
+      - series: 'up{job="backend", instance="x:1"}'
+        values: '0x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 6m
+        exp_samples: []
+  - name: 'disk with 10 percent free'
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node", mountpoint="/", fstype="ext4"}'
+        values: '10x10'
+      - series: 'node_filesystem_size_bytes{job="node", mountpoint="/", fstype="ext4"}'
+        values: '100x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskLow"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostDiskLow", alertstate="firing", app="infra", severity="warning", job="node", mountpoint="/", fstype="ext4"}'
+            value: 1
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskCritical"}'
+        eval_time: 6m
+        exp_samples: []
+  - name: 'disk with 4 percent free'
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node", mountpoint="/", fstype="xfs"}'
+        values: '4x10'
+      - series: 'node_filesystem_size_bytes{job="node", mountpoint="/", fstype="xfs"}'
+        values: '100x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskLow"}'
+        eval_time: 6m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskCritical"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostDiskCritical", alertstate="firing", app="infra", severity="critical", job="node", mountpoint="/", fstype="xfs"}'
+            value: 1
+  - name: 'disk with half free'
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node", mountpoint="/", fstype="ext4"}'
+        values: '50x10'
+      - series: 'node_filesystem_size_bytes{job="node", mountpoint="/", fstype="ext4"}'
+        values: '100x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskLow"}'
+        eval_time: 6m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskCritical"}'
+        eval_time: 6m
+        exp_samples: []
+  - name: 'a full tmpfs is not the disk'
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node", mountpoint="/", fstype="tmpfs"}'
+        values: '0x10'
+      - series: 'node_filesystem_size_bytes{job="node", mountpoint="/", fstype="tmpfs"}'
+        values: '100x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskLow"}'
+        eval_time: 6m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskCritical"}'
+        eval_time: 6m
+        exp_samples: []
+  - name: 'little memory'
+    interval: 1m
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{job="node"}'
+        values: '9x15'
+      - series: 'node_memory_MemTotal_bytes{job="node"}'
+        values: '100x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="HostMemoryLow"}'
+        eval_time: 9m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="HostMemoryLow"}'
+        eval_time: 11m
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostMemoryLow", alertstate="firing", app="infra", severity="warning", job="node"}'
+            value: 1
+  - name: 'enough memory'
+    interval: 1m
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{job="node"}'
+        values: '30x15'
+      - series: 'node_memory_MemTotal_bytes{job="node"}'
+        values: '100x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="HostMemoryLow"}'
+        eval_time: 9m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="HostMemoryLow"}'
+        eval_time: 11m
+        exp_samples: []
+  - name: 'prometheus fails to evaluate and to reload'
+    interval: 1m
+    input_series:
+      - series: 'prometheus_rule_evaluation_failures_total{job="prometheus", rule_group="g"}'
+        values: '0 0 1x20'
+      - series: 'prometheus_config_last_reload_successful{job="prometheus"}'
+        values: '0x20'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusRuleFailures"}'
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PrometheusRuleFailures", alertstate="firing", app="infra", severity="warning", job="prometheus", rule_group="g"}'
+            value: 1
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusReloadFailed"}'
+        eval_time: 4m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusReloadFailed"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PrometheusReloadFailed", alertstate="firing", app="infra", severity="warning", job="prometheus"}'
+            value: 1
+  - name: 'prometheus-apps fails to evaluate and to reload'
+    interval: 1m
+    input_series:
+      - series: 'prometheus_rule_evaluation_failures_total{job="prometheus-apps", rule_group="g"}'
+        values: '0 0 1x20'
+      - series: 'prometheus_config_last_reload_successful{job="prometheus-apps"}'
+        values: '0x20'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusRuleFailures"}'
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PrometheusRuleFailures", alertstate="firing", app="infra", severity="warning", job="prometheus-apps", rule_group="g"}'
+            value: 1
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusReloadFailed"}'
+        eval_time: 4m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusReloadFailed"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PrometheusReloadFailed", alertstate="firing", app="infra", severity="warning", job="prometheus-apps"}'
+            value: 1
+  - name: 'healthy servers'
+    interval: 1m
+    input_series:
+      - series: 'prometheus_rule_evaluation_failures_total{job="prometheus", rule_group="g"}'
+        values: '0x20'
+      - series: 'prometheus_config_last_reload_successful{job="prometheus"}'
+        values: '1x20'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusRuleFailures"}'
+        eval_time: 10m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusReloadFailed"}'
+        eval_time: 10m
+        exp_samples: []
+  - name: 'the applications'' Prometheus cannot hand over its alerts'
+    interval: 1m
+    input_series:
+      - series: 'prometheus_notifications_errors_total{job="prometheus-apps", alertmanager="a"}'
+        values: '0 0 0 1x20'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusAlertsNotDelivered"}'
+        eval_time: 2m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusAlertsNotDelivered"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PrometheusAlertsNotDelivered", alertstate="firing", app="infra", severity="warning", job="prometheus-apps", alertmanager="a"}'
+            value: 1
+  - name: 'alerts are handed over'
+    interval: 1m
+    input_series:
+      - series: 'prometheus_notifications_errors_total{job="prometheus-apps", alertmanager="a"}'
+        values: '0x20'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="PrometheusAlertsNotDelivered"}'
+        eval_time: 10m
+        exp_samples: []
+  - name: 'disk with 14.9 percent free'
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node", mountpoint="/", fstype="ext4"}'
+        values: '149x10'
+      - series: 'node_filesystem_size_bytes{job="node", mountpoint="/", fstype="ext4"}'
+        values: '1000x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskLow"}'
+        eval_time: 4m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskLow"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostDiskLow", alertstate="firing", app="infra", severity="warning", job="node", mountpoint="/", fstype="ext4"}'
+            value: 1
+  - name: 'disk with 15.1 percent free'
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node", mountpoint="/", fstype="ext4"}'
+        values: '151x10'
+      - series: 'node_filesystem_size_bytes{job="node", mountpoint="/", fstype="ext4"}'
+        values: '1000x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskLow"}'
+        eval_time: 6m
+        exp_samples: []
+  - name: 'disk with 5.1 percent free'
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node", mountpoint="/", fstype="ext4"}'
+        values: '51x10'
+      - series: 'node_filesystem_size_bytes{job="node", mountpoint="/", fstype="ext4"}'
+        values: '1000x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskLow"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostDiskLow", alertstate="firing", app="infra", severity="warning", job="node", mountpoint="/", fstype="ext4"}'
+            value: 1
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskCritical"}'
+        eval_time: 6m
+        exp_samples: []
+  - name: 'disk with 4.9 percent free'
+    interval: 1m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{job="node", mountpoint="/", fstype="ext4"}'
+        values: '49x10'
+      - series: 'node_filesystem_size_bytes{job="node", mountpoint="/", fstype="ext4"}'
+        values: '1000x10'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskCritical"}'
+        eval_time: 4m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskCritical"}'
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostDiskCritical", alertstate="firing", app="infra", severity="critical", job="node", mountpoint="/", fstype="ext4"}'
+            value: 1
+      - expr: 'ALERTS{alertstate="firing", alertname="HostDiskLow"}'
+        eval_time: 6m
+        exp_samples: []
+  - name: 'memory with 9.9 percent available'
+    interval: 1m
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{job="node"}'
+        values: '99x15'
+      - series: 'node_memory_MemTotal_bytes{job="node"}'
+        values: '1000x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="HostMemoryLow"}'
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="HostMemoryLow", alertstate="firing", app="infra", severity="warning", job="node"}'
+            value: 1
+  - name: 'memory with 10.1 percent available'
+    interval: 1m
+    input_series:
+      - series: 'node_memory_MemAvailable_bytes{job="node"}'
+        values: '101x15'
+      - series: 'node_memory_MemTotal_bytes{job="node"}'
+        values: '1000x15'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="HostMemoryLow"}'
+        eval_time: 12m
+        exp_samples: []
+  - name: 'a target that answers one scrape in four minutes'
+    interval: 1m
+    input_series:
+      - series: 'up{job="prometheus-apps", instance="x:1"}'
+        values: '1 0 0 0 1 0 0 0 1 0 0 0 1 0 0 0'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="MonitoringTargetDown", alertstate="firing", app="infra", severity="critical", job="prometheus-apps", instance="x:1"}'
+            value: 1
+  - name: 'one missed scrape in a while is nothing'
+    interval: 1m
+    input_series:
+      - series: 'up{job="prometheus-apps", instance="x:1"}'
+        values: '1 1 1 0 1 1 1 1 1 0 1 1 1 1'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 12m
+        exp_samples: []
+  - name: 'a target that keeps restarting'
+    interval: 1m
+    input_series:
+      - series: 'process_start_time_seconds{job="prometheus-apps", instance="x:1"}'
+        values: '100 100 100 100 300 300 300 500 500 500 700 700 700 700 700'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetRestarting"}'
+        eval_time: 12m
+        exp_samples:
+          - labels: 'ALERTS{alertname="MonitoringTargetRestarting", alertstate="firing", app="infra", severity="warning", job="prometheus-apps", instance="x:1"}'
+            value: 1
+  - name: 'a target restarted twice'
+    interval: 1m
+    input_series:
+      - series: 'process_start_time_seconds{job="prometheus-apps", instance="x:1"}'
+        values: '100 100 100 100 300 300 300 500 500 500 500 500 500'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetRestarting"}'
+        eval_time: 12m
+        exp_samples: []
+  - name: 'the edge answers 10 percent with 5xx'
+    interval: 1m
+    input_series:
+      - series: 'caddy_http_request_duration_seconds_count{job="caddy", server="srv0", code="502", handler="subroute", method="GET"}'
+        values: '0+2x30'
+      - series: 'caddy_http_request_duration_seconds_count{job="caddy", server="srv0", code="200", handler="subroute", method="GET"}'
+        values: '0+18x30'
+      - series: 'caddy_http_request_duration_seconds_count{job="caddy", server="srv1", code="200", handler="subroute", method="GET"}'
+        values: '0+500x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="EdgeErrors"}'
+        eval_time: 15m
+        exp_samples:
+          - labels: 'ALERTS{alertname="EdgeErrors", alertstate="firing", app="infra", severity="warning", server="srv0"}'
+            value: 1
+  - name: 'the edge answers 5 percent with 5xx'
+    interval: 1m
+    input_series:
+      - series: 'caddy_http_request_duration_seconds_count{job="caddy", server="srv0", code="502", handler="subroute", method="GET"}'
+        values: '0+10x30'
+      - series: 'caddy_http_request_duration_seconds_count{job="caddy", server="srv0", code="200", handler="subroute", method="GET"}'
+        values: '0+190x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="EdgeErrors"}'
+        eval_time: 15m
+        exp_samples: []
+  - name: 'too few requests at the edge'
+    interval: 1m
+    input_series:
+      - series: 'caddy_http_request_duration_seconds_count{job="caddy", server="srv0", code="502", handler="subroute", method="GET"}'
+        values: '0+1x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="EdgeErrors"}'
+        eval_time: 15m
+        exp_samples: []
+  - name: 'an application that is down is no error of the edge relay'
+    interval: 1m
+    input_series:
+      - series: 'caddy_http_request_duration_seconds_count{job="caddy", server="relay", code="502", handler="subroute", method="GET"}'
+        values: '0+20x30'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="EdgeErrors"}'
+        eval_time: 15m
+        exp_samples: []
+  - name: 'a healthy target that dies is reported after 5 to 7 minutes'
+    interval: 1m
+    input_series:
+      - series: 'up{job="node", instance="x:1"}'
+        values: '1x10 0x20'
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 15m
+        exp_samples: []
+      - expr: 'ALERTS{alertstate="firing", alertname="MonitoringTargetDown"}'
+        eval_time: 17m
+        exp_samples:
+          - labels: 'ALERTS{alertname="MonitoringTargetDown", alertstate="firing", app="infra", severity="critical", job="node", instance="x:1"}'
+            value: 1
