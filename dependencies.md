@@ -13,6 +13,28 @@ version, and the PR's own branch is brought up to date with `main` first, so CI 
 time and pin the merge to the tested commit (`gh pr merge --match-head-commit`). A blocker (a major
 that needs a config change, a conflict) is fixed on the PR branch; Dependabot stops rebasing it after that.
 
+Details that bit us:
+
+- "At least 14 days" counts a release that is exactly 14 days old as eligible; 13 days is not. Take the date from the
+  registry (PyPI upload time, npm `time`, Maven `Last-Modified`, GitHub release), not from the PR.
+- A red check can come from `main` and not from the bump (a test broken on `main` at the time the PR last ran).
+  Update the branch first and look again before judging the PR.
+- CI installs `Backend/requirements-backend.txt`, never the root `requirements.txt`, so a root bump can be green and
+  still break `pip install -r requirements.txt` (pin conflicts, for example `polars` and `polars-runtime-32`,
+  `prettytable` and `wcwidth`). Before merging a root bump, dry-run the whole file in a scratch folder:
+  `pip install --dry-run --ignore-installed --target <scratch> -r requirements.txt`. Never run the real install into
+  `.venv311` for this check.
+- The root file pins every package the backend file pins at the same version (`tests/docs/test_requirements_parity.py`).
+  A Dependabot PR for one file therefore goes red on that test until the matching pin is changed on the same PR
+  branch; push that change before merging.
+- A package that pins another exactly (`pydantic` pins `pydantic-core`) cannot be bumped alone. Skip the PR for the
+  dependency until a bump of the parent arrives.
+- A PR that triggers no workflow (a one-line change to a workflow file, for example) has no checks to wait for; a merge
+  script that waits for runs hangs. Check `gh run list --commit <sha>` first and merge it pinned to that commit.
+- A stacked PR (base branch is another PR's branch) is not retargeted when the base merges: set its base to `main`
+  before merging the base, or the work never reaches `main`.
+- Android bumps can be merged as a group after one full `:app:testDebugUnitTest`, since each merge publishes a release.
+
 ## How Dependabot's pip ecosystem actually discovers files
 
 A single `dependabot.yml` entry with `package-ecosystem: pip` and a `directory:` does
