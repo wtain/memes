@@ -29,6 +29,7 @@ const app = (): ReactElement => (
     <Routes>
       <Route element={<AppLayout />}>
         <Route path="/" element={<Page />} />
+        <Route path="/search" element={<Page />} />
       </Route>
     </Routes>
   </MemoryRouter>
@@ -68,6 +69,8 @@ describe("language switch", () => {
     expect(item("English")).toHaveAttribute("aria-checked", "true")
     expect(item("Русский")).toHaveTextContent("🇷🇺Русский")
     expect(item("Русский")).toHaveAttribute("aria-checked", "false")
+    // Each name is read in its own language, whatever the page's is.
+    expect(within(item("Русский")).getByText("Русский")).toHaveAttribute("lang", "ru")
   })
 
   it("switches the header in place and saves the choice", () => {
