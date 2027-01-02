@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from sync import registry
+from sync import code_match, registry
 from sync.config import PreconditionError, SyncSettings
 from sync.model import Klass
 from sync.promote import cli as promote_cli
@@ -123,11 +123,13 @@ def check_d1(dev: dict, prod: dict, git_sha: str | None) -> Check:
         problems.append("dev_git_sha_unknown")
     elif not revision:
         problems.append("revision_unset")
-    elif revision != git_sha.strip().lower():
-        problems.append("revision_mismatch")
+    else:
+        match = code_match.compare(revision, git_sha)
+        if not match.ok:
+            problems.append(match.code)
     if problems:
         return fail("D1", "error", ",".join(problems), FIX_RELEASE)
-    return ok("D1", "error", "equal")
+    return ok("D1", "error", "equal" if match.code == "ok" else match.code)
 
 
 def _ids(entry, category: str) -> int:

@@ -9,6 +9,7 @@
     "query":       { "type": "string" },
     "client":      { "type": "string" },
     "resultCount": { "type": "number" },
+    "guest":       { "type": "boolean", "description": "The search came from a signed-out visitor" },
     "tags": {
       "type": "array",
       "items": { "$ref": "./searchhistorytag.schema.json" }

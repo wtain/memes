@@ -499,3 +499,15 @@ def test_the_end_phase_runs_setval_for_the_selected_global_tables(world, command
     code, out, err, folder = command("--apply", "--yes", run_id=rid(19))
     assert code == 0, (out, err)
     assert "sequences moved: concepts" in out
+
+
+def test_promote_leaves_hidden_images(world, command, tmp_path):
+    six_rich(world, tmp_path)
+    p = world.prod_side
+    p.x("insert into hidden_images (id, image_id, hidden_by) values (%s, %s, %s)", (uid(60_001), uid(2), uid(60_002)))
+    before = p.scalar("select t::text from hidden_images t"), p.scalar("select xmin::text from hidden_images")
+    world.dev_side.x("update tags set value = 'dog' where image_id = %s", (uid(2),))
+    code, out, err, folder = command("--apply", "--yes", run_id=rid(8))
+    assert code == 0, (out, err)
+    assert p.scalar("select value from tags where image_id = %s", (uid(2),)) == "dog"  # the image's rows were rewritten
+    assert (p.scalar("select t::text from hidden_images t"), p.scalar("select xmin::text from hidden_images")) == before

@@ -4,6 +4,7 @@ Status: implementation
 Plan: `tracker.md` (one plan per phase: `docs/superpowers/plans/2026-12-03-a0-staging-stack.md`, `docs/superpowers/plans/2026-12-03-a1-identity-core.md`, later phases to write)
 Originates from: `board/todo/135-no-auth-authz-on-api.md` (P0), `docs/security/admin-permissions-todo.md`,
 open question 7 ("public exposure") of `docs/superpowers/specs/2026-11-12-environment-data-sync/2026-11-12-s5-prod-topology-and-roles.md`
+Follow-ups: `docs/superpowers/specs/2026-12-29-guest-access-design.md`
 
 ## 1. Intent
 
@@ -109,6 +110,12 @@ Anti-goals (a failure even if everything "works")
 - The current `READER` constant is replaced, not kept as an alias. Every existing `READER` line becomes `USER`, except the
   `ANON` ones listed above.
 
+### Addendum 2026-12-29: guest access replaces `browse`
+
+`auth.anonymous_access` is now `closed` or `guest`; `browse` is removed. `guest` opens the routes marked `GUEST` in
+`ROUTE_POLICY` (view and search) to signed-out visitors, under their own limits; every other route keeps its verdict.
+The statements about `browse` in this spec no longer apply. Design: `../2026-12-29-guest-access-design.md`.
+
 ## 6. Identity, registration and sessions
 
 ### 6.1 Data (all in each environment's prod database)
@@ -135,6 +142,8 @@ picks the name.
 4. Otherwise, if an open, unexpired invite matches the verified email: create the `users` row with the invite's role, link the
    identity, mark the invite claimed, and sign in.
 5. Otherwise refuse with one generic message ("this account is not invited"). Never say whether the email exists.
+   Amended by [#329](https://github.com/wtain/memes/issues/329): only an account refusal (not invited, disabled) says so;
+   every other refusal says "Sign-in was refused" (`backend_api.md`, "Authentication and roles").
 
 Bootstrap: on startup, when `users` has no `admin`, the backend creates an admin invite for `AUTH_BOOTSTRAP_ADMIN_EMAIL`
 (secret env, `.env.<env>` on the VPS), if one is set. Nothing else creates the first admin.

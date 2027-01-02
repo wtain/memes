@@ -16,7 +16,9 @@ import hashlib
 import hmac
 import http.client
 import json
+import logging
 import os
+import re
 import secrets
 import time
 import urllib.error
@@ -42,7 +44,11 @@ FUTURE_SKEW_S = 60               # a state issued slightly "in the future" (cloc
 # the login refuses cleanly instead of sending the browser to Google with client_id=not-configured.
 GOOGLE_PLACEHOLDER = "not-configured"
 
+# <project number>-<id>.apps.googleusercontent.com, the shape of every Google OAuth client id
+_CLIENT_ID_SHAPE = re.compile(r"[0-9]+-[A-Za-z0-9_]+\.apps\.googleusercontent\.com")
+
 _time = time.time                # replaced by tests
+logger = logging.getLogger(__name__)
 
 
 class FlowNotConfigured(TokenInvalid):
@@ -159,6 +165,23 @@ def android_client_ids() -> frozenset[str]:
     (their `azp`). Empty when unset: `azp` is then not checked (the audience check still is)."""
     raw = os.environ.get("GOOGLE_OAUTH_ANDROID_CLIENT_IDS") or ""
     return frozenset(part.strip() for part in raw.split(",") if part.strip() and part.strip() != GOOGLE_PLACEHOLDER)
+
+
+def malformed_android_client_ids() -> list[int]:
+    """The 1-based positions of the GOOGLE_OAUTH_ANDROID_CLIENT_IDS entries that do not look like a Google client id."""
+    raw = os.environ.get("GOOGLE_OAUTH_ANDROID_CLIENT_IDS") or ""
+    return [position for position, part in enumerate((p.strip() for p in raw.split(",")), start=1)
+            if part and part != GOOGLE_PLACEHOLDER and not _CLIENT_ID_SHAPE.fullmatch(part)]
+
+
+def warn_malformed_android_client_ids() -> None:
+    """Warn at startup about a mistyped entry: every Android sign-in with that client is refused (`unknown azp`). The entry
+    stays in the list (dropping it could empty the list, which skips the check) and its value is not logged."""
+    positions = malformed_android_client_ids()
+    if positions:
+        logger.warning("GOOGLE_OAUTH_ANDROID_CLIENT_IDS: entry %s does not look like "
+                       "<number>-<id>.apps.googleusercontent.com; Android sign-in with that client will be refused",
+                       ", ".join(map(str, positions)))
 
 
 def client_secret() -> str:

@@ -1,5 +1,6 @@
 import { useState } from "react"
 import type { Facet } from "../types/generated/all"
+import { useI18n } from "../i18n/useI18n"
 import { MultiSelectFacet } from "./MultiSelectFacet"
 
 type Props = {
@@ -10,6 +11,7 @@ type Props = {
 }
 
 export default function FacetSidebar({ facets, selected, onFilterChange, onClear }: Props) {
+  const { t } = useI18n()
   const hasSelection = Object.values(selected).some(v => v.length > 0)
   const [mobileOpen, setMobileOpen] = useState(false)
 
@@ -22,7 +24,7 @@ export default function FacetSidebar({ facets, selected, onFilterChange, onClear
           onClick={onClear}
           className="mb-4 text-sm text-blue-600 hover:underline"
         >
-          Clear filters
+          {t("filters.clear")}
         </button>
       )}
 
@@ -60,7 +62,7 @@ export default function FacetSidebar({ facets, selected, onFilterChange, onClear
           <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 4h18M6 8h12M9 12h6" />
           </svg>
-          Filters
+          {t("filters.title")}
           {activeFilterCount > 0 && (
             <span className="ml-1 px-1.5 py-0.5 text-xs bg-blue-600 text-white rounded-full">
               {activeFilterCount}
@@ -81,11 +83,11 @@ export default function FacetSidebar({ facets, selected, onFilterChange, onClear
           {/* Drawer panel */}
           <aside className="relative z-10 w-72 max-w-[85vw] h-full bg-white shadow-xl flex flex-col">
             <div className="flex items-center justify-between px-4 py-3 border-b">
-              <span className="font-medium text-sm">Filters</span>
+              <span className="font-medium text-sm">{t("filters.title")}</span>
               <button
                 onClick={() => setMobileOpen(false)}
                 className="p-1 rounded hover:bg-gray-100"
-                aria-label="Close filters"
+                aria-label={t("filters.close")}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />

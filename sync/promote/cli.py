@@ -82,6 +82,22 @@ def parse_age(text: str) -> float:
     return float(m.group(1)) * _UNITS[m.group(2)]
 
 
+def failure_message(pre: list, args: argparse.Namespace) -> str:
+    """The failed preconditions by name; a refused files report also says why and what to run."""
+    failed = [p for p in pre if not p["ok"]]
+    message = "precondition failed: " + ", ".join(p["id"] for p in failed)
+    files = next((p for p in failed if p["id"] == "files_report"), None)
+    if files is None:
+        return message
+    why = {files_gate.ABSENT: "there is no applied files promote for these images",
+           files_gate.STALE: f"the applied files promote is older than {args.max_report_age}",
+           files_gate.MANIFEST_MISMATCH: "the file list changed since the applied files promote",
+           files_gate.ENV_MISMATCH: "the files report belongs to another environment",
+           files_gate.MALFORMED: "the files report cannot be read"}.get(files["detail"], files["detail"])
+    command = " ".join(["python -m sync.files promote --env", args.env, *profile_flags(args)])
+    return f"{message} ({files['detail']}: {why}). Run `{command}` and the apply command it prints, then this command again."
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m sync.promote", description="Promote the class D data of the promotable images to prod "
                                 "(additions and overwrites only). Dry run with a report unless --apply.")
@@ -352,7 +368,7 @@ def _locked(args, settings: SyncSettings, run_id: str, folder: Path, opener, cap
             if inp is None or not all(p["ok"] for p in pre):
                 failed_report(TOOL, settings, args, run_id, folder, handshake=hs, preconditions=pre, out=out)
                 bad = [p["id"] for p in pre if not p["ok"]]
-                raise PreconditionsFailed("precondition failed: " + ", ".join(bad), pre)
+                raise PreconditionsFailed(failure_message(pre, args), pre)
             return _after_plan(args, settings, run_id, folder, inp, hs, pre, dev, prod, out, ask)
         finally:
             if locked:
@@ -461,8 +477,12 @@ def _print_seed_steps(args: argparse.Namespace, settings: SyncSettings, pre: lis
         out.write("owner step: rebuild the HNSW and GIN indexes of " + ", ".join(tables) + "\n")
     else:
         out.write("owner step: the HNSW and GIN indexes are all present\n")
-    out.write(f"owner step, last: ALTER DATABASE {settings.get('prod.database')} SET memes.state = 'serving' "
-              "(the promote never changes it; later promotes need serving)\n")
+    if getattr(args, "profile", None) == "staging":
+        where = (f"locally, MEMES_DB_CONTAINER=memes-staging-{settings.env}-db-1 MSYS_NO_PATHCONV=1 "
+                 f"deploy/prod/postgres/provision.sh serving {settings.env} (Git Bash, deploy/staging/README.md)")
+    else:
+        where = f"on the host, from deploy/prod, postgres/provision.sh serving {settings.env}"
+    out.write(f"owner step, last: {where} (the promote never changes memes.state; later promotes need serving)\n")
 
 
 def _print_notes(p: plan_mod.Plan, args: argparse.Namespace, out) -> None:

@@ -4,6 +4,8 @@ import { useEffect, useRef } from 'react'
  * Fetches a resource by ID on mount and whenever the ID changes.
  * Ref-guard skips re-fetching the same ID (prevents StrictMode double-request).
  * Cleanup flag ensures stale results are never applied.
+ * An undefined id means nothing is wanted: a result still on its way is dropped, and the next id is fetched
+ * even when it is the one fetched last.
  *
  * `fetcher` and `onResult` are read via refs so callers don't need
  * useCallback — passing inline arrow functions is fine.
@@ -30,7 +32,11 @@ export function useFetchById<ID, Result>(
   })
 
   useEffect(() => {
-    if (id === undefined) return
+    if (id === undefined) {
+      lastFetchedIdRef.current = undefined
+      currentIdRef.current = undefined
+      return
+    }
     if (Object.is(lastFetchedIdRef.current, id)) return
     lastFetchedIdRef.current = id
     currentIdRef.current = id

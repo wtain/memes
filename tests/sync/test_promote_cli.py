@@ -2,8 +2,10 @@
 import datetime as dt
 import io
 import json
+from pathlib import Path
 
 import pytest
+import yaml
 
 from sync import connect
 from sync.config import SyncSettings, exclusive_lock
@@ -245,6 +247,12 @@ def test_required_tables_config():
     assert not r["ok"] and r["detail"] == "unknown=concepts,nope"
 
 
+def test_tracked_floor_publishes_an_image_without_text():
+    """An image with no readable text never gets an ocr_texts row; requiring one kept every wordless meme off prod."""
+    text = (Path(__file__).resolve().parents[2] / "environments" / "settings.yaml").read_text(encoding="utf-8")
+    assert yaml.safe_load(text)["sync"]["promote"]["required_tables"] == ["embeddings"]
+
+
 def test_schema_parity_on_fake_connections():
     def conn(version=160004, ext=(("pg_trgm", "1.6"), ("vector", "0.8.0")), enc="UTF8", dims=(("embeddings", "embedding", 512),)):
         return Conn({"server_version_num": [(version,)], "pg_extension": [list(e) for e in ext], "server_encoding": [(enc,)],
@@ -371,3 +379,18 @@ def test_files_gate_classify_compares_id_filename_and_hash():
     assert files_gate.classify(rep, rows) == {"files_gate_miss": ["2", "3", "4", "8"],
                                               "missing_file": ["5"], "name_problem": ["6"], "over_member_cap": ["7"]}
     assert files_gate.classify(rep, [Row("1", "1.jpg", None)]) == {}  # no dev content hash: the filename decides
+
+
+@pytest.mark.parametrize("status,says", [("stale", "older than 2h"), ("absent", "no applied files promote"),
+                                         ("manifest_mismatch", "file list changed"), ("env_mismatch", "another environment"),
+                                         ("malformed", "cannot be read")])
+def test_a_refused_files_report_says_why_and_what_to_run(status, says):
+    message = cli.failure_message([{"id": "files_report", "ok": False, "detail": status}], parse("--profile", "staging"))
+    assert message.startswith("precondition failed: files_report") and says in message
+    assert "python -m sync.files promote --env general --profile staging" in message and "apply" in message
+
+
+def test_other_failed_preconditions_are_only_named():
+    failed = [{"id": "running_batches", "ok": False, "detail": "x"}, {"id": "prod_lock", "ok": True, "detail": "ok"}]
+    assert cli.failure_message(failed, parse()) == "precondition failed: running_batches"
+

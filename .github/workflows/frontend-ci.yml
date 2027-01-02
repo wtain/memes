@@ -6,11 +6,15 @@ on:
     paths:
       - 'Frontend/memes-frontend/**'
       - '.github/workflows/frontend-ci.yml'
+      # src/app/guestWalk.test.tsx reads the route policy
+      - 'Backend/app/stage_policy.py'
   pull_request:
     branches: [main, develop]
     paths:
       - 'Frontend/memes-frontend/**'
       - '.github/workflows/frontend-ci.yml'
+      # src/app/guestWalk.test.tsx reads the route policy
+      - 'Backend/app/stage_policy.py'
 
 jobs:
   lint-and-test:
@@ -40,6 +44,14 @@ jobs:
 
       - name: Test
         run: pnpm test
+        working-directory: Frontend/memes-frontend
+
+      - name: Install the browser for the layout tests
+        run: pnpm exec playwright install --with-deps chromium
+        working-directory: Frontend/memes-frontend
+
+      - name: Layout tests (Playwright)
+        run: pnpm test:e2e
         working-directory: Frontend/memes-frontend
 
       - name: Check generated types are up to date

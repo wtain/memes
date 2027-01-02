@@ -14,7 +14,7 @@ import re
 import sys
 import uuid
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -129,7 +129,7 @@ for name, (method, path) in {
     "wrong_method_reader": ("DELETE", "/api/images/trending"),
     "unmounted_prefix": ("GET", "/api/admin/batches/runs"), "unmounted_post": ("POST", "/api/uploads"),
     "unmounted_comics_by_image": ("GET", "/api/comics/by-image/x"),
-    "anonymous_on_user_route": ("GET", "/api/images/trending"),
+    "anonymous_on_user_route": ("GET", "/api/meme-from-text/taxonomy"),
 }.items():
     extra[name] = call(method, path)
 # a wrong method on a USER path: a signed-in user gets the router's 405 + Allow, an anonymous caller the gate's 401
@@ -172,6 +172,29 @@ with as_caller(signed_in(Role.USER)):
         "declared_body": call("POST", "/api/bug-reports", content=b"x" * (11 * 1024 * 1024 + 1),
                               headers={"Content-Type": "multipart/form-data; boundary=zz"}),
     }
+
+# guest mode (#342, the shipped prod overlays): the real gate, limit setting and GET /api/concepts, one client, a frozen
+# clock so that the bucket does not refill while the requests are made
+from prometheus_client import REGISTRY  # noqa: E402
+
+from Backend.app.services import abuse  # noqa: E402
+from Backend.app.services.concept_service import ConceptService  # noqa: E402
+
+
+def guest_reads_counted() -> float:
+    return REGISTRY.get_sample_value("guest_requests_total", {"kind": "read"}) or 0.0
+
+
+abuse.reset_limiters()
+_counted = guest_reads_counted()
+app.dependency_overrides[get_async_db] = lambda: FakeSession(marker=1)
+with patch.object(abuse.limiter("guest_read"), "_clock", lambda: 1000.0), \
+        patch.object(ConceptService, "get_all", AsyncMock(return_value=[])):
+    _reads = [client.get("/api/concepts") for _ in range(91)]
+app.dependency_overrides.clear()
+abuse.reset_limiters()
+out["guest_reads"] = {"statuses": [r.status_code for r in _reads], "retry_after": _reads[-1].headers.get("retry-after"),
+                      "counted": guest_reads_counted() - _counted}
 
 # role matrix (auth A1, test_route_roles.py): every (method, path) of the policy, once per caller role. The database
 # session always fails, so a request the gate lets through ends in the handler and never in the gate's 401/404.

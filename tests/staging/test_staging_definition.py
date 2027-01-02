@@ -18,8 +18,12 @@ STAGING = ROOT / "deploy" / "staging"
 
 # sha256 of the effective prod Caddyfile: before the snippets moved to snippets.caddy (commit 798d5018) it was
 # 9d0b9a500db3e34225d512c98aab67bc92771ea624f2ecf610e0dcdb7d2ed954; auth A6 added the 45MiB handle of /api/contributions/uploads
-# (a deliberate change of the edge; re-pin only with such a change).
-EFFECTIVE_PROD_CADDYFILE_SHA256 = "9b7c1f1316e8b8582f35a2303e017bf18d506657324bd1e2971e68fe53e7ec86"
+# (a deliberate change of the edge); the site files of other applications added the last import; the metrics relay (#330) added :9181, its server block and
+# the source rule of :9180; guest access (#342) added the X-Robots-Tag headers of memes_site and nothing else; the separate Prometheus of
+# applications (#340) added `prometheus-apps` to the names :9181 refuses; the takedown switch (#343) added /api/hidden-images/* to the
+# @files sandbox matcher, and nothing else: without that path the text still hashes to
+# 7948d9cc29752b246d5e54360a6f80542a3df4d25c85b377d26ee8c284195557 (re-pin only with such a change).
+EFFECTIVE_PROD_CADDYFILE_SHA256 = "3b22063518aa1ec30635078ad95848d176ba73c3af1ea5c8bb825489adc2b127"
 
 
 # ------------------------------------------------------------------------------------------------ compose loading and merging
@@ -168,6 +172,14 @@ def test_no_port_binds_beyond_loopback():
     assert edge["services"]["caddy"]["ports"] == ["127.0.0.1:${STAGING_HTTPS_PORT:?set STAGING_HTTPS_PORT}:443"]
 
 
+def test_staging_caddy_stays_off_the_prod_networks_and_site_folder():
+    caddy = merged_edge()["services"]["caddy"]
+    assert caddy["networks"] == ["edge"], "edge-apps exists only on the VPS"
+    sites = [v for v in caddy["volumes"] if v.endswith(":/etc/caddy/sites.d:ro")]
+    assert sites == ["../../staging/edge/sites.d:/etc/caddy/sites.d:ro"]
+    assert (STAGING / "edge" / "sites.d" / ".gitkeep").is_file()
+
+
 def test_network_names_are_staging_only():
     stack, edge = merged_stack(), merged_edge()
     assert stack["networks"]["edge"]["name"] == "memes-staging-edge"
@@ -209,7 +221,9 @@ def test_staging_caddyfile_imports_shared_snippet():
 def test_staging_global_options_are_prods_minus_email():
     def global_block(text):
         return text[:text.index("\n}\n") + 3]
-    prod = global_block(effective_prod_caddyfile())
+    relay = re.compile(r"\tservers :9181 \{\n\t\tname relay\n.*?\n\t\}\n", re.S)   # prod only: staging has no relay
+    prod, found = relay.subn("", global_block(effective_prod_caddyfile()))
+    assert found == 1
     staging = global_block((STAGING / "edge" / "Caddyfile").read_text(encoding="utf-8"))
     prod_lines = [line for line in prod.splitlines() if line.strip() and not line.lstrip().startswith("#")]
     for line in prod_lines:
@@ -411,3 +425,10 @@ def test_host_gets_the_staging_gate_free_space_floor():
     assert "${STAGING_GATE_FREE_FLOOR_PCT:-2}" in entry
     assert re.search(r"^free_floor_pct\s*=\s*10\b", (PROD / "gate.conf.example").read_text(encoding="utf-8"), re.M), \
         "prod keeps 10"
+
+
+def test_guest_access_can_be_tried_on_staging_through_its_env_file():
+    """The same line as on the VPS: closed unless staging.env says guest (deploy/staging/README.md, "Guest access")."""
+    assert merged_stack()["services"]["backend"]["environment"]["AUTH__ANONYMOUS_ACCESS"] == "${AUTH_ANONYMOUS_ACCESS:-closed}"
+    lines = (STAGING / "env" / "staging.env.example").read_text(encoding="utf-8").splitlines()
+    assert "AUTH_ANONYMOUS_ACCESS=" in lines

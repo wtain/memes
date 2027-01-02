@@ -45,6 +45,7 @@ def test_config_and_tunnel_import_only_the_standard_library_at_module_level():
 @pytest.mark.parametrize("env,lp,pp", [("metal", 16432, 6432), ("general", 16434, 6434), ("it", 16436, 6436)])
 def test_tracked_settings_per_environment(env, lp, pp):
     s = config.load_settings(env)
+    assert s.get("dev.database") == "ocrdb"
     assert s.get("prod.database") == f"memes_{env}"
     assert s.get("prod.writer_role") == f"memes_{env}_sync_w"
     assert s.get("prod.reader_role") == f"memes_{env}_sync_r"
@@ -56,10 +57,10 @@ def test_tracked_settings_per_environment(env, lp, pp):
     assert s.state_dir == config.REPO_ROOT / "Storage" / "sync-state" / env
 
 
-def test_dev_database_placeholder_fails_loudly():
+def test_an_empty_setting_fails_loudly_when_required():
     s = config.load_settings("general")
-    with pytest.raises(config.ConfigError, match=r"sync\.dev\.database.*not set"):
-        s.require("dev.database")
+    with pytest.raises(config.ConfigError, match=r"sync\.prod\.ca_file.*not set"):
+        s.require("prod.ca_file")
 
 
 def test_environment_variables_do_not_override_tracked_values(monkeypatch):

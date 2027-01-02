@@ -47,6 +47,8 @@ from urllib.parse import quote, urlsplit
 import psycopg2
 import pytest
 
+from sync import code_match
+
 ROOT = Path(__file__).resolve().parents[3]
 ALEMBIC_SRC = ROOT / "Storage" / "alembic"
 REQUIRED_DB = "ocrdb_test"
@@ -228,3 +230,9 @@ def sync_pair():
         yield pair
     finally:
         pair.drop()
+
+
+@pytest.fixture(autouse=True)
+def clean_checkout(monkeypatch):
+    """H10 and D1 refuse uncommitted edits of this checkout; these tests are about the database side."""
+    monkeypatch.setattr(code_match, "dirty_paths", lambda specs, root: [])
